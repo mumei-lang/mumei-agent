@@ -10809,7 +10809,7 @@ def test_python_index_guard_negative_controls_remain_visible() -> None:
         "non_exiting_bounds_guard": 'def f(items, i):\n    if i < 0 or i >= len(items):\n        print("bad")\n    return items[i]\n',
         "try_except_not_suppressed": 'def f(items, i):\n    try:\n        return items[i]\n    except IndexError:\n        return None\n',
         "positive_reassignment_inside_guard": 'def f(mapping, key, other):\n    if key in mapping:\n        key = other\n        return mapping[key]\n    return None\n',
-        "attribute_shape_not_normalized": 'def f(self, key):\n    if key in self.mapping:\n        return self.mapping[key]\n    return None\n',
+        "non_immediate_attribute_shape_not_normalized": 'def f(self, key):\n    if key in self.mapping:\n        pass\n        return self.mapping[key]\n    return None\n',
         "tuple_reassignment_inside_guard": 'def f(mapping, key, other):\n    if key in mapping:\n        key, _ = other, None\n        return mapping[key]\n    return None\n',
         "for_reassignment_inside_guard": 'def f(mapping, key, values):\n    if key in mapping:\n        for key in values:\n            pass\n        return mapping[key]\n    return None\n',
         "container_mutated_after_bounds_guard": 'def f(items, i):\n    if i < 0 or i >= len(items):\n        raise IndexError()\n    items.clear()\n    return items[i]\n',
@@ -10827,6 +10827,7 @@ def test_python_index_guard_negative_controls_remain_visible() -> None:
 
 def test_python_index_guard_matrix_controls() -> None:
     suppressed = {
+        "immediate_attribute_membership": 'def f(self, key):\n    if key in self.mapping:\n        return self.mapping[key]\n    return None\n',
         "C1": 'def f(environment, key):\n    if key in environment:\n        return environment[key]\n    return ""\n',
         "C2": 'def f(data, key):\n    if key in data:\n        return data[key]\n    return ""\n',
         "F5": 'def f(items, i):\n    if i < 0 or i >= len(items):\n        raise IndexError()\n    return items[i]\n',
@@ -11277,3 +11278,91 @@ def test_extraction_failure_with_real_functions_stays_fail_closed(monkeypatch) -
     result = verifier.verify("def mean(a, b):\n    return (a + b) / 2\n", "python")
     assert result["success"] is False
     assert "No function signatures were extracted." in result["errors"]
+
+
+def test_python_immediate_attribute_membership_suppresses_index_finding() -> None:
+    source = (
+        "class R:\n"
+        "    def f(self, group):\n"
+        "        if group in self.cache:\n"
+        "            return self.cache[group]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert not any("cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_non_immediate_attribute_membership_still_flags() -> None:
+    source = (
+        "class R:\n"
+        "    def f(self, group):\n"
+        "        if group in self.cache:\n"
+        "            pass\n"
+        "            return self.cache[group]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert any("self.cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_mismatched_attribute_paths_still_flag() -> None:
+    source = (
+        "class R:\n"
+        "    def f(self, group):\n"
+        "        if group in self.a:\n"
+        "            return self.b[group]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert any("self.b" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_negative_exit_guard_does_not_extend_to_attributes() -> None:
+    source = (
+        "class R:\n"
+        "    def f(self, group):\n"
+        "        if group not in self.cache:\n"
+        "            raise KeyError(group)\n"
+        "        return self.cache[group]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert any("self.cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_populate_on_miss_still_flags() -> None:
+    source = (
+        "class R:\n"
+        "    def f(self, group):\n"
+        "        if group not in self.cache:\n"
+        "            self.cache[group] = 1\n"
+        "        return self.cache[group]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert any("self.cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_simple_name_membership_still_suppresses() -> None:
+    source = "def f(env, key):\n    if key in env:\n        return env[key]\n"
+    issues = _detect_python_safety_issues(source)
+    assert not any("env" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_mismatched_index_still_flags_with_attribute_container() -> None:
+    source = (
+        "class R:\n"
+        "    def f(self, group, other):\n"
+        "        if group in self.cache:\n"
+        "            return self.cache[other]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert any("self.cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_attribute_index_finding_text_is_dotted() -> None:
+    # One-time wording/fingerprint change: unsuppressed attribute-shaped index
+    # findings now report the full dotted path instead of the bare leaf name.
+    source = (
+        "class R:\n"
+        "    def f(self, group):\n"
+        "        return self.cache[group]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    messages = [str(getattr(issue, "message", "")) for issue in issues]
+    assert any("self.cache[group]" in message for message in messages)

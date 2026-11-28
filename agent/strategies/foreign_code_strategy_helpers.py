@@ -5973,6 +5973,35 @@ def _python_membership_pair(test: ast.AST, *, positive: bool) -> tuple[str, str]
     return None
 
 
+def _python_path_name(node: ast.AST) -> str | None:
+    """Dotted path for attribute chains (``self.cache``) or plain names."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = _python_path_name(node.value)
+        if base is not None:
+            return f"{base}.{node.attr}"
+    return None
+
+
+def _python_membership_path_pair(test: ast.AST) -> tuple[str, str] | None:
+    """Positive membership pair allowing attribute-path containers.
+
+    Unlike :func:`_python_membership_pair`, the container may be an attribute
+    path. The index side stays a simple name: a complex index expression has
+    no stable lexical identity to compare against the subscript text.
+    """
+    if not isinstance(test, ast.Compare) or len(test.ops) != 1 or len(test.comparators) != 1:
+        return None
+    if not isinstance(test.ops[0], ast.In):
+        return None
+    index = _python_simple_name(test.left)
+    container = _python_path_name(test.comparators[0])
+    if index and container:
+        return container, index
+    return None
+
+
 def _python_bounds_exit_pair(test: ast.AST) -> tuple[str, str] | None:
     tests = test.values if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or) else [test]
     lower: str | None = None
@@ -6130,6 +6159,17 @@ def _python_positive_membership_pairs(func: ast.FunctionDef, ret: ast.Return) ->
             pair = _python_membership_pair(node.test, positive=True)
             if pair is not None:
                 pairs.add((node.lineno, pair))
+            elif node.body and node.body[0] is ret:
+                # Attribute-path containers are only trusted in the immediate
+                # shape, where the return is the first statement of the if
+                # body: no statement can intervene between the membership test
+                # and the subscript, so aliasing, mutation and reassignment of
+                # the attribute cannot invalidate the guard. Anything further
+                # away would need invalidation tracking the project does not
+                # have for attribute targets, so it stays unguarded.
+                path_pair = _python_membership_path_pair(node.test)
+                if path_pair is not None:
+                    pairs.add((node.lineno, path_pair))
         child, node = node, parents.get(node)
     return pairs
 
@@ -11129,8 +11169,17 @@ def _issues_for_expression(
         expression = _strip_go_rust_literals_and_comments(expression)
     issues: list[ForeignSafetyIssue] = []
     if label not in {"TypeScript", "JavaScript"}:
+        index_pattern = (
+            # Python containers may be attribute paths (``self.cache[key]``);
+            # the dotted shape is needed so exact lexical-path guard matching
+            # can compare like with like. Other languages keep the bare-name
+            # container pattern.
+            r"\b(?P<container>[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*\[\s*(?P<index>[A-Za-z_][A-Za-z0-9_]*)\s*\](?!\s*[\w{])"
+            if label == "Python"
+            else r"\b(?P<container>[A-Za-z_][A-Za-z0-9_]*)\s*\[\s*(?P<index>[A-Za-z_][A-Za-z0-9_]*)\s*\](?!\s*[\w{])"
+        )
         for match in re.finditer(
-            r"\b(?P<container>[A-Za-z_][A-Za-z0-9_]*)\s*\[\s*(?P<index>[A-Za-z_][A-Za-z0-9_]*)\s*\](?!\s*[\w{])",
+            index_pattern,
             expression,
         ):
             container = match.group("container")
