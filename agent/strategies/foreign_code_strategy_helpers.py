@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import copy
 import io
 import tokenize
 from datetime import datetime, timezone
@@ -6360,6 +6361,24 @@ def _python_positive_membership_pairs(func: ast.FunctionDef, ret: ast.Return) ->
         child, node = node, parents.get(node)
     return pairs
 
+def _python_string_masked_expression_text(expr: ast.AST) -> str:
+    """Unparse ``expr`` with string and bytes literals emptied.
+
+    The Python regex scan treats the unparsed text as plain code, so string
+    literals leak false division/indexing tokens (``"~/Library/Application
+    Support"`` scans as a division, ``t.cast("list[T]", x)`` scans the type
+    string as a subscript). Masking the literals before unparse removes those
+    tokens without position bookkeeping. Numeric constants are kept so
+    literal arithmetic detection is unchanged, and f-string ``FormattedValue``
+    expressions survive because only the literal parts are constants.
+    """
+    masked = copy.deepcopy(expr)
+    for part in ast.walk(masked):
+        if isinstance(part, ast.Constant) and isinstance(part.value, (str, bytes)):
+            part.value = type(part.value)()
+    return ast.unparse(masked)
+
+
 def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
     try:
         tree = ast.parse(source)
@@ -6384,7 +6403,7 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
         own_return_ids = {id(ret) for ret in _python_own_returns(node)}
         for ret in [ret for ret in ast.walk(node) if isinstance(ret, ast.Return) and ret.value is not None]:
             try:
-                text = ast.unparse(ret.value)
+                text = _python_string_masked_expression_text(ret.value)
             except ValueError:
                 continue
             # A guard covers returns after its block, until the name is reassigned.
