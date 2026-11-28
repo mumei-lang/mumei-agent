@@ -111,7 +111,7 @@ def test_migration_execution_records_acceptance_evidence_and_boundary(tmp_path: 
 
 def test_migration_execution_keeps_weak_contracts_and_missing_proof_as_blockers(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     weak = "atom withdraw() -> i64 {\n    requires: true;\n    ensures: true;\n    body: { 0 }\n}"
     report = build_migration_execution(
         _result(source, [_hint("withdraw", weak)]),
@@ -130,7 +130,7 @@ def test_migration_execution_keeps_weak_contracts_and_missing_proof_as_blockers(
 
 def test_migration_execution_distinguishes_operational_verifier_failure(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
 
     class BrokenClient:
         def verify(self, *args, **kwargs):
@@ -151,7 +151,7 @@ def test_migration_execution_distinguishes_operational_verifier_failure(tmp_path
 
 def test_migration_execution_explicit_selection_and_healed_content(tmp_path: Path) -> None:
     source = tmp_path / "ledger.py"
-    source.write_text("def divide():\n    pass\n\ndef other():\n    pass\n", encoding="utf-8")
+    source.write_text("def divide() -> int:\n    pass\n\ndef other() -> int:\n    pass\n", encoding="utf-8")
     healed = tmp_path / "divide.mm"
     healed_text = "atom divide(x: i64) -> i64 {\n    requires: x > 0;\n    ensures: result >= 0;\n    body: { x }\n}"
     healed.write_text(healed_text + "\n", encoding="utf-8")
@@ -177,7 +177,7 @@ def test_migration_execution_explicit_selection_and_healed_content(tmp_path: Pat
 
 def test_cli_requires_auto_migrate_for_migration_execution(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     args = build_parser().parse_args(
         [
             "--code-file", str(source),
@@ -193,7 +193,7 @@ def test_cli_requires_auto_migrate_for_migration_execution(tmp_path: Path) -> No
 
 def test_cli_execution_output_enables_existing_heal_flow_and_adds_next_step(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     output = tmp_path / "execution.json"
     result = _result(source, [_hint("withdraw")])
     execution_report = {"summary": {"ready_for_human_review": 0, "blocked": 1, "operational_error": 0}}
@@ -225,7 +225,7 @@ def test_cli_execution_output_enables_existing_heal_flow_and_adds_next_step(tmp_
 
 def test_cli_rejects_migration_execution_output_conflicts(tmp_path: Path, capsys) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     for conflict in (str(source), str(tmp_path / "audit.json"), str(tmp_path / "audit.sarif")):
         args = build_parser().parse_args(
             [
@@ -245,7 +245,7 @@ def test_cli_rejects_migration_execution_output_conflicts(tmp_path: Path, capsys
 
 def test_cli_rejects_migration_function_without_execution_output(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     args = build_parser().parse_args(
         [
             "--code-file", str(source),
@@ -262,7 +262,7 @@ def test_cli_rejects_migration_function_without_execution_output(tmp_path: Path)
 
 def test_commented_trusted_atom_text_is_not_a_contract_blocker(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     skeleton = (
         "atom withdraw() -> i64 {\n"
         "    requires: true;\n"
@@ -317,7 +317,7 @@ def test_directory_candidates_keep_per_file_provenance(tmp_path: Path) -> None:
 
 def test_healed_contract_replaces_weak_skeleton_blocker(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     weak = "atom withdraw() -> i64 {\n    requires: true;\n    ensures: true;\n    body: { 0 }\n}"
     strong = "atom withdraw(x: i64) -> i64 {\n    requires: x >= 0;\n    ensures: result >= 0;\n    body: { x }\n}"
     healed = tmp_path / "withdraw.mm"
@@ -341,7 +341,7 @@ def test_healed_contract_replaces_weak_skeleton_blocker(tmp_path: Path) -> None:
 
 def test_empty_verifier_report_is_operational_even_with_zero_exit(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
 
     class EmptyReportClient(FakeVerifyClient):
         def verify(self, *args, **kwargs):
@@ -379,7 +379,7 @@ def test_heal_migration_hints_respects_selected_functions(tmp_path: Path) -> Non
 
 def test_string_literals_in_contracts_are_redacted_and_not_reparsed(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     secret = "requires: injected; hello;world"
     original = f'atom withdraw() -> i64 {{\n    requires: password == "{secret}";\n    ensures: result >= 0;\n    body: {{ 0 }}\n}}'
 
@@ -442,7 +442,7 @@ def test_credential_shaped_skeleton_is_not_written_or_copied(tmp_path: Path) -> 
     assert not (tmp_path / "heal" / "withdraw.mm").exists()
 
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     report = build_migration_execution(
         _result(
             source,
@@ -462,7 +462,7 @@ def test_credential_shaped_skeleton_is_not_written_or_copied(tmp_path: Path) -> 
 
 def test_heal_errors_are_attributed_per_file_and_paths_are_redacted(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     absolute_error = f"{tmp_path}/withdraw.mm: proof failed"
     report = build_migration_execution(
         _result(source, [_hint("withdraw")], heal_errors=[absolute_error]),
@@ -479,7 +479,7 @@ def test_heal_errors_are_attributed_per_file_and_paths_are_redacted(tmp_path: Pa
 
 def test_ambiguous_same_named_healed_files_are_not_bound(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def same():\n    pass\n", encoding="utf-8")
+    source.write_text("def same() -> int:\n    pass\n", encoding="utf-8")
     first_dir = tmp_path / "first"
     second_dir = tmp_path / "second"
     first_dir.mkdir()
@@ -502,7 +502,7 @@ def test_ambiguous_same_named_healed_files_are_not_bound(tmp_path: Path) -> None
 
 def test_unqualified_diagnostic_does_not_match_qualified_candidate(tmp_path: Path) -> None:
     source = tmp_path / "service.py"
-    source.write_text("class Service:\n    def check(self):\n        pass\n", encoding="utf-8")
+    source.write_text("class Service:\n    def check(self) -> int:\n        pass\n", encoding="utf-8")
     result = _result(
         source,
         [_hint("Service.check"), _hint("check")],
@@ -520,7 +520,7 @@ def test_unqualified_diagnostic_does_not_match_qualified_candidate(tmp_path: Pat
 
 def test_output_stem_collision_still_writes_report(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     output = tmp_path / "review.migration-execution"
 
     report = build_migration_execution(
@@ -542,7 +542,7 @@ def test_real_mumei_verify_writes_proof_and_sarif(tmp_path: Path) -> None:
     from agent.mumei_client import create_mumei_client
 
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     report = build_migration_execution(
         _result(source, [_hint("withdraw")]),
         output_path=tmp_path / "execution.json",
@@ -562,7 +562,7 @@ def test_directory_heal_errors_stay_attached_to_file_candidate(tmp_path: Path) -
 
     source = tmp_path / "src" / "payment.py"
     source.parent.mkdir()
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     hint = _hint("withdraw")
     file_result = _result(source, [hint], heal_errors=["withdraw.mm: proof still failing"])
     directory = AuditDirectoryResult(
@@ -585,7 +585,7 @@ def test_directory_heal_errors_stay_attached_to_file_candidate(tmp_path: Path) -
 
 def test_unique_unqualified_diagnostic_matches_qualified_method(tmp_path: Path) -> None:
     source = tmp_path / "service.py"
-    source.write_text("class Ledger:\n    def debit(self):\n        pass\n", encoding="utf-8")
+    source.write_text("class Ledger:\n    def debit(self) -> int:\n        pass\n", encoding="utf-8")
     result = _result(
         source,
         [_hint("Ledger.debit")],
@@ -600,7 +600,7 @@ def test_unique_unqualified_diagnostic_matches_qualified_method(tmp_path: Path) 
 
 def test_keyed_healed_output_binds_to_generated_mm(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     existing = tmp_path / "withdraw.mm"
     existing.write_text("atom existing() -> i64 { body: { 1 } }\n", encoding="utf-8")
     pipeline = object.__new__(AuditPipeline)
@@ -725,7 +725,7 @@ def test_rerun_reuses_identical_output_and_suffixes_healed_divergence(tmp_path: 
     pipeline = object.__new__(AuditPipeline)
     pipeline.heal_output_dir = tmp_path
     source = tmp_path / "source.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     hint = _hint("withdraw")
     def mutate(target: Path) -> None:
         marker = "copy" if target.stem.endswith("-1") else "base"
@@ -743,7 +743,7 @@ def test_rerun_reuses_identical_output_and_suffixes_healed_divergence(tmp_path: 
 
 def test_non_secret_string_literals_are_preserved_and_not_blocked(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     skeleton = 'atom withdraw() -> i64 {\n    requires: mode == "admin";\n    ensures: result >= 0;\n    body: { 0 }\n}'
 
     report = build_migration_execution(
@@ -762,7 +762,7 @@ def test_non_secret_string_literals_are_preserved_and_not_blocked(tmp_path: Path
 
 def test_keyed_heal_error_is_bound_to_candidate(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     hint = _hint("withdraw")
     key = migration_output_key(source, hint["skeleton"])
     error = f"withdraw-{key}.mm: LLM unavailable"
@@ -781,7 +781,7 @@ def test_keyed_heal_error_is_bound_to_candidate(tmp_path: Path) -> None:
 
 def test_non_utf8_existing_output_does_not_break_retry_naming(tmp_path: Path) -> None:
     source = tmp_path / "source.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     hint = _hint("withdraw")
     key = migration_output_key(source, hint["skeleton"])
     (tmp_path / f"withdraw-{key}.mm").write_bytes(b"\xff\xfe\x00")
@@ -799,7 +799,7 @@ def test_non_utf8_existing_output_does_not_break_retry_naming(tmp_path: Path) ->
 
 def test_parenthesized_credential_literals_are_redacted_and_blocked(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     secret = "plain-password-value"
     expressions = [
         f'password == ("{secret}")',
@@ -824,7 +824,7 @@ def test_parenthesized_credential_literals_are_redacted_and_blocked(tmp_path: Pa
 
 def test_failed_heal_does_not_accumulate_duplicate_skeletons(tmp_path: Path) -> None:
     source = tmp_path / "source.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     pipeline = object.__new__(AuditPipeline)
     pipeline.heal_output_dir = tmp_path
 
@@ -844,7 +844,7 @@ def test_failed_heal_does_not_accumulate_duplicate_skeletons(tmp_path: Path) -> 
 
 def test_string_content_ending_in_credential_assignment_text_is_not_blocked(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     skeleton = 'atom withdraw() -> i64 {\n    requires: mode == "token=";\n    ensures: message == "hello";\n    body: { 0 }\n}'
 
     report = build_migration_execution(
@@ -863,7 +863,7 @@ def test_string_content_ending_in_credential_assignment_text_is_not_blocked(tmp_
 
 def test_credential_like_function_argument_is_not_a_direct_comparison(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     skeleton = 'atom withdraw() -> i64 {\n    requires: classify(token_kind) == "public";\n    ensures: result >= 0;\n    body: { 0 }\n}'
 
     report = build_migration_execution(
@@ -881,7 +881,7 @@ def test_credential_like_function_argument_is_not_a_direct_comparison(tmp_path: 
 
 def test_credential_namespace_values_are_redacted_conservatively(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     secret = "nested-credential-value"
     skeleton = f'atom withdraw() -> i64 {{\n    requires: credentials.value == "{secret}";\n    ensures: result >= 0;\n    body: {{ 0 }}\n}}'
 
@@ -899,7 +899,7 @@ def test_credential_namespace_values_are_redacted_conservatively(tmp_path: Path)
 
 def test_existing_backup_marks_migration_target_as_occupied(tmp_path: Path) -> None:
     source = tmp_path / "source.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     hint = _hint("withdraw")
     key = migration_output_key(source, hint["skeleton"])
     backup = tmp_path / f"withdraw-{key}.mm.bak"
@@ -953,7 +953,7 @@ def test_long_private_function_binds_truncated_healed_output(tmp_path: Path) -> 
 
 def test_author_name_public_label_is_not_credential_like(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     skeleton = 'atom withdraw() -> i64 {\n    requires: author.name == "editor" and tokenizer == "gpt2" and secretary.role == "editor";\n    ensures: result >= 0;\n    body: { 0 }\n}'
     report = build_migration_execution(
         _result(source, [_hint("withdraw", skeleton)]),
@@ -974,7 +974,7 @@ def test_credential_name_compound_boundaries() -> None:
 
 def test_uppercase_credential_constants_are_redacted_and_blocked(tmp_path: Path, capsys) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     secret = "uppercase-secret"
     for expression in [f'PASSWORD == "{secret}"', f'AUTH_TOKEN == "{secret}"', f'accesstoken == "{secret}"', f'tokenvalue == "{secret}"', f'ACCESSTOKENVALUE == "{secret}"', f'secretaccesskey == "{secret}"']:
         skeleton = f'atom withdraw() -> i64 {{\n    requires: {expression};\n    ensures: result >= 0;\n    body: {{ 0 }}\n}}'
@@ -1007,7 +1007,7 @@ def _healed_variant(tmp_path: Path, text: str) -> Path:
 
 def test_contract_erosion_pass_is_recorded_as_tool_provenance(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     healed = _healed_variant(
         tmp_path,
         "atom withdraw(x: i64) -> i64 {\n    requires: x >= 0;\n    ensures: result >= 0;\n    body: { x + 0 }\n}\n",
@@ -1035,7 +1035,7 @@ def test_contract_erosion_pass_is_recorded_as_tool_provenance(tmp_path: Path) ->
 
 def test_contract_erosion_failure_records_minimal_atoms_without_counterexamples(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     healed = _healed_variant(
         tmp_path,
         "atom withdraw(x: i64) -> i64 {\n    requires: x >= 0;\n    ensures: result >= 0;\n    body: { x + 0 }\n}\n",
@@ -1081,7 +1081,7 @@ def test_contract_erosion_failure_records_minimal_atoms_without_counterexamples(
 )
 def test_contract_erosion_not_checked_or_inconclusive_is_explicit(tmp_path: Path, erosion_result, expected) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     healed = _healed_variant(
         tmp_path,
         "atom withdraw(x: i64) -> i64 {\n    requires: x >= 0;\n    ensures: result >= 0;\n    body: { x + 0 }\n}\n",
@@ -1101,7 +1101,7 @@ def test_contract_erosion_not_checked_or_inconclusive_is_explicit(tmp_path: Path
 
 def test_contract_erosion_no_change_is_explicit_skip(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
 
     report = build_migration_execution(
         _result(source, [_hint("withdraw")]),
@@ -1117,7 +1117,7 @@ def test_contract_erosion_no_change_is_explicit_skip(tmp_path: Path) -> None:
 
 def test_contract_clause_delta_is_exact_normalized_conjunct_delta(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     original = (
         "atom withdraw(x: i64) -> i64 {\n"
         "    requires: x >= 0 && x < 10;\n"
@@ -1148,7 +1148,7 @@ def test_contract_erosion_key_is_present_in_incremental_partial_writes(tmp_path:
     from agent import migration_execution as migration_execution_module
 
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     snapshots = []
     real_write = migration_execution_module._write_partial
 
@@ -1174,7 +1174,7 @@ def test_contract_erosion_provenance_does_not_change_fixed_boundary_or_next_step
     from agent.migration_execution import append_execution_next_step
 
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     result = _result(source, [_hint("withdraw")])
     output = tmp_path / "execution.json"
     report = build_migration_execution(result, output_path=output, mumei_client=FakeVerifyClient())
@@ -1205,7 +1205,7 @@ def test_real_mumei_erosion_recheck_is_recorded_for_changed_contract_text(tmp_pa
     from agent.mumei_client import create_mumei_client
 
     source = tmp_path / "payment.py"
-    source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
+    source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     healed = tmp_path / "withdraw.mm"
     healed.write_text(
         "atom withdraw(x: i64) -> i64 {\n    requires: x >= 0;\n    ensures: result >= 0;\n    body: { x + 0 }\n}\n",
@@ -1375,3 +1375,92 @@ def test_migration_execution_never_merges_duplicate_qualified_definitions(tmp_pa
     # `A.f` is defined twice in the conditional branches, so even identical
     # qualified hints must stay unresolved and unmerged.
     assert len(report["candidates"]) == 2
+
+
+def test_migration_execution_adds_type_fidelity_blocker_for_unrepresentable_types(tmp_path: Path) -> None:
+    source = tmp_path / "env_lookup.py"
+    source.write_text(
+        "from typing import Mapping\n"
+        "def lookup(environment: Mapping[str, str], key: str) -> str:\n"
+        "    return environment[key]\n",
+        encoding="utf-8",
+    )
+    result = _result(source, [_hint("lookup")])
+    output = tmp_path / "execution.json"
+
+    report = build_migration_execution(result, output_path=output, mumei_client=FakeVerifyClient())
+
+    blockers = report["candidates"][0]["evidence_blockers"]
+    fidelity = [b for b in blockers if str(b).startswith("generated skeleton types do not faithfully represent host types:")]
+    assert len(fidelity) == 1
+    assert "unrepresentable parameter types [environment]" in fidelity[0]
+    assert "unannotated" not in fidelity[0]
+    assert "unrepresentable return type" not in fidelity[0]
+
+
+def test_migration_execution_no_type_fidelity_blocker_for_known_types(tmp_path: Path) -> None:
+    source = tmp_path / "numeric.py"
+    source.write_text(
+        "def divide(total: int, count: int) -> float:\n"
+        "    return total / count\n",
+        encoding="utf-8",
+    )
+    result = _result(source, [_hint("divide")])
+    output = tmp_path / "execution.json"
+
+    report = build_migration_execution(result, output_path=output, mumei_client=FakeVerifyClient())
+
+    blockers = report["candidates"][0]["evidence_blockers"]
+    assert not any(str(b).startswith("generated skeleton types") for b in blockers)
+
+
+def test_migration_execution_distinguishes_unannotated_parameters(tmp_path: Path) -> None:
+    source = tmp_path / "mixed.py"
+    source.write_text(
+        "def f(x, y: list) -> int:\n"
+        "    return 1\n",
+        encoding="utf-8",
+    )
+    result = _result(source, [_hint("f")])
+    output = tmp_path / "execution.json"
+
+    report = build_migration_execution(result, output_path=output, mumei_client=FakeVerifyClient())
+
+    fidelity = [b for b in report["candidates"][0]["evidence_blockers"] if str(b).startswith("generated skeleton types")]
+    assert len(fidelity) == 1
+    assert "unannotated parameters [x]" in fidelity[0]
+    assert "unrepresentable parameter types [y]" in fidelity[0]
+
+
+def test_migration_execution_no_type_fidelity_blocker_when_unresolvable(tmp_path: Path) -> None:
+    source = tmp_path / "other.py"
+    source.write_text("def other(x: int) -> int:\n    return x\n", encoding="utf-8")
+    result = _result(source, [_hint("missing_func")])
+    output = tmp_path / "execution.json"
+
+    report = build_migration_execution(result, output_path=output, mumei_client=FakeVerifyClient())
+
+    blockers = report["candidates"][0]["evidence_blockers"]
+    assert not any(str(b).startswith("generated skeleton types") for b in blockers)
+
+
+def test_migration_execution_type_fidelity_uses_resolved_definition_for_deduped_alias(tmp_path: Path) -> None:
+    source = tmp_path / "groups.py"
+    source.write_text(
+        "class Resolver:\n"
+        "    def resolve(self, group: dict) -> str:\n"
+        "        return str(group)\n",
+        encoding="utf-8",
+    )
+    skel = "atom resolve(x: i64) -> i64 {\n    requires: x >= 0;\n    ensures: result >= 0;\n    body: {\n        x\n    }\n}"
+    result = _result(source, [_hint("resolve", skel), _hint("Resolver.resolve", skel)])
+    output = tmp_path / "execution.json"
+
+    report = build_migration_execution(result, output_path=output, mumei_client=FakeVerifyClient())
+
+    assert len(report["candidates"]) == 1
+    candidate = report["candidates"][0]
+    fidelity = [b for b in candidate["evidence_blockers"] if str(b).startswith("generated skeleton types")]
+    assert len(fidelity) == 1
+    assert "unrepresentable parameter types [group]" in fidelity[0]
+    assert "self" not in fidelity[0]
