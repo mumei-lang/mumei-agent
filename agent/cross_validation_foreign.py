@@ -473,6 +473,11 @@ def _python_function_contract(
     return_expr = _single_return_expr(function_node)
     if not return_expr:
         return "true", return_expr
+    if _call_with_string_literal_argument(return_expr):
+        # Host calls with string/bytes literal arguments cannot be represented
+        # in the contract vocabulary; emit an honest vacuous ensures rather
+        # than a clause that fails lowering as an encoding gap.
+        return "true", return_expr
     # Emit mumei's canonical boolean literal spelling so the ensures clause
     # (``result == true``) lowers as a boolean equality rather than a comparison
     # against a fabricated ``True`` symbol.
@@ -2870,6 +2875,56 @@ def _contains_generic_function_call(expression: str) -> bool:
     return False
 
 
+def _call_with_string_literal_argument(expression: str) -> bool:
+    """True when a call expression passes a string/bytes literal argument.
+
+    Mumei's contract vocabulary cannot represent host calls with string-literal
+    arguments (e.g. ``transfer_cents(updated, "merchant", "fees", fee)``): the
+    literal cannot be lowered, and serialization round-trips corrupt it, so the
+    generated clause fails lowering as an encoding gap.  Falling back to
+    ``ensures true`` is honest vacuity rather than a broken clause.
+    """
+    i = 0
+    n = len(expression)
+    while i < n:
+        char = expression[i]
+        if char in "'\"":
+            i += 1
+            while i < n and expression[i] != char:
+                if expression[i] == "\\":
+                    i += 1
+                i += 1
+            i += 1
+            continue
+        if char == "(" :
+            # find the identifier before this paren: a call if present
+            j = i - 1
+            while j >= 0 and expression[j] in " \t":
+                j -= 1
+            end = j + 1
+            while j >= 0 and (expression[j].isalnum() or expression[j] in "_."):
+                j -= 1
+            callee = expression[j + 1 : end]
+            if not callee:
+                i += 1
+                continue
+            depth = 1
+            k = i + 1
+            while k < n and depth:
+                ch = expression[k]
+                if ch in "'\"":
+                    return True
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                k += 1
+            i = k
+            continue
+        i += 1
+    return False
+
+
 def _is_expression_lowerable(
     expression: str,
     param_names: set[str] | None = None,
@@ -2898,6 +2953,10 @@ def _is_expression_lowerable(
     # String concatenation with string literals is not arithmetic and cannot be
     # lowered (e.g. Go ``netdir + "/cs"`` or ``net + "!" + host``).
     if re.search(r"['\"][^'\"]*['\"]\s*\+\s*|\s*\+\s*['\"][^'\"]*['\"]", expression):
+        return False
+    # Host calls with string/bytes literal arguments cannot be represented in
+    # the contract vocabulary; emitting them only produces encoding gaps.
+    if _call_with_string_literal_argument(expression):
         return False
     # Mumei arrays can only be indexed by integers.  Go map key access (e.g.
     # ``m["abc"]`` or ``m[s]`` where ``m`` is ``map[string]int``) cannot be
