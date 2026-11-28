@@ -2307,3 +2307,54 @@ def test_json_from_text_debug_dump_on_failure(tmp_path: Path) -> None:
     finally:
         os.environ.pop("MUMEI_DEBUG_JSON_FAIL_DIR", None)
         os.environ.pop("MUMEI_DEBUG_JSON_STAMP", None)
+
+
+def test_python_ensures_string_literal_call_falls_back_to_true():
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    code = (
+        'def post_payment(balances, amount_cents, fee_basis_points):\n'
+        '    fee = fee_cents(amount_cents, fee_basis_points)\n'
+        '    updated = transfer_cents(balances, "operating", "merchant", amount_cents)\n'
+        '    return transfer_cents(updated, "merchant", "fees", fee)\n'
+    )
+    atoms = {atom.name: atom for atom in _infer_python_contracts(code)}
+    assert atoms["post_payment"].ensures == "true"
+
+
+def test_python_ensures_plain_return_expression_unchanged():
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    code = "def fee_cents(amount_cents, basis_points):\n    return amount_cents * basis_points // 10_000\n"
+    atoms = {atom.name: atom for atom in _infer_python_contracts(code)}
+    assert atoms["fee_cents"].ensures != "true"
+
+
+def test_python_ensures_numeric_literal_call_argument_unchanged():
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    code = "def f(amount):\n    return min(amount, 100)\n"
+    atoms = {atom.name: atom for atom in _infer_python_contracts(code)}
+    assert atoms["f"].ensures == "result == min(amount, 100)"
+
+
+def test_python_ensures_keyword_string_argument_also_fallback():
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    code = 'def f(x):\n    return lookup(x, key="name")\n'
+    atoms = {atom.name: atom for atom in _infer_python_contracts(code)}
+    assert atoms["f"].ensures == "true"
+
+
+def test_is_expression_lowerable_rejects_string_literal_call():
+    from agent.cross_validation_foreign import _is_expression_lowerable
+
+    assert not _is_expression_lowerable(
+        'transfer_cents(updated, "merchant", "fees", fee)', {"fee"}, None, {"updated"}
+    )
+
+
+def test_is_expression_lowerable_plain_expression_unchanged():
+    from agent.cross_validation_foreign import _is_expression_lowerable
+
+    assert _is_expression_lowerable("amount_cents - fee", {"amount_cents", "fee"}, None, set())
