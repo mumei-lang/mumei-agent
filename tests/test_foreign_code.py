@@ -18,6 +18,7 @@ from agent.strategies.foreign_code_strategy_helpers import (
     _detect_python_safety_issues,
     _detect_safety_issues,
     _detect_solidity_contract_issues,
+    _python_split_index_issues,
     build_solidity_access_control_proof_certificate,
     build_solidity_cei_proof_certificate,
     build_solidity_guard_trace_proof_certificate,
@@ -11530,3 +11531,179 @@ def test_python_populate_container_base_rebinding_still_flags() -> None:
     )
     issues = _detect_python_safety_issues(source)
     assert any("cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_count_guard_suppresses_split_index() -> None:
+    source = (
+        "def f(s):\n"
+        "    if s.count(\"/\") == 1:\n"
+        "        return s.split(\"/\")[1]\n"
+        "    return \"\"\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_count_guard_suppresses_try_nested_use() -> None:
+    # Real-world requests shape: use nested in try inside the guard body.
+    source = (
+        "def is_valid_cidr(string_network):\n"
+        "    if string_network.count(\"/\") == 1:\n"
+        "        try:\n"
+        "            mask = int(string_network.split(\"/\")[1])\n"
+        "        except ValueError:\n"
+        "            return False\n"
+        "    return True\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_count_guard_index_beyond_count_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    if s.count(\"/\") == 1:\n"
+        "        return s.split(\"/\")[2]\n"
+        "    return \"\"\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_guard_separator_mismatch_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    if s.count(\":\") == 1:\n"
+        "        return s.split(\"/\")[1]\n"
+        "    return \"\"\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_guard_receiver_mismatch_still_flags() -> None:
+    source = (
+        "def f(s, t):\n"
+        "    if t.count(\"/\") == 1:\n"
+        "        return s.split(\"/\")[1]\n"
+        "    return \"\"\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_guard_variable_comparison_still_flags() -> None:
+    source = (
+        "def f(s, n):\n"
+        "    if s.count(\"/\") == n:\n"
+        "        return s.split(\"/\")[1]\n"
+        "    return \"\"\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_guard_not_equal_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    if s.count(\"/\") != 1:\n"
+        "        return s.split(\"/\")[1]\n"
+        "    return \"\"\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_guard_maxsplit_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    if s.count(\"/\") == 1:\n"
+        "        return s.split(\"/\", 1)[1]\n"
+        "    return \"\"\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_guard_rebinding_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    if s.count(\"/\") == 1:\n"
+        "        s = transform(s)\n"
+        "        return s.split(\"/\")[1]\n"
+        "    return \"\"\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_guard_use_outside_body_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    if s.count(\"/\") == 1:\n"
+        "        pass\n"
+        "    return s.split(\"/\")[1]\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_guard_use_in_else_branch_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    if s.count(\"/\") == 1:\n"
+        "        pass\n"
+        "    else:\n"
+        "        return s.split(\"/\")[1]\n"
+        "    return \"\"\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_guard_boolop_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    if s.count(\"/\") == 1 and len(s) > 1:\n"
+        "        return s.split(\"/\")[1]\n"
+        "    return \"\"\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_guard_reversed_comparison_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    if 1 == s.count(\"/\"):\n"
+        "        return s.split(\"/\")[1]\n"
+        "    return \"\"\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_guard_dotted_receiver_suppresses() -> None:
+    source = (
+        "def f(self):\n"
+        "    if self.text.count(\"/\") == 1:\n"
+        "        return self.text.split(\"/\")[1]\n"
+        "    return \"\"\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_count_guard_zero_index_allowed() -> None:
+    source = (
+        "def f(s):\n"
+        "    if s.count(\"/\") == 2:\n"
+        "        return s.split(\"/\")[2]\n"
+        "    return \"\"\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_unguarded_split_positive_control() -> None:
+    source = (
+        "def f(s):\n"
+        "    return s.split(\"/\")[1]\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_guard_walrus_rebinding_still_flags() -> None:
+    source = (
+        "def f(s, transform):\n"
+        "    if s.count(\"/\") == 1:\n"
+        "        if (s := transform(s)):\n"
+        "            return s.split(\"/\")[1]\n"
+        "    return \"\"\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1

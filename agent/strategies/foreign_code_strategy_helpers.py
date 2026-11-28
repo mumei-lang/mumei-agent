@@ -1790,6 +1790,98 @@ def _python_len_exit_guard_limit(test: ast.AST) -> tuple[str, int] | None:
     return None
 
 
+def _python_count_guard(test: ast.AST) -> tuple[str, str, int] | None:
+    """Positive ``if <recv>.count(<sep>) == <N>:`` guard for split lengths.
+
+    ``str.count(sep) == N`` implies ``str.split(sep)`` yields exactly ``N + 1``
+    parts, so literal indexes ``0..N`` are in bounds. Only the narrow exact
+    shape: a single ``==`` comparison, count call on the left, integer literal
+    on the right, literal string separator.
+    """
+    if not (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and len(test.comparators) == 1
+        and isinstance(test.ops[0], ast.Eq)
+    ):
+        return None
+    right = test.comparators[0]
+    if not (
+        isinstance(right, ast.Constant)
+        and isinstance(right.value, int)
+        and not isinstance(right.value, bool)
+        and right.value >= 0
+    ):
+        return None
+    left = test.left
+    if not (
+        isinstance(left, ast.Call)
+        and isinstance(left.func, ast.Attribute)
+        and left.func.attr == "count"
+        and len(left.args) == 1
+        and not left.keywords
+    ):
+        return None
+    sep_node = left.args[0]
+    if not (isinstance(sep_node, ast.Constant) and isinstance(sep_node.value, str)):
+        return None
+    recv = _python_path_name(left.func.value)
+    if not recv:
+        return None
+    return recv, sep_node.value, right.value
+
+
+def _python_count_guard_suppresses(split_call: ast.AST, index: int, count_guards: dict[tuple[str, str], int]) -> bool:
+    if not (
+        isinstance(split_call, ast.Call)
+        and isinstance(split_call.func, ast.Attribute)
+    ):
+        return False
+    if len(split_call.args) != 1 or split_call.keywords:
+        # No separator argument (whitespace split) or an explicit maxsplit:
+        # the count-guard arithmetic does not apply.
+        return False
+    sep_node = split_call.args[0]
+    if not (isinstance(sep_node, ast.Constant) and isinstance(sep_node.value, str)):
+        return False
+    recv = _python_path_name(split_call.func.value)
+    if not recv:
+        return False
+    limit = count_guards.get((recv, sep_node.value))
+    return limit is not None and index <= limit
+
+
+def _python_base_name_reassigned(statements: list[ast.stmt], base: str) -> bool:
+    """True when ``base`` is assigned anywhere inside ``statements``.
+
+    Nested function/lambda/class bodies are separate scopes and do not count.
+    Conservative whole-body scan: any reassignment between guard and use
+    invalidates the count guard regardless of lexical order.
+    """
+    stack = list(statements)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        if isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name) and node.target.id == base:
+            return True
+        targets: list[ast.AST] = []
+        if isinstance(node, ast.Assign):
+            targets = list(node.targets)
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+            targets = [node.target]
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            targets = [node.target]
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            targets = [item.optional_vars for item in node.items if item.optional_vars is not None]
+        for target in targets:
+            for child in ast.walk(target):
+                if isinstance(child, ast.Name) and child.id == base:
+                    return True
+        stack.extend(ast.iter_child_nodes(node))
+    return False
+
+
 def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
     try:
         tree = ast.parse(source)
@@ -1829,7 +1921,12 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
                 if isinstance(target, ast.Name):
                     assignment_counts[target.id] = assignment_counts.get(target.id, 0) + 1
 
-        def scan_expression(expression: ast.AST, split_vars: set[str], guarded_limits: dict[str, int]) -> bool:
+        def scan_expression(
+            expression: ast.AST,
+            split_vars: set[str],
+            guarded_limits: dict[str, int],
+            count_guards: dict[tuple[str, str], int],
+        ) -> bool:
             for node in _python_walk_expression_shallow(expression):
                 if not isinstance(node, ast.Subscript):
                     continue
@@ -1837,7 +1934,9 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
                 if index is None:
                     continue
                 if _python_split_call(node.value):
-                    return True
+                    if not _python_count_guard_suppresses(node.value, index, count_guards):
+                        return True
+                    continue
                 if (
                     isinstance(node.value, ast.Name)
                     and node.value.id in split_vars
@@ -1850,13 +1949,15 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
             statements: list[ast.stmt],
             split_vars: set[str],
             inherited_limits: dict[str, int] | None = None,
+            inherited_count_guards: dict[tuple[str, str], int] | None = None,
         ) -> bool:
             guarded_limits = dict(inherited_limits or {})
+            count_guards = dict(inherited_count_guards or {})
             for stmt in statements:
                 if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     continue
                 if any(
-                    scan_expression(expression, split_vars, guarded_limits)
+                    scan_expression(expression, split_vars, guarded_limits, count_guards)
                     for expression in statement_expressions(stmt)
                 ):
                     return True
@@ -1888,17 +1989,24 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
                 if isinstance(stmt, ast.If):
                     # An exiting bad-direction length guard dominates the else/elif
                     # arm, but not uses inside the exiting body itself.
-                    if analyze_block(stmt.body, split_vars.copy(), guarded_limits.copy()):
+                    body_count_guards = count_guards.copy()
+                    count_update = _python_count_guard(stmt.test)
+                    if count_update is not None:
+                        recv, sep, count_limit = count_update
+                        if not _python_base_name_reassigned(stmt.body, recv.split(".")[0]):
+                            key = (recv, sep)
+                            body_count_guards[key] = max(count_limit, body_count_guards.get(key, -1))
+                    if analyze_block(stmt.body, split_vars.copy(), guarded_limits.copy(), body_count_guards):
                         return True
                     else_limits = guarded_limits.copy()
                     if guard_update is not None:
                         name, limit = guard_update
                         else_limits[name] = max(limit, else_limits.get(name, -1))
-                    if analyze_block(stmt.orelse, split_vars.copy(), else_limits):
+                    if analyze_block(stmt.orelse, split_vars.copy(), else_limits, count_guards.copy()):
                         return True
                 else:
                     for nested in nested_statement_lists(stmt):
-                        if analyze_block(nested, split_vars.copy(), guarded_limits.copy()):
+                        if analyze_block(nested, split_vars.copy(), guarded_limits.copy(), count_guards.copy()):
                             return True
                 if guard_update is not None:
                     name, limit = guard_update
