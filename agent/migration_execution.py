@@ -820,6 +820,98 @@ def _resolve_python_definition_span(
     return None
 
 
+_REPRESENTABLE_PYTHON_TYPES = {"int", "float", "bool", "str", "bytes", "bytearray"}
+
+
+def _python_definition_type_fidelity(
+    source: str,
+    span: tuple[int, int],
+) -> dict[str, object] | None:
+    """Classify parameter and return annotations of the definition at ``span``.
+
+    Returns ``None`` when the node cannot be found or parsed, in which case
+    callers must not label anything. Parameters named ``self``/``cls`` are
+    instance bindings, not host contract inputs, and are skipped.
+    """
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return None
+    target: ast.FunctionDef | ast.AsyncFunctionDef | None = None
+
+    def visit(node: ast.AST) -> None:
+        nonlocal target
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if target is None and (child.lineno, child.end_lineno or child.lineno) == span:
+                    target = child
+                visit(child)
+            else:
+                visit(child)
+
+    visit(tree)
+    if target is None:
+        return None
+    unrepresentable_params: list[str] = []
+    unannotated_params: list[str] = []
+    args = target.args
+    all_params = [*args.posonlyargs, *args.args, *args.kwonlyargs]
+    if args.vararg is not None:
+        all_params.append(args.vararg)
+    if args.kwarg is not None:
+        all_params.append(args.kwarg)
+    for param in all_params:
+        if param.arg in ("self", "cls"):
+            continue
+        if param.annotation is None:
+            unannotated_params.append(param.arg)
+            continue
+        try:
+            text = ast.unparse(param.annotation)
+        except Exception:
+            unrepresentable_params.append(param.arg)
+            continue
+        normalized = text.replace("typing.", "").replace("builtins.", "").strip().lower()
+        if normalized not in _REPRESENTABLE_PYTHON_TYPES:
+            unrepresentable_params.append(param.arg)
+    return_unrepresentable = False
+    return_unannotated = False
+    if target.returns is None:
+        return_unannotated = True
+    else:
+        try:
+            ret_text = ast.unparse(target.returns)
+        except Exception:
+            return_unrepresentable = True
+        else:
+            normalized_ret = ret_text.replace("typing.", "").replace("builtins.", "").strip().lower()
+            if normalized_ret not in _REPRESENTABLE_PYTHON_TYPES and normalized_ret not in {"none", "nonetype"}:
+                return_unrepresentable = True
+    if not (unrepresentable_params or unannotated_params or return_unrepresentable or return_unannotated):
+        return None
+    return {
+        "unrepresentable_params": unrepresentable_params,
+        "unannotated_params": unannotated_params,
+        "return_unrepresentable": return_unrepresentable,
+        "return_unannotated": return_unannotated,
+    }
+
+
+def _format_type_fidelity_blocker(fidelity: dict[str, object]) -> str:
+    parts: list[str] = []
+    unrepresentable = list(fidelity.get("unrepresentable_params") or [])
+    unannotated = list(fidelity.get("unannotated_params") or [])
+    if unrepresentable:
+        parts.append(f"unrepresentable parameter types [{', '.join(unrepresentable)}]")
+    if unannotated:
+        parts.append(f"unannotated parameters [{', '.join(unannotated)}]")
+    if fidelity.get("return_unrepresentable"):
+        parts.append("unrepresentable return type")
+    if fidelity.get("return_unannotated"):
+        parts.append("unannotated return type")
+    return "generated skeleton types do not faithfully represent host types: " + "; ".join(parts)
+
+
 def _write_partial(output_path: Path, report: dict[str, object]) -> None:
     _write_json_atomic(output_path, report)
 
@@ -895,6 +987,7 @@ def build_migration_execution(
     # cannot be resolved keep ``dedupe_key=None`` and are never merged.
     hint_records: list[dict[str, object]] = []
     definition_indexes: dict[str, tuple[dict[str, tuple[int, int]], dict[str, list[tuple[int, int]]]] | None] = {}
+    definition_sources: dict[str, str] = {}
     for hint_index, hint in enumerate(result.migration_hints):
         if not isinstance(hint, dict):
             continue
@@ -908,9 +1001,12 @@ def build_migration_execution(
         occurrences[occurrence_key] = occurrence + 1
         file_result, hint_source, hint_language = _candidate_source(result, hint, occurrence, source_path, language)
         dedupe_key: tuple[str, int, int, str] | None = None
+        type_blocker: str | None = None
         if str(hint_language).lower() == "python":
+            if hint_source not in definition_sources:
+                definition_sources[hint_source] = _read_source(hint_source)
             if hint_source not in definition_indexes:
-                definition_indexes[hint_source] = _python_definition_index(_read_source(hint_source))
+                definition_indexes[hint_source] = _python_definition_index(definition_sources[hint_source])
             index_entry = definition_indexes[hint_source]
             if index_entry is not None:
                 span = _resolve_python_definition_span(function_name, index_entry[0], index_entry[1])
@@ -919,6 +1015,11 @@ def build_migration_execution(
                     # hints resolving to the same span but carrying different
                     # skeletons are distinct review evidence and stay separate.
                     dedupe_key = (hint_source, span[0], span[1], str(hint.get("skeleton") or ""))
+                    # Type fidelity is recomputed from the resolved definition's
+                    # own annotations; unresolvable definitions are never labeled.
+                    fidelity = _python_definition_type_fidelity(definition_sources[hint_source], span)
+                    if fidelity is not None:
+                        type_blocker = _format_type_fidelity_blocker(fidelity)
         hint_records.append(
             {
                 "hint_index": hint_index,
@@ -928,6 +1029,7 @@ def build_migration_execution(
                 "hint_source": hint_source,
                 "hint_language": hint_language,
                 "dedupe_key": dedupe_key,
+                "type_blocker": type_blocker,
             }
         )
 
@@ -972,6 +1074,7 @@ def build_migration_execution(
         file_result = record["file_result"]
         hint_source = record["hint_source"]
         hint_language = record["hint_language"]
+        type_blocker = record.get("type_blocker")
         skeleton = str(hint.get("skeleton") or "")
         source_text = _read_source(hint_source)
         health = _contract_health(file_result)
@@ -1115,6 +1218,8 @@ def build_migration_execution(
                 candidate["evidence_blockers"].append("proof certificate was not written")
             if contract["weak_true_contract"]:
                 candidate["evidence_blockers"].append("generated skeleton has weak true/true contracts")
+            if isinstance(type_blocker, str) and type_blocker:
+                candidate["evidence_blockers"].append(type_blocker)
             if contract["trusted_atom_declarations"]:
                 candidate["evidence_blockers"].append("generated .mm declares trusted atoms")
             candidate["evidence_blockers"] = list(dict.fromkeys(str(item) for item in candidate["evidence_blockers"]))
