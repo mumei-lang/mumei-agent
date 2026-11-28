@@ -11867,3 +11867,153 @@ def test_python_boolop_membership_in_else_still_flags() -> None:
         "    return ''\n"
     )
     assert len(_detect_python_safety_issues(source)) == 1
+
+
+def test_python_boolop_or_len_guard_suppresses_in_test() -> None:
+    source = (
+        "def f():\n"
+        "    parts = s.split('-')\n"
+        "    if len(parts) < 2 or not parts[1]:\n"
+        "        raise SystemError('x')\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_boolop_or_exit_guard_covers_fallthrough() -> None:
+    # packaging _generic_abi shape: exiting or-test means every operand was
+    # falsy on the fall-through, so len(parts) >= 2 holds after the block.
+    source = (
+        "def f():\n"
+        "    parts = s.split('-')\n"
+        "    if len(parts) < 2 or not parts[1]:\n"
+        "        raise SystemError('x')\n"
+        "    abi = 'cp' + parts[1]\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_boolop_or_exit_guard_nonexit_body_still_flags() -> None:
+    source = (
+        "def f():\n"
+        "    parts = s.split('-')\n"
+        "    if len(parts) < 2 or not parts[1]:\n"
+        "        pass\n"
+        "    abi = 'cp' + parts[1]\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_boolop_or_exit_guard_index_beyond_still_flags() -> None:
+    source = (
+        "def f():\n"
+        "    parts = s.split('-')\n"
+        "    if len(parts) < 2 or not parts[1]:\n"
+        "        raise SystemError('x')\n"
+        "    abi = 'cp' + parts[2]\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_boolop_reversed_operand_order_still_flags() -> None:
+    source = (
+        "def f():\n"
+        "    parts = s.split('-')\n"
+        "    if not parts[1] or len(parts) < 2:\n"
+        "        raise SystemError('x')\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_boolop_or_good_direction_comparison_still_flags() -> None:
+    # len(parts) >= 2 being falsy means len < 2: no guarantee for later operands.
+    source = (
+        "def f():\n"
+        "    parts = s.split('-')\n"
+        "    if len(parts) >= 2 or not parts[1]:\n"
+        "        raise SystemError('x')\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_boolop_receiver_mismatch_still_flags() -> None:
+    source = (
+        "def f():\n"
+        "    parts = s.split('-')\n"
+        "    other = t.split('-')\n"
+        "    if len(parts) < 2 or not other[1]:\n"
+        "        raise SystemError('x')\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_boolop_and_len_guard_suppresses_in_test() -> None:
+    source = (
+        "def f():\n"
+        "    parts = s.split('-')\n"
+        "    if len(parts) >= 2 and parts[1]:\n"
+        "        pass\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_boolop_and_index_beyond_still_flags() -> None:
+    source = (
+        "def f():\n"
+        "    parts = s.split('-')\n"
+        "    if len(parts) > 1 and parts[2]:\n"
+        "        pass\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_boolop_walrus_rebinding_still_flags() -> None:
+    source = (
+        "def f():\n"
+        "    parts = s.split('-')\n"
+        "    if len(parts) < 2 or (parts := x) or not parts[1]:\n"
+        "        raise SystemError('x')\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_boolop_variable_bound_still_flags() -> None:
+    source = (
+        "def f(n):\n"
+        "    parts = s.split('-')\n"
+        "    if len(parts) < n or not parts[1]:\n"
+        "        raise SystemError('x')\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_boolop_nested_boolop_conservative_still_flags() -> None:
+    source = (
+        "def f():\n"
+        "    parts = s.split('-')\n"
+        "    if (a or len(parts) < 2) or not parts[1]:\n"
+        "        raise SystemError('x')\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_boolop_reversed_comparison_still_flags() -> None:
+    source = (
+        "def f():\n"
+        "    parts = s.split('-')\n"
+        "    if 2 > len(parts) or not parts[1]:\n"
+        "        raise SystemError('x')\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_separated_two_statement_len_guard_unchanged() -> None:
+    source = (
+        "def f():\n"
+        "    parts = s.split('-')\n"
+        "    if len(parts) < 2:\n"
+        "        raise SystemError('x')\n"
+        "    if not parts[1]:\n"
+        "        raise SystemError('y')\n"
+        "    abi = parts[1]\n"
+    )
+    assert _python_split_index_issues(source) == []
