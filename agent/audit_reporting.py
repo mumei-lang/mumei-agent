@@ -212,6 +212,79 @@ def _spec_health_issue_strings(report: SpecHealthReport) -> list[str]:
     return issues
 
 
+def _normalized_clause_text(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def _spec_atom_clause_map(spec: dict[str, object]) -> list[tuple[str, list[str]]]:
+    """(atom name, contract clause texts) pairs from an extracted forge spec."""
+    atoms = _dict_list(spec.get("atoms"))
+    if not atoms and "name" in spec:
+        atoms = [spec]
+    pairs: list[tuple[str, list[str]]] = []
+    for atom in atoms:
+        name = _string_value(atom.get("name"), "")
+        if not name:
+            continue
+        clauses: list[str] = []
+        for key in ("requires", "ensures"):
+            value = atom.get(key)
+            if isinstance(value, str) and value.strip() and value.strip() != "true":
+                clauses.append(value)
+            elif isinstance(value, list):
+                clauses.extend(
+                    item for item in value
+                    if isinstance(item, str) and item.strip() and item.strip() != "true"
+                )
+        if clauses:
+            pairs.append((name, clauses))
+    return pairs
+
+
+def _reattribute_encoding_gap_issues(
+    issues: list[str], spec: dict[str, object] | None
+) -> list[str]:
+    """Re-attribute encoding-gap issues to the atom owning the failed clause.
+
+    ``mumei verify`` can attribute a lowering failure to the wrong atom when a
+    file holds several atoms (observed: ``post_payment``'s ensures failure
+    reported as ``fee_cents``). The failure details always quote the failing
+    clause text, so the owning atom can be recovered by matching that text
+    against the extracted spec contracts. Issues whose clause matches no atom
+    keep their original attribution.
+    """
+    if not isinstance(spec, dict):
+        return issues
+    pairs = _spec_atom_clause_map(spec)
+    if not pairs:
+        return issues
+    rewritten: list[str] = []
+    for issue in issues:
+        if not issue.startswith("encoding-gap: "):
+            rewritten.append(issue)
+            continue
+        prefix, _, details = issue.partition(": ")
+        owner, _, remainder = details.partition(": ")
+        normalized_details = _normalized_clause_text(details)
+        matching_atoms: set[str] = set()
+        for atom_name, clauses in pairs:
+            for clause in clauses:
+                key = _normalized_clause_text(clause)
+                # Trivially short clauses are too ambiguous to re-attribute on.
+                if len(key) >= 8 and key in normalized_details:
+                    matching_atoms.add(atom_name)
+                    break
+        # Only a unique owner justifies rewriting: when the same clause text
+        # appears in several atoms' contracts, re-attributing could overwrite a
+        # correct attribution with a wrong one — worse than the status quo.
+        match = matching_atoms.pop() if len(matching_atoms) == 1 else None
+        if match and match != owner:
+            rewritten.append(f"{prefix}: {match}: {remainder}")
+        else:
+            rewritten.append(issue)
+    return rewritten
+
+
 def _is_spec_lowering_or_unsupported_error(details: str) -> bool:
     """Identify verifier failures caused by unsupported spec encodings."""
     lowered = details.lower()

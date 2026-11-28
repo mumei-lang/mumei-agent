@@ -71,6 +71,7 @@ from agent.audit_reporting import (
     _result_to_markdown,
     _safe_identifier,
     _shorten,
+    _reattribute_encoding_gap_issues,
     _spec_health_issue_strings,
     _string_list,
     _string_value,
@@ -465,7 +466,10 @@ class AuditPipeline:
             if spec_source and not malformed_extraction_issues:
                 spec_path.write_text(spec_source, encoding="utf-8")
                 health_report = self._check_spec_health(spec_path, tmp)
-                spec_health_issues = _spec_health_issue_strings(health_report)
+                spec_health_issues = _reattribute_encoding_gap_issues(
+                    _spec_health_issue_strings(health_report),
+                    extraction.forge_task_spec,
+                )
             scheduled_document = (
                 _run_scheduled_verification(scheduled_verification, spec_path)
                 if scheduled_verification is not None and spec_path.is_file()
