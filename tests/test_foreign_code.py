@@ -11707,3 +11707,68 @@ def test_python_count_guard_walrus_rebinding_still_flags() -> None:
         "    return \"\"\n"
     )
     assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_string_literal_division_not_flagged() -> None:
+    source = (
+        "def get_app_dir(app_name):\n"
+        "    if sys.platform == 'darwin':\n"
+        "        return os.path.join(os.path.expanduser('~/Library/Application Support'), app_name)\n"
+        "    return ''\n"
+    )
+    assert _detect_python_safety_issues(source) == []
+
+
+def test_python_string_literal_subscript_not_flagged() -> None:
+    source = (
+        "def shell_complete(self, ctx, incomplete):\n"
+        "    if ctx:\n"
+        "        return t.cast('list[CompletionItem]', results)\n"
+        "    return []\n"
+    )
+    assert _detect_python_safety_issues(source) == []
+
+
+def test_python_real_division_still_flagged() -> None:
+    source = "def f(x, y):\n    return x / y\n"
+    assert any("divide" in i.message for i in _detect_python_safety_issues(source))
+
+
+def test_python_real_index_still_flagged() -> None:
+    source = "def f(c, i):\n    return c[i]\n"
+    assert any("index" in i.message for i in _detect_python_safety_issues(source))
+
+
+def test_python_fstring_expression_division_still_flagged() -> None:
+    source = 'def f(a, b):\n    return f"{a/b}"\n'
+    assert any("divide" in i.message for i in _detect_python_safety_issues(source))
+
+
+def test_python_fstring_literal_text_not_flagged() -> None:
+    source = 'def f(a):\n    return f"ratio a/b is {a}"\n'
+    assert _detect_python_safety_issues(source) == []
+
+
+def test_python_unicode_raw_triple_strings_not_flagged() -> None:
+    source = (
+        'def f(p):\n'
+        '    s = r"""x/y/z"""\n'
+        '    t = "uni/y"\n'
+        '    u = b"bytes/x"\n'
+        '    return os.path.join(p, "a/b")\n'
+    )
+    assert _detect_python_safety_issues(source) == []
+
+
+def test_python_docstring_division_not_flagged() -> None:
+    source = (
+        'def f(x):\n'
+        '    """Computes a/b ratios."""\n'
+        '    return x\n'
+    )
+    assert _detect_python_safety_issues(source) == []
+
+
+def test_python_concatenated_string_not_flagged() -> None:
+    source = 'def f(p):\n    return p + "a/" "b/c"\n'
+    assert _detect_python_safety_issues(source) == []
