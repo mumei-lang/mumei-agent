@@ -1894,6 +1894,53 @@ def _python_count_guard_suppresses(split_call: ast.AST, index: int, count_guards
     return limit is not None and index <= limit
 
 
+def _python_split_call_origin(split_call: ast.AST) -> tuple[str, str] | None:
+    """``(receiver path, separator)`` of a ``recv.split(sep)`` call, if narrow.
+
+    Single string-literal separator, no keywords (an explicit maxsplit
+    invalidates the parts-count arithmetic), simple or dotted receiver path.
+    """
+    if not (
+        isinstance(split_call, ast.Call)
+        and isinstance(split_call.func, ast.Attribute)
+        and split_call.func.attr == "split"
+        and len(split_call.args) == 1
+        and not split_call.keywords
+    ):
+        return None
+    sep_node = split_call.args[0]
+    if not (isinstance(sep_node, ast.Constant) and isinstance(sep_node.value, str)):
+        return None
+    recv = _python_path_name(split_call.func.value)
+    if not recv:
+        return None
+    return recv, sep_node.value
+
+
+def _python_membership_split_guard(operand: ast.AST) -> tuple[str, str] | None:
+    """Positive ``<sep str literal> in <recv>`` membership guard for splits.
+
+    ``sep in recv`` holding means ``recv.split(sep)`` yields at least two
+    parts, so index 1 is in bounds — the ``count(sep) >= 1`` special case of
+    the count-guard arithmetic. Only index exactly 1 is ever suppressed;
+    higher indexes need an exact count.
+    """
+    if not (
+        isinstance(operand, ast.Compare)
+        and len(operand.ops) == 1
+        and len(operand.comparators) == 1
+        and isinstance(operand.ops[0], ast.In)
+    ):
+        return None
+    sep_node = operand.left
+    if not (isinstance(sep_node, ast.Constant) and isinstance(sep_node.value, str)):
+        return None
+    recv = _python_path_name(operand.comparators[0])
+    if not recv:
+        return None
+    return recv, sep_node.value
+
+
 def _python_base_name_reassigned(statements: list[ast.stmt], base: str) -> bool:
     """True when ``base`` is assigned anywhere inside ``statements``.
 
@@ -1969,6 +2016,7 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
             split_vars: set[str],
             guarded_limits: dict[str, int],
             count_guards: dict[tuple[str, str], int],
+            membership_guards: frozenset[tuple[str, str]],
         ) -> bool:
             def subscript_hit(node: ast.AST, extra_limits: dict[str, int]) -> bool:
                 if not isinstance(node, ast.Subscript):
@@ -1977,6 +2025,10 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
                 if index is None:
                     return False
                 if _python_split_call(node.value):
+                    if index == 1 and _python_split_call_origin(node.value) in membership_guards:
+                        # `sep in recv` guarantees at least two split parts,
+                        # so index 1 is in bounds.
+                        return False
                     return not _python_count_guard_suppresses(node.value, index, count_guards)
                 if isinstance(node.value, ast.Name) and node.value.id in split_vars:
                     limit = max(guarded_limits.get(node.value.id, -1), extra_limits.get(node.value.id, -1))
@@ -2022,14 +2074,16 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
             split_vars: set[str],
             inherited_limits: dict[str, int] | None = None,
             inherited_count_guards: dict[tuple[str, str], int] | None = None,
+            inherited_membership_guards: frozenset[tuple[str, str]] = frozenset(),
         ) -> bool:
             guarded_limits = dict(inherited_limits or {})
             count_guards = dict(inherited_count_guards or {})
+            membership_guards = inherited_membership_guards
             for stmt in statements:
                 if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     continue
                 if any(
-                    scan_expression(expression, split_vars, guarded_limits, count_guards)
+                    scan_expression(expression, split_vars, guarded_limits, count_guards, membership_guards)
                     for expression in statement_expressions(stmt)
                 ):
                     return True
@@ -2067,6 +2121,12 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
                             guarded_limits.pop(target, None)
                         if assignment_counts.get(target, 0) == 1 and _python_split_call(stmt.value):
                             split_vars.add(target)
+                            # A split assigned inside a positive membership
+                            # guard body is evaluated after the test, so
+                            # `sep in recv` guarantees at least two parts:
+                            # index 1 is safe wherever the variable is used.
+                            if _python_split_call_origin(stmt.value) in membership_guards:
+                                guarded_limits[target] = max(1, guarded_limits.get(target, -1))
                 elif isinstance(stmt, (ast.AnnAssign, ast.AugAssign)):
                     target_node = stmt.target
                     if isinstance(target_node, ast.Name):
@@ -2081,6 +2141,8 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
                             and _python_split_call(stmt.value)
                         ):
                             split_vars.add(target)
+                            if _python_split_call_origin(stmt.value) in membership_guards:
+                                guarded_limits[target] = max(1, guarded_limits.get(target, -1))
                 if isinstance(stmt, ast.If):
                     # An exiting bad-direction length guard dominates the else/elif
                     # arm, but not uses inside the exiting body itself.
@@ -2091,7 +2153,26 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
                         if not _python_base_name_reassigned(stmt.body, recv.split(".")[0]):
                             key = (recv, sep)
                             body_count_guards[key] = max(count_limit, body_count_guards.get(key, -1))
-                    if analyze_block(stmt.body, split_vars.copy(), guarded_limits.copy(), body_count_guards):
+                    body_membership_guards = membership_guards
+                    membership_updates = {
+                        update
+                        for operand in _python_positive_test_operands(stmt.test)
+                        if (update := _python_membership_split_guard(operand)) is not None
+                    }
+                    membership_updates = {
+                        (recv, sep)
+                        for recv, sep in membership_updates
+                        if not _python_base_name_reassigned(stmt.body, recv.split(".")[0])
+                    }
+                    if membership_updates:
+                        body_membership_guards = membership_guards | membership_updates
+                    if analyze_block(
+                        stmt.body,
+                        split_vars.copy(),
+                        guarded_limits.copy(),
+                        body_count_guards,
+                        body_membership_guards,
+                    ):
                         return True
                     else_limits = guarded_limits.copy()
                     if guard_update is not None:
@@ -2099,11 +2180,15 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
                         else_limits[name] = max(limit, else_limits.get(name, -1))
                     for name, limit in or_guard_updates:
                         else_limits[name] = max(limit, else_limits.get(name, -1))
-                    if analyze_block(stmt.orelse, split_vars.copy(), else_limits, count_guards.copy()):
+                    if analyze_block(
+                        stmt.orelse, split_vars.copy(), else_limits, count_guards.copy(), membership_guards
+                    ):
                         return True
                 else:
                     for nested in nested_statement_lists(stmt):
-                        if analyze_block(nested, split_vars.copy(), guarded_limits.copy(), count_guards.copy()):
+                        if analyze_block(
+                            nested, split_vars.copy(), guarded_limits.copy(), count_guards.copy(), membership_guards
+                        ):
                             return True
                 if guard_update is not None:
                     name, limit = guard_update
