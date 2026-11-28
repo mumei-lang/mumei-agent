@@ -349,6 +349,7 @@ class ForeignCodeExtractor:
             }
             doc = ast.get_docstring(node) or ""
             preconditions, postconditions = _contract_lines(doc)
+            inferred_preconditions: list[str] = []
             annotations = {arg.arg: arg.annotation for arg in _python_args(node.args)}
             for divisor in sorted(_python_inferred_divisor_params(node)):
                 if divisor not in params:
@@ -366,7 +367,7 @@ class ForeignCodeExtractor:
                     # zero conflicts with the inference; the human-written
                     # contract wins and no inference is emitted.
                     continue
-                preconditions.append(clause)
+                inferred_preconditions.append(clause)
             specs.append(
                 ForeignCodeSpec(
                     function_name=node.name,
@@ -375,6 +376,7 @@ class ForeignCodeExtractor:
                     preconditions=preconditions,
                     postconditions=postconditions,
                     source_line=node.lineno,
+                    inferred_preconditions=inferred_preconditions,
                 )
             )
         return specs

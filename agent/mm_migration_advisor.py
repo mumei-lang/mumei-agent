@@ -1,7 +1,7 @@
 """Suggest .mm migration skeletons for foreign-code functions."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 import re
 from typing import Iterable
@@ -47,6 +47,14 @@ def _build_hint(
     clause_labels: bool,
 ) -> MigrationHint:
     spec = methods.get(function_name) or _find_spec(function_name, specs)
+    if getattr(spec, "inferred_preconditions", None):
+        # Migration drafts seed from detector-inferred contracts (e.g. divisor
+        # nonzero). Audit lanes never see these clauses; here they are merged
+        # so the generated skeleton carries the strongest honest contract.
+        spec = replace(
+            spec,
+            preconditions=[*spec.preconditions, *spec.inferred_preconditions],
+        )
     relevant_issues = _issues_for_function(function_name, issues, methods)
     priority = _priority_for_issues(relevant_issues)
     if clause_labels:
