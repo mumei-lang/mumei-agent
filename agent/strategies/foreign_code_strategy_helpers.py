@@ -111,6 +111,12 @@ class ForeignCodeSpec:
     preconditions: list[str] = field(default_factory=list)
     postconditions: list[str] = field(default_factory=list)
     source_line: int = 0
+    # Detector-inferred preconditions (e.g. divisor nonzero) seed migration
+    # drafts only. They must never flow into audit detection or verification
+    # lanes: suppressing a defect finding with a contract inferred from the
+    # defect's own presence would be circular evidence. Marker-authored
+    # contracts alone keep their audit-lane semantics.
+    inferred_preconditions: list[str] = field(default_factory=list)
 
 # How certain a ``ForeignSafetyIssue`` detector is in its own finding:
 # ``high`` for findings verified against the syntax tree (or Python's
