@@ -5941,3 +5941,38 @@ def test_encoding_gap_reattribute_without_spec_is_noop() -> None:
 
     issues = ["encoding-gap: foo: spec_lowering_failed: whatever"]
     assert _reattribute_encoding_gap_issues(issues, None) == issues
+
+
+def test_encoding_gap_ambiguous_clause_not_reattributed() -> None:
+    from agent.audit_reporting import _reattribute_encoding_gap_issues
+
+    spec = {
+        "atoms": [
+            {"name": "foo", "ensures": "result == compute_value(x)"},
+            {"name": "bar", "ensures": "result == compute_value(x)"},
+        ]
+    }
+    issues = [
+        "encoding-gap: foo: spec_lowering_failed: failed to lower ensures clause "
+        "'result == compute_value(x)': Verification Error: Unknown function: compute_value"
+    ]
+    # Both atoms carry the same clause text, so the owner is ambiguous and the
+    # original attribution must be kept rather than overwritten by first match.
+    assert _reattribute_encoding_gap_issues(issues, spec) == issues
+
+
+def test_encoding_gap_distinct_clauses_unique_owner_still_reattributed() -> None:
+    from agent.audit_reporting import _reattribute_encoding_gap_issues
+
+    spec = {
+        "atoms": [
+            {"name": "foo", "ensures": "result == compute_value(x)"},
+            {"name": "bar", "ensures": "result == other_value(y)"},
+        ]
+    }
+    issues = [
+        "encoding-gap: foo: spec_lowering_failed: failed to lower ensures clause "
+        "'result == other_value(y)': Verification Error: Unknown function: other_value"
+    ]
+    rewritten = _reattribute_encoding_gap_issues(issues, spec)
+    assert rewritten[0].startswith("encoding-gap: bar: ")

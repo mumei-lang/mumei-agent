@@ -266,16 +266,18 @@ def _reattribute_encoding_gap_issues(
         prefix, _, details = issue.partition(": ")
         owner, _, remainder = details.partition(": ")
         normalized_details = _normalized_clause_text(details)
-        match = None
+        matching_atoms: set[str] = set()
         for atom_name, clauses in pairs:
             for clause in clauses:
                 key = _normalized_clause_text(clause)
                 # Trivially short clauses are too ambiguous to re-attribute on.
                 if len(key) >= 8 and key in normalized_details:
-                    match = atom_name
+                    matching_atoms.add(atom_name)
                     break
-            if match:
-                break
+        # Only a unique owner justifies rewriting: when the same clause text
+        # appears in several atoms' contracts, re-attributing could overwrite a
+        # correct attribution with a wrong one — worse than the status quo.
+        match = matching_atoms.pop() if len(matching_atoms) == 1 else None
         if match and match != owner:
             rewritten.append(f"{prefix}: {match}: {remainder}")
         else:
