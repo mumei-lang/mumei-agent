@@ -5879,3 +5879,65 @@ def test_redundant_counterexample_suppression_reduces_projection_cardinality() -
     assert len(result.findings) == 1
     assert len({row["fingerprint"] for row in result.findings}) == 1
     assert len(sarif["runs"][0]["results"]) == 1
+
+
+def test_encoding_gap_reattributed_to_clause_owning_atom() -> None:
+    from agent.audit_reporting import _reattribute_encoding_gap_issues
+
+    spec = {
+        "atoms": [
+            {"name": "fee_cents", "ensures": "result == amount_cents * basis_points // 10000"},
+            {"name": "post_payment", "ensures": "result == transfer_cents(updated, 'merchant', 'fees', fee)"},
+        ]
+    }
+    issues = [
+        "encoding-gap: fee_cents: spec_lowering_failed: failed to lower ensures clause "
+        "'result == transfer_cents(updated, ' merchant ', ' fees ', fee)': Verification Error: "
+        "Call to 'transfer_cents': expected 4 argument(s), got 8"
+    ]
+    rewritten = _reattribute_encoding_gap_issues(issues, spec)
+    assert rewritten[0].startswith("encoding-gap: post_payment: ")
+
+
+def test_encoding_gap_correct_attribution_unchanged() -> None:
+    from agent.audit_reporting import _reattribute_encoding_gap_issues
+
+    spec = {
+        "atoms": [
+            {"name": "foo", "ensures": "result == helper(x, y)"},
+            {"name": "bar", "ensures": "result == other(z)"},
+        ]
+    }
+    issues = [
+        "encoding-gap: foo: spec_lowering_failed: failed to lower ensures clause "
+        "'result == helper(x, y)': Verification Error: Unknown function: helper"
+    ]
+    rewritten = _reattribute_encoding_gap_issues(issues, spec)
+    assert rewritten == issues
+
+
+def test_encoding_gap_unmatched_clause_keeps_original_atom() -> None:
+    from agent.audit_reporting import _reattribute_encoding_gap_issues
+
+    spec = {"atoms": [{"name": "foo", "ensures": "result == x + 1"}]}
+    issues = [
+        "encoding-gap: foo: spec_lowering_failed: failed to lower ensures clause "
+        "'result == something_else entirely': Verification Error"
+    ]
+    rewritten = _reattribute_encoding_gap_issues(issues, spec)
+    assert rewritten == issues
+
+
+def test_encoding_gap_non_gap_issues_untouched() -> None:
+    from agent.audit_reporting import _reattribute_encoding_gap_issues
+
+    spec = {"atoms": [{"name": "foo", "ensures": "result == x + 1"}]}
+    issues = ["contradiction: foo: some details", "vacuous: bar"]
+    assert _reattribute_encoding_gap_issues(issues, spec) == issues
+
+
+def test_encoding_gap_reattribute_without_spec_is_noop() -> None:
+    from agent.audit_reporting import _reattribute_encoding_gap_issues
+
+    issues = ["encoding-gap: foo: spec_lowering_failed: whatever"]
+    assert _reattribute_encoding_gap_issues(issues, None) == issues
