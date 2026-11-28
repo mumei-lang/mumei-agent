@@ -6563,9 +6563,14 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
                 # the write and the read, so no mutation/assignment window
                 # filtering applies here.
                 guarded_index_pairs.add(populate_pair)
-            if id(ret) not in own_return_ids or any(
-                isinstance(part, (ast.Lambda, ast.GeneratorExp)) for part in ast.walk(ret.value)
-            ):
+            if id(ret) not in own_return_ids:
+                # Returns inside nested function defs are analyzed in the
+                # nested function's own unit scan with its own guards;
+                # scanning them here would double-report every finding and
+                # suppress nothing, since the outer guards do not apply.
+                # (Lambda/generator expressions cannot contain returns.)
+                continue
+            if any(isinstance(part, (ast.Lambda, ast.GeneratorExp)) for part in ast.walk(ret.value)):
                 guarded_index_pairs = set()
             issues.extend(
                 _issues_for_expression(
@@ -6576,7 +6581,7 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
                     guarded_index_pairs=guarded_index_pairs,
                 )
             )
-        body_text = ast.get_source_segment(source, node)
+        body_text = _python_own_source_segment(source, node)
         if body_text:
             issues.extend(
                 _sentinel_index_issues(
@@ -11210,6 +11215,90 @@ def _sentinel_guarded(
         ):
             return True
     return False
+
+
+def _python_own_source_segment(source: str, func: ast.FunctionDef) -> str | None:
+    """Source segment of ``func`` with nested function bodies blanked out.
+
+    Nested ``def`` spans are replaced by whitespace (preserving newlines, so
+    byte positions of the surrounding text are unchanged). Regex-based scans
+    over the segment — the sentinel detector — otherwise see nested function
+    bodies twice: once in the outer unit scan, once in the nested one.
+    """
+    segment = ast.get_source_segment(source, func)
+    if segment is None:
+        return None
+    nested = [
+        node
+        for node in ast.walk(func)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node is not func
+    ]
+    if not nested:
+        return segment
+    seg_bytes = segment.encode("utf-8")
+    blank = bytearray(seg_bytes)
+    func_start_line = func.lineno
+    func_start_col = func.col_offset
+    for node in nested:
+        if node.end_lineno is None or node.end_col_offset is None:
+            continue
+        # AST positions are 1-based lines plus UTF-8 byte column offsets.
+        # Recompute line start offsets within the segment itself: the segment
+        # starts at (func.lineno, func.col_offset) of the original source.
+        rel = _python_relative_span(
+            segment,
+            (func_start_line, func_start_col),
+            (node.lineno, node.col_offset),
+            (node.end_lineno, node.end_col_offset),
+        )
+        if rel is None:
+            continue
+        start, end = rel
+        for pos in range(start, min(end, len(blank))):
+            if blank[pos] != 0x0A:
+                blank[pos] = 0x20
+    return bytes(blank).decode("utf-8")
+
+
+def _python_relative_span(
+    segment: str,
+    func_pos: tuple[int, int],
+    start_pos: tuple[int, int],
+    end_pos: tuple[int, int],
+) -> tuple[int, int] | None:
+    """Byte offsets of a node span relative to the segment start.
+
+    ``func_pos``/``start_pos``/``end_pos`` are ``(lineno, col_offset)`` pairs
+    in the original source, where the column is a UTF-8 byte offset.
+    """
+    lines = segment.splitlines(keepends=True)
+    # Byte offset of each line start within the segment.
+    starts: list[int] = []
+    offset = 0
+    for line in lines:
+        starts.append(offset)
+        offset += len(line.encode("utf-8"))
+    if not lines:
+        return None
+
+    def absolute(pos: tuple[int, int]) -> int | None:
+        line, col = pos
+        rel_line = line - func_pos[0]
+        if line == func_pos[0]:
+            # First line of the segment starts at the function's own column,
+            # so columns shift by that amount.
+            rel_col = col - func_pos[1]
+        else:
+            rel_col = col
+        if rel_line < 0 or rel_line >= len(starts):
+            return None
+        return starts[rel_line] + rel_col
+
+    start = absolute(start_pos)
+    end = absolute(end_pos)
+    if start is None or end is None or end < start:
+        return None
+    return start, end
 
 
 def _sentinel_index_issues(

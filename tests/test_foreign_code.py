@@ -12017,3 +12017,108 @@ def test_python_separated_two_statement_len_guard_unchanged() -> None:
         "    abi = parts[1]\n"
     )
     assert _python_split_index_issues(source) == []
+
+
+def test_python_nested_function_guarded_return_not_double_scanned() -> None:
+    source = (
+        "def outer(fobj):\n"
+        "    def inner(key):\n"
+        "        if key in d:\n"
+        "            return d[key]\n"
+        "        return None\n"
+        "    return inner\n"
+    )
+    assert _detect_python_safety_issues(source) == []
+
+
+def test_python_nested_populate_on_miss_not_double_scanned() -> None:
+    source = (
+        "def outer(fobj):\n"
+        "    def get_abbr(idx):\n"
+        "        if idx not in abbr_vals:\n"
+        "            abbr_vals[idx] = compute()\n"
+        "        return abbr_vals[idx]\n"
+        "    return tuple(get_abbr(idx) for idx in abbrind)\n"
+    )
+    assert _detect_python_safety_issues(source) == []
+
+
+def test_python_nested_unguarded_return_flags_once_under_nested_name() -> None:
+    source = (
+        "def outer(fobj):\n"
+        "    def inner(key):\n"
+        "        return d[key]\n"
+        "    return inner\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert len(issues) == 1
+    assert issues[0].function_name == "inner"
+
+
+def test_python_outer_unguarded_return_unchanged() -> None:
+    source = "def outer(key):\n    return d[key]\n"
+    issues = _detect_python_safety_issues(source)
+    assert len(issues) == 1
+    assert issues[0].function_name == "outer"
+
+
+def test_python_nested_sentinel_not_double_reported() -> None:
+    source = (
+        "def outer(fobj):\n"
+        "    def get_abbr(idx):\n"
+        "        if idx not in abbr_vals:\n"
+        "            span_end = abbr_chars.find(b'x', idx)\n"
+        "            abbr_vals[idx] = abbr_chars[idx:span_end].decode()\n"
+        "        return abbr_vals[idx]\n"
+        "    return tuple(get_abbr(idx) for idx in abbrind)\n"
+    )
+    issues = [i for i in _detect_python_safety_issues(source) if "span_end" in i.message]
+    assert len(issues) == 1
+    assert issues[0].function_name == "get_abbr"
+
+
+def test_python_outer_own_sentinel_still_detected() -> None:
+    source = (
+        "def outer(fobj):\n"
+        "    span_end = fobj.find(b'x', 0)\n"
+        "    return fobj[0:span_end]\n"
+    )
+    issues = [i for i in _detect_python_safety_issues(source) if "span_end" in i.message]
+    assert len(issues) == 1
+    assert issues[0].function_name == "outer"
+
+
+def test_python_deep_nesting_guarded_not_flagged() -> None:
+    source = (
+        "def a():\n"
+        "    def b():\n"
+        "        def c(key):\n"
+        "            if key in d:\n"
+        "                return d[key]\n"
+        "            return None\n"
+        "        return c\n"
+        "    return b\n"
+    )
+    assert _detect_python_safety_issues(source) == []
+
+
+def test_python_lambda_inside_own_return_still_scanned() -> None:
+    source = (
+        "def outer(key):\n"
+        "    if key in d:\n"
+        "        return lambda: d[key]\n"
+        "    return None\n"
+    )
+    assert len(_detect_python_safety_issues(source)) == 1
+
+
+def test_python_async_nested_guarded_not_double_scanned() -> None:
+    source = (
+        "def outer():\n"
+        "    async def inner(key):\n"
+        "        if key in d:\n"
+        "            return d[key]\n"
+        "        return None\n"
+        "    return inner\n"
+    )
+    assert _detect_python_safety_issues(source) == []
