@@ -56,6 +56,7 @@ from agent.strategies.foreign_code_strategy_helpers import (
     _normalize_language,
     _preceding_jsdoc,
     _python_args,
+    _python_inferred_divisor_params,
     _python_type,
     _python_type_name,
     _return_expressions,
@@ -348,6 +349,24 @@ class ForeignCodeExtractor:
             }
             doc = ast.get_docstring(node) or ""
             preconditions, postconditions = _contract_lines(doc)
+            annotations = {arg.arg: arg.annotation for arg in _python_args(node.args)}
+            for divisor in sorted(_python_inferred_divisor_params(node)):
+                if divisor not in params:
+                    continue
+                if _mumei_type(_python_type(annotations.get(divisor))) != "i64":
+                    # Only integer skeleton params can carry a `!= 0` contract
+                    # that lowers to a provable Z3 integer constraint.
+                    continue
+                clause = f"{divisor} != 0"
+                contradiction = f"{divisor} == 0"
+                if any(clause == existing for existing in preconditions):
+                    continue
+                if any(contradiction in existing for existing in preconditions):
+                    # An explicit marker contract asserting the divisor may be
+                    # zero conflicts with the inference; the human-written
+                    # contract wins and no inference is emitted.
+                    continue
+                preconditions.append(clause)
             specs.append(
                 ForeignCodeSpec(
                     function_name=node.name,

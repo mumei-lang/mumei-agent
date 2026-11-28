@@ -229,6 +229,36 @@ def to_mumei_atom(
         ]
     )
 
+def _python_inferred_divisor_params(func: ast.FunctionDef) -> set[str]:
+    """Parameter names used directly as the divisor of `/`, `//`, or `%`.
+
+    Only the function's own body is scanned: nested defs/classes are separate
+    analysis units, and lambda bodies are excluded as well because a lambda
+    executes only when called, so its divisions are not unconditional caller
+    contracts of the enclosing function.
+    """
+    divisors: set[str] = set()
+    stack = list(func.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            if node is not func:
+                continue
+        if (
+            isinstance(node, ast.BinOp)
+            and isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod))
+            and isinstance(node.right, ast.Name)
+        ):
+            if isinstance(node.op, ast.Mod) and isinstance(node.left, ast.Constant) and isinstance(node.left.value, (str, bytes)):
+                # `"..." % value` is string formatting, not arithmetic: zero is
+                # not a crash condition for the right operand.
+                stack.extend(ast.iter_child_nodes(node))
+                continue
+            divisors.add(node.right.id)
+        stack.extend(ast.iter_child_nodes(node))
+    return divisors
+
+
 def _python_args(args: ast.arguments) -> Iterable[ast.arg]:
     return [*args.posonlyargs, *args.args, *args.kwonlyargs]
 

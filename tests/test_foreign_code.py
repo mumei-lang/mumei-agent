@@ -12214,3 +12214,98 @@ def test_python_membership_split_guard_nested_if_in_loop_suppressed():
 def test_python_membership_split_guard_unguarded_positive_control():
     source = 'def f(w):\n    splt = w.split("(")\n    return splt[1]\n'
     assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_divisor_requires_inferred_for_direct_param():
+    specs = ForeignCodeExtractor().extract_python(
+        "def split_cents(total, recipient_count):\n    return total // recipient_count\n"
+    )
+    assert specs[0].preconditions == ["recipient_count != 0"]
+
+
+def test_python_divisor_requires_modulo_and_int_annotated():
+    specs = ForeignCodeExtractor().extract_python(
+        "def f(a: int, b: int) -> int:\n    return a % b\n"
+    )
+    assert specs[0].preconditions == ["b != 0"]
+
+
+def test_python_divisor_requires_variable_divisor_not_inferred():
+    specs = ForeignCodeExtractor().extract_python(
+        "def f(a, b):\n    c = b\n    return a / c\n"
+    )
+    assert specs[0].preconditions == []
+
+
+def test_python_divisor_requires_attribute_divisor_not_inferred():
+    specs = ForeignCodeExtractor().extract_python(
+        "def f(a, o):\n    return a / o.b\n"
+    )
+    assert specs[0].preconditions == []
+
+
+def test_python_divisor_requires_float_param_not_inferred():
+    specs = ForeignCodeExtractor().extract_python(
+        "def f(a: int, b: float) -> float:\n    return a / b\n"
+    )
+    assert specs[0].preconditions == []
+
+
+def test_python_divisor_requires_nested_function_not_inferred():
+    specs = ForeignCodeExtractor().extract_python(
+        "def f(a, b):\n    def g():\n        return a / b\n    return a\n"
+    )
+    assert specs[0].preconditions == []
+
+
+def test_python_divisor_requires_lambda_not_inferred():
+    specs = ForeignCodeExtractor().extract_python(
+        "def f(a, b):\n    return lambda: a / b\n"
+    )
+    assert specs[0].preconditions == []
+
+
+def test_python_divisor_requires_contradicting_marker_suppresses_inference():
+    specs = ForeignCodeExtractor().extract_python(
+        'def f(a, b):\n    """requires: b == 0 or whatever"""\n    return a / b\n'
+    )
+    assert specs[0].preconditions == ["b == 0 or whatever"]
+
+
+def test_python_divisor_requires_merges_with_marker_contracts():
+    specs = ForeignCodeExtractor().extract_python(
+        'def f(a, b):\n    """requires: a > 0"""\n    return a % b\n'
+    )
+    assert specs[0].preconditions == ["a > 0", "b != 0"]
+
+
+def test_python_divisor_requires_single_clause_per_param():
+    specs = ForeignCodeExtractor().extract_python(
+        "def f(a, b):\n    x = a / b\n    return a // b\n"
+    )
+    assert specs[0].preconditions == ["b != 0"]
+
+
+def test_python_divisor_requires_multiple_params():
+    specs = ForeignCodeExtractor().extract_python(
+        "def f(a, b, c):\n    return a / b + a / c\n"
+    )
+    assert specs[0].preconditions == ["b != 0", "c != 0"]
+
+
+def test_python_inferred_divisor_skeleton_verifies():
+    from agent.strategies.foreign_code_strategy_helpers import to_mumei_atom
+
+    specs = ForeignCodeExtractor().extract_python(
+        "def split_cents(total, recipient_count):\n    return total // recipient_count\n"
+    )
+    atom = to_mumei_atom(specs[0])
+    assert "requires: recipient_count != 0;" in atom
+    assert "ensures: true;" not in atom or "requires: true;" not in atom
+
+
+def test_python_divisor_requires_string_format_modulo_not_inferred():
+    specs = ForeignCodeExtractor().extract_python(
+        'def f(value):\n    return "%d" % value\n'
+    )
+    assert specs[0].preconditions == []
