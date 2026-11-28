@@ -12122,3 +12122,95 @@ def test_python_async_nested_guarded_not_double_scanned() -> None:
         "    return inner\n"
     )
     assert _detect_python_safety_issues(source) == []
+
+
+def test_python_membership_split_guard_variable_shape_suppressed():
+    # dateutil `_handle_BYWEEKDAY` shape: split assigned inside the membership
+    # guard body, index exactly 1.
+    source = (
+        "def handle(value):\n"
+        "    for wday in value.split(','):\n"
+        "        if '(' in wday:\n"
+        "            splt = wday.split('(')\n"
+        "            n = int(splt[1][:-1])\n"
+        "    return n\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_membership_split_guard_inline_suppressed():
+    source = 'def f(w):\n    if "(" in w:\n        return w.split("(")[1]\n'
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_membership_split_guard_index_two_fires():
+    # `sep in recv` only guarantees two parts; index 2 is out of scope.
+    source = 'def f(w):\n    if "(" in w:\n        splt = w.split("(")\n        return splt[2]\n'
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_membership_split_guard_sep_mismatch_fires():
+    source = 'def f(w):\n    if "(" in w:\n        splt = w.split(")")\n        return splt[1]\n'
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_membership_split_guard_receiver_mismatch_fires():
+    source = 'def f(w, x):\n    if "(" in x:\n        splt = w.split("(")\n        return splt[1]\n'
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_membership_split_guard_notin_fires():
+    source = 'def f(w):\n    if "(" not in w:\n        splt = w.split("(")\n        return splt[1]\n'
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_membership_split_guard_receiver_rebound_in_body_fires():
+    source = 'def f(w):\n    if "(" in w:\n        w = w.strip()\n        splt = w.split("(")\n        return splt[1]\n'
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_membership_split_guard_use_after_block_fires():
+    source = 'def f(w):\n    splt = w.split("(")\n    if "(" in w:\n        pass\n    return splt[1]\n'
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_membership_split_guard_inline_after_block_fires():
+    source = 'def f(w):\n    if "(" in w:\n        pass\n    return w.split("(")[1]\n'
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_membership_split_guard_or_test_fires():
+    source = 'def f(w):\n    if "(" in w or len(w) > 3:\n        splt = w.split("(")\n        return splt[1]\n'
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_membership_split_guard_and_joined_suppressed():
+    source = 'def f(w):\n    if isinstance(w, str) and "(" in w:\n        splt = w.split("(")\n        return splt[1]\n'
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_membership_split_guard_maxsplit_fires():
+    source = 'def f(w):\n    if "(" in w:\n        splt = w.split("(", 1)\n        return splt[1]\n'
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_membership_split_guard_variable_sep_fires():
+    source = 'def f(w, sep):\n    if sep in w:\n        splt = w.split(sep)\n        return splt[1]\n'
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_membership_split_guard_nested_if_in_loop_suppressed():
+    source = (
+        "def f(value):\n"
+        "    for w in value.split(','):\n"
+        "        if len(w) > 0:\n"
+        "            if '(' in w:\n"
+        "                splt = w.split('(')\n"
+        "                return splt[1]\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_membership_split_guard_unguarded_positive_control():
+    source = 'def f(w):\n    splt = w.split("(")\n    return splt[1]\n'
+    assert len(_python_split_index_issues(source)) == 1
