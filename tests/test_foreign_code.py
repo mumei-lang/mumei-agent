@@ -11326,18 +11326,6 @@ def test_python_negative_exit_guard_does_not_extend_to_attributes() -> None:
     assert any("self.cache" in str(getattr(issue, "message", "")) for issue in issues)
 
 
-def test_python_populate_on_miss_still_flags() -> None:
-    source = (
-        "class R:\n"
-        "    def f(self, group):\n"
-        "        if group not in self.cache:\n"
-        "            self.cache[group] = 1\n"
-        "        return self.cache[group]\n"
-    )
-    issues = _detect_python_safety_issues(source)
-    assert any("self.cache" in str(getattr(issue, "message", "")) for issue in issues)
-
-
 def test_python_simple_name_membership_still_suppresses() -> None:
     source = "def f(env, key):\n    if key in env:\n        return env[key]\n"
     issues = _detect_python_safety_issues(source)
@@ -11366,3 +11354,179 @@ def test_python_attribute_index_finding_text_is_dotted() -> None:
     issues = _detect_python_safety_issues(source)
     messages = [str(getattr(issue, "message", "")) for issue in issues]
     assert any("self.cache[group]" in message for message in messages)
+
+
+def test_python_populate_on_miss_suppresses_index_finding() -> None:
+    source = (
+        "class R:\n"
+        "    def f(self, group):\n"
+        "        if group not in self.cache:\n"
+        "            self.cache[group] = 1\n"
+        "        return self.cache[group]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert not any("cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_populate_on_miss_simple_names_suppresses() -> None:
+    source = (
+        "def f(cache, key):\n"
+        "    if key not in cache:\n"
+        "        cache[key] = 1\n"
+        "    return cache[key]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert not any("cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_populate_write_not_last_still_flags() -> None:
+    source = (
+        "def f(cache, key):\n"
+        "    if key not in cache:\n"
+        "        cache[key] = 1\n"
+        "        print(cache)\n"
+        "    return cache[key]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert any("cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_populate_key_mismatch_still_flags() -> None:
+    source = (
+        "def f(cache, key, other):\n"
+        "    if key not in cache:\n"
+        "        cache[other] = 1\n"
+        "    return cache[key]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert any("cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_populate_container_mismatch_still_flags() -> None:
+    source = (
+        "class R:\n"
+        "    def f(self, key):\n"
+        "        if key not in self.a:\n"
+        "            self.b[key] = 1\n"
+        "        return self.a[key]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert any("self.a" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_populate_read_not_immediate_still_flags() -> None:
+    source = (
+        "def f(cache, key):\n"
+        "    if key not in cache:\n"
+        "        cache[key] = 1\n"
+        "    x = 1\n"
+        "    return cache[key]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert any("cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_populate_without_write_still_flags() -> None:
+    source = (
+        "def f(cache, key):\n"
+        "    if key not in cache:\n"
+        "        pass\n"
+        "    return cache[key]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert any("cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_populate_conditional_write_still_flags() -> None:
+    source = (
+        "def f(cache, key, cond):\n"
+        "    if key not in cache:\n"
+        "        if cond:\n"
+        "            cache[key] = 1\n"
+        "    return cache[key]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert any("cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_populate_multi_target_write_still_flags() -> None:
+    source = (
+        "def f(cache, key):\n"
+        "    if key not in cache:\n"
+        "        a = cache[key] = 1\n"
+        "    return cache[key]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert any("cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_populate_with_else_clause_still_flags() -> None:
+    # An else clause runs when the key was already present and could remove or
+    # mutate it, so the pattern is not a guard.
+    source = (
+        "def f(cache, key):\n"
+        "    if key not in cache:\n"
+        "        cache[key] = 1\n"
+        "    else:\n"
+        "        pass\n"
+        "    return cache[key]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert any("cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_populate_key_rebinding_still_flags() -> None:
+    # Strengthened negative control: rebinding the key inside the body diverges
+    # the membership test binding from the write/read binding.
+    source = (
+        "def f(cache, key, transform):\n"
+        "    if key not in cache:\n"
+        "        key = transform(key)\n"
+        "        cache[key] = 1\n"
+        "    return cache[key]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert any("cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_populate_loop_in_body_still_suppresses() -> None:
+    # break/continue inside a loop cannot skip the trailing top-level write, so
+    # the guard still holds without any loop control-flow analysis.
+    source = (
+        "def f(cache, key, items):\n"
+        "    if key not in cache:\n"
+        "        for it in items:\n"
+        "            if it:\n"
+        "                break\n"
+        "        cache[key] = 1\n"
+        "    return cache[key]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert not any("cache" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_eafp_try_except_still_flags() -> None:
+    # EAFP transforms the missing-key crash into another exception rather than
+    # eliminating it, so it is intentionally not suppressed.
+    source = (
+        "def f(env, key):\n"
+        "    try:\n"
+        "        return env[key]\n"
+        "    except KeyError:\n"
+        "        raise ValueError(key)\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert any("env" in str(getattr(issue, "message", "")) for issue in issues)
+
+
+def test_python_populate_container_base_rebinding_still_flags() -> None:
+    source = (
+        "class R:\n"
+        "    def f(self, key):\n"
+        "        if key not in self.cache:\n"
+        "            self = type(self)()\n"
+        "            self.cache[key] = 1\n"
+        "        return self.cache[key]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert any("cache" in str(getattr(issue, "message", "")) for issue in issues)

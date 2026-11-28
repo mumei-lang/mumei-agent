@@ -6110,6 +6110,85 @@ def _python_container_mutation_lines(func: ast.FunctionDef) -> list[tuple[int, s
     return mutations
 
 
+def _python_populate_guard_pair(if_stmt: ast.If) -> tuple[str, str] | None:
+    """Populate-on-miss guard pair for ``if key not in container: ...`` blocks.
+
+    The shape is safe only when the last top-level body statement writes
+    exactly ``container[key]``: every normal completion of the body then passes
+    through the write, so the key is present whether or not the branch was
+    taken. An ``else`` clause invalidates the pattern — it executes when the
+    key was already present and could remove or mutate it — so such blocks are
+    never treated as guards.
+    """
+    if not isinstance(if_stmt, ast.If) or if_stmt.orelse or not if_stmt.body:
+        return None
+    test = if_stmt.test
+    if not (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and len(test.comparators) == 1
+        and isinstance(test.ops[0], ast.NotIn)
+    ):
+        return None
+    key = _python_simple_name(test.left)
+    container = _python_path_name(test.comparators[0])
+    if not key or not container:
+        return None
+    last = if_stmt.body[-1]
+    if not (isinstance(last, ast.Assign) and len(last.targets) == 1):
+        return None
+    target = last.targets[0]
+    if not (isinstance(target, ast.Subscript) and not isinstance(target.slice, ast.Slice)):
+        return None
+    write_container = _python_path_name(target.value)
+    write_key = _python_simple_name(target.slice)
+    if write_container == container and write_key == key:
+        return container, key
+    return None
+
+
+def _python_populate_guarded_returns(func: ast.FunctionDef) -> dict[int, tuple[str, str]]:
+    """Map ``id(return)`` to its populate-guard pair for immediate reads.
+
+    A return qualifies only when it is the statement immediately following the
+    populate guard in the same block, so nothing can intervene between the
+    guaranteed write and the read. Returns are not guarded when the if body
+    rebinds the key variable or the base name of the container path: even
+    though the write/read values stay consistent in simple cases, the rebinding
+    makes the membership test's binding diverge from the write's, and the
+    narrow rule stays conservative rather than reasoning about it.
+    """
+    guarded: dict[int, tuple[str, str]] = {}
+
+    def visit_block(stmts: list[ast.stmt]) -> None:
+        for index, stmt in enumerate(stmts):
+            if isinstance(stmt, ast.Return) and index >= 1:
+                previous = stmts[index - 1]
+                if isinstance(previous, ast.If):
+                    pair = _python_populate_guard_pair(previous)
+                    if pair is not None:
+                        container, key = pair
+                        base_name = container.split(".", 1)[0]
+                        rebound = {
+                            name
+                            for _line, name in _python_index_assignment_lines(previous)  # type: ignore[arg-type]
+                        }
+                        if key not in rebound and base_name not in rebound:
+                            guarded[id(stmt)] = pair
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                continue
+            for field in ("body", "orelse", "finalbody"):
+                child = getattr(stmt, field, None)
+                if isinstance(child, list):
+                    visit_block(child)
+            if isinstance(stmt, (ast.Try,)):
+                for handler in stmt.handlers:
+                    visit_block(handler.body)
+
+    visit_block(func.body)
+    return guarded
+
+
 def _python_own_returns(func: ast.FunctionDef) -> list[ast.Return]:
     returns: list[ast.Return] = []
 
@@ -6193,6 +6272,7 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
         index_guards = _python_negative_index_exit_guards(node)
         index_assigned = _python_index_assignment_lines(node)
         container_mutations = _python_container_mutation_lines(node)
+        populate_guarded_returns = _python_populate_guarded_returns(node)
         own_return_ids = {id(ret) for ret in _python_own_returns(node)}
         for ret in [ret for ret in ast.walk(node) if isinstance(ret, ast.Return) and ret.value is not None]:
             try:
@@ -6231,6 +6311,12 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
                     for at, n in container_mutations
                 )
             )
+            populate_pair = populate_guarded_returns.get(id(ret))
+            if populate_pair is not None:
+                # The immediate shape leaves no room for invalidation between
+                # the write and the read, so no mutation/assignment window
+                # filtering applies here.
+                guarded_index_pairs.add(populate_pair)
             if id(ret) not in own_return_ids or any(
                 isinstance(part, (ast.Lambda, ast.GeneratorExp)) for part in ast.walk(ret.value)
             ):
