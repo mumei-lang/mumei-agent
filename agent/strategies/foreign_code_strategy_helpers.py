@@ -1791,6 +1791,48 @@ def _python_len_exit_guard_limit(test: ast.AST) -> tuple[str, int] | None:
     return None
 
 
+def _python_len_boolop_bound(operand: ast.AST, op_is_or: bool) -> tuple[str, int] | None:
+    """Length lower bound an operand guarantees for later operands.
+
+    In ``or``, a preceding falsy ``len(x) < N`` means ``len(x) >= N`` (safe
+    indexes ``0..N-1``, returned limit ``N - 1``) and a falsy ``len(x) <= N``
+    means ``len(x) > N`` (limit ``N``). In ``and``, a preceding truthy
+    ``len(x) >= N`` / ``len(x) > N`` guarantees the same bounds. Only the
+    single comparison ``len(<simple name>) <op> <int literal>`` shape.
+    """
+    if not isinstance(operand, ast.Compare) or len(operand.ops) != 1 or len(operand.comparators) != 1:
+        return None
+    left = operand.left
+    if not (
+        isinstance(left, ast.Call)
+        and isinstance(left.func, ast.Name)
+        and left.func.id == "len"
+        and len(left.args) == 1
+        and isinstance(left.args[0], ast.Name)
+    ):
+        return None
+    right = operand.comparators[0]
+    if not (
+        isinstance(right, ast.Constant)
+        and isinstance(right.value, int)
+        and not isinstance(right.value, bool)
+    ):
+        return None
+    name = left.args[0].id
+    op = operand.ops[0]
+    if op_is_or:
+        if isinstance(op, ast.Lt):
+            return name, right.value - 1
+        if isinstance(op, ast.LtE):
+            return name, right.value
+    else:
+        if isinstance(op, ast.GtE):
+            return name, right.value - 1
+        if isinstance(op, ast.Gt):
+            return name, right.value
+    return None
+
+
 def _python_count_guard(test: ast.AST) -> tuple[str, str, int] | None:
     """Positive ``if <recv>.count(<sep>) == <N>:`` guard for split lengths.
 
@@ -1928,23 +1970,52 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
             guarded_limits: dict[str, int],
             count_guards: dict[tuple[str, str], int],
         ) -> bool:
-            for node in _python_walk_expression_shallow(expression):
+            def subscript_hit(node: ast.AST, extra_limits: dict[str, int]) -> bool:
                 if not isinstance(node, ast.Subscript):
-                    continue
+                    return False
                 index = _python_positive_literal_index(node.slice)
                 if index is None:
-                    continue
+                    return False
                 if _python_split_call(node.value):
-                    if not _python_count_guard_suppresses(node.value, index, count_guards):
+                    return not _python_count_guard_suppresses(node.value, index, count_guards)
+                if isinstance(node.value, ast.Name) and node.value.id in split_vars:
+                    limit = max(guarded_limits.get(node.value.id, -1), extra_limits.get(node.value.id, -1))
+                    if limit < index:
                         return True
-                    continue
-                if (
-                    isinstance(node.value, ast.Name)
-                    and node.value.id in split_vars
-                    and guarded_limits.get(node.value.id, -1) < index
-                ):
+                return False
+
+            def scan_node(node: ast.AST, extra_limits: dict[str, int]) -> bool:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                    return False
+                if subscript_hit(node, extra_limits):
                     return True
-            return False
+                if isinstance(node, ast.BoolOp):
+                    # Short-circuit operand positions are expression-local
+                    # guarantees: in `or`, later operands evaluate only when
+                    # earlier ones are falsy; in `and`, when they are truthy.
+                    # Nested boolops are scanned but yield no guarantees.
+                    walrus_names = {
+                        sub.target.id
+                        for operand in node.values
+                        for sub in ast.walk(operand)
+                        if isinstance(sub, ast.NamedExpr) and isinstance(sub.target, ast.Name)
+                    }
+                    running: dict[str, int] = {}
+                    is_or = isinstance(node.op, ast.Or)
+                    for position, operand in enumerate(node.values):
+                        merged = dict(extra_limits)
+                        for key, value in running.items():
+                            merged[key] = max(value, merged.get(key, -1))
+                        if scan_node(operand, merged):
+                            return True
+                        if position < len(node.values) - 1 and not isinstance(operand, ast.BoolOp):
+                            bound = _python_len_boolop_bound(operand, is_or)
+                            if bound is not None and bound[0] not in walrus_names:
+                                running[bound[0]] = max(bound[1], running.get(bound[0], -1))
+                    return False
+                return any(scan_node(child, extra_limits) for child in ast.iter_child_nodes(node))
+
+            return scan_node(expression, {})
 
         def analyze_block(
             statements: list[ast.stmt],
@@ -1963,8 +2034,31 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
                 ):
                     return True
                 guard_update: tuple[str, int] | None = None
+                or_guard_updates: list[tuple[str, int]] = []
                 if isinstance(stmt, ast.If) and _python_body_definitely_exits(stmt.body):
                     guard_update = _python_len_exit_guard_limit(stmt.test)
+                    if (
+                        guard_update is None
+                        and isinstance(stmt.test, ast.BoolOp)
+                        and isinstance(stmt.test.op, ast.Or)
+                    ):
+                        # An exiting `or` test guarantees every operand was
+                        # falsy on the fall-through path, so each operand's
+                        # bad-direction length comparison holds as a lower
+                        # bound after the block — the same arithmetic as the
+                        # operand-position rule, in the exit-guard direction.
+                        walrus_in_test = {
+                            sub.target.id
+                            for operand in stmt.test.values
+                            for sub in ast.walk(operand)
+                            if isinstance(sub, ast.NamedExpr) and isinstance(sub.target, ast.Name)
+                        }
+                        for operand in stmt.test.values:
+                            if isinstance(operand, ast.BoolOp):
+                                continue
+                            bound = _python_len_boolop_bound(operand, True)
+                            if bound is not None and bound[0] not in walrus_in_test:
+                                or_guard_updates.append(bound)
                 if isinstance(stmt, ast.Assign):
                     if len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
                         target = stmt.targets[0].id
@@ -2003,6 +2097,8 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
                     if guard_update is not None:
                         name, limit = guard_update
                         else_limits[name] = max(limit, else_limits.get(name, -1))
+                    for name, limit in or_guard_updates:
+                        else_limits[name] = max(limit, else_limits.get(name, -1))
                     if analyze_block(stmt.orelse, split_vars.copy(), else_limits, count_guards.copy()):
                         return True
                 else:
@@ -2011,6 +2107,8 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
                             return True
                 if guard_update is not None:
                     name, limit = guard_update
+                    guarded_limits[name] = max(limit, guarded_limits.get(name, -1))
+                for name, limit in or_guard_updates:
                     guarded_limits[name] = max(limit, guarded_limits.get(name, -1))
             return False
 
