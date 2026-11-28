@@ -11772,3 +11772,98 @@ def test_python_docstring_division_not_flagged() -> None:
 def test_python_concatenated_string_not_flagged() -> None:
     source = 'def f(p):\n    return p + "a/" "b/c"\n'
     assert _detect_python_safety_issues(source) == []
+
+
+def test_python_boolop_and_membership_suppresses() -> None:
+    source = (
+        "def f(color):\n"
+        "    if isinstance(color, str) and color in _ansi_colors:\n"
+        "        return str(_ansi_colors[color])\n"
+        "    return ''\n"
+    )
+    assert _detect_python_safety_issues(source) == []
+
+
+def test_python_boolop_or_membership_still_flags() -> None:
+    source = (
+        "def f(color):\n"
+        "    if color is None or color in _ansi_colors:\n"
+        "        return str(_ansi_colors[color])\n"
+        "    return ''\n"
+    )
+    assert len(_detect_python_safety_issues(source)) == 1
+
+
+def test_python_boolop_and_mismatched_container_still_flags() -> None:
+    source = (
+        "def f(color):\n"
+        "    if isinstance(color, str) and color in _ansi_colors:\n"
+        "        return str(other[color])\n"
+        "    return ''\n"
+    )
+    assert len(_detect_python_safety_issues(source)) == 1
+
+
+def test_python_boolop_and_mismatched_index_still_flags() -> None:
+    source = (
+        "def f(color, key):\n"
+        "    if isinstance(color, str) and color in _ansi_colors:\n"
+        "        return str(_ansi_colors[key])\n"
+        "    return ''\n"
+    )
+    assert len(_detect_python_safety_issues(source)) == 1
+
+
+def test_python_boolop_and_dotted_immediate_suppresses() -> None:
+    source = (
+        "def f(self, key):\n"
+        "    if isinstance(key, str) and key in self.cache:\n"
+        "        return self.cache[key]\n"
+        "    return ''\n"
+    )
+    assert _detect_python_safety_issues(source) == []
+
+
+def test_python_boolop_and_dotted_nonimmediate_still_flags() -> None:
+    source = (
+        "def f(self, key):\n"
+        "    if isinstance(key, str) and key in self.cache:\n"
+        "        x = 1\n"
+        "        return self.cache[key]\n"
+        "    return ''\n"
+    )
+    assert len(_detect_python_safety_issues(source)) == 1
+
+
+def test_python_boolop_nested_and_membership_suppresses() -> None:
+    source = (
+        "def f(color):\n"
+        "    if isinstance(color, str) and len(color) > 0 and color in _ansi_colors:\n"
+        "        return str(_ansi_colors[color])\n"
+        "    return ''\n"
+    )
+    assert _detect_python_safety_issues(source) == []
+
+
+def test_python_boolop_or_inside_and_membership_suppresses() -> None:
+    # (a or b) and c in C: the membership operand itself is a direct And
+    # operand and holds when the body runs.
+    source = (
+        "def f(color, strict):\n"
+        "    if (strict or color) and color in _ansi_colors:\n"
+        "        return str(_ansi_colors[color])\n"
+        "    return ''\n"
+    )
+    assert _detect_python_safety_issues(source) == []
+
+
+def test_python_boolop_membership_in_else_still_flags() -> None:
+    source = (
+        "def f(color):\n"
+        "    if isinstance(color, str) and color in _ansi_colors:\n"
+        "        pass\n"
+        "    else:\n"
+        "        return str(_ansi_colors[color])\n"
+        "    return ''\n"
+    )
+    assert len(_detect_python_safety_issues(source)) == 1

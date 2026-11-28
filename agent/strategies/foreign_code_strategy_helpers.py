@@ -6332,6 +6332,21 @@ def _python_negative_index_exit_guards(func: ast.FunctionDef) -> list[tuple[int,
     return guards
 
 
+def _python_positive_test_operands(test: ast.AST) -> list[ast.AST]:
+    """Subtests that all hold when the ``if`` body executes.
+
+    ``and``-connected operands are each truthy when the whole test is truthy,
+    so membership comparisons nested inside a ``BoolOp And`` are valid guards.
+    ``or`` operands are not: any single one may be falsy when the test holds.
+    """
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+        operands: list[ast.AST] = []
+        for value in test.values:
+            operands.extend(_python_positive_test_operands(value))
+        return operands
+    return [test]
+
+
 def _python_positive_membership_pairs(func: ast.FunctionDef, ret: ast.Return) -> set[tuple[int, tuple[str, str]]]:
     """Membership tests that directly control the return through an ancestor ``if``."""
     parents = {
@@ -6344,10 +6359,15 @@ def _python_positive_membership_pairs(func: ast.FunctionDef, ret: ast.Return) ->
     node = parents.get(ret)
     while node is not None:
         if isinstance(node, ast.If) and child in node.body:
-            pair = _python_membership_pair(node.test, positive=True)
-            if pair is not None:
+            subtests = _python_positive_test_operands(node.test)
+            simple_pairs = [
+                pair
+                for subtest in subtests
+                if (pair := _python_membership_pair(subtest, positive=True)) is not None
+            ]
+            for pair in simple_pairs:
                 pairs.add((node.lineno, pair))
-            elif node.body and node.body[0] is ret:
+            if node.body and node.body[0] is ret:
                 # Attribute-path containers are only trusted in the immediate
                 # shape, where the return is the first statement of the if
                 # body: no statement can intervene between the membership test
@@ -6355,9 +6375,10 @@ def _python_positive_membership_pairs(func: ast.FunctionDef, ret: ast.Return) ->
                 # the attribute cannot invalidate the guard. Anything further
                 # away would need invalidation tracking the project does not
                 # have for attribute targets, so it stays unguarded.
-                path_pair = _python_membership_path_pair(node.test)
-                if path_pair is not None:
-                    pairs.add((node.lineno, path_pair))
+                for subtest in subtests:
+                    path_pair = _python_membership_path_pair(subtest)
+                    if path_pair is not None:
+                        pairs.add((node.lineno, path_pair))
         child, node = node, parents.get(node)
     return pairs
 
