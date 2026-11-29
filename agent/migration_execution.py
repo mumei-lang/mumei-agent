@@ -820,7 +820,10 @@ def _resolve_python_definition_span(
     return None
 
 
-_REPRESENTABLE_PYTHON_TYPES = {"int", "float", "bool", "str", "bytes", "bytearray"}
+# ``bytes``/``bytearray`` are deliberately absent: they have no faithful mumei
+# representation (Z3 strings are unicode sequences, not byte arrays), so they
+# count as type fidelity blockers rather than pretending fidelity.
+_REPRESENTABLE_PYTHON_TYPES = {"int", "float", "bool", "str"}
 
 
 def _python_annotation_representable(normalized: str, original_text: str) -> bool:

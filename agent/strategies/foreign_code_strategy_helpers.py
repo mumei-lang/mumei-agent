@@ -512,8 +512,6 @@ def _solidity_type(type_name: str) -> str:
     if lowered == "string":
         # Mumei's string type is spelled ``Str`` (see ``_mumei_type``).
         return "Str"
-    if lowered == "bytes":
-        return "string"
     if lowered == "address":
         return "i64"
     return _mumei_type(normalized)
@@ -597,10 +595,12 @@ def _mumei_type(type_name: str) -> str:
     if byte_probe.startswith("promise<") and byte_probe.endswith(">"):
         byte_probe = byte_probe[len("promise<") : -1]
     if _BYTE_LIKE_TYPE_RE.match(byte_probe):
-        # Byte slices / arrays / buffers are modeled as opaque strings rather
-        # than defaulting to i64, mirroring the Solidity bytes->string
-        # convention, so migration skeletons keep type fidelity (#283).
-        return "string"
+        # Byte slices / arrays / buffers have no faithful mumei representation:
+        # Z3 strings are unicode sequences, not byte arrays, and the historical
+        # lowercase ``string`` emission was not even a known mumei type (it
+        # silently verified as an integer). Fall through to the i64 unknown-type
+        # fallback; type fidelity accounting treats them as unrepresentable.
+        pass
     if re.fullmatch(r"\[(i64|u64|f64|Str|bool)\]", normalized.replace(" ", "")):
         # Already a mumei array type: mapping must be idempotent because
         # extraction stores mapped types and the skeleton builder maps again.
