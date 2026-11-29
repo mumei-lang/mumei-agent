@@ -601,6 +601,23 @@ def _is_rust_test_function(source: str, name: str) -> bool:
     )
 
 
+def _python_function_has_implementation(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Whether a python function declaration carries a verifiable implementation.
+
+    Protocol stubs, abstract methods and typing-only declarations have bodies
+    of only ``...``, ``pass`` or a docstring; there is no behaviour to extract
+    or verify, mirroring the rust trait-signature exclusion above.
+    """
+    for statement in node.body:
+        if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant):
+            if isinstance(statement.value.value, str) or statement.value.value is Ellipsis:
+                continue
+        if isinstance(statement, ast.Pass):
+            continue
+        return True
+    return False
+
+
 def _source_has_function_declarations(source: str, language: str) -> bool | None:
     """Return True when ``source`` contains at least one function declaration.
 
@@ -640,12 +657,14 @@ def _source_has_function_declarations(source: str, language: str) -> bool | None
     if normalized == "python":
         try:
             tree = ast.parse(source)
-            return any(
-                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                for node in ast.walk(tree)
-            )
         except SyntaxError:
             return None
+        functions = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ]
+        return any(_python_function_has_implementation(node) for node in functions)
 
     patterns = {
         "go": re.compile(r"\bfunc\s+[A-Za-z_]\w*"),
