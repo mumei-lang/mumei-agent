@@ -509,7 +509,10 @@ def _solidity_type(type_name: str) -> str:
         return "i64"
     if lowered == "bool":
         return "bool"
-    if lowered in {"string", "bytes"}:
+    if lowered == "string":
+        # Mumei's string type is spelled ``Str`` (see ``_mumei_type``).
+        return "Str"
+    if lowered == "bytes":
         return "string"
     if lowered == "address":
         return "i64"
@@ -616,7 +619,10 @@ def _mumei_type(type_name: str) -> str:
     if normalized_lower in {"bool", "boolean"}:
         return "bool"
     if normalized_lower in {"str", "string", "String".lower(), "&str"}:
-        return "string"
+        # Mumei's string type is spelled ``Str``; lowercase ``string`` is not
+        # a known type and silently falls through to the integer sort in
+        # verification.
+        return "Str"
     if normalized_lower in {"none", "void", "unit", "()"}:
         return "bool"
     return "i64"

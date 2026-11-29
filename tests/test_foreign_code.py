@@ -1315,7 +1315,7 @@ def test_to_mumei_atom_maps_byte_slice_types_to_string() -> None:
         )
     )
 
-    assert "trusted atom FromHex(s: string, b: string) -> string {" in atom
+    assert "trusted atom FromHex(s: Str, b: string) -> string {" in atom
     assert "i64" not in atom
 
 
@@ -1775,7 +1775,7 @@ def test_python_contract_inference_includes_class_methods_and_skips_self() -> No
     assert "top" in names
 
     name_getter = [atom for atom in atoms if atom.name == "name" and not atom.params][0]
-    assert name_getter.return_type == "string"
+    assert name_getter.return_type == "Str"
     assert name_getter.ensures == "result == self._name"
 
     static = [atom for atom in atoms if atom.name == "static_name"][0]
@@ -2177,11 +2177,11 @@ def test_python_unannotated_isinstance_return_type() -> None:
 
 
 def test_python_unannotated_string_return_type() -> None:
-    """Unannotated Python string constants return ``string``."""
+    """Unannotated Python string constants return the mumei ``Str`` type."""
     from agent.cross_validation_foreign import _infer_python_contracts
 
     atoms = _infer_python_contracts("def greeting():\n    return 'hi'\n")
-    assert atoms[0].return_type == "string"
+    assert atoms[0].return_type == "Str"
 
 
 def test_python_unannotated_float_return_uses_float_body() -> None:
@@ -5845,7 +5845,7 @@ func (t *Target) Target() Target {
 """
     atoms = _infer_go_contracts(source)
     target_atom = next(a for a in atoms if a.name == "Target")
-    assert target_atom.return_type == "string"
+    assert target_atom.return_type == "Str"
     assert target_atom.ensures == "true"
 
 
@@ -12436,3 +12436,15 @@ def test_index_guard_inference_marker_contradiction_wins():
         "    return -1\n"
     )
     assert spec[0].inferred_preconditions == []
+
+
+def test_mumei_type_str_maps_to_capital_str_spelling():
+    """Mumei's string type is spelled ``Str``; lowercase ``string`` is not a
+    known type and silently falls through to the integer sort in verification."""
+    from agent.strategies.foreign_code_strategy_helpers import _mumei_type
+
+    assert _mumei_type("str") == "Str"
+    assert _mumei_type("string") == "Str"
+    assert _mumei_type("&str") == "Str"
+    # Byte-like types are a separate concern and keep their current spelling.
+    assert _mumei_type("[]byte") == "string"

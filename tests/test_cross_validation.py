@@ -526,7 +526,7 @@ def test_validate_foreign_code_preserves_typescript_signature_types() -> None:
         )
 
     assert result.success is True
-    assert result.inferred_atoms[0].params[0].type == "string"
+    assert result.inferred_atoms[0].params[0].type == "Str"
     assert result.inferred_atoms[0].return_type == "bool"
 
 
