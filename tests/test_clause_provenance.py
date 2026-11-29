@@ -1,0 +1,200 @@
+"""Unit tests for post-hoc clause provenance derivation."""
+from __future__ import annotations
+
+import json
+
+from agent.clause_provenance import derive_clause_provenance, derive_spec_provenance
+
+
+def _derive(clause, *, docstring_lines=(), params=(), annotations=None, body=""):
+    return derive_clause_provenance(
+        clause,
+        docstring_lines=list(docstring_lines),
+        param_names=set(params),
+        annotations=annotations or {},
+        body=body,
+    )
+
+
+def test_trivial_clause_is_none():
+    for trivial in ("true", "", "1", "none"):
+        row = _derive(trivial)
+        assert row == {"source": "none", "quote": None, "line": None}
+
+
+def test_docstring_provenance_with_modality():
+    row = _derive(
+        "recipient_count > 0",
+        docstring_lines=[
+            (3, "Split amount_cents across recipients."),
+            (4, "recipient_count must be positive."),
+        ],
+        params={"amount_cents", "recipient_count"},
+    )
+    assert row["source"] == "docstring"
+    assert row["quote"] == "recipient_count must be positive."
+    assert row["line"] == 4
+
+
+def test_docstring_provenance_with_numeric_constant():
+    row = _derive(
+        "max_items <= 100",
+        docstring_lines=[(2, "max_items never exceeds 100 in this build.")],
+        params={"max_items"},
+    )
+    assert row["source"] == "docstring"
+    assert row["line"] == 2
+
+
+def test_docstring_requires_subject_and_modality():
+    # Subject present but no modality and no number -> no match.
+    row = _derive(
+        "recipient_count > 0",
+        docstring_lines=[(3, "recipient_count is a parameter of this function.")],
+        params={"recipient_count"},
+    )
+    assert row["source"] == "none"
+    # Modality present but no subject -> no match.
+    row = _derive(
+        "recipient_count > 0",
+        docstring_lines=[(3, "the pool must be positive.")],
+        params={"recipient_count"},
+    )
+    assert row["source"] == "none"
+
+
+def test_annotation_provenance_for_optional_nullability():
+    row = _derive(
+        "config is not None",
+        params={"config"},
+        annotations={"config": "Optional[Config]"},
+    )
+    assert row["source"] == "annotation"
+    assert "Optional[Config]" in row["quote"]
+
+
+def test_inference_provenance_for_nonzero_divisor():
+    row = _derive(
+        "recipient_count != 0",
+        params={"amount_cents", "recipient_count"},
+        body="def split_cents(amount_cents, recipient_count):\n    return amount_cents // recipient_count\n",
+    )
+    assert row["source"] == "inference"
+    assert "recipient_count" in (row["quote"] or "")
+
+
+def test_inference_not_claimed_without_body_evidence():
+    row = _derive(
+        "recipient_count != 0",
+        params={"recipient_count"},
+        body="def split_cents(amount_cents, recipient_count):\n    return amount_cents\n",
+    )
+    assert row["source"] == "none"
+
+
+def test_unknown_provenance_is_none_not_guess():
+    row = _derive(
+        "result >= minimum_threshold",
+        params={"minimum_threshold"},
+        body="def f(minimum_threshold):\n    return minimum_threshold\n",
+    )
+    assert row == {"source": "none", "quote": None, "line": None}
+
+
+def test_derive_spec_provenance_python_end_to_end():
+    source = '''def split_cents(amount_cents: int, recipient_count: int) -> int:
+    """Return each recipient share.
+
+    recipient_count must be positive.
+    """
+    return amount_cents // recipient_count
+'''
+    atoms = [
+        {
+            "name": "split_cents",
+            "inputs": [
+                {"name": "amount_cents", "type": "i64"},
+                {"name": "recipient_count", "type": "i64"},
+            ],
+            "return_type": "i64",
+            "requires": "recipient_count != 0",
+            "ensures": "true",
+            "effects": [],
+        }
+    ]
+    provenance = derive_spec_provenance(atoms, source, "python")
+    assert provenance is not None
+    entry = provenance["split_cents"]
+    req = entry["requires"][0]
+    assert req["clause"] == "recipient_count != 0"
+    # Docstring states positivity but the clause is nonzero; both the
+    # docstring modality match and the inference match are acceptable honest
+    # provenance, with docstring preferred.
+    assert req["source"] in {"docstring", "inference"}
+    assert entry["ensures"][0]["source"] == "none"
+
+
+def test_derive_spec_provenance_non_python_degrades_to_none():
+    atoms = [
+        {
+            "name": "transfer",
+            "inputs": [{"name": "amount", "type": "i64"}],
+            "return_type": "i64",
+            "requires": "amount > 0",
+            "ensures": "true",
+            "effects": [],
+        }
+    ]
+    provenance = derive_spec_provenance(atoms, "func transfer() {}", "go")
+    assert provenance is not None
+    row = provenance["transfer"]["requires"][0]
+    # Non-python languages have no docstring extraction yet; body inference
+    # may still apply, but docstring provenance must never be fabricated.
+    assert row["source"] in {"inference", "none"}
+
+
+def test_derive_spec_provenance_empty_atoms_returns_none():
+    assert derive_spec_provenance([], "def f(): pass", "python") is None
+
+
+def test_compound_clause_splitting():
+    source = '''def f(x: int, y: int) -> int:
+    """f does things.
+
+    x must be positive.
+    """
+    return x // y
+'''
+    atoms = [
+        {
+            "name": "f",
+            "inputs": [{"name": "x", "type": "i64"}, {"name": "y", "type": "i64"}],
+            "return_type": "i64",
+            "requires": "x > 0 && y != 0",
+            "ensures": "true",
+            "effects": [],
+        }
+    ]
+    provenance = derive_spec_provenance(atoms, source, "python")
+    reqs = provenance["f"]["requires"]
+    assert len(reqs) == 2
+    assert reqs[0]["clause"] == "x > 0"
+    assert reqs[0]["source"] == "docstring"
+    assert reqs[1]["clause"] == "y != 0"
+    assert reqs[1]["source"] == "inference"
+
+
+def test_provenance_output_is_json_serializable():
+    source = 'def f(x: int) -> int:\n    return x\n'
+    atoms = [
+        {
+            "name": "f",
+            "inputs": [{"name": "x", "type": "i64"}],
+            "return_type": "i64",
+            "requires": "true",
+            "ensures": "result == x",
+            "effects": [],
+        }
+    ]
+    provenance = derive_spec_provenance(atoms, source, "python")
+    json.dumps(provenance, sort_keys=True)
