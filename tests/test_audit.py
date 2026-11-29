@@ -5976,3 +5976,36 @@ def test_encoding_gap_distinct_clauses_unique_owner_still_reattributed() -> None
     ]
     rewritten = _reattribute_encoding_gap_issues(issues, spec)
     assert rewritten[0].startswith("encoding-gap: bar: ")
+
+
+def test_audit_result_carries_llm_usage_snapshot(monkeypatch):
+    """Additive observability: audit output surfaces honest token counts."""
+    from agent import telemetry
+    from agent.audit_reporting import _finalize_audit_result
+    from agent.audit_models import AuditResult
+
+    telemetry._reset_llm_usage()
+    try:
+        result = AuditResult(
+            success=True,
+            source_file="x.py",
+            language="python",
+            spec_extracted=False,
+        )
+        finalized = _finalize_audit_result(result)
+        # No LLM usage in this process yet -> None (consumers can distinguish
+        # "no LLM used" from zero).
+        assert finalized.llm_usage is None
+
+        telemetry.record_response_usage(
+            type("R", (), {"usage": {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}})()
+        )
+        finalized2 = _finalize_audit_result(result)
+        assert finalized2.llm_usage == {
+            "calls": 1,
+            "prompt_tokens": 100,
+            "completion_tokens": 20,
+            "total_tokens": 120,
+        }
+    finally:
+        telemetry._reset_llm_usage()

@@ -61,6 +61,14 @@ class AuditResult:
     # Additive machine-readable projections derived from the fixed audit keys.
     findings: list[dict] = field(default_factory=list, kw_only=True)
     triage: dict = field(default_factory=dict, kw_only=True)
+    # Cumulative process-wide LLM token usage (calls/prompt/completion/total)
+    # at the time this result finalized — additive observability for consumer
+    # cost estimation. Token counts only, never prices: consumers multiply by
+    # their provider's current rates. ``None`` when no LLM call reported usage
+    # (MCP sampling usage is not reported by the protocol). In directory
+    # audits the aggregate result carries the run total; per-file entries are
+    # cumulative snapshots, not per-file attribution.
+    llm_usage: dict[str, int] | None = field(default=None, kw_only=True)
     proof_certificate: dict[str, object] | None = None
     lean_bridge: dict[str, object] | None = None
     report: str = ""
@@ -103,6 +111,14 @@ class AuditDirectoryResult:
     finding_counts: dict[str, int] = field(default_factory=dict)
     findings: list[dict] = field(default_factory=list, kw_only=True)
     triage: dict = field(default_factory=dict, kw_only=True)
+    # Cumulative process-wide LLM token usage (calls/prompt/completion/total)
+    # at the time this result finalized — additive observability for consumer
+    # cost estimation. Token counts only, never prices: consumers multiply by
+    # their provider's current rates. ``None`` when no LLM call reported usage
+    # (MCP sampling usage is not reported by the protocol). In directory
+    # audits the aggregate result carries the run total; per-file entries are
+    # cumulative snapshots, not per-file attribution.
+    llm_usage: dict[str, int] | None = field(default=None, kw_only=True)
     errors: list[str] = field(default_factory=list)
     skipped_rate_limited_files: list[str] = field(default_factory=list)
 
