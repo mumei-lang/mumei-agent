@@ -586,8 +586,20 @@ def _function_verification_from_foreign_result(
         return None
 
     issues = list(spec_health_issues or [])
-    blocked = _issue_prefixed_names(issues, "blocked-function")
-    encoding_gapped = _issue_prefixed_names(issues, "encoding-gap")
+    # blocked/encoding-gap owner names pass through ``_safe_identifier`` in
+    # the partitioning/emission path (mumei identifier space), while the
+    # verifier's spec names are raw source function names — `_posixify` loses
+    # its leading underscore in one space but not the other. Normalize both
+    # sides for matching so the overlay does not silently miss underscore-
+    # prefixed helpers; mapping keys stay in the raw source namespace.
+    blocked = {
+        _safe_identifier(name)
+        for name in _issue_prefixed_names(issues, "blocked-function")
+    }
+    encoding_gapped = {
+        _safe_identifier(name)
+        for name in _issue_prefixed_names(issues, "encoding-gap")
+    }
 
     refuted_atoms: set[str] = set()
     unverifiable_atoms: set[str] = set()
@@ -626,13 +638,14 @@ def _function_verification_from_foreign_result(
 
     mapping: dict[str, str] = {}
     for name in names:
-        if name in blocked:
+        normalized = _safe_identifier(name)
+        if normalized in blocked:
             mapping[name] = "blocked"
         elif run_broken:
             mapping[name] = "unverifiable"
         elif name in refuted_atoms:
             mapping[name] = "refuted"
-        elif name in unverifiable_atoms or name in encoding_gapped:
+        elif name in unverifiable_atoms or normalized in encoding_gapped:
             mapping[name] = "unverifiable"
         elif verification.get("success") is False and not report.get("verified"):
             mapping[name] = "unverifiable"
