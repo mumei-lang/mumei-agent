@@ -14,6 +14,7 @@ from agent.audit_findings import (
     build_directory_triage,
     build_file_findings,
     build_file_triage,
+    build_finding_summary,
 )
 from agent.audit_models import AuditDirectoryResult, AuditResult
 from agent.cross_validation_models import ForeignCodeVerdict
@@ -938,6 +939,7 @@ def _finalize_audit_result(
         result.errors,
     )
     result.findings = build_file_findings(result)
+    result.finding_summary = build_finding_summary(result.findings)
     result.triage = build_file_triage(result)
     result.next_steps = _generate_next_steps(result)
     # Before the report is rendered, so every output format carries the same
@@ -1021,6 +1023,10 @@ def _generate_next_steps(result: AuditResult) -> list[dict]:
     return steps
 
 _UNDERSPECIFIED_STEP_PREFIX = "underspecified な意図を明文化（推測で補完しない）: "
+# Display cap for the human-review row: per-row triage of hundreds of
+# subjects is impractical (urllib3 measured 641). The full list stays
+# machine-readable on the step ``subjects`` key.
+_UNDERSPECIFIED_DISPLAY_CAP = 10
 _VALIDATE_SPEC_COMMAND = "mumei-agent validate-spec --input <spec> --format human"
 
 
@@ -1044,17 +1050,33 @@ def _record_underspecified_intent(
     )
     if not subjects:
         return
+    # Public-API subjects first: a private helper's unstated intent is lower
+    # triage priority than intent a consumer of the module relies on. Within
+    # each tier the declaration order is kept (stable, deterministic).
+    ordered = sorted(subjects, key=lambda subject: subject.startswith("_"))
+    display = ordered[:_UNDERSPECIFIED_DISPLAY_CAP]
+    overflow = len(ordered) - len(display)
+    action = _UNDERSPECIFIED_STEP_PREFIX + ", ".join(display)
+    if overflow:
+        action += f" 他{overflow}件（subjectsキーに全件）"
     result.next_steps.append(
         {
             "priority": "medium",
-            "action": _UNDERSPECIFIED_STEP_PREFIX + ", ".join(subjects),
+            "action": action,
             "command": _VALIDATE_SPEC_COMMAND,
+            # Machine-readable keys are additive: the full subject list is
+            # never truncated here even when the display string is capped.
+            "subjects": ordered,
+            "subject_count": len(ordered),
         }
     )
 
 
 def _underspecified_subject_count(step: dict) -> int:
     """Count subjects in the existing human-review row for display aggregation."""
+    structured = step.get("subject_count")
+    if type(structured) is int and structured > 0:
+        return structured
     action = _string_value(step.get("action"), "")
     if not action.startswith(_UNDERSPECIFIED_STEP_PREFIX):
         return 0
@@ -1205,6 +1227,7 @@ def _aggregate_directory_fixed_keys(result: AuditDirectoryResult) -> None:
         [*result.errors, *(e for fr in result.file_results for e in fr.errors)],
     )
     result.findings = build_directory_findings(result)
+    result.finding_summary = build_finding_summary(result.findings)
     result.triage = build_directory_triage(result)
 
 def _build_directory_report(result: AuditDirectoryResult) -> str:

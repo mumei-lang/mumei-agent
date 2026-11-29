@@ -156,6 +156,34 @@ def build_directory_findings(result: AuditDirectoryResult) -> list[dict]:
     return rows
 
 
+_ACTIONABLE_BUCKETS = frozenset({"code_review", "spec_review"})
+
+
+def build_finding_summary(rows: list[dict]) -> dict:
+    """Aggregate findings rows into an actionable/non-actionable projection.
+
+    ``actionable`` rows (``code_review``/``spec_review``) are evidence a
+    consumer can act on in the audited code or its documented intent.
+    ``model_limitation`` rows are evidence about the audit tooling's encoding
+    coverage, ``operational`` rows about the audit run itself — neither is
+    actionable in the consumer's code, so they are counted separately instead
+    of padding the triage volume. Derived projection only: the rows and
+    their fingerprints are unchanged.
+    """
+    by_bucket: dict[str, int] = {}
+    for row in rows:
+        bucket = str(row.get("triage_bucket") or "other")
+        by_bucket[bucket] = by_bucket.get(bucket, 0) + 1
+    actionable = sum(by_bucket.get(bucket, 0) for bucket in _ACTIONABLE_BUCKETS)
+    return {
+        "schema": "mumei.audit-finding-summary/v1",
+        "total": len(rows),
+        "actionable": actionable,
+        "non_actionable": len(rows) - actionable,
+        "by_bucket": dict(sorted(by_bucket.items())),
+    }
+
+
 def build_file_triage(result: AuditResult) -> dict:
     category = _unverifiable_category(result)
     refuted = (
