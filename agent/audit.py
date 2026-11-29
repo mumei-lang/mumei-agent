@@ -637,6 +637,7 @@ class AuditPipeline:
                     str(spec_path),
                     str(source_path),
                     audit_language,
+                    spec_machine_extracted=True,
                 )
                 cross_validation_gaps = _cross_validation_gap_strings(cross_report)
                 if audit_language == "python" and verification_status != "refuted":

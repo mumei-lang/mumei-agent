@@ -25,6 +25,10 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from agent.clause_provenance import (
+    all_inference_provenance,
+    function_clause_provenance,
+)
 from agent.strategies.cross_validation_strategy_helpers import (
     _ATOM_DEF_RE,
     _ENSURES_RE,
@@ -1122,6 +1126,8 @@ class CrossValidator:
         spec_path: str,
         impl_path: str,
         language: str,
+        *,
+        spec_machine_extracted: bool = False,
     ) -> CrossValidationReport:
         """Compare spec atoms with implementation functions.
 
@@ -1208,7 +1214,10 @@ class CrossValidator:
                     _python_body_source(impl_source, function)
                     if function is not None else _extract_function_body(impl_source, language, impl_name)
                 )
-                if body and _has_unenforced_precondition(atom["requires"], body, language):
+                inference_derived = spec_machine_extracted and all_inference_provenance(
+                    function_clause_provenance(impl_source, _canonical_language(language) or "", impl_name, atom["requires"])
+                )
+                if body and not inference_derived and _has_unenforced_precondition(atom["requires"], body, language):
                     nil_match = re.fullmatch(r"\s*(\w+)\s*!=\s*nil\s*;?\s*", atom["requires"])
                     if (
                         _canonical_language(language) == "go"

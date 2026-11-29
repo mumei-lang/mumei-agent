@@ -3,7 +3,12 @@ from __future__ import annotations
 
 import json
 
-from agent.clause_provenance import derive_clause_provenance, derive_spec_provenance
+from agent.clause_provenance import (
+    all_inference_provenance,
+    derive_clause_provenance,
+    derive_spec_provenance,
+    function_clause_provenance,
+)
 
 
 def _derive(clause, *, docstring_lines=(), params=(), annotations=None, body=""):
@@ -198,3 +203,60 @@ def test_provenance_output_is_json_serializable():
     ]
     provenance = derive_spec_provenance(atoms, source, "python")
     json.dumps(provenance, sort_keys=True)
+
+
+GO_AUTH_SNIPPET = """package main
+
+// passwordMatches reports whether the password matches the account hash.
+func passwordMatches(account *user, password string) bool {
+	return subtle.ConstantTimeCompare(hashPassword(password, account.Salt), account.PasswordHash) == 1
+}
+
+// checked requires that account is never nil.
+func checked(account *user) bool {
+	if account == nil {
+		return false
+	}
+	return account.Salt != nil
+}
+"""
+
+
+def test_go_nil_dereference_requires_is_inference_provenance():
+    rows = function_clause_provenance(GO_AUTH_SNIPPET, "go", "passwordMatches", "account != nil")
+    assert len(rows) == 1
+    assert rows[0]["source"] == "inference"
+    assert "account.Salt" in (rows[0]["quote"] or "")
+
+
+def test_go_docstring_intent_wins_over_inference():
+    rows = function_clause_provenance(GO_AUTH_SNIPPET, "go", "checked", "account != nil")
+    assert len(rows) == 1
+    # The doc comment states the requirement with modality ("requires",
+    # "never nil"), so provenance must reflect stated intent, not inference.
+    assert rows[0]["source"] == "docstring"
+    assert "never nil" in (rows[0]["quote"] or "")
+
+
+def test_go_nil_clause_without_deref_is_not_inference():
+    rows = function_clause_provenance(GO_AUTH_SNIPPET, "go", "checked", "password != nil")
+    assert len(rows) == 1
+    assert rows[0]["source"] in {"docstring", "none"}
+    assert rows[0]["source"] != "inference"
+
+
+def test_all_inference_provenance_requires_unanimity():
+    assert all_inference_provenance([{"source": "inference"}])
+    assert not all_inference_provenance([{"source": "inference"}, {"source": "docstring"}])
+    assert not all_inference_provenance([])
+
+
+def test_go_spec_provenance_end_to_end():
+    atoms = [
+        {"name": "passwordMatches", "requires": "account != nil", "ensures": "true",
+         "inputs": [{"name": "account"}, {"name": "password"}]},
+    ]
+    provenance = derive_spec_provenance(atoms, GO_AUTH_SNIPPET, "go")
+    assert provenance is not None
+    req = provenance["passwordMatches"]["requires"][0]
+    assert req["source"] == "inference"
