@@ -2065,3 +2065,123 @@ def test_sarif_category_passes_through_to_upload() -> None:
     steps = _action()["runs"]["steps"]
     upload_step = next(step for step in steps if step["name"] == "Upload SARIF to code scanning")
     assert upload_step["with"]["category"] == "${{ inputs['sarif-category'] }}"
+
+
+def test_execution_chain_outputs_and_collection_step() -> None:
+    action = _action()
+    assert "execution_log_entries" in action["outputs"]
+    assert "execution_log_chain_count" in action["outputs"]
+    steps = action["runs"]["steps"]
+    collect = next((s for s in steps if s["name"] == "Collect execution chain logs"), None)
+    assert collect is not None
+    assert "collect_execution_chain_logs.py" in collect["run"]
+    upload = next(s for s in steps if s["name"] == "Upload audit evidence artifact")
+    names = [s["name"] for s in steps]
+    assert names.index("Collect execution chain logs") < names.index("Upload audit evidence artifact")
+    assert upload is not None
+
+
+def test_collect_execution_chain_logs_stages_independent_chains(tmp_path: Path) -> None:
+    script = ROOT / ".github" / "actions" / "mumei-audit" / "scripts" / "collect_execution_chain_logs.py"
+    sys.path.insert(0, str(script.parent))
+    import collect_execution_chain_logs as collect_mod
+
+    workspace = tmp_path / "ws"
+    for label in ("", "pkg/sub"):
+        log_dir = workspace / label / ".mumei"
+        log_dir.mkdir(parents=True)
+        (log_dir / "execution-log.jsonl").write_text('{"a": 1}\n{"b": 2}\n', encoding="utf-8")
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    manifest = collect_mod.collect(workspace, state_dir)
+    assert manifest["total_entries"] == 4
+    assert len(manifest["chains"]) == 2
+    labels = {c["label"] for c in manifest["chains"]}
+    assert "root" in labels
+    assert any("pkg" in label for label in labels)
+    for chain in manifest["chains"]:
+        staged = state_dir / "execution-chain" / chain["label"] / "execution-log.jsonl"
+        assert staged.is_file()
+        assert len(staged.read_text(encoding="utf-8").splitlines()) == 2
+    assert (state_dir / "execution-chain" / "manifest.json").is_file()
+
+
+def test_collect_execution_chain_logs_handles_absent_and_empty(tmp_path: Path) -> None:
+    script = ROOT / ".github" / "actions" / "mumei-audit" / "scripts" / "collect_execution_chain_logs.py"
+    sys.path.insert(0, str(script.parent))
+    import collect_execution_chain_logs as collect_mod
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    empty_dir = workspace / ".mumei"
+    empty_dir.mkdir()
+    (empty_dir / "execution-log.jsonl").write_text("", encoding="utf-8")
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    manifest = collect_mod.collect(workspace, state_dir)
+    assert manifest["total_entries"] == 0
+    assert manifest["chains"] == []
+    assert not (state_dir / "execution-chain" / "manifest.json").exists()
+
+
+def test_collect_execution_chain_logs_output_values(tmp_path: Path) -> None:
+    script = ROOT / ".github" / "actions" / "mumei-audit" / "scripts" / "collect_execution_chain_logs.py"
+    workspace = tmp_path / "ws"
+    log_dir = workspace / ".mumei"
+    log_dir.mkdir(parents=True)
+    (log_dir / "execution-log.jsonl").write_text('{"a": 1}\n\n{"b": 2}\n{"c": 3}\n', encoding="utf-8")
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    output_file = tmp_path / "github_output"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--workspace",
+            str(workspace),
+            "--state-dir",
+            str(state_dir),
+            "--github-output",
+            str(output_file),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    written = output_file.read_text(encoding="utf-8")
+    assert "execution_log_entries=3" in written
+    assert "execution_log_chain_count=1" in written
+
+
+def test_execution_chain_collection_writes_no_secret_values(tmp_path: Path) -> None:
+    script = ROOT / ".github" / "actions" / "mumei-audit" / "scripts" / "collect_execution_chain_logs.py"
+    workspace = tmp_path / "ws"
+    log_dir = workspace / ".mumei"
+    log_dir.mkdir(parents=True)
+    sentinel = "sentinel-secret-value"
+    (log_dir / "execution-log.jsonl").write_text(f'{{"note": "{sentinel}"}}\n', encoding="utf-8")
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    output_file = tmp_path / "github_output"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--workspace",
+            str(workspace),
+            "--state-dir",
+            str(state_dir),
+            "--github-output",
+            str(output_file),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0
+    assert sentinel not in result.stdout
+    assert sentinel not in result.stderr
+    assert sentinel not in output_file.read_text(encoding="utf-8")
+    manifest = json.loads((state_dir / "execution-chain" / "manifest.json").read_text(encoding="utf-8"))
+    assert sentinel not in json.dumps(manifest)

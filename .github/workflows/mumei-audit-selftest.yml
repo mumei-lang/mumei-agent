@@ -69,10 +69,13 @@ jobs:
 
           audit = json.loads(Path("evidence/audit.json").read_text(encoding="utf-8"))
           rows = audit.get("findings", [])
-          assert len(rows) == 2, f"expected exactly 2 finding rows, got {len(rows)}: {rows!r}"
+          # Since #1444 the machine-extracted spec-precondition row is
+          # intentionally suppressed as inference-provenance noise, so the
+          # division row is the only finding.
+          assert len(rows) == 1, f"expected exactly 1 finding row, got {len(rows)}: {rows!r}"
 
           active = [row for row in rows if row.get("baseline") == "new"]
-          assert len(active) == 2, f"expected both rows active against the empty baseline: {rows!r}"
+          assert len(active) == 1, f"expected the row active against the empty baseline: {rows!r}"
 
           division = [row for row in rows if "can divide by" in str(row.get("message", ""))]
           assert len(division) == 1, f"expected exactly one division row: {rows!r}"
@@ -85,16 +88,11 @@ jobs:
           assert division.get("fingerprint") == "786f72548d6f3a67c91167de0e3a2c403f8bb012ec162330179158d49ca26277", division.get("fingerprint")
 
           spec = [row for row in rows if "spec precondition assumed" in str(row.get("message", ""))]
-          assert len(spec) == 1, f"expected exactly one spec-precondition row: {rows!r}"
-          spec = spec[0]
-          assert spec.get("severity") == "warning", spec
-          assert spec.get("confidence") == "medium", spec
-          assert spec.get("category") == "spec", spec
-          assert spec.get("fingerprint") == "1feea1315de0882e4e17124c487d47e713120759babe2c819c87db12825d91f7", spec.get("fingerprint")
+          assert len(spec) == 0, f"spec-precondition rows are suppressed since #1444: {rows!r}"
 
           counts = audit.get("finding_counts", {})
-          assert counts.get("code") == 1 and counts.get("spec") == 1, counts
-          print("exact detector-gain outcome verified: exit 1, 2 active rows (division high/code + spec medium/spec)")
+          assert counts.get("code") == 1 and counts.get("spec", 0) == 0, counts
+          print("exact detector-gain outcome verified: exit 1, 1 active row (division high/code)")
           PY
 
       - name: Assert evidence verifier ref invariant
