@@ -140,6 +140,12 @@ def _match_inference(
     if not any(op in clause for op in _CLAUSE_OPS):
         return None
     tokens = set(_clause_tokens(clause))
+    nil_match = re.fullmatch(r"\s*(\w+)\s*!=\s*nil\s*;?\s*", clause)
+    if nil_match:
+        ident = nil_match.group(1)
+        deref = re.search(rf"[^\n]*\b{re.escape(ident)}\s*[.\[][^\n]*", body)
+        if deref:
+            return {"source": "inference", "quote": deref.group(0).strip(), "line": None}
     divisors = _divisor_params(body, param_names)
     for param in divisors:
         if param.lower() in tokens and re.search(r"(!=|>)\s*0\b", clause):
@@ -228,6 +234,122 @@ def _split_clauses(clause: object) -> list[str]:
     return parts or [clause.strip()] if clause.strip() else []
 
 
+def _go_param_names(params_text: str) -> set[str]:
+    """Best-effort parameter names from a Go parameter list.
+
+    Handles the grouped forms ``a, b int`` and ``x *T``. Unnamed parameters
+    and single tokens that are types cannot always be distinguished; treating
+    a lowercase leading token as a name is safe because provenance only ever
+    degrades to ``none`` on a miss — it never invents evidence.
+    """
+    inner = params_text.strip().strip("()")
+    names: set[str] = set()
+    for part in inner.split(","):
+        tokens = part.strip().split()
+        if not tokens:
+            continue
+        if len(tokens) >= 2:
+            for name in tokens[:-1]:
+                if re.fullmatch(r"[a-z_]\w*", name):
+                    names.add(name)
+        elif re.fullmatch(r"[a-z_]\w*", tokens[0]):
+            names.add(tokens[0])
+    return names
+
+
+def _go_function_data(
+    source_code: str,
+) -> dict[str, dict[str, Any]]:
+    """Extract per-function doc comments, parameters and bodies for Go.
+
+    Uses the tree-sitter extraction pipeline shared with contract inference.
+    Any failure yields an empty mapping, degrading every clause to ``none``.
+    """
+    try:
+        from agent import tree_sitter_extract
+
+        functions = tree_sitter_extract.extract_contract_functions(
+            source_code, "go", lambda name: name
+        )
+    except Exception:
+        return {}
+    if not functions:
+        return {}
+    lines = source_code.splitlines()
+    line_starts = [0]
+    for line in lines:
+        line_starts.append(line_starts[-1] + len(line) + 1)
+
+    def _line_of(char: int) -> int:
+        index = 0
+        for start in line_starts:
+            if start > char:
+                break
+            index += 1
+        return index
+
+    out: dict[str, dict[str, Any]] = {}
+    for fn in functions:
+        name = getattr(fn, "raw_name", "") or getattr(fn, "name", "")
+        if not name:
+            continue
+        body = source_code[fn.body_start_char:fn.body_end_char]
+        docstring_lines: list[tuple[int, str]] = []
+        fn_line = _line_of(fn.start_char)
+        line_index = fn_line - 2  # zero-based line above the declaration
+        collected: list[tuple[int, str]] = []
+        while line_index >= 0 and lines[line_index].lstrip().startswith("//"):
+            collected.append((line_index + 1, lines[line_index].lstrip().lstrip("/").strip()))
+            line_index -= 1
+        docstring_lines = list(reversed(collected))
+        out[name] = {
+            "docstring_lines": docstring_lines,
+            "annotations": {},
+            "params": _go_param_names(getattr(fn, "params_text", "")),
+            "body": body,
+        }
+    return out
+
+
+def function_clause_provenance(
+    source_code: str,
+    language: str,
+    function_name: str,
+    clause_text: object,
+) -> list[dict[str, Any]]:
+    """Provenance rows for each clause of one function's requires/ensures.
+
+    Shared entry point for consumers outside the atom-list pipeline (for
+    example cross-validation's unenforced-precondition check). Degrades to
+    ``none`` rows when the language or function is unsupported — never a
+    guess.
+    """
+    if language == "python":
+        functions = _python_function_data(source_code)
+    elif language == "go":
+        functions = _go_function_data(source_code)
+    else:
+        functions = {}
+    data = functions.get(function_name, {})
+    rows: list[dict[str, Any]] = []
+    for clause in _split_clauses(clause_text):
+        rows.append(
+            derive_clause_provenance(
+                clause,
+                docstring_lines=data.get("docstring_lines", []),
+                param_names=set(data.get("params", set())),
+                annotations=data.get("annotations", {}),
+                body=data.get("body", source_code),
+            )
+        )
+    return rows
+
+
+def all_inference_provenance(rows: list[dict[str, Any]]) -> bool:
+    """True when every clause row is machine-inference derived (and nonempty)."""
+    return bool(rows) and all(row.get("source") == "inference" for row in rows)
+
+
 def derive_spec_provenance(
     atoms: list[dict[str, Any]],
     source_code: str,
@@ -243,7 +365,12 @@ def derive_spec_provenance(
     """
     if not atoms:
         return None
-    functions = _python_function_data(source_code) if language == "python" else {}
+    if language == "python":
+        functions = _python_function_data(source_code)
+    elif language == "go":
+        functions = _go_function_data(source_code)
+    else:
+        functions = {}
     provenance: dict[str, dict[str, list[dict[str, Any]]]] = {}
     for atom in atoms:
         if not isinstance(atom, dict):

@@ -1958,3 +1958,58 @@ func main() {
     spec.write_text('atom adminAuthorized(r: i64) -> bool {\n  requires: r != nil;\n  ensures: true;\n}\n')
     report = CrossValidator().validate_spec_vs_impl(str(spec), str(tmp_path / "main.go"), "go")
     assert report.spec_stronger_than_impl == ["adminAuthorized"]
+
+
+def test_go_machine_extracted_inference_requires_suppressed(tmp_path):
+    """go-03 passwordMatches pattern: inference-derived nil requires on a
+    machine-extracted spec must not produce an unenforced-precondition row."""
+    (tmp_path / "auth.go").write_text("""package main
+
+func passwordMatches(account *user, password string) bool {
+	return subtle.ConstantTimeCompare(hashPassword(password, account.Salt), account.PasswordHash) == 1
+}
+func loginHandler(w http.ResponseWriter, r *http.Request) {
+	account, known := users[input.User]
+	if !known {
+		passwordMatches(dummyAccount, input.Password)
+		return
+	}
+	if !passwordMatches(account, input.Password) {
+		return
+	}
+}
+""")
+    spec = tmp_path / "spec.mm"
+    spec.write_text('atom passwordMatches(account: i64, password: i64) -> bool {\n  requires: account != nil;\n  ensures: true;\n}\n')
+
+    authored = CrossValidator().validate_spec_vs_impl(str(spec), str(tmp_path / "auth.go"), "go")
+    assert authored.spec_stronger_than_impl == ["passwordMatches"]
+
+    extracted = CrossValidator().validate_spec_vs_impl(
+        str(spec), str(tmp_path / "auth.go"), "go", spec_machine_extracted=True
+    )
+    assert extracted.spec_stronger_than_impl == []
+
+
+def test_go_machine_extracted_docstring_requires_preserved(tmp_path):
+    """Stated intent (doc comment) must still be flagged even for
+    machine-extracted specs: human intent versus implementation is a true mismatch."""
+    (tmp_path / "auth.go").write_text("""package main
+
+// passwordMatches requires that account is never nil.
+func passwordMatches(account *user, password string) bool {
+	return subtle.ConstantTimeCompare(hashPassword(password, account.Salt), account.PasswordHash) == 1
+}
+func loginHandler(w http.ResponseWriter, r *http.Request) {
+	if !passwordMatches(account, input.Password) {
+		return
+	}
+}
+""")
+    spec = tmp_path / "spec.mm"
+    spec.write_text('atom passwordMatches(account: i64, password: i64) -> bool {\n  requires: account != nil;\n  ensures: true;\n}\n')
+
+    extracted = CrossValidator().validate_spec_vs_impl(
+        str(spec), str(tmp_path / "auth.go"), "go", spec_machine_extracted=True
+    )
+    assert extracted.spec_stronger_than_impl == ["passwordMatches"]
