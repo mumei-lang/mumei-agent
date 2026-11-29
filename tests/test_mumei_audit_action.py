@@ -2023,7 +2023,7 @@ def test_sarif_upload_tolerance_contract() -> None:
     upload_step = next(step for step in steps if step["name"] == "Upload SARIF to code scanning")
     assert upload_step["id"] == "upload-code-scanning"
     assert upload_step["continue-on-error"] is True
-    assert upload_step["uses"] == "github/codeql-action/upload-sarif@v3"
+    assert upload_step["uses"] == "github/codeql-action/upload-sarif@v4"
     assert "steps.sarif.outputs.present" in upload_step["if"]
 
     evaluate_step = next(step for step in steps if step["name"] == "Evaluate SARIF upload outcome")
