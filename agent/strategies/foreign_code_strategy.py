@@ -57,6 +57,8 @@ from agent.strategies.foreign_code_strategy_helpers import (
     _preceding_jsdoc,
     _python_args,
     _python_inferred_divisor_params,
+    _python_index_guard_len_targets,
+    _python_indexed_param_accesses,
     _python_type,
     _python_type_name,
     _return_expressions,
@@ -368,6 +370,25 @@ class ForeignCodeExtractor:
                     # contract wins and no inference is emitted.
                     continue
                 inferred_preconditions.append(clause)
+            array_params = {
+                name for name, type_name in params.items() if type_name.startswith("[")
+            }
+            if array_params:
+                guarded = _python_index_guard_len_targets(node)
+                accesses = _python_indexed_param_accesses(node)
+                for index_name, container in sorted(accesses & guarded):
+                    if container not in array_params or index_name not in params:
+                        continue
+                    clause = f"0 <= {index_name} && {index_name} < len({container})"
+                    contradiction = f"{index_name} < 0"
+                    if any(clause == existing for existing in preconditions):
+                        continue
+                    if any(contradiction in existing for existing in preconditions):
+                        # A marker contract permitting negative indices
+                        # conflicts with positional-index inference; the
+                        # human-written contract wins.
+                        continue
+                    inferred_preconditions.append(clause)
             specs.append(
                 ForeignCodeSpec(
                     function_name=node.name,
