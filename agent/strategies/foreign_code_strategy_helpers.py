@@ -13631,6 +13631,17 @@ def _python_none_positive_guard(test: ast.expr, param: str) -> bool:
     """True when a truthy-branch test narrows ``param`` away from ``None``."""
     if isinstance(test, ast.Name) and test.id == param:
         return True
+    if (
+        isinstance(test, ast.Call)
+        and isinstance(test.func, ast.Name)
+        and test.func.id == "isinstance"
+        and test.args
+        and isinstance(test.args[0], ast.Name)
+        and test.args[0].id == param
+    ):
+        # None is never an instance of a type, so the isinstance-true branch
+        # cannot hold None.
+        return True
     if isinstance(test, ast.Compare) and len(test.ops) == 1:
         left = test.left
         right = test.comparators[0]
@@ -13659,6 +13670,10 @@ def _python_none_negative_exit(test: ast.expr, param: str) -> bool:
         if none_side and isinstance(other, ast.Name) and other.id == param:
             if isinstance(test.ops[0], (ast.Is, ast.Eq)):
                 return True
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or):
+        # ``if x is None or <other>: exit`` — after the early exit x is not
+        # None regardless of which disjunct fired.
+        return any(_python_none_negative_exit(value, param) for value in test.values)
     return False
 
 
@@ -13693,6 +13708,12 @@ def _python_nullable_dereference_issues(node: ast.FunctionDef) -> list[ForeignSa
                 idx = anc.values.index(cur)
                 if any(_python_none_positive_guard(v, param) for v in anc.values[:idx]):
                     return True
+            if isinstance(anc, ast.BoolOp) and isinstance(anc.op, ast.Or):
+                # ``x is None or x.attr`` — a later operand only evaluates when
+                # the earlier None-check was falsy, i.e. x is not None.
+                idx = anc.values.index(cur)
+                if any(_python_none_negative_exit(v, param) for v in anc.values[:idx]):
+                    return True
             if (
                 isinstance(anc, ast.IfExp)
                 and anc.body is cur
@@ -13702,6 +13723,12 @@ def _python_nullable_dereference_issues(node: ast.FunctionDef) -> list[ForeignSa
             if isinstance(anc, ast.If) and cur is not anc.test:
                 if _python_none_positive_guard(anc.test, param) and cur in [
                     s for stmt in anc.body for s in ast.walk(stmt)
+                ]:
+                    return True
+                # ``if x is None: ... else: <access>`` — the else branch only
+                # runs when x is not None.
+                if _python_none_negative_exit(anc.test, param) and cur in [
+                    s for stmt in anc.orelse for s in ast.walk(stmt)
                 ]:
                     return True
             cur = anc
@@ -13725,7 +13752,97 @@ def _python_nullable_dereference_issues(node: ast.FunctionDef) -> list[ForeignSa
 
     issues: list[ForeignSafetyIssue] = []
     seen: set[tuple[str, int]] = set()
-    for sub in ast.walk(node):
+    # Narrowing lines per param: a reassignment of the param at line L means
+    # accesses after L are guarded when the assigned value cannot be None —
+    # covering the dominant Python idioms ``x = x if x is not None else d``,
+    # ``x = {} if x is None else x``, ``x = x or d``, ``if x is None: x = d``
+    # and isinstance coercion ``if not isinstance(x, T): x = T(x)``.
+    narrow_lines: dict[str, list[int]] = {}
+
+    def _non_none_expr(expr: ast.expr) -> bool:
+        if isinstance(expr, ast.Constant):
+            return expr.value is not None
+        if isinstance(expr, (ast.Dict, ast.List, ast.Set, ast.Tuple)):
+            return True
+        if isinstance(expr, ast.Call):
+            # Constructor-style coercion: ``T(x)`` / ``T.method(...)`` where T
+            # is a capitalized type name or a builtin container constructor.
+            # Arbitrary calls are not evidence — they may return None.
+            func = expr.func
+            name = ""
+            if isinstance(func, ast.Name):
+                name = func.id
+            elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+                name = func.value.id
+            return (
+                name[:1].isupper()
+                or name in {"dict", "list", "str", "int", "float", "set", "tuple", "bytes", "bool"}
+            )
+        if isinstance(expr, ast.IfExp):
+            return _non_none_expr(expr.body) or _non_none_expr(expr.orelse)
+        if isinstance(expr, ast.BoolOp) and isinstance(expr.op, ast.Or):
+            # ``x or default`` narrows only when default cannot be None.
+            return _non_none_expr(expr.values[-1])
+        return False
+
+    def _none_or_type_check(test: ast.expr, param: str) -> bool:
+        if _python_none_negative_exit(test, param) or _python_none_positive_guard(test, param):
+            return True
+        if isinstance(test, ast.Call) and isinstance(test.func, ast.Name) and test.func.id == "isinstance":
+            return bool(test.args) and isinstance(test.args[0], ast.Name) and test.args[0].id == param
+        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            return _none_or_type_check(test.operand, param)
+        if isinstance(test, ast.BoolOp):
+            return any(_none_or_type_check(v, param) for v in test.values)
+        return False
+
+    def _scan_narrowing(stmts: list[ast.stmt], guarded: bool) -> None:
+        """Record reassignment lines that narrow a nullable param away from None.
+
+        ``guarded`` is true inside a branch whose guard selects on the
+        param's None/type status: there both outcomes yield a non-None value
+        (the negative branch reassigns, the positive branch already proves
+        non-None), so a constructor/default assignment is sound evidence.
+        Unconditional top-level assignments (``x = x or default``) narrow
+        regardless of guard context.
+        """
+        for stmt in stmts:
+            if isinstance(stmt, ast.If):
+                none_guarded = any(
+                    _none_or_type_check(stmt.test, p) for p in nullable
+                )
+                # A branch is narrowing context only when its guard selects on
+                # the param's None/type status; inside any other conditional
+                # the assignment may not execute and is not evidence.
+                _scan_narrowing(stmt.body, guarded and none_guarded)
+                _scan_narrowing(stmt.orelse, guarded and none_guarded)
+            elif isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+                target_node = stmt.targets[0] if isinstance(stmt, ast.Assign) else stmt.target
+                if isinstance(target_node, ast.Name) and target_node.id in nullable:
+                    value = stmt.value
+                    if value is not None and _non_none_expr(value) and guarded:
+                        narrow_lines.setdefault(target_node.id, []).append(stmt.lineno)
+            elif isinstance(stmt, (ast.For, ast.While, ast.With, ast.Try)):
+                # Loop bodies may not execute; try/with bodies do. Treat all
+                # as conditional unless already in unconditional position.
+                _scan_narrowing(stmt.body, guarded and isinstance(stmt, (ast.With, ast.Try)))
+                for extra in getattr(stmt, "orelse", []) or []:
+                    _scan_narrowing([extra], False)
+                for extra in getattr(stmt, "finalbody", []) or []:
+                    _scan_narrowing([extra], guarded and isinstance(stmt, ast.Try))
+
+    _scan_narrowing(node.body, True)
+
+
+    def _narrowed(param: str, line: int) -> bool:
+        return any(nl < line for nl in narrow_lines.get(param, ()))
+
+    # Body-only scan: decorators (``@url.setter``) and default value
+    # expressions (``box: Box | None = box.HEAVY_HEAD``) reference outer-scope
+    # names, never the parameter — scanning them false-positive-reports the
+    # parameter as dereferenced.
+    body_nodes = [s for stmt in node.body for s in ast.walk(stmt)]
+    for sub in body_nodes:
         if not isinstance(sub, ast.Attribute):
             continue
         if not isinstance(sub.value, ast.Name) or sub.value.id not in nullable:
@@ -13736,6 +13853,8 @@ def _python_nullable_dereference_issues(node: ast.FunctionDef) -> list[ForeignSa
         if (param, sub.lineno) in seen:
             continue
         seen.add((param, sub.lineno))
+        if _narrowed(param, sub.lineno):
+            continue
         if _guarded(sub, param):
             continue
         issues.append(

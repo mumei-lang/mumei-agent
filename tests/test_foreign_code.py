@@ -12535,3 +12535,38 @@ def test_python_nullable_dereference_negative_controls():
     for label, src in fires.items():
         hits = [i for i in _detect_python_safety_issues(src) if "non-None" in i.message]
         assert len(hits) >= 1, f"{label} should fire but did not"
+
+
+def test_python_nullable_precision_suppression_lanes():
+    from agent.strategies.foreign_code_strategy_helpers import _detect_python_safety_issues
+
+    suppressed = {
+        "ternary reassign": "def f(x: Optional[dict]) -> int:\n    x = x if x is not None else {}\n    return len(x.keys())\n",
+        "inverted ternary reassign": "def f(x: Optional[dict]) -> int:\n    x = {} if x is None else x\n    return len(x.keys())\n",
+        "or-default reassign": "def f(x: Optional[dict]) -> int:\n    x = x or {}\n    return len(x.keys())\n",
+        "none-branch reassign": "def f(x: Optional[dict]) -> int:\n    if x is None:\n        x = {}\n    return len(x.keys())\n",
+        "isinstance coercion": "def f(x: Optional[int]) -> int:\n    if not isinstance(x, int):\n        x = int(x)\n    return x.bit_length()\n",
+        "classmethod coercion": "def f(x: Optional[int]) -> int:\n    if not isinstance(x, int):\n        x = int.from_bytes(b'0')\n    return x.bit_length()\n",
+        "compound-or exit": "def f(x: Optional[int], y: bool) -> int:\n    if x is None or y:\n        return 0\n    return x.bit_length()\n",
+        "negative-test else branch": "def f(x: Optional[int]) -> int:\n    if x is None:\n        return 0\n    else:\n        return x.bit_length()\n",
+        "decorator not a deref": "class R:\n    @property\n    def url(self):\n        return self._u\n    @url.setter\n    def url(self, url: str | None) -> None:\n        self._u = url\n",
+        "default expr not a deref": "def f(box: Optional[list] = list()) -> int:\n    return 0\n",
+    }
+    for label, src in suppressed.items():
+        hits = [i for i in _detect_python_safety_issues(src) if "non-None" in i.message]
+        assert hits == [], f"{label} should suppress but fired: {hits[0].message if hits else ''}"
+
+
+def test_python_nullable_precision_negative_controls():
+    from agent.strategies.foreign_code_strategy_helpers import _detect_python_safety_issues
+
+    fires = {
+        "click isolation pattern (unguarded iteration)": "def f(env: Optional[dict] = None) -> None:\n    for k, v in env.items():\n        pass\n",
+        "assignment of arbitrary call not evidence": "def f(x: Optional[int]) -> int:\n    x = make_something()\n    return x.bit_length()\n",
+        "conditional assignment under unrelated guard": "def f(x: Optional[int], y: bool) -> int:\n    if y:\n        x = int(0)\n    return x.bit_length()\n",
+        "access before narrowing": "def f(x: Optional[dict]) -> int:\n    a = len(x.keys())\n    x = x or {}\n    return a\n",
+        "positive-test else branch still fires": "def f(x: Optional[int]) -> int:\n    if x is not None:\n        return 0\n    return x.bit_length()\n",
+    }
+    for label, src in fires.items():
+        hits = [i for i in _detect_python_safety_issues(src) if "non-None" in i.message]
+        assert len(hits) >= 1, f"{label} should fire but did not"
