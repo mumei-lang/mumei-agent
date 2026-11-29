@@ -1036,3 +1036,32 @@ def test_openai_provider_complete_feeds_usage_accumulator(monkeypatch):
         assert snapshot is not None and snapshot["total_tokens"] == 6
     finally:
         telemetry._reset_llm_usage()
+
+
+def test_code_to_spec_extraction_records_usage(monkeypatch):
+    """The NL extraction lane is the dominant file-proportional audit cost."""
+    from types import SimpleNamespace as NS
+    telemetry._reset_llm_usage()
+    try:
+        monkeypatch.setattr(telemetry, "record_llm_tokens", lambda c, *, model=None: None)
+        from agent.code_to_spec import CodeToSpecExtractor
+        from agent.config import AgentConfig
+
+        extractor = CodeToSpecExtractor(AgentConfig(api_key="fake-sentinel"))
+
+        class _FakeCompletions:
+            def create(self, model, messages):
+                return NS(
+                    choices=[NS(message=NS(content="spec text"))],
+                    usage=NS(prompt_tokens=100, completion_tokens=20, total_tokens=120),
+                )
+
+        client = NS(chat=NS(completions=_FakeCompletions()))
+        result = extractor._extract_spec_with_llm(client, "def f(): pass", "python")
+        assert result == "spec text"
+        snapshot = telemetry.llm_usage_snapshot()
+        assert snapshot is not None
+        assert snapshot["total_tokens"] == 120
+        assert snapshot["prompt_tokens"] == 100
+    finally:
+        telemetry._reset_llm_usage()
