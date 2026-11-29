@@ -398,6 +398,9 @@ class BodyPorter:
             span.set_attribute("gen_ai.system", "openai-compatible")
             span.set_attribute("gen_ai.request.model", self.model)
             response = self.client.chat.completions.create(model=self.model, messages=messages)
+            # Without this, body-port LLM calls (often dozens per audit) are
+            # invisible to the llm_usage audit field, under-reporting consumer cost.
+            telemetry.record_response_tokens(response, model=self.model)
         return response.choices[0].message.content or ""
 
 

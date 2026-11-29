@@ -656,3 +656,31 @@ def test_a_rust_port_with_a_128_bit_integer_verifies_unbounded():
     (entry,) = BodyPorter(ScriptedClient('{"body": "x"}'), "m", mumei).port(rust, "rust", {"atoms": [atom]})
     assert "extra_args" not in mumei.verify.call_args.kwargs
     assert entry["integer_semantics"] == "unbounded"
+
+
+def test_porter_completion_records_token_usage_in_llm_usage_accumulator():
+    from agent import telemetry
+
+    class UsageClient:
+        def __init__(self) -> None:
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+
+        def _create(self, *, model: str, messages: list[dict]):
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))],
+                usage=SimpleNamespace(prompt_tokens=11, completion_tokens=7, total_tokens=18),
+            )
+
+    telemetry._reset_llm_usage()
+    try:
+        porter = BodyPorter(UsageClient(), "m", _stub_mumei({}))
+        porter._complete([{"role": "user", "content": "x"}])
+        snapshot = telemetry.llm_usage_snapshot()
+        assert snapshot == {
+            "calls": 1,
+            "prompt_tokens": 11,
+            "completion_tokens": 7,
+            "total_tokens": 18,
+        }
+    finally:
+        telemetry._reset_llm_usage()
