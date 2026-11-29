@@ -2403,3 +2403,28 @@ def test_is_expression_lowerable_plain_expression_unchanged():
     from agent.cross_validation_foreign import _is_expression_lowerable
 
     assert _is_expression_lowerable("amount_cents - fee", {"amount_cents", "fee"}, None, set())
+
+
+def test_python_str_param_types_as_mumei_str():
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    atoms = _infer_python_contracts(
+        "def name_len(name: str) -> int:\n    return len(name)\n"
+    )
+    param_types = {p.name: p.type for p in atoms[0].params}
+    assert param_types["name"] == "Str"
+
+
+def test_python_str_typing_negative_controls():
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    atoms = _infer_python_contracts(
+        "def mixed(a, b: str | None, c: int, d: str) -> int:\n    return c\n"
+    )
+    param_types = {p.name: p.type for p in atoms[0].params}
+    # Unannotated params, union wrappers and non-str scalars keep the i64
+    # encoding; only the plain ``str`` annotation maps to the mumei string type.
+    assert param_types["a"] == "i64"
+    assert param_types["b"] == "i64"
+    assert param_types["c"] == "i64"
+    assert param_types["d"] == "Str"
