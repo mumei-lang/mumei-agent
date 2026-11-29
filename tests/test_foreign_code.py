@@ -27,6 +27,7 @@ from agent.strategies.foreign_code_strategy_helpers import (
 )
 from agent.cross_validation import validate_foreign_code
 from agent.config import AgentConfig
+from agent.strategies.foreign_code_strategy import _source_has_function_declarations
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -12767,3 +12768,28 @@ def test_string_literal_postcondition_return_type_is_spelled_str():
     text = to_mumei_atom(spec)
     assert "-> Str {" in text
     assert "string" not in text.split("->")[1].split("{")[0]
+
+def test_python_protocol_stub_files_have_no_verifiable_declarations():
+    stub = (
+        "class C(Protocol):\n"
+        "    def connect(self) -> None:\n"
+        "        ...\n"
+        "    def close(self) -> None:\n"
+        "        pass\n"
+    )
+    assert _source_has_function_declarations(stub, "python") is False
+
+
+def test_python_docstring_only_function_is_not_a_verifiable_declaration():
+    assert _source_has_function_declarations('def f(x):\n    """doc"""\n', "python") is False
+
+
+def test_python_real_implementations_still_count_as_declarations():
+    assert _source_has_function_declarations("def f(x):\n    return x + 1\n", "python") is True
+    assert _source_has_function_declarations('def f(x):\n    """doc"""\n    return x\n', "python") is True
+    assert _source_has_function_declarations("def f(x):\n    raise NotImplementedError\n", "python") is True
+
+
+def test_python_mixed_stub_and_implementation_counts_as_declarations():
+    mixed = "def stub(x):\n    ...\n\ndef real(x):\n    return x\n"
+    assert _source_has_function_declarations(mixed, "python") is True
