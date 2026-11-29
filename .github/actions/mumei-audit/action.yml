@@ -79,6 +79,16 @@ outputs:
   migration_execution_operational_error_count:
     description: Number of migration execution candidates in operational_error state.
     value: ${{ steps.audit.outputs.migration_execution_operational_error_count }}
+  execution_log_entries:
+    description: >-
+      Total execution-chain log entries produced by mumei verify invocations during the audit,
+      or 0 when none. Nonzero means the installed mumei version writes execution logs and verify
+      ran; zero means either zero verify invocations or a mumei version predating the feature.
+      Numeric count only, no log content.
+    value: ${{ steps.execution_chain.outputs.execution_log_entries }}
+  execution_log_chain_count:
+    description: Number of independent execution chains staged into the evidence artifact.
+    value: ${{ steps.execution_chain.outputs.execution_log_chain_count }}
   evidence_verifier_ref:
     description: >-
       Full lowercase 40-hex commit SHA of the running action revision, suitable for fetching
@@ -367,6 +377,16 @@ runs:
           python "${{ github.action_path }}/scripts/annotate_audit.py" \
             --audit-json "$ACTION_STATE/audit.json"
         fi
+
+    - name: Collect execution chain logs
+      id: execution_chain
+      if: always() && steps.audit.outcome != 'skipped'
+      shell: bash
+      run: |
+        python "${{ github.action_path }}/scripts/collect_execution_chain_logs.py" \
+          --workspace "$GITHUB_WORKSPACE" \
+          --state-dir "$ACTION_STATE" \
+          --github-output "$GITHUB_OUTPUT" || echo "::warning::execution chain log collection failed; audit verdict unaffected."
 
     - name: Upload audit evidence artifact
       if: always()
