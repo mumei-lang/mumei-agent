@@ -3256,6 +3256,11 @@ def _is_expression_lowerable(
     return True
 
 
+def _is_mumei_string_type(return_type: str) -> bool:
+    """Whether a return type string denotes a Mumei string type in any spelling."""
+    return return_type.lower() in ("string", "str")
+
+
 def _ensures_for_return_expression(
     return_expr: str,
     return_type: str,
@@ -3266,10 +3271,11 @@ def _ensures_for_return_expression(
 ) -> str:
     """Build a Mumei ``ensures`` clause, falling back to ``true`` for unverifiable types."""
     # ``_mumei_return_type`` canonicalizes string types to the Mumei spelling
-    # ``Str``; compare case-insensitively so the guard fires for both
-    # spellings.  String equality is outside the encodable fragment, so any
-    # clause over a string result predictably fails lowering downstream.
-    if not return_expr or return_type.lower() == "string" or return_type == "Str":
+    # ``Str``; the guard must match the canonical spelling, not only the raw
+    # lowercase foreign annotation.  String equality is outside the encodable
+    # fragment, so any clause over a string result predictably fails lowering
+    # downstream.
+    if not return_expr or _is_mumei_string_type(return_type):
         return "true"
     stripped = return_expr.strip().rstrip(",")
     # Boolean literals are only meaningful as the RHS of a boolean equality.
@@ -3279,7 +3285,7 @@ def _ensures_for_return_expression(
     # nom parser combinator) is not the real return value.
     if return_type != "bool" and stripped in {"true", "false"}:
         return "true"
-    if not (return_type.lower() == "string" or return_type == "Str") and re.fullmatch(r'"[^"]*"', stripped):
+    if not _is_mumei_string_type(return_type) and re.fullmatch(r'"[^"]*"', stripped):
         return "true"
     if not _is_expression_lowerable(return_expr, param_names, known_constants, local_names, param_types=param_types):
         return "true"
