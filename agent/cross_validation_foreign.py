@@ -2936,7 +2936,9 @@ def _typescript_return_type(
     if lowered in {"boolean", "bool"}:
         return "bool"
     if lowered in {"string", "str"}:
-        return "string"
+        # Mumei spells the string type ``Str``; lowercase ``string`` is an
+        # unknown type and fails lowering after mumei#1521.
+        return "Str"
     # TypeScript type predicates (``value is SomeType``) and assertion
     # signatures (``asserts value is SomeType``) are always boolean-like.
     if re.search(r"\bis\s", lowered) or lowered.startswith("asserts "):

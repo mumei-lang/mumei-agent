@@ -190,7 +190,9 @@ def to_mumei_atom(
         re.search(r'result\s*==\s*"[^"]*"', clause) for clause in spec.postconditions
     ):
         # Named string types (e.g. backendplugin.Target) return string literals.
-        return_type = "string"
+        # The mumei string type is spelled ``Str``; lowercase ``string`` is an
+        # unknown type and fails lowering after mumei#1521.
+        return_type = "Str"
     requires = _join_contracts(spec.preconditions)
     if requires_labels:
         cleaned_preconditions = _clean_contracts(spec.preconditions)

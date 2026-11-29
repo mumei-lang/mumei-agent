@@ -2428,3 +2428,10 @@ def test_python_str_typing_negative_controls():
     assert param_types["b"] == "i64"
     assert param_types["c"] == "i64"
     assert param_types["d"] == "Str"
+
+
+def test_typescript_return_type_string_is_spelled_str():
+    from agent.cross_validation_foreign import _typescript_return_type
+
+    assert _typescript_return_type("string") == "Str"
+    assert _typescript_return_type("str") == "Str"
