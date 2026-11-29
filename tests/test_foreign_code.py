@@ -12489,3 +12489,49 @@ def test_mumei_type_str_maps_to_capital_str_spelling():
     # Byte-like types have no faithful mumei representation and fall back to
     # i64 rather than emitting the invalid lowercase ``string`` spelling.
     assert _mumei_type("[]byte") == "i64"
+
+
+def test_python_nullable_dereference_detected_when_unguarded():
+    from agent.strategies.foreign_code_strategy_helpers import _detect_python_safety_issues
+
+    issues = [
+        i
+        for i in _detect_python_safety_issues(
+            "def f(user: Optional[int] = None) -> int:\n    return user.value\n"
+        )
+        if "non-None" in i.message
+    ]
+    assert len(issues) == 1
+    assert issues[0].required_contracts == ("user is not None",)
+
+
+def test_python_nullable_dereference_suppression_lanes():
+    from agent.strategies.foreign_code_strategy_helpers import _detect_python_safety_issues
+
+    suppressed = {
+        "positive if guard": "def f(u: Optional[int]) -> int:\n    if u is not None:\n        return u.value\n    return 0\n",
+        "truthy if guard": "def f(u: Optional[int]) -> int:\n    if u:\n        return u.value\n    return 0\n",
+        "early exit is-None": "def f(u: int | None) -> int:\n    if u is None:\n        return 0\n    return u.value\n",
+        "early exit not-truthy": "def f(u=None) -> int:\n    if not u:\n        raise ValueError()\n    return u.value\n",
+        "and-chain narrowing": "def f(u: Optional[int]) -> bool:\n    return u is not None and u.bit_length() > 0\n",
+        "ternary guard": "def f(u: Optional[int]) -> int:\n    return u.value if u is not None else 0\n",
+        "non-nullable param": "def f(u: int) -> int:\n    return u.bit_length()\n",
+        "nested function excluded": "def f(u: Optional[int]) -> int:\n    def inner():\n        return u\n    return 0\n",
+    }
+    for label, src in suppressed.items():
+        hits = [i for i in _detect_python_safety_issues(src) if "non-None" in i.message]
+        assert hits == [], f"{label} should suppress but fired: {hits[0].message if hits else ''}"
+
+
+def test_python_nullable_dereference_negative_controls():
+    from agent.strategies.foreign_code_strategy_helpers import _detect_python_safety_issues
+
+    fires = {
+        "else-branch access not covered by positive guard": "def f(u: Optional[int]) -> int:\n    if u is not None:\n        return 0\n    return u.value\n",
+        "or-default idiom not suppression evidence": "def f(u: Optional[int]) -> int:\n    v = u or 0\n    return u.value\n",
+        "guard on different param": "def f(u: Optional[int], v: int) -> int:\n    if v is not None:\n        return u.value\n    return 0\n",
+        "access before early exit": "def f(u: Optional[int]) -> int:\n    a = u.value\n    if u is None:\n        return 0\n    return a\n",
+    }
+    for label, src in fires.items():
+        hits = [i for i in _detect_python_safety_issues(src) if "non-None" in i.message]
+        assert len(hits) >= 1, f"{label} should fire but did not"
