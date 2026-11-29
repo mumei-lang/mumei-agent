@@ -2211,7 +2211,10 @@ def _infer_go_contracts(code: str) -> list[MumeiContractAtom]:
         return_expr = _normalize_foreign_expression(raw_return_expr, known_constants, "go")
         mumei_return_type = _mumei_return_type(return_type)
         if mumei_return_type in ("i64", "u64") and _is_go_string_literal(raw_return_expr):
-            mumei_return_type = "string"
+            # Mumei's string type is spelled ``Str``; lowercase ``string`` is
+            # not a known type and falls through to the integer sort in
+            # verification (hard error since the upstream fail-closed change).
+            mumei_return_type = "Str"
         param_names = {p.name for p in params}
         local_names = _local_variable_names(body, "go")
         nillable_param_names = [param.name for param in params if param.name in nillable_names]
