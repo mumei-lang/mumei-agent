@@ -78,6 +78,7 @@ from agent.audit_reporting import (
     _string_value,
     _verification_issue_strings,
     _function_verification_from_foreign_result,
+    _overlay_refuted_function_evidence,
     _verification_status_from_foreign_result,
     _verification_tool_failure_without_evidence,
 )
@@ -693,9 +694,13 @@ class AuditPipeline:
             and not verification_violations
             and not malformed_extraction_issues
         )
-        function_verification = _function_verification_from_foreign_result(
-            foreign_result,
-            spec_health_issues=spec_health_issues,
+        function_verification = _overlay_refuted_function_evidence(
+            _function_verification_from_foreign_result(
+                foreign_result,
+                spec_health_issues=spec_health_issues,
+            ),
+            counterexample_values=counterexample_values,
+            native_replays=native_replays,
         )
         result = AuditResult(
             success=success,

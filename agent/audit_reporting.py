@@ -664,6 +664,46 @@ def _function_verification_from_foreign_result(
     return mapping
 
 
+def _overlay_refuted_function_evidence(
+    mapping: dict[str, str] | None,
+    *,
+    counterexample_values: list[dict[str, object]] | None = None,
+    native_replays: list[dict[str, object]] | None = None,
+) -> dict[str, str] | None:
+    """Overlay per-function refutation evidence onto the verification mapping.
+
+    The Z3 lane mapping alone misses evidence produced by later lanes:
+    body-port refutations with counterexamples, spec/code cross-check
+    refutations and native-replay ``violates`` verdicts are all proof-backed
+    defect evidence against the named function — stronger than any
+    verified/unverifiable lane status, so the evidence wins. Reconcile-dropped
+    port counterexamples never reach here: the overlay consumes the final
+    ``counterexample_values`` list, after translation-error drops. Entries
+    whose owner cannot be named (``unknown``) never guess a target.
+    """
+    refuted: set[str] = set()
+    for entry in counterexample_values or []:
+        if not isinstance(entry, dict):
+            continue
+        name = _string_value(entry.get("function_name"), "")
+        if name and name != "unknown":
+            refuted.add(name)
+    for entry in native_replays or []:
+        if not isinstance(entry, dict):
+            continue
+        if _string_value(entry.get("verdict"), "") != "violates":
+            continue
+        name = _string_value(entry.get("function"), "")
+        if name:
+            refuted.add(name)
+    if not refuted:
+        return mapping
+    overlaid = dict(mapping or {})
+    for name in sorted(refuted):
+        overlaid[name] = "refuted"
+    return overlaid or mapping
+
+
 def _counterexample_value_dicts(result: dict[str, object]) -> list[dict]:
     values: list[dict] = []
     for report in _counterexample_reports(result):
@@ -1122,6 +1162,12 @@ def _aggregate_directory_fixed_keys(result: AuditDirectoryResult) -> None:
     file-label prefix (so attribution is preserved) and taking the worst-of
     verification verdict. ``file_results`` still carries the per-file detail.
     """
+    function_verification: dict[str, dict[str, str]] = {}
+    for file_result in result.file_results:
+        if file_result.function_verification:
+            label = _directory_file_label(result.source_dir, file_result.source_file)
+            function_verification[label] = dict(file_result.function_verification)
+    result.function_verification = function_verification or None
     spec_health: list[str] = []
     violations: list[str] = []
     gaps: list[str] = []
