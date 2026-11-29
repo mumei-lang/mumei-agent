@@ -13690,6 +13690,14 @@ def _python_nullable_dereference_issues(node: ast.FunctionDef) -> list[ForeignSa
     nullable = _python_nullable_params(node)
     if not nullable:
         return []
+    # Opt-in: syntax-only narrowing cannot prove the dominant real-world
+    # idioms (instance-attribute defaults, factory coercion), so default-off
+    # per the 5-repo FP measurement (~94%).  Reading the env default through
+    # AgentConfig keeps the detection helpers free of scattered os.getenv.
+    from agent.config import AgentConfig
+
+    if not AgentConfig().enable_nullable_dereference_detection:
+        return []
     parent = {child: n for n in ast.walk(node) for child in ast.iter_child_nodes(n)}
 
     def _enclosing_function(n: ast.AST) -> ast.AST | None:

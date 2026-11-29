@@ -127,6 +127,9 @@ class AgentConfig:
         default_factory=lambda: int(os.getenv("NLAE_MULTI_AGENT_MAX_ROUNDS", "2"))
     )
     enable_code_to_spec: bool = field(default_factory=lambda: _env_bool("ENABLE_CODE_TO_SPEC", True))
+    enable_nullable_dereference_detection: bool = field(
+        default_factory=lambda: _env_bool("ENABLE_NULLABLE_DEREFERENCE_DETECTION")
+    )
     enable_generation_health_check: bool = field(
         default_factory=lambda: _env_bool("ENABLE_GENERATION_HEALTH_CHECK", True)
     )

@@ -8,7 +8,7 @@ description: "Generated reference for mumei-agent environment variables and defa
 
 **`ENABLE_*` toggles on by default:** `ENABLE_CHARTER_GUARD`, `ENABLE_EROSION_GUARD`, `ENABLE_CODE_TO_SPEC`, `ENABLE_GENERATION_HEALTH_CHECK`, `ENABLE_SPEC_CODE_MAPPING`, `ENABLE_AMBIGUITY_DETECTION`, `ENABLE_INTENT_TRACKING`, `ENABLE_CONTRACT_ISOLATION`, `ENABLE_CEGIS_LOOP`.
 
-**Opt-in `ENABLE_*` toggles:** `ENABLE_DENSE_PROPERTIES`, `ENABLE_LATENT_DEBUG`, `ENABLE_LATENT_PROTOCOL`, `ENABLE_NLAE_MULTI_AGENT`, `ENABLE_SELF_CORRECTION`, `ENABLE_VISUALIZER_SYNC`, `ENABLE_LEAN_AI_PROOF`.
+**Opt-in `ENABLE_*` toggles:** `ENABLE_NULLABLE_DEREFERENCE_DETECTION`, `ENABLE_DENSE_PROPERTIES`, `ENABLE_LATENT_DEBUG`, `ENABLE_LATENT_PROTOCOL`, `ENABLE_NLAE_MULTI_AGENT`, `ENABLE_SELF_CORRECTION`, `ENABLE_VISUALIZER_SYNC`, `ENABLE_LEAN_AI_PROOF`.
 
 Unset optional values are shown as `unset`; toggle defaults are `on` or `off`.
 
@@ -54,6 +54,7 @@ Unset optional values are shown as `unset`; toggle defaults are `on` or `off`.
 | Variable | Kind | Default | Description |
 |---|---|---|---|
 | `ENABLE_CODE_TO_SPEC` | toggle | on | The code-to-spec extraction flow returns a disabled result instead of extracting a Mumei spec when this flag is off; enabled by default. |
+| `ENABLE_NULLABLE_DEREFERENCE_DETECTION` | toggle | off | Python foreign-code audits report possible dereferences of None-admitting (Optional/union-None/None-default) parameters; opt-in because syntax-only narrowing analysis cannot prove the dominant instance-attribute/factory-coercion idioms, so findings are predominantly false positives in real-world code. |
 | `ENABLE_GENERATION_HEALTH_CHECK` | toggle | on | Code-generation flows run `GenerationHealthChecker` against prior examples before accepting generated code; enabled by default. |
 | `ENABLE_SPEC_CODE_MAPPING` | toggle | on | Generation and repair flows attach or update spec-to-code mapping metadata for generated and fixed code; enabled by default. |
 | `ENABLE_AMBIGUITY_DETECTION` | toggle | on | `extract-spec` adds LLM-based ambiguity findings to the extraction result when LLM detection is requested; enabled by default. |
