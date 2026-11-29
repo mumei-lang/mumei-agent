@@ -106,7 +106,7 @@ from agent.strategies.foreign_code_strategy import (
     _source_has_function_declarations,
 )
 from agent.strategies.foreign_code_strategy_helpers import (
-    _hash_guard_trace_payload,
+    _solidity_certificate_hash,
     build_solidity_guard_trace_proof_certificate,
     extract_solidity_access_control_atoms,
     extract_solidity_cei_atoms,
@@ -553,8 +553,7 @@ class AuditPipeline:
                 ]
                 # Recompute the integrity fingerprint over the merged atom list;
                 # the builder hashed only the guard-trace subset.
-                proof_certificate["certificate_hash"] = _hash_guard_trace_payload(
-                    source_label,
+                proof_certificate["certificate_hash"] = _solidity_certificate_hash(
                     proof_certificate["atoms"],
                 )
             lean_bridge_result: dict[str, object] | None = None

@@ -12804,7 +12804,7 @@ def build_solidity_guard_trace_proof_certificate(
         "atoms": atoms,
         "package_name": package_name or Path(file_name).stem or "solidity",
         "package_version": package_version,
-        "certificate_hash": _hash_guard_trace_payload(file_name, atoms),
+        "certificate_hash": _solidity_certificate_hash(atoms),
         "all_verified": False,
     }
 
@@ -12821,11 +12821,13 @@ def _build_solidity_guard_trace_atom(
 ) -> dict[str, object]:
     safe_name = _safe_identifier(f"{function_name}_guard_trace")
     theorem_goal = _solidity_guard_trace_theorem_goal(guard_ops, expected_outcome)
+    # content_hash covers semantic content only: the audit path is provenance
+    # (recorded in translator_ir.provenance_span), and hashing it made hashes
+    # non-reproducible across checkouts and machines (mumei-agent#1445).
     content_hash = _hash_guard_trace_payload(
         function_name,
         guard_ops,
         expected_outcome,
-        source_file,
         body,
     )
     body_summary = (
@@ -12887,6 +12889,29 @@ def _solidity_guard_trace_theorem_goal(guard_ops: list[str], expected_outcome: s
 def _hash_guard_trace_payload(*parts: object) -> str:
     payload = json.dumps(parts, sort_keys=True, default=str, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _solidity_certificate_hash(atoms: object) -> str:
+    """Integrity fingerprint over a certificate's merged atom list.
+
+    Hashes only the content-addressing fields (atom name + content_hash), not
+    the full atom dicts: the atoms embed provenance spans with the runtime
+    audit path, so hashing whole atoms reintroduces the path dependence that
+    made certificate hashes non-reproducible across checkouts and machines
+    (mumei-agent#1445). The per-atom content_hash already covers the semantic
+    payload, so the reduction is lossless for integrity purposes.
+    """
+    if not isinstance(atoms, list):
+        return _hash_guard_trace_payload(atoms)
+    entries = sorted(
+        (
+            str(atom.get("name", "")),
+            str(atom.get("content_hash", "")),
+        )
+        for atom in atoms
+        if isinstance(atom, dict)
+    )
+    return _hash_guard_trace_payload(entries)
 
 
 def extract_solidity_access_control_atoms(
@@ -12952,7 +12977,7 @@ def build_solidity_access_control_proof_certificate(
         "atoms": atoms,
         "package_name": package_name or Path(file_name).stem or "solidity",
         "package_version": package_version,
-        "certificate_hash": _hash_guard_trace_payload(file_name, atoms),
+        "certificate_hash": _solidity_certificate_hash(atoms),
         "all_verified": False,
     }
 
@@ -12973,7 +12998,6 @@ def _build_solidity_access_control_atom(
         function_name,
         access_ops,
         expected_outcome,
-        source_file,
         body,
     )
     body_summary = (
@@ -13134,7 +13158,7 @@ def build_solidity_cei_proof_certificate(
         "atoms": atoms,
         "package_name": package_name or Path(file_name).stem or "solidity",
         "package_version": package_version,
-        "certificate_hash": _hash_guard_trace_payload(file_name, atoms),
+        "certificate_hash": _solidity_certificate_hash(atoms),
         "all_verified": False,
     }
 
@@ -13154,7 +13178,6 @@ def _build_solidity_cei_atom(
         function_name,
         cei_ops,
         expected_outcome,
-        source_file,
         body,
     )
     ordered = expected_outcome != "none"

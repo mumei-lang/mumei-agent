@@ -88,7 +88,7 @@ from agent.cross_validation_foreign import (
     _with_source_lines,
 )
 from agent.strategies.foreign_code_strategy_helpers import (
-    _hash_guard_trace_payload,
+    _solidity_certificate_hash,
     build_solidity_guard_trace_proof_certificate,
     extract_solidity_access_control_atoms,
     extract_solidity_cei_atoms,
@@ -994,8 +994,7 @@ def _build_solidity_guard_trace_proof_certificate(
     ]
     # Recompute the integrity fingerprint over the merged atom list; the builder
     # hashed only the guard-trace subset.
-    cert["certificate_hash"] = _hash_guard_trace_payload(
-        "<inline:solidity>",
+    cert["certificate_hash"] = _solidity_certificate_hash(
         cert["atoms"],
     )
     if not cert.get("atoms"):
