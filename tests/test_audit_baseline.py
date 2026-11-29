@@ -173,10 +173,24 @@ def test_sarif_marks_suppressed_and_new_findings_with_baseline_state() -> None:
     apply_baseline(result, {suppressed})
     rows = sarif_document(result)["runs"][0]["results"]
     assert rows[0]["baselineState"] == "unchanged"
+    # baselineState alone does not suppress the alert in code scanning; the
+    # SARIF suppressions array carries the machine-readable record.
+    assert rows[0]["suppressions"] == [
+        {
+            "kind": "external",
+            "status": "accepted",
+            "justification": (
+                "Pre-existing finding adopted into the audit baseline "
+                "at baseline creation; not a new regression."
+            ),
+        }
+    ]
 
     apply_baseline(result, set())
     rows = sarif_document(result)["runs"][0]["results"]
     assert rows[0]["baselineState"] == "new"
+    # Non-suppressed rows are unaffected: no suppressions key at all.
+    assert "suppressions" not in rows[0]
 
 def test_python_module_dispatch_uses_fail_on_policy(monkeypatch) -> None:
     result = _result()
