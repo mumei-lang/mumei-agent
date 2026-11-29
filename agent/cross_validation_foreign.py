@@ -469,7 +469,7 @@ def _python_function_contract(
 ) -> tuple[str, str]:
     abs_param = _absolute_value_param(function_node)
     if abs_param:
-        return f"result >= 0 && (result == {abs_param} or result == -{abs_param})", abs_param
+        return f"result >= 0 && (result == {abs_param} || result == -{abs_param})", abs_param
     return_expr = _single_return_expr(function_node)
     if not return_expr:
         return "true", return_expr
@@ -481,12 +481,164 @@ def _python_function_contract(
     # Emit mumei's canonical boolean literal spelling so the ensures clause
     # (``result == true``) lowers as a boolean equality rather than a comparison
     # against a fabricated ``True`` symbol.
-    return f"result == {_canonical_boolean_literal(return_expr)}", return_expr
+    translated = _translate_python_expression(return_expr)
+    if translated is None:
+        # Anything without an exact-mechanical mumei translation (floor
+        # division, modulo, true division, bitwise/shift operators, container
+        # literals, keyword calls, ...) is an honest vacuous fallback rather
+        # than a verbatim copy that corrupts or mislowers the spec.
+        return "true", return_expr
+    return f"result == {translated}", return_expr
 
 
-def _canonical_boolean_literal(expr: str) -> str:
-    """Rewrite a bare Python ``True``/``False`` return to mumei's ``true``/``false``."""
-    return {"True": "true", "False": "false"}.get(expr.strip(), expr)
+_PYTHON_BINOP_TRANSLATION: dict[type, str] = {
+    ast.Add: "+",
+    ast.Sub: "-",
+    ast.Mult: "*",
+}
+
+_PYTHON_CMPOP_TRANSLATION: dict[type, str] = {
+    ast.Eq: "==",
+    ast.NotEq: "!=",
+    ast.Lt: "<",
+    ast.LtE: "<=",
+    ast.Gt: ">",
+    ast.GtE: ">=",
+}
+
+
+def _translate_python_expr_node(node: ast.AST) -> str | None:
+    """Translate a Python expression AST into exact mumei syntax, or return ``None``.
+
+    Only exact-mechanical translations are performed: boolean connectives and
+    literals, arithmetic operators whose semantics agree between Python and
+    mumei, comparisons, plain calls/attributes/subscripts. Anything else —
+    including ``//`` and ``%`` (Python rounds toward negative infinity, mumei
+    truncates toward zero), ``/`` (Python true division yields a float, not an
+    integer quotient), power, bitwise/shift operators, chained calls with
+    keyword arguments, and container literals — is not representable without a
+    silent semantic change, so the caller must fall back honestly.
+    """
+    if isinstance(node, ast.Constant):
+        if node.value is True:
+            return "true"
+        if node.value is False:
+            return "false"
+        if isinstance(node.value, bool):
+            return None
+        if isinstance(node.value, int):
+            return str(node.value)
+        if isinstance(node.value, float):
+            return repr(node.value)
+        return None
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.BinOp):
+        op = _PYTHON_BINOP_TRANSLATION.get(type(node.op))
+        if op is None:
+            return None
+        left = _translate_python_expr_node(node.left)
+        right = _translate_python_expr_node(node.right)
+        if left is None or right is None:
+            return None
+        return f"({left} {op} {right})"
+    if isinstance(node, ast.BoolOp):
+        if isinstance(node.op, ast.And):
+            joiner = " && "
+        elif isinstance(node.op, ast.Or):
+            joiner = " || "
+        else:
+            return None
+        parts = [_translate_python_expr_node(value) for value in node.values]
+        if len(parts) < 2 or any(part is None for part in parts):
+            return None
+        return "(" + joiner.join(parts) + ")"  # type: ignore[arg-type]
+    if isinstance(node, ast.UnaryOp):
+        operand = _translate_python_expr_node(node.operand)
+        if operand is None:
+            return None
+        if isinstance(node.op, ast.Not):
+            return f"!({operand})"
+        if isinstance(node.op, ast.USub):
+            return f"-({operand})"
+        if isinstance(node.op, ast.UAdd):
+            return f"({operand})"
+        return None
+    if isinstance(node, ast.Compare):
+        if len(node.ops) != 1 or len(node.comparators) != 1:
+            return None
+        op = _PYTHON_CMPOP_TRANSLATION.get(type(node.ops[0]))
+        if op is None:
+            return None
+        left = _translate_python_expr_node(node.left)
+        right = _translate_python_expr_node(node.comparators[0])
+        if left is None or right is None:
+            return None
+        return f"({left} {op} {right})"
+    if isinstance(node, ast.Call):
+        if node.keywords or any(isinstance(arg, ast.Starred) for arg in node.args):
+            return None
+        if isinstance(node.func, ast.Name):
+            func = node.func.id
+        elif isinstance(node.func, ast.Attribute):
+            receiver = _translate_python_expr_node(node.func.value)
+            if receiver is None:
+                return None
+            func = f"{receiver}.{node.func.attr}"
+        else:
+            return None
+        args = [_translate_python_expr_node(arg) for arg in node.args]
+        if any(arg is None for arg in args):
+            return None
+        return f"{func}({', '.join(args)})"  # type: ignore[arg-type]
+    if isinstance(node, ast.Attribute):
+        receiver = _translate_python_expr_node(node.value)
+        if receiver is None:
+            return None
+        return f"{receiver}.{node.attr}"
+    if isinstance(node, ast.Subscript):
+        value = _translate_python_expr_node(node.value)
+        index = _translate_python_expr_node(node.slice)
+        if value is None or index is None:
+            return None
+        return f"{value}[{index}]"
+    return None
+
+
+def _outer_parens_wrap_everything(expression: str) -> bool:
+    if not (expression.startswith("(") and expression.endswith(")")):
+        return False
+    depth = 0
+    for index, char in enumerate(expression):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index == len(expression) - 1
+    return False
+
+
+def _translate_python_expression(expression: str) -> str | None:
+    """Translate Python expression text into exact mumei syntax, or ``None``."""
+    try:
+        tree = ast.parse(expression, mode="eval")
+    except (SyntaxError, ValueError):
+        return None
+    translated = _translate_python_expr_node(tree.body)
+    if translated is None:
+        return None
+    # Every compound translation is fully parenthesized internally, so the
+    # outermost layer is redundant *except* when the root operator binds
+    # looser than or equal to ``==`` in mumei: stripping the parens of a
+    # boolean connective or comparison would re-bind the equality in
+    # ``result == ...`` (``result == a && b`` is not ``result == (a && b)``,
+    # and chained ``==`` is not nested equality).
+    if isinstance(tree.body, (ast.BoolOp, ast.Compare)):
+        return translated
+    if _outer_parens_wrap_everything(translated):
+        return translated[1:-1]
+    return translated
 
 
 def _direct_returns(node: ast.AST) -> list[ast.Return]:

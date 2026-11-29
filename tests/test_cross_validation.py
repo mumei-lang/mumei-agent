@@ -2322,12 +2322,57 @@ def test_python_ensures_string_literal_call_falls_back_to_true():
     assert atoms["post_payment"].ensures == "true"
 
 
-def test_python_ensures_plain_return_expression_unchanged():
+def test_python_ensures_floor_division_falls_back_to_true():
     from agent.cross_validation_foreign import _infer_python_contracts
 
+    # Python ``//`` floors toward negative infinity while mumei ``/`` truncates
+    # toward zero; there is no exact-mechanical translation, so the ensures is
+    # an honest vacuous fallback rather than a silent semantic change. Even
+    # positive literals must not be rewritten to ``/``.
     code = "def fee_cents(amount_cents, basis_points):\n    return amount_cents * basis_points // 10_000\n"
     atoms = {atom.name: atom for atom in _infer_python_contracts(code)}
-    assert atoms["fee_cents"].ensures != "true"
+    assert atoms["fee_cents"].ensures == "true"
+
+
+def test_python_ensures_modulo_and_true_division_fall_back_to_true():
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    # ``%`` takes the divisor's sign in Python but the dividend's in mumei/Rust,
+    # and ``/`` is float true division in Python — neither translates exactly.
+    code = (
+        "def mod(x, y):\n    return x % y\n"
+        "def div(x, y):\n    return x / y\n"
+    )
+    atoms = {atom.name: atom for atom in _infer_python_contracts(code)}
+    assert atoms["mod"].ensures == "true"
+    assert atoms["div"].ensures == "true"
+
+
+def test_python_ensures_plain_arithmetic_expression_unchanged():
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    code = "def fee_cents(amount_cents, basis_points):\n    return amount_cents * basis_points\n"
+    atoms = {atom.name: atom for atom in _infer_python_contracts(code)}
+    assert atoms["fee_cents"].ensures == "result == amount_cents * basis_points"
+
+
+def test_python_ensures_boolean_connectives_translate_exactly():
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    code = "def is_valid(x):\n    return x > 0 and x < 100\n"
+    atoms = {atom.name: atom for atom in _infer_python_contracts(code)}
+    assert atoms["is_valid"].ensures == "result == ((x > 0) && (x < 100))"
+
+
+def test_python_ensures_string_literal_never_rewritten():
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    # String constants are not translated at all, so operators inside string
+    # literals can never be corrupted by translation; the whole expression
+    # falls back honestly.
+    code = 'def f(x):\n    return x == "a//b and c"\n'
+    atoms = {atom.name: atom for atom in _infer_python_contracts(code)}
+    assert atoms["f"].ensures == "true"
 
 
 def test_python_ensures_numeric_literal_call_argument_unchanged():
