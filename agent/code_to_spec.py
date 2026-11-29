@@ -553,6 +553,10 @@ class CodeToSpecExtractor:
                     {"role": "user", "content": prompt},
                 ],
             )
+            # The file-proportional NL extraction call is the dominant audit
+            # token cost; without recording it the llm_usage audit field
+            # under-reported by ~73% on large files.
+            telemetry.record_response_tokens(response, model=self.config.model)
         return response.choices[0].message.content or ""
 
     def _infer_domain(self, code: str, language: str) -> str:
