@@ -476,6 +476,47 @@ _BYTE_LIKE_TYPE_RE = re.compile(
 )
 
 
+# Container type arguments that have an exact 1-dimensional mumei array
+# representation. Python host lists are dynamically sized while mumei arrays
+# are fixed-length, but spec verification only reasons about the length
+# symbolically (`len(x)`), so the mapping is faithful for contract checking;
+# migration evidence consumers should keep the fixed-length caveat in mind.
+_ARRAY_ELEMENT_TYPES: dict[str, str] = {
+    "int": "[i64]",
+    "integer": "[i64]",
+    "i64": "[i64]",
+    "str": "[Str]",
+    "string": "[Str]",
+    "float": "[f64]",
+    "double": "[f64]",
+    "f64": "[f64]",
+}
+
+_ARRAY_CONTAINER_NAMES = {"list", "sequence"}
+
+
+def _mumei_array_type(type_name: str) -> str | None:
+    """Map a 1-dimensional container type to a mumei array type, or ``None``.
+
+    Bare containers, nested containers, heterogeneous/unknown element types,
+    tuples, dicts and sets stay unrepresentable (``None``) so type fidelity
+    accounting keeps treating them as unfaithful.
+    """
+    normalized = _python_type_name(type_name).strip()
+    java_match = re.fullmatch(r"([A-Za-z_][\w.]*)\[\]", normalized.replace(" ", ""))
+    if java_match:
+        element = java_match.group(1).rsplit(".", 1)[-1].lower()
+        return _ARRAY_ELEMENT_TYPES.get(element)
+    generic_match = re.fullmatch(r"([A-Za-z_]\w*)\s*\[\s*([^\[\]]+?)\s*\]", normalized)
+    if not generic_match:
+        return None
+    container = generic_match.group(1).lower()
+    if container not in _ARRAY_CONTAINER_NAMES:
+        return None
+    element = generic_match.group(2).strip().lower()
+    return _ARRAY_ELEMENT_TYPES.get(element)
+
+
 def _mumei_type(type_name: str) -> str:
     normalized = _python_type_name(type_name).strip()
     normalized = normalized.removeprefix("Promise<").removesuffix(">")
@@ -488,6 +529,13 @@ def _mumei_type(type_name: str) -> str:
         # than defaulting to i64, mirroring the Solidity bytes->string
         # convention, so migration skeletons keep type fidelity (#283).
         return "string"
+    if re.fullmatch(r"\[(i64|u64|f64|Str|bool)\]", normalized.replace(" ", "")):
+        # Already a mumei array type: mapping must be idempotent because
+        # extraction stores mapped types and the skeleton builder maps again.
+        return normalized.replace(" ", "")
+    array_type = _mumei_array_type(type_name)
+    if array_type is not None:
+        return array_type
     normalized = normalized.removesuffix("[]").strip()
     normalized_lower = normalized.lower()
     if normalized_lower in {"int", "integer", "number", "i8", "i16", "i32", "i64", "isize"}:

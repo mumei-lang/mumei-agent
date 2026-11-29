@@ -1464,3 +1464,26 @@ def test_migration_execution_type_fidelity_uses_resolved_definition_for_deduped_
     assert len(fidelity) == 1
     assert "unrepresentable parameter types [group]" in fidelity[0]
     assert "self" not in fidelity[0]
+
+
+def test_type_fidelity_list_param_is_representable():
+    from agent.migration_execution import _python_definition_type_fidelity
+
+    source = (
+        "def average_expense(amounts: list[int]) -> int:\n"
+        "    return round(sum(amounts) / len(amounts))\n"
+    )
+    assert _python_definition_type_fidelity(source, (1, 2)) is None
+
+
+def test_type_fidelity_unrepresentable_containers_stay_blockers():
+    from agent.migration_execution import _python_definition_type_fidelity
+
+    source = (
+        "def bad(x: list[dict], y: list, z: list[list[int]]) -> dict:\n"
+        "    return {}\n"
+    )
+    fidelity = _python_definition_type_fidelity(source, (1, 2))
+    assert fidelity is not None
+    assert fidelity["unrepresentable_params"] == ["x", "y", "z"]
+    assert fidelity["return_unrepresentable"] is True

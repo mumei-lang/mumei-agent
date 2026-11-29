@@ -12331,3 +12331,36 @@ def test_python_marker_preconditions_still_in_audit_channel():
     )
     assert specs[0].preconditions == ["b != 0"]
     assert specs[0].inferred_preconditions == []
+
+
+def test_mumei_type_maps_one_dimensional_lists_to_arrays():
+    from agent.strategies.foreign_code_strategy_helpers import _mumei_type
+
+    assert _mumei_type("list[int]") == "[i64]"
+    assert _mumei_type("List[int]") == "[i64]"
+    assert _mumei_type("typing.List[int]") == "[i64]"
+    assert _mumei_type("list[str]") == "[Str]"
+    assert _mumei_type("Sequence[str]") == "[Str]"
+    assert _mumei_type("list[float]") == "[f64]"
+    # Java-style array suffix keeps the array dimension instead of stripping it.
+    assert _mumei_type("int[]") == "[i64]"
+    assert _mumei_type("str[]") == "[Str]"
+
+
+def test_mumei_type_unrepresentable_containers_stay_scalar():
+    from agent.strategies.foreign_code_strategy_helpers import _mumei_type
+
+    # Bare containers, nested containers, unknown/higher-order element types
+    # and non-sequence containers stay unrepresentable (i64 fallthrough).
+    for type_name in ["list", "list[dict]", "list[list[int]]", "dict[str, int]", "tuple[int, int]", "set[int]", "Iterable[int]"]:
+        assert _mumei_type(type_name) == "i64", type_name
+
+
+def test_python_extraction_list_param_maps_to_array_type():
+    from agent.strategies.foreign_code_strategy import ForeignCodeExtractor
+    from agent.strategies.foreign_code_strategy_helpers import _mumei_type
+
+    spec = ForeignCodeExtractor().extract_python(
+        "def average_expense(amounts: list[int]) -> int:\n    return round(sum(amounts) / len(amounts))\n"
+    )
+    assert _mumei_type(spec[0].params["amounts"]) == "[i64]"
