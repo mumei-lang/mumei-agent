@@ -1321,6 +1321,22 @@ def test_to_mumei_atom_maps_byte_slice_types_to_string() -> None:
     assert "trusted atom FromHex(s: Str, b: i64) -> i64 {" in atom
 
 
+def test_mumei_type_maps_none_void_unit_to_unit_type() -> None:
+    """None/void/unit annotations mean the function returns no value.
+
+    The mumei unit type ``()`` is the honest spelling — a boolean encoding
+    would let ``result``-bearing clauses read arbitrary meaning into a
+    valueless return, and the value-based inference lane already maps
+    ``None`` returns to ``()``.
+    """
+    from agent.strategies.foreign_code_strategy_helpers import _mumei_type
+
+    assert _mumei_type("None") == "()"
+    assert _mumei_type("void") == "()"
+    assert _mumei_type("unit") == "()"
+    assert _mumei_type("()") == "()"
+
+
 def test_mumei_type_maps_byte_and_buffer_types() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _mumei_type
 

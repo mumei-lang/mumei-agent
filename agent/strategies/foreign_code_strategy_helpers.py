@@ -624,7 +624,10 @@ def _mumei_type(type_name: str) -> str:
         # verification.
         return "Str"
     if normalized_lower in {"none", "void", "unit", "()"}:
-        return "bool"
+        # A None/void/unit annotation means the function returns no value,
+        # not a boolean: ``()`` is the honest mumei spelling and matches the
+        # value-based inference lane (``_mumei_type_from_python_value``).
+        return "()"
     return "i64"
 
 def _default_literal(type_name: str) -> str:
