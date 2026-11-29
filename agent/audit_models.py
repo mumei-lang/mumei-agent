@@ -61,7 +61,6 @@ class AuditResult:
     # Additive machine-readable projections derived from the fixed audit keys.
     findings: list[dict] = field(default_factory=list, kw_only=True)
     triage: dict = field(default_factory=dict, kw_only=True)
-    # Cumulative process-wide LLM token usage (calls/prompt/completion/total)
     # at the time this result finalized — additive observability for consumer
     # cost estimation. Token counts only, never prices: consumers multiply by
     # their provider's current rates. ``None`` when no LLM call reported usage
@@ -84,6 +83,14 @@ class AuditResult:
     # audited source; never guesses — unknown provenance is ``none``.
     # ``None`` when no atoms were extracted.
     spec_provenance: dict[str, dict[str, list[dict]]] | None = field(default=None, kw_only=True)
+    # Additive finding-triage summary projection: counts of ``findings``
+    # rows by triage bucket plus actionable/non-actionable totals.
+    # ``actionable`` rows (code_review, spec_review) are findings a
+    # consumer can act on; model_limitation/operational rows are evidence
+    # about the audit tooling itself, not the audited code. Derived
+    # projection only — the ``findings`` rows and their fingerprints are
+    # unchanged. ``None`` when no findings projection was built.
+    finding_summary: dict | None = field(default=None, kw_only=True)
     proof_certificate: dict[str, object] | None = None
     lean_bridge: dict[str, object] | None = None
     report: str = ""
@@ -126,6 +133,12 @@ class AuditDirectoryResult:
     finding_counts: dict[str, int] = field(default_factory=dict)
     findings: list[dict] = field(default_factory=list, kw_only=True)
     triage: dict = field(default_factory=dict, kw_only=True)
+    # Additive finding-triage summary projection, same shape and
+    # semantics as ``AuditResult.finding_summary``: counts by triage
+    # bucket with actionable (code_review/spec_review) vs non-actionable
+    # totals. Derived only — directory ``findings`` rows and fingerprints
+    # are unchanged.
+    finding_summary: dict | None = field(default=None, kw_only=True)
     # Cumulative process-wide LLM token usage (calls/prompt/completion/total)
     # at the time this result finalized — additive observability for consumer
     # cost estimation. Token counts only, never prices: consumers multiply by
