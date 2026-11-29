@@ -957,6 +957,69 @@ def test_build_solidity_guard_trace_proof_certificate_from_vulnerable_fixture() 
     assert cert["all_verified"] is False
 
 
+def test_solidity_certificate_hashes_are_independent_of_source_file_path() -> None:
+    # Regression for mumei-agent#1445: content/certificate hashes previously
+    # mixed the runtime audit path into the payload, so the same file audited
+    # from different absolute paths produced different hashes and false
+    # positive spec-drift across checkouts or machines.
+    source = (FIXTURES / "sample_solidity_vulnerable.sol").read_text(encoding="utf-8")
+
+    def build_at(path: str) -> dict:
+        return build_solidity_guard_trace_proof_certificate(
+            source,
+            source_file=path,
+            package_name="sample_solidity_vulnerable",
+            package_version="0",
+            mumei_version="agent",
+            timestamp="2026-07-06T00:00:00Z",
+        )
+
+    first = build_at("/tmp/run-a-copy/src/sample_solidity_vulnerable.sol")
+    second = build_at("/var/tmp/other-checkout/contracts/sample_solidity_vulnerable.sol")
+
+    first_atoms = {atom["name"]: atom for atom in first["atoms"]}
+    second_atoms = {atom["name"]: atom for atom in second["atoms"]}
+    assert set(first_atoms) == set(second_atoms)
+    for name in first_atoms:
+        assert first_atoms[name]["content_hash"] == second_atoms[name]["content_hash"]
+        assert first_atoms[name]["proof_hash"] == second_atoms[name]["proof_hash"]
+    assert first["certificate_hash"] == second["certificate_hash"]
+
+    # Provenance still records the audited path; only the hash inputs changed.
+    assert first["file"] != second["file"]
+
+    # Negative control: a genuine content change still changes the hashes.
+    mutated = source.replace("withdrawAll", "withdrawEverything")
+    changed = build_solidity_guard_trace_proof_certificate(
+        mutated,
+        source_file="/tmp/run-a-copy/src/sample_solidity_vulnerable.sol",
+        package_name="sample_solidity_vulnerable",
+        package_version="0",
+        mumei_version="agent",
+        timestamp="2026-07-06T00:00:00Z",
+    )
+    assert changed["certificate_hash"] != first["certificate_hash"]
+
+
+def test_solidity_access_control_and_cei_atom_hashes_are_path_independent() -> None:
+    source = (FIXTURES / "sample_solidity_vulnerable.sol").read_text(encoding="utf-8")
+
+    def collect(path: str) -> dict:
+        atoms = {}
+        for atom in extract_solidity_access_control_atoms(source, source_file=path):
+            atoms[atom["name"]] = atom
+        for atom in extract_solidity_cei_atoms(source, source_file=path):
+            atoms[atom["name"]] = atom
+        return atoms
+
+    first = collect("/tmp/scratch-one/RewardVault.sol")
+    second = collect("/home/user/elsewhere/RewardVault.sol")
+    assert set(first) == set(second) and first, "fixture should produce access-control or CEI atoms"
+    for name in first:
+        assert first[name]["content_hash"] == second[name]["content_hash"]
+        assert first[name]["proof_hash"] == second[name]["proof_hash"]
+
+
 def test_build_solidity_guard_trace_proof_certificate_from_guarded_fixture() -> None:
     source = (FIXTURES / "sample_solidity_guarded.sol").read_text(encoding="utf-8")
 
