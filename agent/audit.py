@@ -64,6 +64,7 @@ from agent.audit_reporting import (
     _markdown_issue_lines,
     _markdown_next_step_lines,
     _malformed_extraction_issue_strings,
+    _partition_spec_by_malformed_atoms,
     _migration_issue_dicts,
     _pluralize,
     _read_json_dict,
@@ -439,22 +440,39 @@ class AuditPipeline:
         malformed_extraction_issues = _malformed_extraction_issue_strings(
             extraction.forge_task_spec
         )
+        # Partitioned emission: malformed clauses corrupt only their own atom,
+        # so exclude just those atoms and keep verifying the rest of the file
+        # instead of skipping every lane. The blocked functions surface as
+        # blocked-function findings; exit-code and verification-status
+        # semantics are unchanged (the file still cannot be `verified` while
+        # any of its functions went unchecked).
+        extraction_spec, blocked_function_names = _partition_spec_by_malformed_atoms(
+            extraction.forge_task_spec
+        )
+        blocked_function_issues = [
+            "blocked-function: "
+            f"{name}: malformed extraction excluded this function from verification"
+            for name in blocked_function_names
+        ]
         python_source_names, python_non_module_names, python_method_names = (
             python_contract_sources(source_code) if audit_language == "python" else (None, set(), None)
         )
         spec_source = _forge_task_to_mumei_source(
-            extraction.forge_task_spec,
+            extraction_spec,
             python_source_names=python_source_names,
             python_non_module_names=python_non_module_names,
             python_method_names=python_method_names,
         )
-        if not spec_source:
+        if not spec_source and not blocked_function_names:
+            # All-blocked files already explain themselves through the
+            # blocked-function findings; this error is for extractions that
+            # produced no atoms at all.
             if _source_has_function_declarations(source_code, audit_language) is not False:
                 errors.append(
                     "No Mumei atoms were generated from the extracted forge task spec."
                 )
 
-        spec_health_issues: list[str] = malformed_extraction_issues
+        spec_health_issues: list[str] = [*malformed_extraction_issues, *blocked_function_issues]
         verification_violations: list[str] = []
         verification_function_names: dict[str, str] = {}
         counterexample_values: list[dict] = []
@@ -463,13 +481,16 @@ class AuditPipeline:
 
         with tempfile.TemporaryDirectory(prefix="mumei-audit-") as tmp:
             spec_path = Path(tmp) / "audit_spec.mm"
-            if spec_source and not malformed_extraction_issues:
+            if spec_source:
                 spec_path.write_text(spec_source, encoding="utf-8")
                 health_report = self._check_spec_health(spec_path, tmp)
-                spec_health_issues = _reattribute_encoding_gap_issues(
-                    _spec_health_issue_strings(health_report),
-                    extraction.forge_task_spec,
-                )
+                spec_health_issues = [
+                    *spec_health_issues,
+                    *_reattribute_encoding_gap_issues(
+                        _spec_health_issue_strings(health_report),
+                        extraction_spec,
+                    ),
+                ]
             scheduled_document = (
                 _run_scheduled_verification(scheduled_verification, spec_path)
                 if scheduled_verification is not None and spec_path.is_file()
@@ -569,9 +590,9 @@ class AuditPipeline:
             body_ports: list[dict] = []
             port_counterexamples: list[dict] = []
             status_before_ports = verification_status
-            if enable_body_port and spec_source and not malformed_extraction_issues:
+            if enable_body_port and spec_source:
                 body_ports = self._port_bodies(
-                    source_code, audit_language, extraction.forge_task_spec
+                    source_code, audit_language, extraction_spec
                 )
                 refuted = body_port_violations(body_ports)
                 verification_violations.extend(refuted)
@@ -585,10 +606,10 @@ class AuditPipeline:
                     verification_status = "refuted"
 
             native_replays: list[dict] = []
-            if enable_native_replay and spec_source and not malformed_extraction_issues:
+            if enable_native_replay and spec_source:
                 replayer = self._native_replayer or NativeReplayer(self.mumei_client)
                 native_replays = replayer.replay(
-                    source_path, source_code, audit_language, extraction.forge_task_spec,
+                    source_path, source_code, audit_language, extraction_spec,
                     body_ports, counterexample_values,
                 )
                 # A refuted port the native code does not reproduce is a
@@ -607,7 +628,7 @@ class AuditPipeline:
                 elif verification_status == "refuted" and enable_body_port:
                     verification_status = status_before_ports
 
-            if spec_source and not malformed_extraction_issues:
+            if spec_source:
                 cross_report = self.cross_validator.validate_spec_vs_impl(
                     str(spec_path),
                     str(source_path),
@@ -615,7 +636,7 @@ class AuditPipeline:
                 )
                 cross_validation_gaps = _cross_validation_gap_strings(cross_report)
                 if audit_language == "python" and verification_status != "refuted":
-                    spec = extraction.forge_task_spec
+                    spec = extraction_spec
                     extracted_atoms = _dict_list(spec.get("atoms")) or ([spec] if "name" in spec else [])
                     intents = [
                         replace(
