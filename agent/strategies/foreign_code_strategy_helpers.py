@@ -6755,6 +6755,7 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
         if not isinstance(node, ast.FunctionDef):
             continue
         guards = _python_zero_exit_guards(node)
+        issues.extend(_python_nullable_dereference_issues(node))
         assigned = [
             (stmt.lineno, target.id)
             for stmt in ast.walk(node)
@@ -13592,3 +13593,161 @@ def _return_expressions(body: str, fallback: bool = True, language: str = "") ->
 def _last_rust_expression(body: str) -> str:
     lines = [line.strip().rstrip(";") for line in body.strip().splitlines() if line.strip()]
     return lines[-1] if lines else ""
+
+
+def _python_nullable_params(node: ast.FunctionDef) -> set[str]:
+    """Parameter names whose annotation or default explicitly admits ``None``.
+
+    Unlike the TypeScript lane (which treats unannotated params as nullable
+    because TS types are often absent), Python params are mostly unannotated,
+    so only explicit evidence — an ``Optional[...]``/``X | None`` annotation
+    or a ``= None`` default — marks a parameter as nullable.  That keeps the
+    detector evidence-based instead of firing on every attribute access.
+    """
+    nullable: set[str] = set()
+    positional = list(node.args.args) + list(node.args.kwonlyargs)
+    defaults: list[ast.expr | None] = (
+        [None] * (len(node.args.args) - len(node.args.defaults))
+        + list(node.args.defaults)
+        + list(node.args.kw_defaults)
+    )
+    for arg, default in zip(positional, defaults):
+        admits_none = False
+        if arg.annotation is not None:
+            try:
+                text = ast.unparse(arg.annotation)
+            except Exception:  # pragma: no cover - defensive
+                text = ""
+            if text.startswith("Optional") or "None" in text:
+                admits_none = True
+        if isinstance(default, ast.Constant) and default.value is None:
+            admits_none = True
+        if admits_none:
+            nullable.add(arg.arg)
+    return nullable
+
+
+def _python_none_positive_guard(test: ast.expr, param: str) -> bool:
+    """True when a truthy-branch test narrows ``param`` away from ``None``."""
+    if isinstance(test, ast.Name) and test.id == param:
+        return True
+    if isinstance(test, ast.Compare) and len(test.ops) == 1:
+        left = test.left
+        right = test.comparators[0]
+        none_side = (
+            isinstance(right, ast.Constant) and right.value is None
+        ) or (isinstance(left, ast.Constant) and left.value is None)
+        other = left if isinstance(right, ast.Constant) else right
+        if none_side and isinstance(other, ast.Name) and other.id == param:
+            if isinstance(test.ops[0], (ast.IsNot, ast.NotEq)):
+                return True
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+        return any(_python_none_positive_guard(value, param) for value in test.values)
+    return False
+
+
+def _python_none_negative_exit(test: ast.expr, param: str) -> bool:
+    """True when the test selects the ``param is None``/falsy branch."""
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return isinstance(test.operand, ast.Name) and test.operand.id == param
+    if isinstance(test, ast.Compare) and len(test.ops) == 1:
+        left, right = test.left, test.comparators[0]
+        none_side = (isinstance(right, ast.Constant) and right.value is None) or (
+            isinstance(left, ast.Constant) and left.value is None
+        )
+        other = left if isinstance(right, ast.Constant) else right
+        if none_side and isinstance(other, ast.Name) and other.id == param:
+            if isinstance(test.ops[0], (ast.Is, ast.Eq)):
+                return True
+    return False
+
+
+def _python_nullable_dereference_issues(node: ast.FunctionDef) -> list[ForeignSafetyIssue]:
+    """Detect unguarded attribute dereferences of None-admitting parameters.
+
+    Suppression requires positive evidence of protection, matching the
+    existing guard style of this module: a positive ``if`` guard whose body
+    contains the access, an early ``if x is None``/``if not x`` exit before
+    the access, an ``and``-chain guard to the left of the access, or a
+    ternary guard.  ``x or default``/EAFP/getattr-default idioms are not
+    treated as suppression evidence in this first cut.
+    """
+    nullable = _python_nullable_params(node)
+    if not nullable:
+        return []
+    parent = {child: n for n in ast.walk(node) for child in ast.iter_child_nodes(n)}
+
+    def _enclosing_function(n: ast.AST) -> ast.AST | None:
+        cur = parent.get(n)
+        while cur is not None:
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                return cur
+            cur = parent.get(cur)
+        return None
+
+    def _guarded(access: ast.Attribute, param: str) -> bool:
+        cur: ast.AST | None = access
+        while cur is not None and cur is not node:
+            anc = parent.get(cur)
+            if isinstance(anc, ast.BoolOp) and isinstance(anc.op, ast.And):
+                idx = anc.values.index(cur)
+                if any(_python_none_positive_guard(v, param) for v in anc.values[:idx]):
+                    return True
+            if (
+                isinstance(anc, ast.IfExp)
+                and anc.body is cur
+                and _python_none_positive_guard(anc.test, param)
+            ):
+                return True
+            if isinstance(anc, ast.If) and cur is not anc.test:
+                if _python_none_positive_guard(anc.test, param) and cur in [
+                    s for stmt in anc.body for s in ast.walk(stmt)
+                ]:
+                    return True
+            cur = anc
+        # Early exit: ``if x is None``/``if not x`` whose body always exits,
+        # appearing before the access line anywhere in the function.
+        for stmt in ast.walk(node):
+            if not isinstance(stmt, ast.If):
+                continue
+            if not _python_none_negative_exit(stmt.test, param):
+                continue
+            exits = stmt.body and isinstance(
+                stmt.body[-1], (ast.Return, ast.Raise)
+            )
+            if exits and (stmt.end_lineno or 0) < access.lineno:
+                inside = any(
+                    access is s for st in stmt.body for s in ast.walk(st)
+                )
+                if not inside:
+                    return True
+        return False
+
+    issues: list[ForeignSafetyIssue] = []
+    seen: set[tuple[str, int]] = set()
+    for sub in ast.walk(node):
+        if not isinstance(sub, ast.Attribute):
+            continue
+        if not isinstance(sub.value, ast.Name) or sub.value.id not in nullable:
+            continue
+        if _enclosing_function(sub) is not node:
+            continue  # belongs to a nested function/lambda scope
+        param = sub.value.id
+        if (param, sub.lineno) in seen:
+            continue
+        seen.add((param, sub.lineno))
+        if _guarded(sub, param):
+            continue
+        issues.append(
+            ForeignSafetyIssue(
+                function_name=node.name,
+                message=(
+                    f"Python function `{node.name}` can dereference `{param}` "
+                    "without a non-None contract "
+                    f"(Z3 counterexample: {param}_is_none=true)"
+                ),
+                required_contracts=(f"{param} is not None",),
+                counterexample={f"{param}_is_none": True},
+            )
+        )
+    return issues
