@@ -472,11 +472,24 @@ def _python_params_from_node(
                 annotated = _mumei_type(ast.unparse(arg.annotation))
             except Exception:
                 annotated = "i64"
-            # Only container annotations change the verification encoding in a
-            # way the safety requires (``len(x)``) rely on; scalar annotations
-            # keep the established ``i64`` encoding.
+            # Container annotations change the verification encoding in a
+            # way the safety requires (``len(x)``) rely on. A plain ``str``
+            # annotation maps to the mumei string type so ``len()`` lowers to
+            # the Z3 sequence length; other scalar annotations keep the
+            # established ``i64`` encoding, and union wrappers (``str | None``)
+            # stay ``i64`` so nullability is never conflated.
             if annotated.startswith("["):
                 param_type = annotated
+            else:
+                try:
+                    annotation_text = ast.unparse(arg.annotation).strip()
+                except Exception:
+                    annotation_text = ""
+                if annotation_text == "str":
+                    # Mumei's string type is spelled ``Str``; lowercase
+                    # ``string`` is not a known type and falls through to the
+                    # integer sort in verification.
+                    param_type = "Str"
         params.append(ContractParam(name=arg.arg, type=param_type))
     return params
 
