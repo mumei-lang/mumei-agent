@@ -72,15 +72,18 @@ def _forge_atom_to_mumei(
         _contract_text(atom.get("ensures"), "true")
     )
     default_value = _default_literal(return_type)
+    # mumei has no unit literal: `()` in a body is a syntax error, which is
+    # parse-breaking and kills validation for every atom in the file. Unit
+    # returns emit an empty body instead — the most honest placeholder for a
+    # trusted atom that returns nothing.
+    body_lines = ["    body: {", f"        {default_value}", "    }"] if default_value else ["    body: {", "    }"]
     return "\n".join(
         [
             f"trusted atom {name}({params}) -> {return_type} {{",
             *provenance,
             f"    requires: {requires};",
             f"    ensures: {ensures};",
-            "    body: {",
-            f"        {default_value}",
-            "    }",
+            *body_lines,
             "}",
         ]
     )
@@ -669,7 +672,7 @@ def _default_literal(return_type: str) -> str:
     if normalized in {"str", "string"}:
         return '""'
     if normalized in {"()", "void", "unit", "none", "nonetype"}:
-        return "()"
+        return ""
     if normalized in {"float", "f64"}:
         return "0.0"
     return "0"

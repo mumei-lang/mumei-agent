@@ -12595,3 +12595,25 @@ def test_python_nullable_detection_optin_detects_click_isolation_pattern(monkeyp
     hits = [i for i in _detect_python_safety_issues(src) if "non-None" in i.message]
     assert len(hits) == 1
     assert hits[0].required_contracts == ("env is not None",)
+
+
+def test_unit_returning_atoms_emit_empty_body_not_unit_literal():
+    """`_default_literal` must not emit `()` — mumei has no unit literal and
+    the parse error kills verification for the whole file."""
+    from agent.strategies.foreign_code_strategy import ForeignCodeSpec
+    from agent.strategies.foreign_code_strategy_helpers import (
+        _default_literal,
+        to_mumei_atom,
+    )
+
+    assert _default_literal("()") == ""
+    spec = ForeignCodeSpec(
+        function_name="log_message",
+        params={},
+        return_type="None",
+        preconditions=[],
+        postconditions=[],
+    )
+    text = to_mumei_atom(spec)
+    assert "        ()" not in text
+    assert "    body: {\n    }" in text

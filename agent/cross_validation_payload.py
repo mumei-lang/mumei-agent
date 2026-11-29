@@ -1016,9 +1016,11 @@ def _atoms_to_mumei_module(atoms: list[MumeiContractAtom]) -> str:
                     f"trusted atom {name}({params}) -> {atom.return_type} {{",
                     f"    requires: {requires};",
                     f"    ensures: {ensures};",
-                    "    body: {",
-                    f"        {default_value}",
-                    "    }",
+                    *(
+                        ["    body: {", f"        {default_value}", "    }"]
+                        if default_value
+                        else ["    body: {", "    }"]
+                    ),
                     "}",
                 ]
             )

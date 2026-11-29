@@ -217,3 +217,25 @@ class TestMumeiCheck:
         assert result["success"] is True, (
             f"{fixture_name} should parse: {result['stderr']}"
         )
+
+
+def test_foreign_verify_unit_returning_functions_do_not_break_parsing():
+    """None-returning Python functions emit `()` return types; the body must
+    not contain a `()` literal, which mumei cannot parse — a regression that
+    used to turn every file with a None-returning function into input_error."""
+    from agent.strategies.foreign_code_strategy import ForeignCodeVerifier
+
+    source = (
+        "def log_message(msg):\n"
+        "    print(msg)\n"
+        "\n"
+        "def add(a, b):\n"
+        "    return a + b\n"
+    )
+    import os
+
+    verifier = ForeignCodeVerifier(mumei_bin=os.environ.get("MUMEI_BIN", "mumei"))
+    result = verifier.verify(source, "python", source_file="sample.py")
+    status = ((result.get("verification") or {}).get("report") or {}).get("status")
+    assert status != "input_error"
+    assert not any("mumei verify failed" in str(e) for e in result.get("errors") or [])
