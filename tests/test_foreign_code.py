@@ -12617,3 +12617,21 @@ def test_unit_returning_atoms_emit_empty_body_not_unit_literal():
     text = to_mumei_atom(spec)
     assert "        ()" not in text
     assert "    body: {\n    }" in text
+
+
+def test_string_literal_postcondition_return_type_is_spelled_str():
+    """Post-mumei#1521 lowercase ``string`` is an unknown type and fails
+    lowering; the emission must use ``Str``."""
+    from agent.strategies.foreign_code_strategy import ForeignCodeSpec
+    from agent.strategies.foreign_code_strategy_helpers import to_mumei_atom
+
+    spec = ForeignCodeSpec(
+        function_name="backend_name",
+        params={},
+        return_type="i64",
+        preconditions=[],
+        postconditions=['result == "backendplugin"'],
+    )
+    text = to_mumei_atom(spec)
+    assert "-> Str {" in text
+    assert "string" not in text.split("->")[1].split("{")[0]
