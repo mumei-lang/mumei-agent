@@ -223,14 +223,18 @@ def to_mumei_atom(
     ]
     ensures = _join_contracts(safe_postconditions)
     default_value = _default_literal(return_type)
+    body_lines = (
+        ["    body: {", f"        {default_value}", "    }"]
+        if default_value
+        # A unit return has no honest placeholder value; emit an empty body.
+        else ["    body: {", "    }"]
+    )
     return "\n".join(
         [
             f"trusted atom {function_name}({params}) -> {return_type} {{",
             *requires_lines,
             f"    ensures: {ensures};",
-            "    body: {",
-            f"        {default_value}",
-            "    }",
+            *body_lines,
             "}",
         ]
     )
@@ -639,7 +643,9 @@ def _default_literal(type_name: str) -> str:
     if normalized == "f64":
         return "0.0"
     if normalized in {"()", "void", "unit", "none", "nonetype"}:
-        return "()"
+        # mumei has no unit literal: `()` in a body is a syntax error, which is
+        # parse-breaking and kills verification for every atom in the file.
+        return ""
     return "0"
 
 _MUMEI_RESERVED_IDENTIFIERS = {
