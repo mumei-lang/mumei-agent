@@ -69,6 +69,13 @@ class AuditResult:
     # audits the aggregate result carries the run total; per-file entries are
     # cumulative snapshots, not per-file attribution.
     llm_usage: dict[str, int] | None = field(default=None, kw_only=True)
+    # Per-function verification status projection (additive, optional):
+    # function/atom name -> verified/refuted/unverifiable/blocked. The
+    # file-level ``verification_status`` rules are unchanged — a file with any
+    # unchecked function still cannot be ``verified`` — but this mapping keeps
+    # the per-atom evidence visible instead of collapsing it file-wide.
+    # ``None`` when no foreign verification ran or no atoms were extracted.
+    function_verification: dict[str, str] | None = field(default=None, kw_only=True)
     proof_certificate: dict[str, object] | None = None
     lean_bridge: dict[str, object] | None = None
     report: str = ""

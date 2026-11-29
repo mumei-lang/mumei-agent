@@ -530,6 +530,127 @@ def _verification_status_from_foreign_result(
         return "refuted"
     return "verified"
 
+def _issue_prefixed_names(issues: list[str], prefix: str) -> set[str]:
+    names: set[str] = set()
+    for issue in issues:
+        if not issue.startswith(f"{prefix}: "):
+            continue
+        owner, _, _rest = issue[len(prefix) + 2 :].partition(": ")
+        owner = owner.strip()
+        if owner:
+            names.add(owner)
+    return names
+
+
+def _function_verification_from_foreign_result(
+    result: dict[str, object] | None,
+    *,
+    spec_health_issues: list[str] | None = None,
+) -> dict[str, str] | None:
+    """Derive per-function verification status from the foreign verify result.
+
+    Additive projection only: the file-level ``verification_status`` rules are
+    unchanged. ``mumei verify`` already attributes failures to atoms in its
+    diagnostics and the audit already re-attributes encoding gaps per atom, so
+    this mapping exposes granularity the evidence chain already carries:
+
+    - ``blocked``: the atom was excluded from verification by partitioned
+      emission (malformed extraction) — no verification ran for it at all.
+    - ``refuted``: an error diagnostic attributed to the atom reports a
+      postcondition violation (Z3 counter-evidence against the code).
+    - ``unverifiable``: the atom's spec failed lowering (encoding gap, unknown
+      type), the run itself errored before per-atom verification, or the atom
+      has no positive verification evidence.
+    - ``verified``: the atom was emitted and verified with no failure
+      diagnostic attributed to it.
+
+    Diagnostic atom names are matched verbatim against extracted function
+    names; unattributable diagnostics never guess an owner.
+    """
+    if result is None:
+        return None
+    verification = _dict_value(result.get("verification"))
+    if not verification:
+        return None
+    report = _dict_value(verification.get("report"))
+    if not report:
+        return None
+    names: list[str] = []
+    for spec in _dict_list(result.get("specs")):
+        name = _string_value(spec.get("function_name"), "") or _string_value(
+            spec.get("name"), ""
+        )
+        if name and name not in names:
+            names.append(name)
+    if not names:
+        return None
+
+    issues = list(spec_health_issues or [])
+    blocked = _issue_prefixed_names(issues, "blocked-function")
+    encoding_gapped = _issue_prefixed_names(issues, "encoding-gap")
+
+    refuted_atoms: set[str] = set()
+    unverifiable_atoms: set[str] = set()
+    for diagnostic in report.get("diagnostics") or []:
+        if not isinstance(diagnostic, dict):
+            continue
+        if _string_value(diagnostic.get("severity"), "") != "error":
+            continue
+        atom = _string_value(diagnostic.get("atom"), "")
+        if not atom or atom not in names:
+            continue
+        failure_type = _string_value(diagnostic.get("failure_type"), "")
+        if failure_type == "postcondition_violated":
+            refuted_atoms.add(atom)
+        else:
+            unverifiable_atoms.add(atom)
+
+    run_broken = (
+        _string_value(report.get("status"), "") == "input_error"
+        or _verification_tool_failure_without_evidence(result)
+    )
+
+    # Failure evidence without atom attribution (a counterexample or a failed
+    # count exceeding the attributed failures) means some atom failed but the
+    # report cannot say which — no residual atom may claim verified then.
+    failure_unattributed = bool(
+        (result.get("counterexample") or report.get("counterexample"))
+        and not refuted_atoms
+    )
+    failed_count = report.get("failed")
+    if (
+        isinstance(failed_count, int)
+        and failed_count > len(refuted_atoms) + len(unverifiable_atoms)
+    ):
+        failure_unattributed = True
+
+    mapping: dict[str, str] = {}
+    for name in names:
+        if name in blocked:
+            mapping[name] = "blocked"
+        elif run_broken:
+            mapping[name] = "unverifiable"
+        elif name in refuted_atoms:
+            mapping[name] = "refuted"
+        elif name in unverifiable_atoms or name in encoding_gapped:
+            mapping[name] = "unverifiable"
+        elif verification.get("success") is False and not report.get("verified"):
+            mapping[name] = "unverifiable"
+        elif failure_unattributed:
+            mapping[name] = "unverifiable"
+        elif _string_value(report.get("status"), "") in {
+            "trusted",
+            "satisfiable_with_skips",
+        }:
+            # A trusted atom is an accepted proof hole and skipped clauses are
+            # unproven, so neither earns `verified` — same conservatism as the
+            # file-level verdict split.
+            mapping[name] = "unverifiable"
+        else:
+            mapping[name] = "verified"
+    return mapping
+
+
 def _counterexample_value_dicts(result: dict[str, object]) -> list[dict]:
     values: list[dict] = []
     for report in _counterexample_reports(result):

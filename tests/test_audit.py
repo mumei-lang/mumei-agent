@@ -6076,3 +6076,162 @@ def test_audit_result_carries_llm_usage_snapshot(monkeypatch):
         }
     finally:
         telemetry._reset_llm_usage()
+
+
+def test_function_verification_from_foreign_result_per_atom_statuses() -> None:
+    """Direct helper pin: each per-atom evidence class maps to its status."""
+    from agent.audit_reporting import _function_verification_from_foreign_result
+
+    result = {
+        "success": False,
+        "specs": [
+            {"function_name": "withdraw"},
+            {"function_name": "deposit"},
+            {"function_name": "fee_cents"},
+            {"function_name": "post_payment"},
+        ],
+        "verification": {
+            "success": False,
+            "report": {
+                "status": "failed",
+                "verified": 1,
+                "failed": 1,
+                "diagnostics": [
+                    {
+                        "atom": "deposit",
+                        "failure_type": "postcondition_violated",
+                        "severity": "error",
+                        "message": "Verification Error: Postcondition (ensures) is not satisfied.",
+                    },
+                    {
+                        "atom": "fee_cents",
+                        "failure_type": "unknown_type",
+                        "severity": "error",
+                        "message": "Verification Error: unknown type annotation",
+                    },
+                ],
+                "counterexample": {"amount": 1},
+            },
+        },
+        "counterexample": {"amount": 1},
+        "errors": [],
+        "warnings": [],
+    }
+    mapping = _function_verification_from_foreign_result(
+        result,
+        spec_health_issues=[
+            "blocked-function: post_payment: malformed extraction excluded this function from verification",
+        ],
+    )
+    assert mapping == {
+        "withdraw": "verified",
+        "deposit": "refuted",
+        "fee_cents": "unverifiable",
+        "post_payment": "blocked",
+    }
+
+
+def test_function_verification_input_error_marks_all_unverifiable() -> None:
+    """A parse-breaking file verifies nothing, so no atom may claim verified."""
+    from agent.audit_reporting import _function_verification_from_foreign_result
+
+    result = {
+        "success": False,
+        "specs": [{"function_name": "withdraw"}],
+        "verification": {
+            "success": False,
+            "report": {"status": "input_error", "diagnostics": []},
+        },
+        "errors": [],
+        "warnings": [],
+    }
+    mapping = _function_verification_from_foreign_result(result)
+    assert mapping == {"withdraw": "unverifiable"}
+
+
+def test_function_verification_absent_without_verification_report() -> None:
+    from agent.audit_reporting import _function_verification_from_foreign_result
+
+    assert _function_verification_from_foreign_result(None) is None
+    assert _function_verification_from_foreign_result({"verification": None}) is None
+    assert (
+        _function_verification_from_foreign_result(
+            {"verification": {"success": True, "report": {"status": "verified"}}, "specs": []}
+        )
+        is None
+    )
+
+
+def test_audit_function_verification_mixed_file_pin(tmp_path: Path) -> None:
+    """Mixed file pin: clean atom verified, malformed atom blocked in the mapping."""
+    source = tmp_path / "common.py"
+    source.write_text("def calc(offset, length):\n    return 0\n", encoding="utf-8")
+    mixed_spec = _forge_spec()
+    atoms = cast(list[dict[str, object]], mixed_spec["atoms"])
+    second = copy.deepcopy(atoms[0])
+    second["name"] = "deposit"
+    atoms.append(second)
+    atoms[0]["ensures"] = (
+        "overflow == true <= >((offset + length) > int(0 xFFFFFFFFFFFFFFFF))"
+    )
+    extractor = MagicMock()
+    extractor.extract_from_file.return_value = CodeToSpecResult(
+        success=True,
+        natural_language_spec="overflow-safe calculation",
+        forge_task_spec=mixed_spec,
+        detected_language="python",
+    )
+    foreign_verifier = MagicMock()
+    foreign_verifier.verify.return_value = {
+        "success": True,
+        "specs": [
+            {"function_name": "withdraw"},
+            {"function_name": "deposit"},
+        ],
+        "verification": {
+            "success": True,
+            "report": {"status": "satisfiable", "verified": 2, "diagnostics": []},
+        },
+        "errors": [],
+        "warnings": [],
+    }
+    result = AuditPipeline(
+        AgentConfig(api_key="test"),
+        code_to_spec_extractor=extractor,
+        foreign_code_verifier=foreign_verifier,
+        cross_validator=MagicMock(),
+        mumei_client=MagicMock(),
+    ).audit_file(source, "python")
+
+    assert result.function_verification == {
+        "withdraw": "blocked",
+        "deposit": "verified",
+    }
+    # File-level semantics unchanged: still unverifiable while a function is unchecked.
+    assert result.verification_status == "unverifiable"
+
+
+def test_function_verification_unattributed_failure_never_overclaims() -> None:
+    """Negative control: a counterexample with no atom attribution means some
+    atom failed but the report cannot say which — no atom may claim verified."""
+    from agent.audit_reporting import _function_verification_from_foreign_result
+
+    result = {
+        "success": False,
+        "specs": [{"function_name": "withdraw"}, {"function_name": "deposit"}],
+        "verification": {
+            "success": False,
+            "report": {
+                "status": "failed",
+                "verified": 1,
+                "failed": 1,
+                "diagnostics": [],
+                "counterexample": {"amount": 1},
+            },
+        },
+        "counterexample": {"amount": 1},
+        "errors": [],
+        "warnings": [],
+    }
+    mapping = _function_verification_from_foreign_result(result)
+    assert mapping == {"withdraw": "unverifiable", "deposit": "unverifiable"}
