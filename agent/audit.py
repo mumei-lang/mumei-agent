@@ -77,6 +77,7 @@ from agent.audit_reporting import (
     _string_list,
     _string_value,
     _verification_issue_strings,
+    _function_verification_from_foreign_result,
     _verification_status_from_foreign_result,
     _verification_tool_failure_without_evidence,
 )
@@ -563,6 +564,7 @@ class AuditPipeline:
                     )
                 )
 
+            foreign_result: dict[str, object] | None = None
             try:
                 foreign_result = self.foreign_code_verifier.verify(
                     source_code, audit_language, source_file=str(source_path)
@@ -691,6 +693,10 @@ class AuditPipeline:
             and not verification_violations
             and not malformed_extraction_issues
         )
+        function_verification = _function_verification_from_foreign_result(
+            foreign_result,
+            spec_health_issues=spec_health_issues,
+        )
         result = AuditResult(
             success=success,
             source_file=source_label,
@@ -698,6 +704,7 @@ class AuditPipeline:
             spec_extracted=True,
             verification_status=verification_status
             or _verification_status_from_foreign_result(None),
+            function_verification=function_verification,
             spec_health_issues=spec_health_issues,
             verification_violations=verification_violations,
             counterexample_values=counterexample_values,
