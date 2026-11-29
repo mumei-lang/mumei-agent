@@ -6235,3 +6235,28 @@ def test_function_verification_unattributed_failure_never_overclaims() -> None:
     }
     mapping = _function_verification_from_foreign_result(result)
     assert mapping == {"withdraw": "unverifiable", "deposit": "unverifiable"}
+
+
+def test_function_verification_blocked_overlay_matches_underscore_names() -> None:
+    """Blocked owner names pass through ``_safe_identifier`` (mumei identifier
+    space) while verifier spec names are raw source names — the overlay must
+    still match underscore-prefixed helpers."""
+    from agent.audit_reporting import _function_verification_from_foreign_result
+
+    result = {
+        "success": True,
+        "specs": [{"function_name": "_posixify"}, {"function_name": "echo"}],
+        "verification": {
+            "success": True,
+            "report": {"status": "passed", "verified": 2, "diagnostics": []},
+        },
+        "errors": [],
+        "warnings": [],
+    }
+    mapping = _function_verification_from_foreign_result(
+        result,
+        spec_health_issues=[
+            "blocked-function: posixify: malformed extraction excluded this function from verification",
+        ],
+    )
+    assert mapping == {"_posixify": "blocked", "echo": "verified"}
