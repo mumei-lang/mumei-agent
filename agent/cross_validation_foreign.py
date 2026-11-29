@@ -461,7 +461,24 @@ def _python_params_from_node(
         first = args[0].arg
         if first in {"self", "cls"}:
             args = args[1:]
-    return [ContractParam(name=arg.arg, type="i64") for arg in args]
+    # Lazy import: foreign_code_strategy_helpers imports back into this module.
+    from agent.strategies.foreign_code_strategy_helpers import _mumei_type
+
+    params: list[ContractParam] = []
+    for arg in args:
+        param_type = "i64"
+        if arg.annotation is not None:
+            try:
+                annotated = _mumei_type(ast.unparse(arg.annotation))
+            except Exception:
+                annotated = "i64"
+            # Only container annotations change the verification encoding in a
+            # way the safety requires (``len(x)``) rely on; scalar annotations
+            # keep the established ``i64`` encoding.
+            if annotated.startswith("["):
+                param_type = annotated
+        params.append(ContractParam(name=arg.arg, type=param_type))
+    return params
 
 
 def _python_function_contract(

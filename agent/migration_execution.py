@@ -823,6 +823,15 @@ def _resolve_python_definition_span(
 _REPRESENTABLE_PYTHON_TYPES = {"int", "float", "bool", "str", "bytes", "bytearray"}
 
 
+def _python_annotation_representable(normalized: str, original_text: str) -> bool:
+    """True when the annotation has a faithful 1:1 mumei type representation."""
+    if normalized in _REPRESENTABLE_PYTHON_TYPES:
+        return True
+    from agent.strategies.foreign_code_strategy_helpers import _mumei_array_type
+
+    return _mumei_array_type(original_text) is not None
+
+
 def _python_definition_type_fidelity(
     source: str,
     span: tuple[int, int],
@@ -872,7 +881,7 @@ def _python_definition_type_fidelity(
             unrepresentable_params.append(param.arg)
             continue
         normalized = text.replace("typing.", "").replace("builtins.", "").strip().lower()
-        if normalized not in _REPRESENTABLE_PYTHON_TYPES:
+        if not _python_annotation_representable(normalized, text):
             unrepresentable_params.append(param.arg)
     return_unrepresentable = False
     return_unannotated = False
@@ -885,7 +894,7 @@ def _python_definition_type_fidelity(
             return_unrepresentable = True
         else:
             normalized_ret = ret_text.replace("typing.", "").replace("builtins.", "").strip().lower()
-            if normalized_ret not in _REPRESENTABLE_PYTHON_TYPES and normalized_ret not in {"none", "nonetype"}:
+            if normalized_ret not in {"none", "nonetype"} and not _python_annotation_representable(normalized_ret, ret_text):
                 return_unrepresentable = True
     if not (unrepresentable_params or unannotated_params or return_unrepresentable or return_unannotated):
         return None
