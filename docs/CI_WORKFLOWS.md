@@ -101,6 +101,7 @@ Relevant inputs:
 | `migration-execution-output` | empty (disabled) | Workspace-contained migration execution JSON path; enables collection |
 | `upload-sarif` | `true` | Upload SARIF when produced |
 | `upload-sarif-required` | `false` | Fail the action when the SARIF upload fails; default false emits a `warning` annotation instead so the audit verdict lane stays independent of the information lane |
+| `sarif-category` | empty | Category passed through to the code scanning upload. Code scanning allows only one upload per job per tool/category, so a job that invokes the action more than once can give each invocation a distinct category (for example `initial` / `baselined`) to upload both runs as separate analysis streams; leaving it empty preserves the single-category behavior |
 
 When the SARIF upload to code scanning does not succeed — commonly a missing `security-events: write` permission or a private repository without GitHub Advanced Security — the action emits a `warning` annotation and continues: the upload is an information lane and never changes the audit verdict. Consumers with a compliance requirement to publish can set `upload-sarif-required: true` to turn upload failure into a hard failure instead. The SARIF file remains in the evidence artifact either way.
 
