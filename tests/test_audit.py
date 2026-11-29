@@ -6260,3 +6260,84 @@ def test_function_verification_blocked_overlay_matches_underscore_names() -> Non
         ],
     )
     assert mapping == {"_posixify": "blocked", "echo": "verified"}
+
+
+def test_overlay_refuted_function_evidence() -> None:
+    """Body-port/cross-check counterexamples and native-replay violates flip
+    the named function to refuted; unnamed evidence never guesses."""
+    from agent.audit_reporting import _overlay_refuted_function_evidence
+
+    base = {"withdraw": "verified", "deposit": "unverifiable", "fee": "verified"}
+    overlaid = _overlay_refuted_function_evidence(
+        base,
+        counterexample_values=[
+            {"function_name": "withdraw", "counterexample": {"amount": 1}},
+            {"function_name": "unknown", "counterexample": {"x": 0}},
+        ],
+        native_replays=[
+            {"function": "deposit", "verdict": "violates", "input": [1]},
+            {"function": "fee", "verdict": "meets", "input": [1]},
+        ],
+    )
+    assert overlaid == {"withdraw": "refuted", "deposit": "refuted", "fee": "verified"}
+
+
+def test_overlay_refuted_adds_evidence_for_unmapped_function() -> None:
+    """A refuted function absent from the Z3-lane mapping still surfaces —
+    positive defect evidence must not be dropped for namespace reasons."""
+    from agent.audit_reporting import _overlay_refuted_function_evidence
+
+    overlaid = _overlay_refuted_function_evidence(
+        {"withdraw": "verified"},
+        counterexample_values=[{"function_name": "ported_only", "counterexample": {"a": 1}}],
+    )
+    assert overlaid == {"withdraw": "verified", "ported_only": "refuted"}
+
+
+def test_overlay_no_evidence_returns_mapping_unchanged() -> None:
+    from agent.audit_reporting import _overlay_refuted_function_evidence
+
+    base = {"withdraw": "verified"}
+    assert _overlay_refuted_function_evidence(base) == {"withdraw": "verified"}
+    assert _overlay_refuted_function_evidence(None) is None
+
+
+def test_directory_aggregate_propagates_function_verification(tmp_path: Path) -> None:
+    """Directory aggregate exposes per-file mappings keyed by file label."""
+    from agent.audit_models import AuditDirectoryResult, AuditResult
+    from agent.audit_reporting import _aggregate_directory_fixed_keys
+
+    file_result = AuditResult(
+        success=True,
+        source_file=str(tmp_path / "pkg" / "mod.py"),
+        language="python",
+        spec_extracted=True,
+        verification_status="verified",
+        function_verification={"withdraw": "verified"},
+    )
+    empty_result = AuditResult(
+        success=True,
+        source_file=str(tmp_path / "pkg" / "empty.py"),
+        language="python",
+        spec_extracted=True,
+        verification_status="verified",
+    )
+    directory = AuditDirectoryResult(
+        success=True,
+        source_dir=str(tmp_path / "pkg"),
+        language="python",
+        file_results=[file_result, empty_result],
+    )
+    _aggregate_directory_fixed_keys(directory)
+    assert directory.function_verification is not None
+    assert list(directory.function_verification.values()) == [{"withdraw": "verified"}]
+    assert len(directory.function_verification) == 1
+
+    no_mappings = AuditDirectoryResult(
+        success=True,
+        source_dir=str(tmp_path / "pkg"),
+        language="python",
+        file_results=[empty_result],
+    )
+    _aggregate_directory_fixed_keys(no_mappings)
+    assert no_mappings.function_verification is None

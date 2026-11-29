@@ -408,6 +408,14 @@ def test_a_refuted_port_is_a_code_finding(tmp_path):
     assert {"function_name": "clamp", "counterexample": {"x": "1", "hi": "0"}} in result.counterexample_values
 
 
+def test_refuted_port_marks_function_refuted_in_function_verification(tmp_path):
+    """The body-port counterexample is proof-backed defect evidence, so the
+    per-function mapping must show refuted even without Z3-lane specs."""
+    pipeline, source = _pipeline(tmp_path, porter=_porter(REFUTED))
+    result = pipeline.audit_file(source, "go", enable_body_port=True)
+    assert result.function_verification == {"clamp": "refuted"}
+
+
 @pytest.mark.parametrize("outcome", ["proven", "inconclusive", "not_ported"])
 def test_other_outcomes_are_recorded_without_a_finding(tmp_path, outcome):
     entry = {"function": "clamp", "outcome": outcome, "reason": "", "body": ""}

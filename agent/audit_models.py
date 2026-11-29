@@ -126,6 +126,12 @@ class AuditDirectoryResult:
     # audits the aggregate result carries the run total; per-file entries are
     # cumulative snapshots, not per-file attribution.
     llm_usage: dict[str, int] | None = field(default=None, kw_only=True)
+    # Additive per-file propagation of the per-function verification
+    # projection: file label -> {function: status}. ``None`` when no file
+    # carried a mapping. File-level semantics are unchanged; this only
+    # exposes the per-file mappings at the aggregate level for directory
+    # audit consumers.
+    function_verification: dict[str, dict[str, str]] | None = field(default=None, kw_only=True)
     errors: list[str] = field(default_factory=list)
     skipped_rate_limited_files: list[str] = field(default_factory=list)
 
