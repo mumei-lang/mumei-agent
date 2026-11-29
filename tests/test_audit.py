@@ -544,6 +544,67 @@ def test_malformed_extraction_detector_ignores_bit_shifts() -> None:
     assert _malformed_extraction_issue_strings(spec) == []
 
 
+def test_audit_malformed_atom_partitioned_emission_verifies_clean_atoms(tmp_path: Path) -> None:
+    """Mixed file: the malformed atom is blocked, the clean atom is verified."""
+    source = tmp_path / "common.py"
+    source.write_text("def calc(offset, length):\n    return 0\n", encoding="utf-8")
+    mixed_spec = _forge_spec()
+    atoms = cast(list[dict[str, object]], mixed_spec["atoms"])
+    second = copy.deepcopy(atoms[0])
+    second["name"] = "deposit"
+    atoms.append(second)
+    atoms[0]["ensures"] = (
+        "overflow == true <= >((offset + length) > int(0 xFFFFFFFFFFFFFFFF))"
+    )
+    bad_name = str(atoms[0].get("name"))
+    good_names = {str(atom.get("name")) for atom in atoms[1:]}
+    extractor = MagicMock()
+    extractor.extract_from_file.return_value = CodeToSpecResult(
+        success=True,
+        natural_language_spec="overflow-safe calculation",
+        forge_task_spec=mixed_spec,
+        detected_language="python",
+    )
+    foreign_verifier = MagicMock()
+    foreign_verifier.verify.return_value = {
+        "success": True,
+        "verification": {
+            "success": True,
+            "report": {"status": "satisfiable"},
+        },
+    }
+    cross_validator = MagicMock()
+    mumei = MagicMock()
+
+    result = AuditPipeline(
+        AgentConfig(api_key="test"),
+        code_to_spec_extractor=extractor,
+        foreign_code_verifier=foreign_verifier,
+        cross_validator=cross_validator,
+        mumei_client=mumei,
+    ).audit_file(source, "python")
+
+    # Verification lanes run on the clean atoms.
+    mumei.verify.assert_called()
+    foreign_verifier.verify.assert_called()
+    cross_validator.validate_spec_vs_impl.assert_called()
+
+    # Only the malformed atom is blocked; clean atoms are not.
+    assert any(
+        issue.startswith(f"blocked-function: {bad_name}:")
+        for issue in result.spec_health_issues
+    )
+    assert not any(
+        any(issue.startswith(f"blocked-function: {name}:") for name in good_names)
+        for issue in result.spec_health_issues
+    )
+
+    # Semantics preserved: a file with any unchecked function still cannot
+    # pass the audit or be verified.
+    assert result.success is False
+    assert result.verification_status == "unverifiable"
+
+
 def test_audit_malformed_extraction_is_unverifiable(tmp_path: Path) -> None:
     source = tmp_path / "common.py"
     source.write_text("def calc(offset, length):\n    return 0\n", encoding="utf-8")
@@ -580,9 +641,15 @@ def test_audit_malformed_extraction_is_unverifiable(tmp_path: Path) -> None:
 
     assert result.success is False
     assert result.verification_status == "unverifiable"
-    assert len(result.spec_health_issues) == 2
-    assert all(
+    # Two malformed-extraction diagnostics plus the blocked-function finding
+    # for the excluded atom (single-atom file: nothing left to verify).
+    assert len(result.spec_health_issues) == 3
+    assert sum(
         issue.startswith("malformed-extraction:")
+        for issue in result.spec_health_issues
+    ) == 2
+    assert any(
+        issue.startswith("blocked-function: withdraw:")
         for issue in result.spec_health_issues
     )
     assert "malformed-extraction:" in result.report

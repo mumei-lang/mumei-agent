@@ -164,11 +164,56 @@ _MALFORMED_OPERATOR_RE = re.compile(
 )
 
 
-def _malformed_extraction_issue_strings(spec: dict[str, object]) -> list[str]:
-    """Return diagnostics for high-confidence malformed extracted clauses."""
+def _spec_atoms(spec: dict[str, object]) -> list[dict]:
     atoms = _dict_list(spec.get("atoms"))
     if not atoms and "name" in spec:
         atoms = [spec]
+    return atoms
+
+
+def _atom_has_malformed_clauses(atom: dict) -> bool:
+    for clause_name in ("requires", "ensures"):
+        clause = _contract_text(atom.get(clause_name), "true")
+        if _MALFORMED_HEX_LITERAL_RE.search(clause) or _MALFORMED_OPERATOR_RE.search(clause):
+            return True
+    return False
+
+
+def _partition_spec_by_malformed_atoms(
+    spec: dict[str, object],
+) -> tuple[dict[str, object], list[str]]:
+    """Split a forge task spec into a clean-atoms copy and blocked atom names.
+
+    Malformed clauses (split hex literals, garbled comparison operators) only
+    corrupt the atom that carries them. Excluding just those atoms lets the
+    remaining functions in the file still be verified, instead of skipping
+    every lane for the whole file. The blocked names surface as
+    ``blocked-function`` findings.
+    """
+    atoms = _spec_atoms(spec)
+    blocked = [
+        _safe_identifier(_string_value(atom.get("name"), "audited_atom"))
+        for atom in atoms
+        if isinstance(atom, dict) and _atom_has_malformed_clauses(atom)
+    ]
+    if not blocked:
+        return spec, []
+    clean = [atom for atom in atoms if not (isinstance(atom, dict) and _atom_has_malformed_clauses(atom))]
+    if "atoms" in spec:
+        partitioned = dict(spec)
+        partitioned["atoms"] = clean
+        return partitioned, blocked
+    # Single-atom spec: the spec itself is the atom.
+    if clean:
+        return spec, []
+    empty = {k: v for k, v in spec.items() if k != "name"}
+    empty["atoms"] = []
+    return empty, blocked
+
+
+def _malformed_extraction_issue_strings(spec: dict[str, object]) -> list[str]:
+    """Return diagnostics for high-confidence malformed extracted clauses."""
+    atoms = _spec_atoms(spec)
 
     issues: list[str] = []
     for atom in atoms:
