@@ -2006,3 +2006,50 @@ def test_capture_ref_rejects_non_immutable_refs_fail_closed() -> None:
         out = _run_capture_ref(ref)
         lines = [line for line in out.splitlines() if line.startswith("evidence_verifier_ref=")]
         assert lines == ["evidence_verifier_ref="]
+
+def test_sarif_upload_tolerance_contract() -> None:
+    action = _action()
+
+    inputs = action["inputs"]
+    required_input = inputs["upload-sarif-required"]
+    assert required_input["type"] == "boolean"
+    assert required_input["default"] is False
+    assert required_input["required"] is False
+
+    steps = action["runs"]["steps"]
+    names = [step["name"] for step in steps]
+    assert "Evaluate SARIF upload outcome" in names
+
+    upload_step = next(step for step in steps if step["name"] == "Upload SARIF to code scanning")
+    assert upload_step["id"] == "upload-code-scanning"
+    assert upload_step["continue-on-error"] is True
+    assert upload_step["uses"] == "github/codeql-action/upload-sarif@v3"
+    assert "steps.sarif.outputs.present" in upload_step["if"]
+
+    evaluate_step = next(step for step in steps if step["name"] == "Evaluate SARIF upload outcome")
+    assert "steps.upload-code-scanning.outcome" in evaluate_step["if"]
+    assert "success" in evaluate_step["if"]
+    run = evaluate_step["run"]
+    assert "::warning::" in run
+    assert "security-events: write" in run
+    assert "Advanced Security" in run
+    assert "upload-sarif-required is true" in run
+    assert "::error::" in run
+    assert "exit 1" in run
+    env = evaluate_step["env"]
+    assert env["UPLOAD_SARIF_REQUIRED"] == "${{ inputs['upload-sarif-required'] }}"
+    assert env["UPLOAD_OUTCOME"] == "${{ steps.upload-code-scanning.outcome }}"
+
+    # The tolerant lane must stay independent of the audit verdict:
+    # the evaluate step never inspects audit_exit_code, and the audit
+    # enforcement step never inspects the upload outcome.
+    assert "audit_exit_code" not in evaluate_step["run"]
+    enforce_step = next(step for step in steps if step["name"] == "Enforce audit result")
+    assert "upload" not in enforce_step["run"]
+    assert "upload" not in enforce_step["if"]
+
+
+def test_sarif_upload_default_remains_enabled_and_optional() -> None:
+    inputs = _action()["inputs"]
+    assert inputs["upload-sarif"]["default"] is True
+    assert inputs["upload-sarif"]["required"] is False
