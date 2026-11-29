@@ -1487,3 +1487,14 @@ def test_type_fidelity_unrepresentable_containers_stay_blockers():
     assert fidelity is not None
     assert fidelity["unrepresentable_params"] == ["x", "y", "z"]
     assert fidelity["return_unrepresentable"] is True
+
+
+def test_type_fidelity_bytes_param_is_unrepresentable():
+    """bytes has no faithful mumei representation (Z3 strings are unicode
+    sequences, not byte arrays), so it is a type fidelity blocker."""
+    from agent.migration_execution import _python_definition_type_fidelity
+
+    source = "def feed(data: bytes) -> int:\n    return len(data)\n"
+    fidelity = _python_definition_type_fidelity(source, (1, 2))
+    assert fidelity is not None
+    assert fidelity["unrepresentable_params"] == ["data"]

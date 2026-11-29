@@ -1306,7 +1306,10 @@ def test_to_mumei_atom_emits_trusted_contract() -> None:
 
 
 def test_to_mumei_atom_maps_byte_slice_types_to_string() -> None:
-    """Byte-slice/string params keep type fidelity instead of defaulting to i64 (#283)."""
+    """Byte-slice types have no faithful mumei representation: they fall back
+    to i64 rather than emitting the invalid lowercase ``string`` spelling
+    (which silently verified as an integer anyway). Host string types still
+    map to ``Str``."""
     atom = to_mumei_atom(
         ForeignCodeSpec(
             function_name="FromHex",
@@ -1315,18 +1318,17 @@ def test_to_mumei_atom_maps_byte_slice_types_to_string() -> None:
         )
     )
 
-    assert "trusted atom FromHex(s: Str, b: string) -> string {" in atom
-    assert "i64" not in atom
+    assert "trusted atom FromHex(s: Str, b: i64) -> i64 {" in atom
 
 
 def test_mumei_type_maps_byte_and_buffer_types() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _mumei_type
 
-    assert _mumei_type("[]byte") == "string"
-    assert _mumei_type("Vec<u8>") == "string"
-    assert _mumei_type("&[u8]") == "string"
-    assert _mumei_type("Uint8Array") == "string"
-    assert _mumei_type("bytes32") == "string"
+    assert _mumei_type("[]byte") == "i64"
+    assert _mumei_type("Vec<u8>") == "i64"
+    assert _mumei_type("&[u8]") == "i64"
+    assert _mumei_type("Uint8Array") == "i64"
+    assert _mumei_type("bytes32") == "i64"
     # Non-byte integers are unaffected.
     assert _mumei_type("i64") == "i64"
     assert _mumei_type("u32") == "u64"
@@ -5982,7 +5984,7 @@ def test_infer_solidity_bytes_memory_return_type_is_string() -> None:
 """
     atoms = _infer_solidity_contracts(source)
     atom = next(a for a in atoms if a.name == "defaultParams")
-    assert atom.return_type == "string"
+    assert atom.return_type == "i64"
 
 
 def test_expression_lowerable_rejects_unknown_function_calls() -> None:
@@ -12446,5 +12448,6 @@ def test_mumei_type_str_maps_to_capital_str_spelling():
     assert _mumei_type("str") == "Str"
     assert _mumei_type("string") == "Str"
     assert _mumei_type("&str") == "Str"
-    # Byte-like types are a separate concern and keep their current spelling.
-    assert _mumei_type("[]byte") == "string"
+    # Byte-like types have no faithful mumei representation and fall back to
+    # i64 rather than emitting the invalid lowercase ``string`` spelling.
+    assert _mumei_type("[]byte") == "i64"

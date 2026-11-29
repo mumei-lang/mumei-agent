@@ -1772,8 +1772,6 @@ def _solidity_signature_type(type_text: str) -> str:
         return "bool"
     if normalized == "string":
         return "Str"
-    if normalized == "bytes":
-        return "string"
     if normalized.startswith("uint"):
         return "u64"
     return "i64"
@@ -2446,8 +2444,7 @@ def _foreign_signature_type(type_text: str) -> str:
         # Mumei's string type is spelled ``Str``; lowercase ``string`` falls
         # through to the integer sort in verification.
         return "Str"
-    if lowered == "bytes":
-        return "string"
+
     if lowered in {"bool", "boolean"}:
         return "bool"
     if lowered in {"float", "double", "f32", "f64"}:
