@@ -76,6 +76,14 @@ class AuditResult:
     # the per-atom evidence visible instead of collapsing it file-wide.
     # ``None`` when no foreign verification ran or no atoms were extracted.
     function_verification: dict[str, str] | None = field(default=None, kw_only=True)
+    # Per-clause provenance projection (additive, optional): function name ->
+    # {"requires": [...], "ensures": [...]}, each entry {"clause", "source",
+    # "quote", "line"} recording whether the clause restates docstring intent,
+    # annotation fact, detector inference, or has no provenance evidence
+    # (``none``). Post-hoc derived by matching clause content against the
+    # audited source; never guesses — unknown provenance is ``none``.
+    # ``None`` when no atoms were extracted.
+    spec_provenance: dict[str, dict[str, list[dict]]] | None = field(default=None, kw_only=True)
     proof_certificate: dict[str, object] | None = None
     lean_bridge: dict[str, object] | None = None
     report: str = ""

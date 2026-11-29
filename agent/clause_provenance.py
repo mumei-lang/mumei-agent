@@ -1,0 +1,276 @@
+"""Post-hoc provenance derivation for extracted contract clauses.
+
+The extraction pipeline emits ``requires``/``ensures`` clauses as plain
+strings without recording where each clause came from. This module derives
+that provenance after the fact by matching clause content against the audited
+source: docstring text, annotations, and inferable body constructs. It never
+guesses: when no evidence matches, the clause is reported as ``none`` rather
+than completed by speculation, consistent with the conservative classification
+design of ``spec_ambiguity``.
+
+Source vocabulary:
+
+``docstring``
+    The clause's subject and modality both appear in the function's docstring,
+    so the clause restates documented intent.
+
+``annotation``
+    The clause restates a fact carried by the parameter/return annotations
+    (for example nullability of an ``Optional`` parameter).
+
+``inference``
+    No stated intent matches, but the clause corresponds to a construct the
+    detectors key on in the body (for example a nonzero divisor clause where
+    the parameter is used as a divisor).
+
+``none``
+    No provenance evidence found — including trivial clauses that state no
+    intent at all.
+"""
+from __future__ import annotations
+
+import ast
+import re
+from typing import Any
+
+_TRIVIAL_CLAUSES = frozenset({"", "true", "1", "none", "n/a"})
+
+_WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_NUMBER_RE = re.compile(r"(?<![\w.])(\d+)(?![\w.])")
+
+# Modality words that signal a docstring sentence is stating a requirement
+# rather than narrating behavior. Conservative: a docstring line must mention
+# the clause subject *and* carry modality or the clause's numeric constant to
+# count as provenance evidence.
+_MODALITY_WORDS = frozenset(
+    {
+        "must", "never", "always", "required", "requires", "positive",
+        "nonzero", "non-zero", "negative", "non-negative", "empty", "nonempty",
+        "non-empty", "zero", "least", "most", "greater", "less", "equal",
+        "exceed", "bounded", "bounded by", "invariant", "guarantee",
+        "guaranteed", "raises", "raise", "error", "rejected", "reject",
+    }
+)
+
+_CLAUSE_OPS = frozenset({"!=", "==", ">=", "<=", ">", "<"})
+
+
+def _clause_tokens(clause: str) -> list[str]:
+    return [w.lower() for w in _WORD_RE.findall(clause)]
+
+
+def _clause_numbers(clause: str) -> set[str]:
+    return set(_NUMBER_RE.findall(clause))
+
+
+def _is_trivial(clause: object) -> bool:
+    return not isinstance(clause, str) or clause.strip().lower() in _TRIVIAL_CLAUSES
+
+
+def _match_docstring(
+    clause: str,
+    docstring_lines: list[tuple[int, str]],
+    param_names: set[str],
+) -> dict[str, Any] | None:
+    """Return docstring provenance when a line states the clause's intent.
+
+    Conservative rule: the line must mention a clause subject token that is a
+    parameter name (or ``result``/``return`` for ensures-style subjects), and
+    either carry a modality word or the clause's numeric constant.
+    """
+    tokens = set(_clause_tokens(clause))
+    subjects = tokens & {p.lower() for p in param_names}
+    if not subjects and not (tokens & {"result", "return", "returns"}):
+        return None
+    numbers = _clause_numbers(clause)
+    for line_no, text in docstring_lines:
+        low = text.lower()
+        line_words = set(_clause_tokens(low))
+        if subjects and not (subjects & line_words):
+            continue
+        if not subjects and not ({"result", "return", "returns"} & line_words):
+            continue
+        if numbers and numbers & set(_NUMBER_RE.findall(low)):
+            return {"source": "docstring", "quote": text.strip(), "line": line_no}
+        if _MODALITY_WORDS & line_words or any(mw in low for mw in ("non-zero", "non-empty", "non-negative")):
+            return {"source": "docstring", "quote": text.strip(), "line": line_no}
+    return None
+
+
+def _match_annotation(
+    clause: str,
+    annotations: dict[str, str],
+) -> dict[str, Any] | None:
+    """Return annotation provenance for nullability/type-restatement clauses."""
+    low = clause.lower()
+    if "none" not in low and "optional" not in low:
+        return None
+    for param, annotation in annotations.items():
+        if param.lower() in low and "optional" in annotation.lower():
+            return {
+                "source": "annotation",
+                "quote": f"{param}: {annotation}".strip(),
+                "line": None,
+            }
+    return None
+
+
+def _divisor_params(body: str, param_names: set[str]) -> set[str]:
+    """Parameters used as divisors in the body text (heuristic, Python-ish)."""
+    divisors: set[str] = set()
+    for param in param_names:
+        if re.search(rf"[/%]\s*\(?\s*{re.escape(param)}\b", body) or re.search(
+            rf"[/%]=\s*\(?\s*{re.escape(param)}\b", body
+        ):
+            divisors.add(param)
+    return divisors
+
+
+def _match_inference(
+    clause: str,
+    body: str,
+    param_names: set[str],
+) -> dict[str, Any] | None:
+    """Return inference provenance when the clause keys on a body construct.
+
+    Currently recognizes the canonical detector-derived shapes: nonzero
+    divisor clauses (``x != 0`` / ``x > 0`` where ``x`` divides in the body).
+    Anything else is left to ``none`` rather than guessed.
+    """
+    if not any(op in clause for op in _CLAUSE_OPS):
+        return None
+    tokens = set(_clause_tokens(clause))
+    divisors = _divisor_params(body, param_names)
+    for param in divisors:
+        if param.lower() in tokens and re.search(r"(!=|>)\s*0\b", clause):
+            snippet = ""
+            match = re.search(rf"[^\n]*[/%]\s*\(?\s*{re.escape(param)}\b[^\n]*", body)
+            if match:
+                snippet = match.group(0).strip()
+            return {"source": "inference", "quote": snippet or None, "line": None}
+    return None
+
+
+def derive_clause_provenance(
+    clause: object,
+    *,
+    docstring_lines: list[tuple[int, str]],
+    param_names: set[str],
+    annotations: dict[str, str],
+    body: str,
+) -> dict[str, Any]:
+    """Derive provenance for one clause. Never raises; never guesses."""
+    if _is_trivial(clause):
+        return {"source": "none", "quote": None, "line": None}
+    assert isinstance(clause, str)
+    for matcher in (
+        lambda: _match_docstring(clause, docstring_lines, param_names),
+        lambda: _match_annotation(clause, annotations),
+        lambda: _match_inference(clause, body, param_names),
+    ):
+        provenance = matcher()
+        if provenance is not None:
+            return provenance
+    return {"source": "none", "quote": None, "line": None}
+
+
+def _python_function_data(
+    source_code: str,
+) -> dict[str, dict[str, Any]]:
+    """Extract per-function docstrings, annotations, bodies and line numbers.
+
+    Keys are bare function names; methods collapse onto their bare name (the
+    extraction pipeline keys atoms the same way). Parse failure yields an
+    empty mapping, which degrades every clause to ``none`` — never a guess.
+    """
+    try:
+        tree = ast.parse(source_code)
+    except (SyntaxError, ValueError):
+        return {}
+    lines = source_code.splitlines()
+    out: dict[str, dict[str, Any]] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        docstring = ast.get_docstring(node) or ""
+        doc_start = node.lineno
+        # Locate the docstring's first line in source: it begins right after
+        # the def line, so scan forward for the opening quote.
+        docstring_lines: list[tuple[int, str]] = []
+        if docstring:
+            first_line = docstring.splitlines()[0].strip()
+            for offset in range(node.lineno - 1, min(node.lineno + 6, len(lines))):
+                if first_line and first_line in lines[offset]:
+                    doc_start = offset + 1
+                    break
+            for index, text in enumerate(docstring.splitlines()):
+                docstring_lines.append((doc_start + index, text))
+        annotations: dict[str, str] = {}
+        for arg in [*node.args.args, *node.args.kwonlyargs]:
+            if arg.annotation is not None:
+                annotations[arg.arg] = ast.unparse(arg.annotation)
+        body_start = node.body[-1].end_lineno or node.lineno
+        body = "\n".join(lines[node.lineno - 1 : body_start])
+        out[node.name] = {
+            "docstring_lines": docstring_lines,
+            "annotations": annotations,
+            "params": {a.arg for a in [*node.args.args, *node.args.kwonlyargs]},
+            "body": body,
+        }
+    return out
+
+
+def _split_clauses(clause: object) -> list[str]:
+    """Split compound clauses on the mumei conjunction separator."""
+    if not isinstance(clause, str):
+        return []
+    parts = [part.strip() for part in re.split(r"&&", clause) if part.strip()]
+    return parts or [clause.strip()] if clause.strip() else []
+
+
+def derive_spec_provenance(
+    atoms: list[dict[str, Any]],
+    source_code: str,
+    language: str,
+) -> dict[str, dict[str, list[dict[str, Any]]]] | None:
+    """Derive per-atom clause provenance for a forge-task-spec atom list.
+
+    Returns ``{function_name: {"requires": [...], "ensures": [...]}}`` where
+    each entry is ``{"clause": <text>, "source": ..., "quote": ..., "line":
+    ...}``. Returns ``None`` when there is nothing to annotate (no atoms), and
+    degrades to ``none`` provenance per clause for languages without a
+    docstring extraction implementation — conservative absence, never a guess.
+    """
+    if not atoms:
+        return None
+    functions = _python_function_data(source_code) if language == "python" else {}
+    provenance: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    for atom in atoms:
+        if not isinstance(atom, dict):
+            continue
+        name = atom.get("name")
+        if not isinstance(name, str) or not name:
+            continue
+        data = functions.get(name, {})
+        docstring_lines = data.get("docstring_lines", [])
+        annotations = data.get("annotations", {})
+        params = set(data.get("params", set()))
+        # Inputs in the atom are authoritative for parameter names even when
+        # the language-specific extractor is unavailable.
+        for input_spec in atom.get("inputs") or []:
+            if isinstance(input_spec, dict) and isinstance(input_spec.get("name"), str):
+                params.add(input_spec["name"])
+        body = data.get("body", source_code)
+        entry: dict[str, list[dict[str, Any]]] = {"requires": [], "ensures": []}
+        for key in ("requires", "ensures"):
+            for clause in _split_clauses(atom.get(key)):
+                provenance_row = derive_clause_provenance(
+                    clause,
+                    docstring_lines=docstring_lines,
+                    param_names=params,
+                    annotations=annotations,
+                    body=body,
+                )
+                entry[key].append({"clause": clause, **provenance_row})
+        provenance[name] = entry
+    return provenance or None

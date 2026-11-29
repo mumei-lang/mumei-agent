@@ -83,6 +83,7 @@ from agent.audit_reporting import (
     _verification_tool_failure_without_evidence,
 )
 from agent.attempt_schedule import MAX_SCHEDULE_ATTEMPTS, run_attempt_schedule
+from agent.clause_provenance import derive_spec_provenance
 from agent.code_to_spec import CodeToSpecExtractor, CodeToSpecResult, Language
 from agent.config import AgentConfig
 from agent.cross_validation_payload import _atom_from_mapping
@@ -702,6 +703,11 @@ class AuditPipeline:
             counterexample_values=counterexample_values,
             native_replays=native_replays,
         )
+        spec_provenance = derive_spec_provenance(
+            (extraction.forge_task_spec or {}).get("atoms") or [],
+            source_code,
+            audit_language,
+        )
         result = AuditResult(
             success=success,
             source_file=source_label,
@@ -710,6 +716,7 @@ class AuditPipeline:
             verification_status=verification_status
             or _verification_status_from_foreign_result(None),
             function_verification=function_verification,
+            spec_provenance=spec_provenance,
             spec_health_issues=spec_health_issues,
             verification_violations=verification_violations,
             counterexample_values=counterexample_values,
