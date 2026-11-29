@@ -717,7 +717,7 @@ def _mumei_type_from_python_value(value: ast.AST) -> str:
         if isinstance(value.value, float):
             return "f64"
         if isinstance(value.value, str):
-            return "string"
+            return "Str"
         if value.value is None:
             return "()"
         return "i64"
@@ -732,8 +732,8 @@ def _mumei_type_from_python_value(value: ast.AST) -> str:
             return "f64"
         left = _mumei_type_from_python_value(value.left)
         right = _mumei_type_from_python_value(value.right)
-        if isinstance(value.op, ast.Add) and left == "string" and right == "string":
-            return "string"
+        if isinstance(value.op, ast.Add) and left == "Str" and right == "Str":
+            return "Str"
         if left == "f64" or right == "f64":
             return "f64"
         return "i64"
@@ -1770,7 +1770,9 @@ def _solidity_signature_type(type_text: str) -> str:
     normalized = type_text.strip().removesuffix("[]").lower()
     if normalized in {"bool"}:
         return "bool"
-    if normalized in {"string", "bytes"}:
+    if normalized == "string":
+        return "Str"
+    if normalized == "bytes":
         return "string"
     if normalized.startswith("uint"):
         return "u64"
@@ -2141,7 +2143,7 @@ def _infer_go_contracts_tree_sitter(code: str) -> list[MumeiContractAtom] | None
         raw_return_expr = _raw_return_statement_expression(fn.body, "go")
         return_type = _mumei_return_type(fn.return_type)
         if return_type in ("i64", "u64") and _is_go_string_literal(raw_return_expr):
-            return_type = "string"
+            return_type = "Str"
         if not fn.body.strip():
             # Assembly forward declarations and other external signatures have no body.
             requires = "true"
@@ -2440,7 +2442,11 @@ def _foreign_signature_type(type_text: str) -> str:
     # Strip a Rust lifetime qualifier such as ``'static`` in ``&'static str``.
     normalized = re.sub(r"^'[A-Za-z_][A-Za-z0-9_]*\s+", "", normalized)
     lowered = normalized.lower()
-    if lowered in {"string", "str", "&str"} or lowered == "bytes":
+    if lowered in {"string", "str", "&str"}:
+        # Mumei's string type is spelled ``Str``; lowercase ``string`` falls
+        # through to the integer sort in verification.
+        return "Str"
+    if lowered == "bytes":
         return "string"
     if lowered in {"bool", "boolean"}:
         return "bool"
