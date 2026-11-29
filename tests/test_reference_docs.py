@@ -103,9 +103,9 @@ def test_env_registry_covers_reads_without_stale_or_duplicate_entries() -> None:
     assert all(entry.category for entry in ENV_VARS)
     assert all(entry.kind in {"toggle", "value"} for entry in ENV_VARS)
     toggles = [entry for entry in ENV_VARS if entry.name.startswith("ENABLE_")]
-    assert len(toggles) == 16
+    assert len(toggles) == 17
     assert sum(entry.default.lower() == "true" for entry in toggles) == 9
-    assert sum(entry.default.lower() == "false" for entry in toggles) == 7
+    assert sum(entry.default.lower() == "false" for entry in toggles) == 8
 
 
 def test_environment_scanner_handles_literal_read_forms_and_comments() -> None:

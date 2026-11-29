@@ -12491,7 +12491,8 @@ def test_mumei_type_str_maps_to_capital_str_spelling():
     assert _mumei_type("[]byte") == "i64"
 
 
-def test_python_nullable_dereference_detected_when_unguarded():
+def test_python_nullable_dereference_detected_when_unguarded(monkeypatch):
+    monkeypatch.setenv("ENABLE_NULLABLE_DEREFERENCE_DETECTION", "1")
     from agent.strategies.foreign_code_strategy_helpers import _detect_python_safety_issues
 
     issues = [
@@ -12505,7 +12506,8 @@ def test_python_nullable_dereference_detected_when_unguarded():
     assert issues[0].required_contracts == ("user is not None",)
 
 
-def test_python_nullable_dereference_suppression_lanes():
+def test_python_nullable_dereference_suppression_lanes(monkeypatch):
+    monkeypatch.setenv("ENABLE_NULLABLE_DEREFERENCE_DETECTION", "1")
     from agent.strategies.foreign_code_strategy_helpers import _detect_python_safety_issues
 
     suppressed = {
@@ -12523,7 +12525,8 @@ def test_python_nullable_dereference_suppression_lanes():
         assert hits == [], f"{label} should suppress but fired: {hits[0].message if hits else ''}"
 
 
-def test_python_nullable_dereference_negative_controls():
+def test_python_nullable_dereference_negative_controls(monkeypatch):
+    monkeypatch.setenv("ENABLE_NULLABLE_DEREFERENCE_DETECTION", "1")
     from agent.strategies.foreign_code_strategy_helpers import _detect_python_safety_issues
 
     fires = {
@@ -12537,7 +12540,8 @@ def test_python_nullable_dereference_negative_controls():
         assert len(hits) >= 1, f"{label} should fire but did not"
 
 
-def test_python_nullable_precision_suppression_lanes():
+def test_python_nullable_precision_suppression_lanes(monkeypatch):
+    monkeypatch.setenv("ENABLE_NULLABLE_DEREFERENCE_DETECTION", "1")
     from agent.strategies.foreign_code_strategy_helpers import _detect_python_safety_issues
 
     suppressed = {
@@ -12557,7 +12561,8 @@ def test_python_nullable_precision_suppression_lanes():
         assert hits == [], f"{label} should suppress but fired: {hits[0].message if hits else ''}"
 
 
-def test_python_nullable_precision_negative_controls():
+def test_python_nullable_precision_negative_controls(monkeypatch):
+    monkeypatch.setenv("ENABLE_NULLABLE_DEREFERENCE_DETECTION", "1")
     from agent.strategies.foreign_code_strategy_helpers import _detect_python_safety_issues
 
     fires = {
@@ -12570,3 +12575,23 @@ def test_python_nullable_precision_negative_controls():
     for label, src in fires.items():
         hits = [i for i in _detect_python_safety_issues(src) if "non-None" in i.message]
         assert len(hits) >= 1, f"{label} should fire but did not"
+
+
+def test_python_nullable_detection_default_off():
+    """Default-off: 94% FP ratio on real-world code trained consumers to
+    ignore findings, so the detector ships opt-in."""
+    from agent.strategies.foreign_code_strategy_helpers import _detect_python_safety_issues
+
+    src = "def f(env: Optional[dict] = None) -> None:\n    for k, v in env.items():\n        pass\n"
+    assert [i for i in _detect_python_safety_issues(src) if "non-None" in i.message] == []
+
+
+def test_python_nullable_detection_optin_detects_click_isolation_pattern(monkeypatch):
+    """The TP candidate from the 5-repo triage stays detectable when opted in."""
+    monkeypatch.setenv("ENABLE_NULLABLE_DEREFERENCE_DETECTION", "1")
+    from agent.strategies.foreign_code_strategy_helpers import _detect_python_safety_issues
+
+    src = "def f(env: Optional[dict] = None) -> None:\n    for k, v in env.items():\n        pass\n"
+    hits = [i for i in _detect_python_safety_issues(src) if "non-None" in i.message]
+    assert len(hits) == 1
+    assert hits[0].required_contracts == ("env is not None",)
