@@ -1794,7 +1794,10 @@ def test_python_contract_inference_includes_class_methods_and_skips_self() -> No
 
     name_getter = [atom for atom in atoms if atom.name == "name" and not atom.params][0]
     assert name_getter.return_type == "Str"
-    assert name_getter.ensures == "result == self._name"
+    # String equality over receiver state is unencodable twice over (string
+    # result and ``self`` attribute access), so the honest emission is the
+    # vacuous ensures rather than a clause that predictably fails lowering.
+    assert name_getter.ensures == "true"
 
     static = [atom for atom in atoms if atom.name == "static_name"][0]
     assert [p.name for p in static.params] == ["x"]
@@ -2859,6 +2862,72 @@ def test_ensures_for_return_expression_falls_back_for_strings() -> None:
     assert _ensures_for_return_expression("(x and y)", "bool", {"x", "y"}) == "true"
     assert _ensures_for_return_expression("x", "bool", {"x"}) == "result == x"
     assert _ensures_for_return_expression("true", "bool") == "result == true"
+
+
+def test_ensures_for_return_expression_suppresses_canonical_str_return_type() -> None:
+    """The canonical Mumei string spelling ``Str`` must hit the same suppression guard as lowercase ``string``.
+
+    ``_mumei_return_type`` canonicalizes every string annotation to ``Str``, so a guard comparing
+    against lowercase ``string`` alone never fires and string-equality identity clauses reach the
+    lowering layer, where they predictably fail as encoding-gap noise.
+    """
+    from agent.cross_validation_foreign import _ensures_for_return_expression
+
+    assert _ensures_for_return_expression("target", "Str", {"target"}) == "true"
+    assert _ensures_for_return_expression("target", "string", {"target"}) == "true"
+    # Non-string returns are unaffected.
+    assert _ensures_for_return_expression("x", "i64", {"x"}) == "result == x"
+
+
+def test_typescript_string_validator_identity_clause_is_vacuous() -> None:
+    """TS validate-and-return functions over ``unknown`` params must not emit string-equality identity clauses."""
+    from agent.cross_validation_foreign import _infer_typescript_contracts
+
+    source = (
+        "export function validateTarget(target: unknown): string {\n"
+        "  if (typeof target !== \"string\") { throw new Error(\"bad\"); }\n"
+        "  return target;\n"
+        "}\n"
+    )
+    atoms = _infer_typescript_contracts(source)
+    target = [atom for atom in atoms if atom.name == "validateTarget"][0]
+    assert target.return_type == "Str"
+    assert target.ensures == "true"
+
+
+def test_python_string_identity_clause_is_vacuous() -> None:
+    """Python functions returning a string parameter must not emit string-equality identity clauses."""
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    atoms = _infer_python_contracts("def stage(path: str) -> str:\n    return path\n")
+    stage = [atom for atom in atoms if atom.name == "stage"][0]
+    assert stage.return_type == "Str"
+    assert stage.ensures == "true"
+
+
+def test_python_receiver_state_len_clause_is_vacuous() -> None:
+    """``len(self._connections)`` receiver state is unrepresentable in the atom vocabulary and must not emit."""
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    source = (
+        "class Store:\n"
+        "    def open_count(self) -> int:\n"
+        "        return len(self._connections)\n"
+    )
+    atoms = _infer_python_contracts(source)
+    count = [atom for atom in atoms if atom.name == "open_count"][0]
+    assert count.ensures == "true"
+
+
+def test_is_expression_lowerable_rejects_receiver_references() -> None:
+    """``self``/``this``/``cls`` tokens denote object state and can never lower."""
+    from agent.cross_validation_foreign import _is_expression_lowerable
+
+    assert _is_expression_lowerable("len(self._connections)", set(), {}, set()) is False
+    assert _is_expression_lowerable("this.count + 1", {"x"}, {}, set()) is False
+    # Plain parameter expressions stay lowerable.
+    assert _is_expression_lowerable("len(items)", {"items"}, {}, set()) is True
+    assert _is_expression_lowerable("x + 1", {"x"}, {}, set()) is True
 
 
 def test_ensures_for_return_expression_falls_back_for_unknown_field_access() -> None:
