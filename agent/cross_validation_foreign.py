@@ -503,6 +503,12 @@ def _python_function_contract(
     return_expr = _single_return_expr(function_node)
     if not return_expr:
         return "true", return_expr
+    # String equality is outside the encodable fragment, so any clause over a
+    # string result predictably fails lowering downstream as encoding-gap
+    # noise; emit the honest vacuous ensures instead.  ``Str`` is the
+    # canonical Mumei spelling produced by ``_mumei_return_type``.
+    if _python_mumei_return_type(function_node) == "Str":
+        return "true", return_expr
     if _call_with_string_literal_argument(return_expr):
         # Host calls with string/bytes literal arguments cannot be represented
         # in the contract vocabulary; emit an honest vacuous ensures rather
@@ -562,6 +568,13 @@ def _translate_python_expr_node(node: ast.AST) -> str | None:
             return repr(node.value)
         return None
     if isinstance(node, ast.Name):
+        # Receiver references denote object state, which is unrepresentable
+        # in the function-scoped atom vocabulary.  Returning ``None`` here
+        # also propagates through attribute chains such as
+        # ``self._connections``, whose clauses otherwise slip through as
+        # assumed free variables and predictably fail lowering downstream.
+        if node.id in ("self", "cls", "this"):
+            return None
         return node.id
     if isinstance(node, ast.BinOp):
         op = _PYTHON_BINOP_TRANSLATION.get(type(node.op))
@@ -3214,6 +3227,13 @@ def _is_expression_lowerable(
     for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", no_strings):
         if token in allowed:
             continue
+        # Receiver references (``self``/``this``/``cls``) denote object state,
+        # which is unrepresentable in the function-scoped atom vocabulary.
+        # Tokenization splits dotted access at the dot, so without an explicit
+        # rejection ``self._connections`` slips through as an assumed global
+        # free variable and predictably fails lowering downstream.
+        if token in ("self", "this", "cls"):
+            return False
         if local_names and token in local_names:
             return False
         if token.startswith("len_") and token[4:] in param_names:
@@ -3245,7 +3265,11 @@ def _ensures_for_return_expression(
     param_types: dict[str, str] | None = None,
 ) -> str:
     """Build a Mumei ``ensures`` clause, falling back to ``true`` for unverifiable types."""
-    if not return_expr or return_type == "string":
+    # ``_mumei_return_type`` canonicalizes string types to the Mumei spelling
+    # ``Str``; compare case-insensitively so the guard fires for both
+    # spellings.  String equality is outside the encodable fragment, so any
+    # clause over a string result predictably fails lowering downstream.
+    if not return_expr or return_type.lower() == "string" or return_type == "Str":
         return "true"
     stripped = return_expr.strip().rstrip(",")
     # Boolean literals are only meaningful as the RHS of a boolean equality.
@@ -3255,7 +3279,7 @@ def _ensures_for_return_expression(
     # nom parser combinator) is not the real return value.
     if return_type != "bool" and stripped in {"true", "false"}:
         return "true"
-    if return_type != "string" and re.fullmatch(r'"[^"]*"', stripped):
+    if not (return_type.lower() == "string" or return_type == "Str") and re.fullmatch(r'"[^"]*"', stripped):
         return "true"
     if not _is_expression_lowerable(return_expr, param_names, known_constants, local_names, param_types=param_types):
         return "true"
