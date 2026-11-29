@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from contextlib import contextmanager
 from typing import Any, Iterator
 
@@ -264,6 +265,76 @@ def record_llm_tokens(count: int, *, model: str | None = None) -> None:
         logger.debug("record_llm_tokens failed", exc_info=True)
 
 
+
+_LLM_USAGE_LOCK = threading.Lock()
+_LLM_USAGE: dict[str, int] = {
+    "calls": 0,
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "total_tokens": 0,
+}
+
+
+def _response_usage_field(response: Any, name: str) -> int:
+    """Best-effort integer extraction of one ``usage`` field from a response."""
+    from collections.abc import Mapping
+
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return 0
+    value = (
+        usage.get(name)
+        if isinstance(usage, Mapping)
+        else getattr(usage, name, None)
+    )
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def record_response_usage(response: Any) -> None:
+    """Accumulate process-wide prompt/completion/total token usage.
+
+    Recorded once per LLM response object at the shared call-site choke
+    points, so audit output can report honest token consumption without
+    depending on OTel being enabled. Responses carrying no ``usage`` data
+    (for example MCP sampling results) are skipped — the counters only ever
+    reflect usage the provider actually reported.
+    """
+    prompt = _response_usage_field(response, "prompt_tokens")
+    completion = _response_usage_field(response, "completion_tokens")
+    total = _response_usage_field(response, "total_tokens")
+    if not (prompt or completion or total):
+        return
+    with _LLM_USAGE_LOCK:
+        _LLM_USAGE["calls"] += 1
+        _LLM_USAGE["prompt_tokens"] += prompt
+        _LLM_USAGE["completion_tokens"] += completion
+        _LLM_USAGE["total_tokens"] += total or (prompt + completion)
+
+
+
+def _reset_llm_usage() -> None:
+    """Reset the accumulator — test isolation helper."""
+    with _LLM_USAGE_LOCK:
+        for key in _LLM_USAGE:
+            _LLM_USAGE[key] = 0
+
+
+def llm_usage_snapshot() -> dict[str, int] | None:
+    """Cumulative process-wide LLM token usage, or ``None`` when unused.
+
+    Token counts only — pricing is deliberately out of scope because model
+    prices change; consumers multiply these counts by their provider's
+    current rates.
+    """
+    with _LLM_USAGE_LOCK:
+        if _LLM_USAGE["calls"] == 0:
+            return None
+        return dict(_LLM_USAGE)
+
+
 def _response_total_tokens(response: Any) -> int:
     """Best-effort ``usage.total_tokens`` extraction from an LLM response."""
     from collections.abc import Mapping
@@ -291,6 +362,7 @@ def record_response_tokens(response: Any, *, model: str | None = None) -> int:
     """
     total = _response_total_tokens(response)
     record_llm_tokens(total, model=model)
+    record_response_usage(response)
     return total
 
 

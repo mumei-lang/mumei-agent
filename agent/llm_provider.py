@@ -34,6 +34,7 @@ def _annotate_response(span: Any, response: Any, model: str | None = None) -> No
     # Also feed the OTel counter so token/cost/TPM is observable on every LLM
     # call path, not just fix/heal (#297).
     telemetry.record_llm_tokens(total, model=model)
+    telemetry.record_response_usage(response)
 
 
 class LLMProvider(Protocol):

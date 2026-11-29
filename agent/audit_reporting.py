@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import asdict, is_dataclass
+
+from agent import telemetry
 import json
 from pathlib import Path
 import re
@@ -719,6 +721,7 @@ def _finalize_audit_result(
     # Before the report is rendered, so every output format carries the same
     # clarification requests.
     _record_underspecified_intent(result, ambiguities)
+    result.llm_usage = telemetry.llm_usage_snapshot()
     result.report = _build_report(result)
     return result
 
@@ -954,6 +957,7 @@ def _aggregate_directory_fixed_keys(result: AuditDirectoryResult) -> None:
         # Trusted-atom entries already carry ``file``/``line`` labels — no
         # re-prefixing needed.
         result.trusted_atoms.extend(file_result.trusted_atoms)
+    result.llm_usage = telemetry.llm_usage_snapshot()
     result.verification_status = _aggregate_directory_verification_status(result)
     result.spec_health_issues = spec_health
     result.verification_violations = violations

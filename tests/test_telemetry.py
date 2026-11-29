@@ -963,3 +963,76 @@ def test_audit_source_returns_result_under_noop_span(monkeypatch):
     result = pipeline.audit_source("def f():\n    return 1\n", "python")
     assert isinstance(result, AuditResult)
     assert result.source_file == "<inline:python>"
+
+
+def test_record_response_usage_accumulates_prompt_completion_total():
+    telemetry._reset_llm_usage()
+    try:
+        assert telemetry.llm_usage_snapshot() is None
+
+        response = SimpleNamespace(
+            usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5, total_tokens=15)
+        )
+        telemetry.record_response_usage(response)
+        snapshot = telemetry.llm_usage_snapshot()
+        assert snapshot == {
+            "calls": 1,
+            "prompt_tokens": 10,
+            "completion_tokens": 5,
+            "total_tokens": 15,
+        }
+
+        # A second response accumulates rather than overwriting.
+        telemetry.record_response_usage(response)
+        assert telemetry.llm_usage_snapshot()["total_tokens"] == 30
+        assert telemetry.llm_usage_snapshot()["calls"] == 2
+
+        # Mapping-shaped usage (some clients return dicts) is read too.
+        telemetry._reset_llm_usage()
+        telemetry.record_response_usage(
+            SimpleNamespace(usage={"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5})
+        )
+        assert telemetry.llm_usage_snapshot()["total_tokens"] == 5
+
+        # Responses without usage data (e.g. MCP sampling) are skipped.
+        telemetry._reset_llm_usage()
+        telemetry.record_response_usage(SimpleNamespace(usage=None))
+        assert telemetry.llm_usage_snapshot() is None
+    finally:
+        telemetry._reset_llm_usage()
+
+
+def test_record_response_tokens_feeds_usage_accumulator(monkeypatch):
+    telemetry._reset_llm_usage()
+    try:
+        monkeypatch.setattr(telemetry, "record_llm_tokens", lambda c, *, model=None: None)
+        response = SimpleNamespace(
+            usage=SimpleNamespace(prompt_tokens=7, completion_tokens=3, total_tokens=10)
+        )
+        telemetry.record_response_tokens(response)
+        assert telemetry.llm_usage_snapshot()["total_tokens"] == 10
+    finally:
+        telemetry._reset_llm_usage()
+
+
+def test_openai_provider_complete_feeds_usage_accumulator(monkeypatch):
+    """The OpenAI provider path also accumulates honest usage for audit output."""
+    telemetry._reset_llm_usage()
+    try:
+        monkeypatch.setattr(telemetry, "record_llm_tokens", lambda c, *, model=None: None)
+
+        class _FakeCompletions:
+            def create(self, model, messages):
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))],
+                    usage=SimpleNamespace(prompt_tokens=4, completion_tokens=2, total_tokens=6),
+                )
+
+        from agent.llm_provider import OpenAILLMProvider
+
+        provider = OpenAILLMProvider(client=SimpleNamespace(chat=SimpleNamespace(completions=_FakeCompletions())))
+        assert provider.complete([{"role": "user", "content": "hi"}], model="gpt-4o") == "ok"
+        snapshot = telemetry.llm_usage_snapshot()
+        assert snapshot is not None and snapshot["total_tokens"] == 6
+    finally:
+        telemetry._reset_llm_usage()
