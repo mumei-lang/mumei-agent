@@ -48,6 +48,11 @@ inputs:
     required: false
     default: true
     type: boolean
+  upload-sarif-required:
+    description: Fail the action when the SARIF upload to code scanning fails. Default false treats upload failure as a warning-only information-lane event so the audit verdict lane stays independent.
+    required: false
+    default: false
+    type: boolean
 outputs:
   audit_exit_code:
     description: mumei-agent audit process exit classification.
@@ -369,10 +374,27 @@ runs:
         include-hidden-files: true
 
     - name: Upload SARIF to code scanning
+      id: upload-code-scanning
       if: always() && steps.sarif.outputs.present == 'true'
+      continue-on-error: true
       uses: github/codeql-action/upload-sarif@v3
       with:
         sarif_file: ${{ env.ACTION_STATE }}/audit.sarif
+
+    - name: Evaluate SARIF upload outcome
+      if: always() && steps.sarif.outputs.present == 'true' && steps.upload-code-scanning.outcome != 'success'
+      shell: bash
+      env:
+        UPLOAD_SARIF_REQUIRED: ${{ inputs['upload-sarif-required'] }}
+        UPLOAD_OUTCOME: ${{ steps.upload-code-scanning.outcome }}
+      run: |
+        echo "::warning::SARIF upload to code scanning did not succeed (outcome: ${UPLOAD_OUTCOME}). The audit verdict lane is unaffected; the SARIF file remains in the evidence artifact. Common causes: missing security-events: write permission, or a private repository without GitHub Advanced Security."
+        case "${UPLOAD_SARIF_REQUIRED,,}" in
+          true|1|yes)
+            echo "::error::upload-sarif-required is true and the SARIF upload failed (outcome: ${UPLOAD_OUTCOME})."
+            exit 1
+            ;;
+        esac
 
     - name: Enforce audit result
       if: always() && steps.audit.outputs.audit_exit_code != '0'
