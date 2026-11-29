@@ -2577,6 +2577,28 @@ def test_regex_fallback_used_when_tree_sitter_unavailable(monkeypatch) -> None:
     assert any("a + b <=" in req for req in reqs)
 
 
+def test_go_regex_fallback_string_literal_return_spells_str(monkeypatch) -> None:
+    """The non-tree-sitter Go fallback must spell the string type ``Str``.
+
+    Lowercase ``string`` is not a known mumei type: upstream verification
+    fails closed on unknown type annotations, so a string-literal-returning
+    Go function extracted through the regex fallback would otherwise produce
+    a spec that hard-errors instead of verifying.
+    """
+    import agent.cross_validation_foreign as cvf
+
+    monkeypatch.setattr(cvf, "_infer_go_contracts_tree_sitter", lambda code: None)
+    # Declared ``int`` with a string-literal body is the branch the
+    # string-literal override covers: the declared type maps to ``i64``
+    # before the override corrects it from the returned literal.
+    atoms = cvf._infer_go_contracts(
+        "package main\n\nfunc greet() int {\n\treturn \"hello\"\n}\n"
+    )
+    assert atoms, "regex fallback should extract the Go function"
+    greet = next(atom for atom in atoms if atom.name == "greet")
+    assert greet.return_type == "Str"
+
+
 def test_regex_fallback_matches_tree_sitter_for_multilanguage(monkeypatch) -> None:
     """The tree-sitter and regex paths agree on canonical safety requirements."""
     import agent.cross_validation_foreign as cvf
