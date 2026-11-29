@@ -265,6 +265,75 @@ def _python_inferred_divisor_params(func: ast.FunctionDef) -> set[str]:
     return divisors
 
 
+def _python_index_guard_len_targets(func: ast.FunctionDef) -> set[tuple[str, str]]:
+    """(index, container) pairs with a deterministic positional-index guard.
+
+    Matches direct upper-bound guards ``i < len(arr)`` (and the reversed
+    ``len(arr) > i`` spelling) anywhere in the function's own body, including
+    as one operand of an ``and``-connected test. The guard is evidence that
+    the author treats ``i`` as a positional index into ``arr`` — even a full
+    lower+upper guard counts, because the contract seed states the complete
+    mumei-semantics precondition for the human reviewer to keep or relax.
+    Nested defs/classes/lambdas are separate analysis units.
+    """
+    pairs: set[tuple[str, str]] = set()
+    stack = list(func.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            if node is not func:
+                continue
+        if isinstance(node, ast.Compare):
+            operands = [node.left, *node.comparators]
+            for op, left, right in zip(node.ops, operands[:-1], operands[1:], strict=True):
+                if (
+                    isinstance(op, ast.Lt)
+                    and isinstance(left, ast.Name)
+                    and isinstance(right, ast.Call)
+                    and isinstance(right.func, ast.Name)
+                    and right.func.id == "len"
+                    and len(right.args) == 1
+                    and isinstance(right.args[0], ast.Name)
+                    and not right.keywords
+                ):
+                    pairs.add((left.id, right.args[0].id))
+                if (
+                    isinstance(op, ast.Gt)
+                    and isinstance(right, ast.Name)
+                    and isinstance(left, ast.Call)
+                    and isinstance(left.func, ast.Name)
+                    and left.func.id == "len"
+                    and len(left.args) == 1
+                    and isinstance(left.args[0], ast.Name)
+                    and not left.keywords
+                ):
+                    pairs.add((right.id, left.args[0].id))
+        stack.extend(ast.iter_child_nodes(node))
+    return pairs
+
+
+def _python_indexed_param_accesses(func: ast.FunctionDef) -> set[tuple[str, str]]:
+    """(index, container) pairs where a bare name subscripts another bare name.
+
+    Only the function's own body; nested defs/classes/lambdas are excluded.
+    """
+    pairs: set[tuple[str, str]] = set()
+    stack = list(func.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            if node is not func:
+                continue
+        if (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.value, ast.Name)
+            and isinstance(node.slice, ast.Name)
+        ):
+            pairs.add((node.slice.id, node.value.id))
+        stack.extend(ast.iter_child_nodes(node))
+    return pairs
+
+
 def _python_args(args: ast.arguments) -> Iterable[ast.arg]:
     return [*args.posonlyargs, *args.args, *args.kwonlyargs]
 

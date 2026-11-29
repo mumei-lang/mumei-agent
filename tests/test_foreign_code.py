@@ -12364,3 +12364,75 @@ def test_python_extraction_list_param_maps_to_array_type():
         "def average_expense(amounts: list[int]) -> int:\n    return round(sum(amounts) / len(amounts))\n"
     )
     assert _mumei_type(spec[0].params["amounts"]) == "[i64]"
+
+
+def test_index_guard_inference_for_guarded_list_param_access():
+    from agent.strategies.foreign_code_strategy import ForeignCodeExtractor
+
+    spec = ForeignCodeExtractor().extract_python(
+        "def get_item(items: list[int], i: int) -> int:\n"
+        "    if i < len(items):\n"
+        "        return items[i]\n"
+        "    return -1\n"
+    )
+    assert spec[0].inferred_preconditions == ["0 <= i && i < len(items)"]
+
+
+def test_index_guard_inference_reversed_guard_spelling():
+    from agent.strategies.foreign_code_strategy import ForeignCodeExtractor
+
+    spec = ForeignCodeExtractor().extract_python(
+        "def get_item(items: list[int], i: int) -> int:\n"
+        "    if len(items) > i:\n"
+        "        return items[i]\n"
+        "    return -1\n"
+    )
+    assert spec[0].inferred_preconditions == ["0 <= i && i < len(items)"]
+
+
+def test_index_guard_inference_negative_controls():
+    from agent.strategies.foreign_code_strategy import ForeignCodeExtractor
+
+    # Unguarded access: no positional-intent evidence, no inference.
+    unguarded = ForeignCodeExtractor().extract_python(
+        "def get_item(items: list[int], i: int) -> int:\n    return items[i]\n"
+    )
+    assert unguarded[0].inferred_preconditions == []
+    # Non-list param container: no inference.
+    untyped = ForeignCodeExtractor().extract_python(
+        "def get_item(items, i) -> int:\n"
+        "    if i < len(items):\n"
+        "        return items[i]\n"
+        "    return -1\n"
+    )
+    assert untyped[0].inferred_preconditions == []
+    # Nested-function-only access stays out of the outer contract.
+    nested = ForeignCodeExtractor().extract_python(
+        "def outer(items: list[int], i: int) -> int:\n"
+        "    def inner():\n"
+        "        if i < len(items):\n"
+        "            return items[i]\n"
+        "    return 0\n"
+    )
+    assert nested[0].inferred_preconditions == []
+    # Literal-index access is not a param-index contract.
+    literal = ForeignCodeExtractor().extract_python(
+        "def head(items: list[int]) -> int:\n"
+        "    if len(items) > 0:\n"
+        "        return items[0]\n"
+        "    return -1\n"
+    )
+    assert literal[0].inferred_preconditions == []
+
+
+def test_index_guard_inference_marker_contradiction_wins():
+    from agent.strategies.foreign_code_strategy import ForeignCodeExtractor
+
+    spec = ForeignCodeExtractor().extract_python(
+        'def get_item(items: list[int], i: int) -> int:\n'
+        '    """requires: i < 0"""\n'
+        "    if i < len(items):\n"
+        "        return items[i]\n"
+        "    return -1\n"
+    )
+    assert spec[0].inferred_preconditions == []
