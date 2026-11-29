@@ -376,6 +376,23 @@ def _finding_result(
     }
     if baseline_state:
         row["baselineState"] = baseline_state
+        if baseline_state == "unchanged":
+            # SARIF `suppressions` with kind `external`: the finding is not
+            # fixed or false — it is a pre-existing finding the consumer
+            # adopted into their audit baseline, so the suppression evidence
+            # lives outside the source file. `baselineState` alone does not
+            # suppress the alert; the suppressions array carries the
+            # machine-readable suppression record.
+            row["suppressions"] = [
+                {
+                    "kind": "external",
+                    "status": "accepted",
+                    "justification": (
+                        "Pre-existing finding adopted into the audit baseline "
+                        "at baseline creation; not a new regression."
+                    ),
+                }
+            ]
     return row
 
 
