@@ -2053,3 +2053,15 @@ def test_sarif_upload_default_remains_enabled_and_optional() -> None:
     inputs = _action()["inputs"]
     assert inputs["upload-sarif"]["default"] is True
     assert inputs["upload-sarif"]["required"] is False
+
+
+def test_sarif_category_passes_through_to_upload() -> None:
+    inputs = _action()["inputs"]
+    category_input = inputs["sarif-category"]
+    assert category_input["required"] is False
+    assert category_input["default"] == ""
+    assert "distinct category per invocation" in category_input["description"]
+
+    steps = _action()["runs"]["steps"]
+    upload_step = next(step for step in steps if step["name"] == "Upload SARIF to code scanning")
+    assert upload_step["with"]["category"] == "${{ inputs['sarif-category'] }}"

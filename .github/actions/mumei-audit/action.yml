@@ -53,6 +53,10 @@ inputs:
     required: false
     default: false
     type: boolean
+  sarif-category:
+    description: Category passed to code scanning for the SARIF upload. Default empty uploads under the tool-default category; multi-invocation jobs can set a distinct category per invocation so each upload gets its own analysis stream.
+    required: false
+    default: ""
 outputs:
   audit_exit_code:
     description: mumei-agent audit process exit classification.
@@ -380,6 +384,7 @@ runs:
       uses: github/codeql-action/upload-sarif@v4
       with:
         sarif_file: ${{ env.ACTION_STATE }}/audit.sarif
+        category: ${{ inputs['sarif-category'] }}
 
     - name: Evaluate SARIF upload outcome
       if: always() && steps.sarif.outputs.present == 'true' && steps.upload-code-scanning.outcome != 'success'
