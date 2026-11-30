@@ -1143,7 +1143,7 @@ Run a declared Core native bundle production as one attempt and emit the reconci
 |---|---|---|---|---|
 | `--core` | `<PATH>` | yes | — | Declared Core executable (absolute path) used to run `native-bundle build`. |
 | `--source` | `<PATH>` | yes | — | Declared .mm source (absolute path, at most 65536 bytes) the bundle is built from. |
-| `--bundle` | `<DIR>` | yes | — | Declared bundle output directory (absolute path) the Core writes the mumei.native-bundle/v1 members into. |
+| `--bundle` | `<DIR>` | yes | — | Declared bundle output directory (absolute path) the Core writes the mumei.native-bundle/v1 or v2 members into. |
 | `--attempt-timeout` | `<<MS>>` | no | 60000 | Declared attempt bound in milliseconds. |
 | `--memory-bound-mb` | `<<MB>>` | no | — | Optional declared POSIX RLIMIT_AS ceiling applied to the attempt child's whole address space. |
 | `--output` | `<PATH>` | no | — | Write the attempt report JSON here instead of stdout. |
