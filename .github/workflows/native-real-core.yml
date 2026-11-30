@@ -73,6 +73,14 @@ jobs:
           git clone --depth 1 --single-branch --branch develop \
             https://github.com/mumei-lang/mumei.git mumei
 
+      - name: Set up pinned Z3
+        uses: ./mumei/.github/actions/setup-z3
+
+      - name: Use pinned Z3 for native linking
+        run: |
+          test -n "$Z3_SYS_Z3_LIB_DIR"
+          echo "LIBRARY_PATH=$Z3_SYS_Z3_LIB_DIR${LIBRARY_PATH:+:$LIBRARY_PATH}" >> "$GITHUB_ENV"
+
       - name: Set up Python 3.12
         uses: actions/setup-python@v7
         with:
@@ -84,7 +92,7 @@ jobs:
       - name: Install mumei system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libclang-dev libz3-dev z3 libzstd-dev
+          sudo apt-get install -y build-essential libclang-dev libzstd-dev
           CODENAME="$(lsb_release -cs)"
           wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
             | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
@@ -101,9 +109,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             mumei/target
-          key: cargo-mumei-native-${{ hashFiles('mumei/Cargo.lock') }}
+          key: cargo-mumei-native-z3-4.14.1-${{ hashFiles('mumei/Cargo.lock') }}
           restore-keys: |
-            cargo-mumei-native-
+            cargo-mumei-native-z3-4.14.1-
 
       - name: Build mumei compiler
         working-directory: mumei
@@ -112,6 +120,25 @@ jobs:
         run: |
           cargo build --release
           echo "$PWD/target/release" >> "$GITHUB_PATH"
+
+      - name: Verify Core linked Z3 version
+        env:
+          MUMEI_BIN: ${{ github.workspace }}/mumei/target/release/mumei
+        run: |
+          report="$(mktemp)"
+          trap 'rm -f "$report"' EXIT
+          "$MUMEI_BIN" verify "$GITHUB_WORKSPACE/mumei/std/contracts.mm" --json > "$report"
+          python3 - "$report" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_text())
+          version = report.get("z3_version")
+          print(f"Linked Z3 version: {version or 'missing'}")
+          if version != "4.14.1.0":
+              raise SystemExit(f"expected linked Z3 4.14.1.0, found {version!r}")
+          PY
 
       - name: Install agent dependencies
         working-directory: mumei-agent
