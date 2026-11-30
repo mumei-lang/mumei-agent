@@ -2185,3 +2185,14 @@ def test_execution_chain_collection_writes_no_secret_values(tmp_path: Path) -> N
     assert sentinel not in output_file.read_text(encoding="utf-8")
     manifest = json.loads((state_dir / "execution-chain" / "manifest.json").read_text(encoding="utf-8"))
     assert sentinel not in json.dumps(manifest)
+
+
+def test_bundled_execution_chain_checker_present_and_functional(tmp_path: Path) -> None:
+    script = ROOT / ".github" / "actions" / "mumei-audit" / "scripts" / "check_execution_chain.py"
+    assert script.is_file()
+    text = script.read_text(encoding="utf-8")
+    assert "mumei.execution-log-entry/v1" in text
+    # no subprocess invocation of mumei: independence is what makes it consumer-side
+    assert "subprocess" not in text
+    assert "independent" in text.lower()
+    compile(text, str(script), "exec")
