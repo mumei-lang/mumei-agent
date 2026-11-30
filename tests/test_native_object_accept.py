@@ -18,6 +18,7 @@ from agent.native_bundle import FILE_MEMBERS, RECORD_FILE
 from agent.native_object_accept import (
     CHECK_VOCABULARY,
     NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA,
+    NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2,
     OBJECT_ACCEPT_CHECKS,
     OBJECT_ACCEPT_TRANSLATION_WITH_LINK_SCOPE,
     OBJECT_ACCEPT_TRANSLATION_WITHOUT_LINK_SCOPE,
@@ -283,9 +284,24 @@ def _assert_partition(report, expected_discharged=frozenset()):
     ],
     ids=("with-object-link", "without-object-link"),
 )
+@pytest.mark.parametrize(
+    ("schema", "z3_version"),
+    [
+        pytest.param(NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA, None, id="v1"),
+        pytest.param(
+            NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2,
+            "4.14.1.0",
+            id="v2",
+        ),
+    ],
+)
 def test_accepted_descriptor_maps_core_checks_and_reports_bounds(
-    tmp_path, capsys, descriptor, expected_discharged
+    tmp_path, capsys, descriptor, expected_discharged, schema, z3_version
 ):
+    descriptor = json.loads(json.dumps(descriptor))
+    descriptor["schema_version"] = schema
+    if z3_version is not None:
+        descriptor["z3_version"] = z3_version
     core = _write_core(tmp_path, descriptor)
     bundle = _write_bundle(tmp_path)
     source = _write_source(tmp_path)
@@ -294,7 +310,8 @@ def test_accepted_descriptor_maps_core_checks_and_reports_bounds(
     report = json.loads(out)
     assert report["schema_version"] == "mumei.native-object-accept-report/v1"
     assert report["acceptance"] == "accepted"
-    assert report["acceptance_schema"] == NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA
+    assert report["acceptance_schema"] == schema
+    assert report["producer_z3_version"] == z3_version
     assert report["scope"] == descriptor["scope"]
     assert report["llvm_sha256"] == descriptor["llvm_sha256"]
     assert report["object_sha256"] == descriptor["object_sha256"]
@@ -613,6 +630,30 @@ def test_assumption_markers_never_discharge_when_forged(
         pytest.param(
             lambda descriptor: descriptor.update(schema_version="wrong"),
             id="wrong-schema",
+        ),
+        pytest.param(
+            lambda descriptor: descriptor.update(
+                schema_version=NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2
+            ),
+            id="v2-missing-z3-version",
+        ),
+        pytest.param(
+            lambda descriptor: descriptor.update(
+                schema_version=NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2,
+                z3_version="4.14.1",
+            ),
+            id="v2-malformed-z3-version",
+        ),
+        pytest.param(
+            lambda descriptor: descriptor.update(
+                schema_version=NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2,
+                z3_version="",
+            ),
+            id="v2-empty-z3-version",
+        ),
+        pytest.param(
+            lambda descriptor: descriptor.update(z3_version="4.14.1.0"),
+            id="v1-has-z3-version",
         ),
         pytest.param(
             lambda descriptor: descriptor.update(build_id="b" * 64),

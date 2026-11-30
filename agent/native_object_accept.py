@@ -14,6 +14,10 @@ agent check name. The report is not reusable Evidence or a certificate, is
 not a recovery performer, emits no evidence candidate, and does not promote a
 grade.
 
+V1 descriptors remain valid without producer Z3 provenance. V2 requires a
+four-part `z3_version` and reports it as `producer_z3_version`; the agent does
+not make an acceptance decision based on that value.
+
 This is bounded object-stage machine-code acceptance under an assumed, not
 validated, register convention and the stated input domain. Here
 `object_translation_correspondence` means only Core's profile-bounded
@@ -66,8 +70,12 @@ from pathlib import Path
 
 from agent.core_evidence import (
     MACHINE_TV_ASSUMPTION_MARKERS,
+    NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V1,
+    NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2,
+    NATIVE_EVIDENCE_ACCEPTANCE_SCHEMAS,
     OBJECT_CHECK_VOCABULARY,
     OBJECT_TRANSLATION_CORRESPONDENCE_ITEMS,
+    _native_z3_version_match,
 )
 from agent.native_accept import CHECK_VOCABULARY, DischargedChecks
 from agent.native_bundle import (
@@ -86,7 +94,7 @@ from agent.native_machine_tv_recheck import (
 
 NATIVE_OBJECT_ACCEPT_REQUEST_PROFILE = "mumei.native-object-accept-request/v1"
 NATIVE_OBJECT_ACCEPT_REPORT_PROFILE = "mumei.native-object-accept-report/v1"
-NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA = "mumei.native-evidence-acceptance/v1"
+NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA = NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V1
 OBJECT_ACCEPT_CHECKS = (
     OBJECT_CHECK_VOCABULARY
     - {"object_translation_correspondence"}
@@ -261,9 +269,16 @@ def _valid_sha256(value: object) -> bool:
 def _valid_acceptance_descriptor(descriptor: object, expected_build_id: str) -> bool:
     if not isinstance(descriptor, dict):
         return False
+    schema = descriptor.get("schema_version")
+    if type(schema) is not str or schema not in NATIVE_EVIDENCE_ACCEPTANCE_SCHEMAS:
+        return False
+    if schema == NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V1:
+        if "z3_version" in descriptor:
+            return False
+    elif not _native_z3_version_match(descriptor.get("z3_version")):
+        return False
     if (
-        descriptor.get("schema_version") != NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA
-        or descriptor.get("acceptance") != "evaluated"
+        descriptor.get("acceptance") != "evaluated"
         or descriptor.get("accepted") is not True
         or descriptor.get("build_id") != expected_build_id
     ):
@@ -303,7 +318,12 @@ def _valid_acceptance_descriptor(descriptor: object, expected_build_id: str) -> 
 def accepted_descriptor_fields(descriptor: dict) -> dict[str, object]:
     """Report fields a validated acceptance descriptor establishes."""
     fields: dict[str, object] = {
-        "acceptance_schema": NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA,
+        "acceptance_schema": descriptor["schema_version"],
+        "producer_z3_version": (
+            descriptor["z3_version"]
+            if descriptor["schema_version"] == NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2
+            else None
+        ),
         "scope": descriptor["scope"],
         "llvm_sha256": descriptor["llvm_sha256"],
         "object_sha256": descriptor["object_sha256"],

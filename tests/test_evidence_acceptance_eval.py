@@ -36,18 +36,21 @@ def _write(path: Path, value) -> Path:
 
 
 def test_known_descriptors_fold_to_accepted_evaluation(tmp_path, capsys):
-    for schema in (
-        "mumei.source-evidence-acceptance/v1",
-        "mumei.native-evidence-acceptance/v1",
+    for schema, z3_version in (
+        ("mumei.source-evidence-acceptance/v1", None),
+        ("mumei.native-evidence-acceptance/v1", None),
+        ("mumei.native-evidence-acceptance/v2", "4.14.1.0"),
     ):
-        evaluation = evaluate_core_acceptance(
-            _descriptor(schema_version=schema)
-        )
+        descriptor = _descriptor(schema_version=schema)
+        if z3_version is not None:
+            descriptor["z3_version"] = z3_version
+        evaluation = evaluate_core_acceptance(descriptor)
         assert evaluation["schema_version"] == (
             "mumei.core-acceptance-evaluation/v1"
         )
         assert evaluation["descriptor_match"] is True
         assert evaluation["accepted"] is True
+        assert evaluation["producer_z3_version"] == z3_version
         assert "attempt_binding" in evaluation["checks_not_performed"]
 
     descriptor = _write(tmp_path / "desc.json", _descriptor())
@@ -59,6 +62,7 @@ def test_known_descriptors_fold_to_accepted_evaluation(tmp_path, capsys):
     assert exit_code == 0
     emitted = json.loads(capsys.readouterr().out)
     assert emitted["accepted"] is True
+    assert emitted["producer_z3_version"] is None
 
 
 def test_unmatched_or_unaccepted_descriptors_never_credit_acceptance(
@@ -163,7 +167,41 @@ def test_optional_evidence_fingerprint_field(tmp_path):
 
 
 _NATIVE = "mumei.native-evidence-acceptance/v1"
+_NATIVE_V2 = "mumei.native-evidence-acceptance/v2"
 _OBSERVATION_PERFORMED = ["runtime_observation_semantics", "os_exit_status_observation"]
+
+
+def _native_descriptor(schema=_NATIVE, **fields):
+    if schema == _NATIVE_V2:
+        fields.setdefault("z3_version", "4.14.1.0")
+    return _descriptor(schema_version=schema, **fields)
+
+
+@pytest.mark.parametrize(
+    "descriptor",
+    [
+        pytest.param(
+            _descriptor(schema_version=_NATIVE_V2),
+            id="v2-missing-version",
+        ),
+        pytest.param(
+            _descriptor(schema_version=_NATIVE_V2, z3_version="4.14.1"),
+            id="v2-three-part-version",
+        ),
+        pytest.param(
+            _descriptor(schema_version=_NATIVE_V2, z3_version=""),
+            id="v2-empty-version",
+        ),
+        pytest.param(
+            _descriptor(schema_version=_NATIVE, z3_version="4.14.1.0"),
+            id="v1-has-version",
+        ),
+    ],
+)
+def test_native_z3_version_shape_is_schema_specific(descriptor):
+    evaluation = evaluate_core_acceptance(descriptor)
+    assert evaluation["descriptor_match"] is False
+    assert evaluation["accepted"] is False
 
 
 def _observation_invocation() -> dict:
@@ -183,12 +221,19 @@ def _observation_host() -> dict:
     return {"os": "linux", "arch": "x86_64", "family": "unix"}
 
 
-def test_native_observation_route_extra_fields(tmp_path):
+@pytest.mark.parametrize(
+    "native_schema",
+    [
+        pytest.param(_NATIVE, id="v1"),
+        pytest.param(_NATIVE_V2, id="v2"),
+    ],
+)
+def test_native_observation_route_extra_fields(tmp_path, native_schema):
     # The accept-observations descriptor pins invocation/host and may
     # carry pin_envelope — only when runtime_observation_semantics was
     # performed. Both extras fold to a match.
-    descriptor = _descriptor(
-        schema_version=_NATIVE,
+    descriptor = _native_descriptor(
+        native_schema,
         checks_performed=_OBSERVATION_PERFORMED,
         invocation=_observation_invocation(),
         host=_observation_host(),
@@ -200,8 +245,8 @@ def test_native_observation_route_extra_fields(tmp_path):
 
     # pin_envelope stays optional; invocation and host still fold.
     evaluation = evaluate_core_acceptance(
-        _descriptor(
-            schema_version=_NATIVE,
+        _native_descriptor(
+            native_schema,
             checks_performed=_OBSERVATION_PERFORMED,
             invocation=_observation_invocation(),
             host=_observation_host(),
@@ -210,7 +255,16 @@ def test_native_observation_route_extra_fields(tmp_path):
     assert evaluation["descriptor_match"] is True
 
 
-def test_native_observation_extras_accept_per_channel_checks(tmp_path):
+@pytest.mark.parametrize(
+    "native_schema",
+    [
+        pytest.param(_NATIVE, id="v1"),
+        pytest.param(_NATIVE_V2, id="v2"),
+    ],
+)
+def test_native_observation_extras_accept_per_channel_checks(
+    tmp_path, native_schema
+):
     # The per-channel routes (accept-exit-status/-stdout/-stderr) run
     # the same bounded envelope but report only their own channel check
     # — each one alone admits the observation extras.
@@ -221,8 +275,8 @@ def test_native_observation_extras_accept_per_channel_checks(tmp_path):
         "runtime_observation_semantics",
     ):
         evaluation = evaluate_core_acceptance(
-            _descriptor(
-                schema_version=_NATIVE,
+            _native_descriptor(
+                native_schema,
                 checks_performed=[check],
                 invocation=_observation_invocation(),
                 host=_observation_host(),
@@ -258,12 +312,19 @@ def test_native_observation_extras_require_performed_check(tmp_path):
         assert evaluation["descriptor_match"] is False
 
 
-def test_native_object_route_extra_fields(tmp_path):
+@pytest.mark.parametrize(
+    "native_schema",
+    [
+        pytest.param(_NATIVE, id="v1"),
+        pytest.param(_NATIVE_V2, id="v2"),
+    ],
+)
+def test_native_object_route_extra_fields(tmp_path, native_schema):
     # The object-machine-TV acceptance descriptor pins the compared
     # artifacts and the per-function outcome.
     evaluation = evaluate_core_acceptance(
-        _descriptor(
-            schema_version=_NATIVE,
+        _native_descriptor(
+            native_schema,
             build_id="e" * 64,
             llvm_sha256="f" * 64,
             object_sha256="1" * 64,
@@ -276,14 +337,21 @@ def test_native_object_route_extra_fields(tmp_path):
     assert evaluation["accepted"] is True
 
 
-def test_native_object_route_descriptor_records_admitted(tmp_path):
+@pytest.mark.parametrize(
+    "native_schema",
+    [
+        pytest.param(_NATIVE, id="v1"),
+        pytest.param(_NATIVE_V2, id="v2"),
+    ],
+)
+def test_native_object_route_descriptor_records_admitted(tmp_path, native_schema):
     # The accept-object descriptor emits `object_translation` and
     # `source_machine_tv` records on every run; a stored descriptor
     # carrying them folds representationally rather than failing the
     # closed shape.
     evaluation = evaluate_core_acceptance(
-        _descriptor(
-            schema_version=_NATIVE,
+        _native_descriptor(
+            native_schema,
             scope="native_bundle_object_translation_correspondence",
             build_id="e" * 64,
             llvm_sha256="f" * 64,
@@ -302,7 +370,16 @@ def test_native_object_route_descriptor_records_admitted(tmp_path):
     assert evaluation["accepted"] is True
 
 
-def test_real_core_object_acceptance_descriptor_folds_unbound(tmp_path):
+@pytest.mark.parametrize(
+    "native_schema",
+    [
+        pytest.param(_NATIVE, id="v1"),
+        pytest.param(_NATIVE_V2, id="v2"),
+    ],
+)
+def test_real_core_object_acceptance_descriptor_folds_unbound(
+    tmp_path, native_schema
+):
     # Golden descriptor matching the shape real Core
     # `native-bundle accept-object --json` emits under the
     # `native_bundle_object_translation_correspondence` scope —
@@ -313,6 +390,9 @@ def test_real_core_object_acceptance_descriptor_folds_unbound(tmp_path):
         / "evidence_native_object_acceptance.json"
     )
     descriptor = json.loads(fixture.read_text())
+    if native_schema == _NATIVE_V2:
+        descriptor["schema_version"] = _NATIVE_V2
+        descriptor["z3_version"] = "4.14.1.0"
     evaluation = evaluate_core_acceptance(descriptor)
     assert evaluation["descriptor_match"] is True
     assert evaluation["accepted"] is True

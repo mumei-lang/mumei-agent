@@ -17,6 +17,7 @@ from agent.native_accept import CHECK_VOCABULARY
 from agent.native_bundle import FILE_MEMBERS, MAX_EVIDENCE_BYTES, RECORD_FILE
 from agent.native_object_accept import (
     NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA,
+    NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2,
     OBJECT_ACCEPT_TRANSLATION_WITH_LINK_SCOPE,
     OBJECT_ACCEPT_WITH_LINK_SCOPE,
     OBJECT_SOURCE_MACHINE_CODE_CHECK,
@@ -123,15 +124,36 @@ def _run(capsys, argv):
     return code, captured.out, captured.err
 
 
-def test_consistent_replay_discharges_saved_descriptor_checks(tmp_path, capsys):
+@pytest.mark.parametrize(
+    ("schema", "z3_version"),
+    [
+        pytest.param(NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA, None, id="v1"),
+        pytest.param(
+            NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2,
+            "4.14.1.0",
+            id="v2",
+        ),
+    ],
+)
+def test_consistent_replay_discharges_saved_descriptor_checks(
+    tmp_path, capsys, schema, z3_version
+):
+    descriptor = dict(DESCRIPTOR)
+    descriptor["schema_version"] = schema
+    if z3_version is not None:
+        descriptor["z3_version"] = z3_version
     core = _write_core(tmp_path)
-    code, out, err = _run(capsys, _args(core, *_write_inputs(tmp_path)))
+    code, out, err = _run(
+        capsys, _args(core, *_write_inputs(tmp_path, descriptor))
+    )
     assert code == 0 and err == ""
     report = json.loads(out)
     assert report["schema_version"] == "mumei.native-object-acceptance-recheck-report/v1"
     assert report["object_acceptance_recheck"] == "consistent"
     assert report["sequence"]["selected_result"] is not None
     assert report["evidence_fingerprint"] == FINGERPRINT
+    assert report["acceptance_schema"] == schema
+    assert report["producer_z3_version"] == z3_version
     assert report["scope"] == OBJECT_ACCEPT_TRANSLATION_WITH_LINK_SCOPE
     assert report["function_outcomes"] == {
         "equivalent_within_profile": 1,
@@ -197,6 +219,16 @@ def _variant(**changes):
         _variant(evidence_fingerprint=None),
         _variant(evidence_fingerprint=FINGERPRINT.upper()),
         _variant(schema_version="mumei.native-consumer-evidence/v1"),
+        _variant(schema_version=NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2),
+        _variant(
+            schema_version=NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2,
+            z3_version="4.14.1",
+        ),
+        _variant(
+            schema_version=NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2,
+            z3_version="",
+        ),
+        _variant(z3_version="4.14.1.0"),
         _variant(checks_performed=["bundle_identity_binding"]),
     ],
     ids=[
@@ -211,6 +243,10 @@ def _variant(**changes):
         "missing-fingerprint",
         "uppercase-fingerprint",
         "foreign-schema",
+        "v2-missing-version",
+        "v2-three-part-version",
+        "v2-empty-version",
+        "v1-has-version",
         "missing-object-checks",
     ],
 )

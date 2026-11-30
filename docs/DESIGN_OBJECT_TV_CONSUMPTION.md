@@ -200,7 +200,9 @@ unclaimed, re-hash inputs after the run and report `inputs_changed` on drift —
 exactly as `native-recheck` / `native-observations-accept` do today.
 
 Core's `accept-object --json` emits the
-`mumei.native-evidence-acceptance/v1` descriptor. The agent requires the
+`mumei.native-evidence-acceptance/v1` or
+`mumei.native-evidence-acceptance/v2` descriptor. V2 adds the required
+`z3_version` producer field; the agent accepts both schemas. The agent requires the
 evaluated/accepted outcome, expected build ID, one of the two object acceptance
 scopes, Core's source/object correspondence check, scope-consistent link
 correspondence, disjoint performed/not-performed lists, and lowercase
@@ -286,7 +288,8 @@ profile.
 - 段階ごとの別レポートを合成して end-to-end の主張を作ることはしない
   （`runtime_observation_semantics` と同じ理由: 1回の実行で観測されたものだけが主張になる）。
 - Core #1228 が `accept-object` と `mumei.native-evidence-acceptance/v1` を出し、
-  agent はその名前をそのまま採用した（スライス3着地）。
+  agent はその名前をそのまま採用した（スライス3着地）。現在は producer の
+  Z3 バージョンを含む v2 も受理し、v1 は引き続き受理する。
 - スライス1（語彙の予約と、境界ルートでの「未実施」明示）は先行して着地済み。
 
 ---
@@ -328,14 +331,16 @@ consistent; no CRT/loader/ABI/runtime/OS-exit-status claim; no evidence
 candidate, certificate, grade promotion, or recovery performer.
 
 Descriptor shape the route requires: schema
-`mumei.native-evidence-acceptance/v1`, `acceptance: "evaluated"`,
+`mumei.native-evidence-acceptance/v1` or
+`mumei.native-evidence-acceptance/v2`, `acceptance: "evaluated"`,
 `accepted: true`, `build_id` equal to the declared expected pin, `scope`
 in {`native_bundle_object_machine_code_translation_correspondence`,
 `..._without_object_link`}, both check fields string lists,
 `object_source_machine_code_correspondence ∈ checks_performed`,
 `object_link_correspondence` membership ⇔ with-link scope, disjoint
 performed/not-performed, valid `llvm_sha256`/`object_sha256`
-fingerprints. This is a minimum-requirement check, not a closed shape —
+fingerprints; v2 additionally requires `z3_version` in
+`major.minor.build.revision` form. This is a minimum-requirement check, not a closed shape —
 `_valid_acceptance_descriptor` ignores fields it does not name, whereas
 `evaluate_core_acceptance`'s stored-carrier fold rejects any field
 outside its admitted set; the producer should not assume the two routes
@@ -352,8 +357,10 @@ executable hash is in the fingerprint). Folding a persisted descriptor
 through the `evidence-acceptance-eval` family (#1105–#1107 patterns)
 enumerates these requirements:
 
-1. **Carrier registration.** `mumei.native-evidence-acceptance/v1` is
-   already in `CORE_ACCEPTANCE_SCHEMAS` and the eval route folds it
+1. **Carrier registration.** Both
+   `mumei.native-evidence-acceptance/v1` and
+   `mumei.native-evidence-acceptance/v2` are in `CORE_ACCEPTANCE_SCHEMAS`;
+   v2 additionally requires `z3_version`, and the eval route folds both
    representationally (closed shape via
    `_CORE_ACCEPTANCE_REQUIRED_FIELDS` + `_NATIVE_ACCEPTANCE_EXTRA_FIELDS`:
    `invocation`, `host`, `pin_envelope`, `build_id`, `llvm_sha256`,
@@ -407,7 +414,7 @@ consumption condition above. Decisions (a)–(g) refer to its §7.
 
 | Producer decision | Agent-side consumption condition | Required agent change |
 | --- | --- | --- |
-| Schema stays `mumei.native-evidence-acceptance/v1` (§5) | Carrier registration (§2.1) | None — already in `CORE_ACCEPTANCE_SCHEMAS` |
+| The original schema decision was `mumei.native-evidence-acceptance/v1` (§5) | Carrier registration (§2.1) | The agent accepts v1 and v2; v2 adds required `z3_version` provenance |
 | New scope `native_bundle_object_translation_correspondence` (+ `_without_object_link`); old scope stays readable (§5, c) | Scope vocabulary (§2.4); route scope allowlist | `_valid_acceptance_descriptor`'s scope set must admit the new value (both link variants) while keeping the machine-TV scope — order matters: the memo's §6 Step 3 requires the agent to accept both scopes *before* Core switches the emitted value, or valid new descriptors get rejected on scope mismatch. The scope↔`object_link_correspondence` consistency check must also cover both generations — admitting the new with-link scope alone would wrongly reject valid linked descriptors for carrying `object_link_correspondence`, and wrongly admit unlinked ones |
 | `checks_performed` enumerates correspondence item names (`llvm_ir_object_equivalence`, `object_data_correspondence`, `object_symbol_attribute_correspondence`, `hir_llvm_model_correspondence`, relocation ×4, `function_coverage`, `function_count`) alongside the existing hard-gate names (§5) | Check vocabulary (§2.4); discharge computation | `OBJECT_ACCEPT_CHECKS` must include the correspondence item names so `checks_performed ∩ OBJECT_ACCEPT_CHECKS` credits them; the `{object_translation_correspondence}` discharge mapping widens from the single `object_source_machine_code_correspondence` name to the item set — matching the memo's §3.4 note that the 1:1 name mapping is stale. Because `OBJECT_ACCEPT_CHECKS` derives from the shared `OBJECT_CHECK_VOCABULARY` and `test_native_check_partitions` pins the accept and machine-TV recheck sets equal, the item names join the shared vocabulary — the accept and machine-TV recheck routes credit them when a descriptor lists them, while `OBJECT_RECHECK_CHECKS` excludes them since the `recheck-object` descriptor family does not emit acceptance items — and the partition contract stays unchanged |
 | `accepted` now requires `correspondence.status == "checked_correspondence"` — all items checked, `inconsistent` → reject, `unchecked`/`unknown` → inconclusive, no descriptor on failure (§4, b) | Claim boundary (§1) | Semantic only: a folded `accepted: true` under the new scope already carries the stronger claim; the route's claim boundary text should be restated as "all correspondence items checked within the bounded profile" rather than the single machine-TV arc |

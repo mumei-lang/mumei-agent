@@ -19,8 +19,9 @@ once, never the bundle's own copy, under a closed-stdin 30-second bound,
 comparing the SHA-256 of its captured stdout against the
 record's `expected_stdout_sha256` pin. On a matching observation it reports the
 whole chain through a bounded acceptance descriptor
-(``mumei.native-evidence-acceptance/v1``) — emitted on stdout only on
-an accepted outcome — with ``os_stdout_observation`` in
+(``mumei.native-evidence-acceptance/v1`` or
+``mumei.native-evidence-acceptance/v2``) — emitted on stdout only on an
+accepted outcome — with ``os_stdout_observation`` in
 ``checks_performed``. One run under one environment is an observation,
 not a history: the descriptor keeps ``historical_execution`` and
 ``abi_runtime_semantics`` in ``checks_not_performed``, and the route

@@ -16,8 +16,9 @@ source postcondition plus LLVM snapshot, `accept-artifact` additionally
 rebuilds the pinned object from the pinned IR and relinks the pinned
 executable, comparing both byte-for-byte against the bundle, then
 reports the whole chain through a bounded acceptance descriptor
-(``mumei.native-evidence-acceptance/v1``) — emitted on stdout only on
-an accepted outcome.
+(``mumei.native-evidence-acceptance/v1`` or
+``mumei.native-evidence-acceptance/v2``) — emitted on stdout only on an
+accepted outcome.
 
 The bundle members the Core consumes are enumerated from
 ``native-bundle.json`` itself: the ``files`` map keys (component file

@@ -630,10 +630,23 @@ def _run_check(
 # Core acceptance descriptor schemas the fold recognizes; each names a
 # distinct Core-verified scope, so membership is checked rather than the
 # scope string reinterpreted.
+NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V1 = (
+    "mumei.native-evidence-acceptance/v1"
+)
+NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2 = (
+    "mumei.native-evidence-acceptance/v2"
+)
+NATIVE_EVIDENCE_ACCEPTANCE_SCHEMAS = frozenset(
+    {
+        NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V1,
+        NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2,
+    }
+)
+
 CORE_ACCEPTANCE_SCHEMAS = frozenset(
     {
         "mumei.source-evidence-acceptance/v1",
-        "mumei.native-evidence-acceptance/v1",
+        *NATIVE_EVIDENCE_ACCEPTANCE_SCHEMAS,
     }
 )
 
@@ -725,8 +738,8 @@ def _producer_signature_match(value: object) -> bool:
     )
 
 
-# `mumei.native-evidence-acceptance/v1`-only extras. The observation
-# routes emit `invocation`/`host`/`pin_envelope` only when they
+# Native acceptance descriptor extras. The observation routes emit
+# `invocation`/`host`/`pin_envelope` only when they
 # performed one of the runtime-observation checks — enforced by
 # _OBSERVATION_REQUIRED_CHECKS below. The object route pins the
 # compared artifacts and the machine-TV outcome.
@@ -750,6 +763,13 @@ _NATIVE_ACCEPTANCE_EXTRA_FIELDS = {
     "object_translation": lambda value: type(value) is dict,
     "source_machine_tv": lambda value: type(value) is dict,
 }
+
+
+def _native_z3_version_match(value: object) -> bool:
+    return type(value) is str and re.fullmatch(
+        r"^\d+\.\d+\.\d+\.\d+$", value
+    ) is not None
+
 
 _OBSERVATION_EXTRA_FIELDS = frozenset(
     {"invocation", "host", "pin_envelope"}
@@ -1169,7 +1189,9 @@ def evaluate_core_acceptance(
     `accepted: true`. Core may add the optional `evidence_fingerprint`
     field — a 64-char lowercase-hex SHA-256 of the accepted record's
     bytes; a malformed fingerprint breaks the match like any foreign
-    field.
+    field. Native v2 descriptors additionally require a four-part
+    `z3_version`; the evaluation reports it as `producer_z3_version`,
+    while v1 reports `None`. This metadata does not change acceptance.
 
     When `expected_fingerprint` is supplied (the record pin an attempt
     binds to — e.g. the evidence-check request's declared
@@ -1255,14 +1277,31 @@ def evaluate_core_acceptance(
     else:
         fields = frozenset(descriptor)
         schema = descriptor.get("schema_version")
+        native_schema = (
+            type(schema) is str
+            and schema in NATIVE_EVIDENCE_ACCEPTANCE_SCHEMAS
+        )
+        native_v2 = (
+            type(schema) is str
+            and schema == NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2
+        )
+        required_fields = _CORE_ACCEPTANCE_REQUIRED_FIELDS
         allowed = _CORE_ACCEPTANCE_REQUIRED_FIELDS | _CORE_ACCEPTANCE_OPTIONAL_FIELDS
-        if schema == "mumei.native-evidence-acceptance/v1":
+        if native_schema:
             allowed |= frozenset(_NATIVE_ACCEPTANCE_EXTRA_FIELDS)
+        if native_v2:
+            required_fields |= frozenset({"z3_version"})
+            allowed |= frozenset({"z3_version"})
         if type(schema) is str:
             allowed |= _PRODUCER_SIGNATURE_DESCRIPTOR_EXTRAS.get(
                 schema, frozenset()
             )
-        extras = fields - _CORE_ACCEPTANCE_REQUIRED_FIELDS - _CORE_ACCEPTANCE_OPTIONAL_FIELDS
+        extras = (
+            fields
+            - _CORE_ACCEPTANCE_REQUIRED_FIELDS
+            - _CORE_ACCEPTANCE_OPTIONAL_FIELDS
+            - (frozenset({"z3_version"}) if native_v2 else frozenset())
+        )
         producer_extras = extras & _PRODUCER_SIGNATURE_EXTRA_FIELDS
         native_extras = extras - producer_extras
         extra_valid = (
@@ -1277,7 +1316,7 @@ def evaluate_core_acceptance(
             and (
                 not native_extras
                 or (
-                    schema == "mumei.native-evidence-acceptance/v1"
+                    native_schema
                     and all(
                         name in _NATIVE_ACCEPTANCE_EXTRA_FIELDS
                         and _NATIVE_ACCEPTANCE_EXTRA_FIELDS[name](
@@ -1301,11 +1340,15 @@ def evaluate_core_acceptance(
             )
         )
         match = (
-            _CORE_ACCEPTANCE_REQUIRED_FIELDS <= fields
+            required_fields <= fields
             and fields <= allowed
             and extra_valid
             and type(descriptor["schema_version"]) is str
             and descriptor["schema_version"] in CORE_ACCEPTANCE_SCHEMAS
+            and (
+                not native_v2
+                or _native_z3_version_match(descriptor["z3_version"])
+            )
             and type(descriptor["acceptance"]) is str
             and descriptor["acceptance"] == "evaluated"
             and type(descriptor["accepted"]) is bool
@@ -1331,6 +1374,12 @@ def evaluate_core_acceptance(
         "schema_version": "mumei.core-acceptance-evaluation/v1",
         "descriptor_match": match,
         "accepted": match and declared_accepted,
+        "producer_z3_version": (
+            descriptor.get("z3_version")
+            if schema == NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2
+            and _native_z3_version_match(descriptor.get("z3_version"))
+            else None
+        ),
         "checks_not_performed": [
             "attempt_binding",
             "descriptor_authenticity",
@@ -2259,7 +2308,8 @@ EVIDENCE_BINDING_SCHEMA = "mumei.evidence-binding/v1"
 _BINDING_CARRIERS: dict[str, tuple[str, ...]] = {
     PRODUCER_SIGNATURE_SCHEMA: ("subject_digest",),
     "mumei.source-evidence-acceptance/v1": ("evidence_fingerprint",),
-    "mumei.native-evidence-acceptance/v1": ("evidence_fingerprint",),
+    NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V1: ("evidence_fingerprint",),
+    NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2: ("evidence_fingerprint",),
     # The conjunctive acceptance descriptor pins `evidence_fingerprint`
     # when it evaluates a single record and `list_fingerprint` when it
     # evaluates a record list — its own schema allows exactly one, so
@@ -2676,7 +2726,9 @@ _CHECK_PERFORMERS: dict = {
          "evidence_fingerprint"),
         ("mumei.source-evidence-acceptance/v1", "accepted", True,
          "evidence_fingerprint"),
-        ("mumei.native-evidence-acceptance/v1", "accepted", True,
+        (NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V1, "accepted", True,
+         "evidence_fingerprint"),
+        (NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2, "accepted", True,
          "evidence_fingerprint"),
         ("mumei.verify-attempt-report/v1", "acceptance.accepted", True,
          "normalized.stdout.sha256"),
@@ -2690,7 +2742,9 @@ _CHECK_PERFORMERS: dict = {
          "normalized.stdout.sha256"),
     ],
     "artifact_semantics": [
-        ("mumei.native-evidence-acceptance/v1", "accepted", True,
+        (NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V1, "accepted", True,
+         "evidence_fingerprint"),
+        (NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2, "accepted", True,
          "evidence_fingerprint"),
     ],
     "file_identity": [
