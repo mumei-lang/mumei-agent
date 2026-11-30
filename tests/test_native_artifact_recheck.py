@@ -425,7 +425,7 @@ def test_real_core_end_to_end(tmp_path, capsys, mumei_executable):
     build_id = __import__("hashlib").sha256(
         (bundle / RECORD_FILE).read_bytes()
     ).hexdigest()
-    assert record["schema"] == "mumei.native-bundle/v1"
+    assert record["schema"] in ("mumei.native-bundle/v1", "mumei.native-bundle/v2")
     code, out, err = _run(
         capsys,
         [

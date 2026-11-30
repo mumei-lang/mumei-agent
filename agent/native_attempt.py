@@ -11,7 +11,8 @@ compare-and-set.
 This is the native produce companion of `verify-attempt` (source
 evidence) and `native-recheck` (bundle consumer recheck): where those
 routes observe a JSON document on stdout, `native-bundle build` writes
-the ``mumei.native-bundle/v1`` directory — `native-bundle.json`,
+the ``mumei.native-bundle/v1`` or ``mumei.native-bundle/v2`` directory —
+`native-bundle.json`,
 `program.ll`, `program.o`, `proof-cert.json`, `program` — and prints
 a `Build ID: <sha256>` line. The route therefore selects on three
 post-conditions, not on the exit code alone: an ``exited`` run with
@@ -228,7 +229,7 @@ def build_attempt_parser(
         metavar="DIR",
         help=(
             "Declared bundle output directory (absolute path) the "
-            "Core writes the mumei.native-bundle/v1 members into."
+            "Core writes the mumei.native-bundle/v1 or v2 members into."
         ),
     )
     parser.add_argument(

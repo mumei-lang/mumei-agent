@@ -47,6 +47,10 @@ from agent.native_bundle import (
 REPORT_SCHEMA = "mumei.verify-distribution-report/v1"
 PROOF_CERT = "proof-cert.json"
 EXECUTABLE_MEMBER = FILE_MEMBERS["executable"]
+MULTIFILE_BUNDLE_SCHEMAS = (
+    "mumei.native-multifile-bundle/v1",
+    "mumei.native-multifile-bundle/v2",
+)
 # Mirror of the Core source-member bound used only to bound exact-layout
 # enumeration; Core remains authoritative for record admission.
 MAX_BUNDLE_SOURCE_FILES = 64
@@ -470,7 +474,7 @@ def _run_proof_certificate(args: argparse.Namespace) -> dict:
 def _proof_certificate_role(args: argparse.Namespace, record: dict) -> dict:
     cert = Path(args.bundle) / PROOF_CERT
     if (
-        record.get("schema") == "mumei.native-multifile-bundle/v1"
+        record.get("schema") in MULTIFILE_BUNDLE_SCHEMAS
         or record.get("sources")
     ):
         return {

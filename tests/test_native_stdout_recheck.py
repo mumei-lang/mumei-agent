@@ -428,7 +428,7 @@ def test_real_core_reproduces_stdout(tmp_path, capsys, real_core):
     bundle yields `reproduced` with the discharged-check partition."""
     bundle, source = _build_real_bundle(tmp_path, real_core)
     record = json.loads((bundle / RECORD_FILE).read_bytes())
-    assert record["schema"] == "mumei.native-bundle/v1"
+    assert record["schema"] in ("mumei.native-bundle/v1", "mumei.native-bundle/v2")
     build_id = __import__("hashlib").sha256(
         (bundle / RECORD_FILE).read_bytes()
     ).hexdigest()
