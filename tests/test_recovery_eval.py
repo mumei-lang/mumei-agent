@@ -230,15 +230,29 @@ def _recheck_doc(fingerprint, recheck="consistent"):
     )
 
 
-def _accept_doc(schema, fingerprint):
-    return _doc(
+def _accept_doc(schema, fingerprint, z3_version=None):
+    descriptor = _doc(
         schema,
         evidence_fingerprint=fingerprint,
         accepted=True,
     )
+    if z3_version is not None:
+        descriptor["z3_version"] = z3_version
+    return descriptor
 
 
-def test_bound_core_docs_recover_semantic_checks():
+@pytest.mark.parametrize(
+    ("schema", "z3_version"),
+    [
+        pytest.param("mumei.native-evidence-acceptance/v1", None, id="v1"),
+        pytest.param(
+            "mumei.native-evidence-acceptance/v2",
+            "4.14.1.0",
+            id="v2",
+        ),
+    ],
+)
+def test_bound_core_docs_recover_semantic_checks(schema, z3_version):
     record_bytes = b'{"record": true}'
     digest = hashlib.sha256(record_bytes).hexdigest()
     record = _record(
@@ -251,7 +265,7 @@ def test_bound_core_docs_recover_semantic_checks():
         record,
         [
             _recheck_doc(digest),
-            _accept_doc("mumei.native-evidence-acceptance/v1", digest),
+            _accept_doc(schema, digest, z3_version),
         ],
         record_digest=digest,
     )
@@ -337,7 +351,18 @@ def test_anonymous_native_acceptance_applies_to_nothing():
     assert evaluation["checks"]["artifact_semantics"] == "evidence_failed"
 
 
-def test_descriptor_record_recovers_through_declared_carrier():
+@pytest.mark.parametrize(
+    ("schema", "z3_version"),
+    [
+        pytest.param("mumei.native-evidence-acceptance/v1", None, id="v1"),
+        pytest.param(
+            "mumei.native-evidence-acceptance/v2",
+            "4.14.1.0",
+            id="v2",
+        ),
+    ],
+)
+def test_descriptor_record_recovers_through_declared_carrier(schema, z3_version):
     # A Core acceptance descriptor declares its own
     # checks_not_performed AND the evidence digest it evaluated; a
     # recheck doc bound to the same evidence recovers its declared
@@ -356,8 +381,7 @@ def test_descriptor_record_recovers_through_declared_carrier():
         record,
         [
             _recheck_doc(evidence_digest),
-            _accept_doc("mumei.native-evidence-acceptance/v1",
-                        evidence_digest),
+            _accept_doc(schema, evidence_digest, z3_version),
         ],
         # the descriptor's own byte digest is different — bound docs
         # still match its declared carrier

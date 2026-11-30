@@ -4141,9 +4141,11 @@ def native_object_accept(
     Runs `native-bundle accept-object --expected-build-id <id> --json` as
     one declared attempt —
     the same wiring as the `native-object-accept` CLI route. Acceptance
-    is claimed only for a validated `mumei.native-evidence-acceptance/v1`
-    descriptor on exit 0 with unchanged inputs; exit 3 is inconclusive and
-    exit 1 claims no outcome. The agent-owned
+    is claimed only for a validated
+    `mumei.native-evidence-acceptance/v1` or
+    `mumei.native-evidence-acceptance/v2` descriptor on exit 0 with
+    unchanged inputs; exit 3 is inconclusive and exit 1 claims no outcome.
+    The agent-owned
     `object_translation_correspondence` check is discharged only through
     Core's `object_source_machine_code_correspondence`.
 
@@ -5429,7 +5431,8 @@ def native_evidence_accept(
     attempt — the same wiring as the `native-evidence-accept` CLI
     route: the saved envelope is replayed against a fresh pinned
     source/LLVM recheck and, on acceptance, the produced
-    `mumei.native-evidence-acceptance/v1` descriptor is bound into the
+    `mumei.native-evidence-acceptance/v1` or
+    `mumei.native-evidence-acceptance/v2` descriptor is bound into the
     attempt lineage. `acceptance` is claimed only for uniquely-mapped
     exit codes (0 `accepted`, 3 `inconclusive`); a rejected envelope
     shares exit 1 with every static failure and claims nothing, and

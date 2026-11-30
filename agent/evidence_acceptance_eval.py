@@ -2,7 +2,8 @@
 
 `evidence-acceptance-eval` is a consumer route: it restores one declared
 Core acceptance descriptor — `mumei.source-evidence-acceptance/v1`,
-`mumei.native-evidence-acceptance/v1`, or a requirement-evaluated
+`mumei.native-evidence-acceptance/v1` or
+`mumei.native-evidence-acceptance/v2`, or a requirement-evaluated
 verdict shape (`mumei.evidence-acceptance/v1`,
 `mumei.evidence-list-acceptance/v1`,
 `mumei.evidence-requirement-list-acceptance/v1`), emitted by the Core
@@ -49,7 +50,8 @@ def build_eval_parser(parser: argparse.ArgumentParser) -> None:
         metavar="PATH",
         help="Declared Core acceptance descriptor JSON "
         "(mumei.source-evidence-acceptance/v1, "
-        "mumei.native-evidence-acceptance/v1, "
+        "mumei.native-evidence-acceptance/v1 or "
+        "mumei.native-evidence-acceptance/v2, "
         "mumei.evidence-acceptance/v1, "
         "mumei.evidence-list-acceptance/v1 or "
         "mumei.evidence-requirement-list-acceptance/v1)."

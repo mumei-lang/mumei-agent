@@ -74,16 +74,30 @@ def test_bound_signature_envelope():
     }
 
 
-def test_bound_acceptance_descriptor():
-    for schema in (
-        "mumei.source-evidence-acceptance/v1",
-        "mumei.native-evidence-acceptance/v1",
-    ):
-        descriptor = _acceptance()
-        descriptor["schema_version"] = schema
-        binding = evaluate_evidence_binding(_RECORD, descriptor)
-        assert binding["carrier_match"] is True
-        assert binding["bound"] is True
+@pytest.mark.parametrize(
+    ("schema", "z3_version"),
+    [
+        pytest.param(
+            "mumei.source-evidence-acceptance/v1",
+            None,
+            id="source-v1",
+        ),
+        pytest.param("mumei.native-evidence-acceptance/v1", None, id="v1"),
+        pytest.param(
+            "mumei.native-evidence-acceptance/v2",
+            "4.14.1.0",
+            id="v2",
+        ),
+    ],
+)
+def test_bound_acceptance_descriptor(schema, z3_version):
+    descriptor = _acceptance()
+    descriptor["schema_version"] = schema
+    if z3_version is not None:
+        descriptor["z3_version"] = z3_version
+    binding = evaluate_evidence_binding(_RECORD, descriptor)
+    assert binding["carrier_match"] is True
+    assert binding["bound"] is True
 
 
 def test_bound_recheck_diagnostic():

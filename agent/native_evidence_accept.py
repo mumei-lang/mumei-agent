@@ -13,11 +13,14 @@ published compare-and-set.
 This is the acceptance counterpart of `native-evidence-recheck`:
 where `recheck-evidence` only reports saved-vs-fresh consistency as a
 confirmation line, `accept-evidence --json` additionally emits the
-bounded acceptance descriptor (``mumei.native-evidence-acceptance/v1``)
-on stdout when the saved envelope reproduces. The descriptor is
-anonymous by design — no subject, digest or provenance binding — so
-it names which checks the chain ran without becoming reusable
-Evidence. Acceptance is still not authority: producer authenticity,
+bounded acceptance descriptor
+(``mumei.native-evidence-acceptance/v1`` or
+``mumei.native-evidence-acceptance/v2``) on stdout when the saved
+envelope reproduces. The descriptor is anonymous by design — no subject
+or evidence-fingerprint binding — so it names which checks the chain ran
+without becoming reusable Evidence. V2's `z3_version` is informational
+producer metadata, not an acceptance gate or authenticity claim.
+Acceptance is still not authority: producer authenticity,
 freshness against an external clock and runtime/OS semantics stay
 outside the profile.
 
@@ -33,7 +36,8 @@ file is a fourth declared input, bounded at the Core's
 Selection rule: only an ``exited`` run with ``exit_code == 0``
 selects — `accept-evidence --json` prints the acceptance descriptor
 on stdout only then, so the captured bytes are exactly the produced
-``mumei.native-evidence-acceptance/v1`` document. Exit 1 conflates a
+``mumei.native-evidence-acceptance/v1`` or
+``mumei.native-evidence-acceptance/v2`` document. Exit 1 conflates a
 rejected or non-reproducing envelope (and the other-family decode
 failure) with every static failure — unreadable input, invalid build
 ID, pinned record or member mismatch, outside-profile source — so the

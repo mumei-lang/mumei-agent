@@ -1006,12 +1006,15 @@ build ID. Where `native-recheck` stops at the LLVM snapshot,
 `accept-artifact` additionally rebuilds the pinned object from the
 pinned IR and relinks the pinned executable, comparing both
 byte-for-byte. Only an `exited` run with `exit_code == 0` selects the
-produced `mumei.native-evidence-acceptance/v1` descriptor.
+produced `mumei.native-evidence-acceptance/v1` or
+`mumei.native-evidence-acceptance/v2` descriptor. V2 carries the
+producer's linked Z3 version; v1 leaves it unknown.
 `acceptance` names only `0 → accepted` and `3 → inconclusive`; exit 1
 conflates a failed reproduction with every static failure, and mid-run
 drift reports `inputs_changed` with no claimed outcome. No evidence
 candidate is emitted: the descriptor is anonymous by design — it binds
-no subject, digest or provenance — so there is no handoff; the captured
+no subject or evidence-fingerprint binding; v2 records producer Z3 only —
+so there is no handoff; the captured
 bytes enter the lineage through the selection itself. An `accepted`
 outcome discharges `artifact_semantics` — the bundle's user-body LLVM
 AND its pinned object/executable bytes correspond to the declared
@@ -1118,7 +1121,8 @@ The other runtime-observation checks remain in `checks_not_performed`,
 including `runtime_observation_semantics`, which is performed only by
 the one-invocation observations-accept route. Only an `exited`
 run with `exit_code == 0` selects the produced
-`mumei.native-evidence-acceptance/v1` descriptor — it is anonymous by
+`mumei.native-evidence-acceptance/v1` or
+`mumei.native-evidence-acceptance/v2` descriptor — it is anonymous by
 design, so no `candidate` is emitted. The route is also the
 `native_exit_status_accept` MCP tool (same `run_exit_status_accept`
 report production, declared-path validation and basename redaction as
@@ -1183,7 +1187,8 @@ The other runtime-observation checks remain in `checks_not_performed`,
 including `runtime_observation_semantics`, which is performed only by
 the one-invocation observations-accept route. Only an `exited`
 run with `exit_code == 0` selects the produced
-`mumei.native-evidence-acceptance/v1` descriptor — it is anonymous by
+`mumei.native-evidence-acceptance/v1` or
+`mumei.native-evidence-acceptance/v2` descriptor — it is anonymous by
 design, so no `candidate` is emitted. The route is also the
 `native_stdout_accept` MCP tool (same `run_stdout_accept`
 report production, declared-path validation and basename redaction as
@@ -1248,7 +1253,8 @@ The other runtime-observation checks remain in `checks_not_performed`,
 including `runtime_observation_semantics`, which is performed only by
 the one-invocation observations-accept route. Only an `exited`
 run with `exit_code == 0` selects the produced
-`mumei.native-evidence-acceptance/v1` descriptor — it is anonymous by
+`mumei.native-evidence-acceptance/v1` or
+`mumei.native-evidence-acceptance/v2` descriptor — it is anonymous by
 design, so no `candidate` is emitted. The route is also the
 `native_stderr_accept` MCP tool (same `run_stderr_accept`
 report production, declared-path validation and basename redaction as
@@ -1269,7 +1275,8 @@ source and the trusted-channel build ID. `acceptance` is claimed only
 for uniquely-mapped exit codes (`0 → accepted`, `3 → inconclusive`);
 exit 1 claims nothing, and mid-run drift reports `inputs_changed`
 without an outcome. Only exit 0 selects the anonymous
-`mumei.native-evidence-acceptance/v1` descriptor.
+`mumei.native-evidence-acceptance/v1` or
+`mumei.native-evidence-acceptance/v2` descriptor.
 
 An `accepted` run reports `artifact_semantics`, `claim_truth` and all
 four runtime checks in `discharged_checks`: the reproduced executable
@@ -1417,7 +1424,8 @@ same dynamic enumeration `native-recheck`/`native-accept`/
 envelope's bytes (bounded at the Core's 1 MiB `MAX_EVIDENCE_BYTES`)
 and the trusted-channel build ID. Where `native-evidence-recheck`
 only reports saved-vs-fresh consistency, this route selects the
-produced `mumei.native-evidence-acceptance/v1` descriptor — printed
+produced `mumei.native-evidence-acceptance/v1` or
+`mumei.native-evidence-acceptance/v2` descriptor — printed
 on stdout only on a clean accepted exit — into the attempt lineage.
 `acceptance` names only `0 → accepted` and `3 → inconclusive`; exit 1
 conflates a rejected or non-reproducing envelope (or an other-family
@@ -6840,7 +6848,8 @@ evaluation, not a verdict or routing authority.
 `agent.core_evidence.evaluate_core_acceptance(descriptor)` and the
 `evidence-acceptance-eval` route restore one declared Core acceptance
 descriptor — `mumei.source-evidence-acceptance/v1` or
-`mumei.native-evidence-acceptance/v1`, emitted by the Core `accept-*`
+`mumei.native-evidence-acceptance/v1` / `mumei.native-evidence-acceptance/v2`,
+emitted by the Core `accept-*`
 commands — and fold it into `mumei.core-acceptance-evaluation/v1`.
 `descriptor_match` holds only for a closed-shape member of that known
 family (`acceptance: "evaluated"`, a Boolean `accepted`, a non-empty
@@ -7144,7 +7153,8 @@ mirroring each attempt route's `discharged_checks`: `claim_truth`,
 `freshness` and `semantic_correspondence` ← a consistent
 `source-evidence-recheck/v1` or an accepted
 `source-evidence-acceptance/v1`; `claim_truth` and
-`artifact_semantics` ← an accepted `native-evidence-acceptance/v1`;
+`artifact_semantics` ← an accepted `native-evidence-acceptance/v1` or
+`native-evidence-acceptance/v2`;
 and all five non-artifact checks — `file_identity`,
 `producer_authenticity`, `freshness`, `semantic_correspondence` and
 `claim_truth` — ← an accepted `verify-attempt-report/v1`, whose
@@ -7368,7 +7378,8 @@ digest) and `bound` (the declared digest equals the record's).
 Attribution is closed like the recovery fold: `_BINDING_CARRIERS` pins
 the subject field per schema (`mumei.producer-signature/v1` →
 `subject_digest`; `mumei.source-evidence-acceptance/v1`,
-`mumei.native-evidence-acceptance/v1` and
+`mumei.native-evidence-acceptance/v1` /
+`mumei.native-evidence-acceptance/v2` and
 `mumei.source-evidence-recheck/v1` → `evidence_fingerprint`), so a
 document never declares its own coverage and a foreign schema never
 binds. A mismatched or missing subject reports `bound: false` — never
@@ -7940,12 +7951,14 @@ descriptor only when the declared Core, bundle members, source and build ID
 remain unchanged; exit 3 is `inconclusive`, exit 1 claims no outcome, and
 mid-run drift reports `inputs_changed` without an outcome.
 
-The route accepts only `mumei.native-evidence-acceptance/v1` descriptors with
+The route accepts `mumei.native-evidence-acceptance/v1` and
+`mumei.native-evidence-acceptance/v2` descriptors with
 `acceptance: "evaluated"`, `accepted: true`, the expected build ID, one of the
 two object-acceptance scopes, `object_source_machine_code_correspondence` in
 `checks_performed`, scope-consistent `object_link_correspondence`, disjoint
 performed/not-performed lists and lowercase 64-character LLVM/object SHA-256
-digests. An exit-0 invalid descriptor is marked `descriptor_invalid` and
+digests; v2 additionally requires a four-part `z3_version`. An exit-0 invalid
+descriptor is marked `descriptor_invalid` and
 discharges nothing. Core's source/object check maps to the agent-owned
 `object_translation_correspondence`; Core's agent-owned name, if present in
 its list, is not a substitute for the Core check. Other object and
@@ -10197,8 +10210,9 @@ canonical 上位ロードマップは mumei `docs/CROSS_PROJECT_ROADMAP.md` の 
 （Evidence acceptance と attempt binding）。本節はその agent 側 fold の
 継続スライスであり、canonical contract に従属する。
 
-`evidence-acceptance-eval` はこれまで `mumei.source-evidence-acceptance/v1` と
-`mumei.native-evidence-acceptance/v1` の flat 記述子だけを受理し、Core
+`evidence-acceptance-eval` は `mumei.source-evidence-acceptance/v1` と
+`mumei.native-evidence-acceptance/v1` / `mumei.native-evidence-acceptance/v2` の
+flat 記述子を受理する（native v2 は producer の `z3_version` を含み、v1 は従来どおり有効）。Core
 `evidence accept --requirement-list`（および `evidence-check-schedule
 --promote` エクスポート）が emit する conjunctive
 `mumei.evidence-requirement-list-acceptance/v1` は foreign document として
@@ -10568,8 +10582,9 @@ signature extras and the agent-owned name stay unchanged. Docs only.
 `agent/core_evidence.py` admits `object_translation` and
 `source_machine_tv` in `_NATIVE_ACCEPTANCE_EXTRA_FIELDS` — Core emits
 both records on every `accept-object` descriptor (mumei#1357/#1439), so
-a stored new-generation `mumei.native-evidence-acceptance/v1` descriptor
-failed the closed shape before this admission. Both are admitted as
+a stored new-generation `mumei.native-evidence-acceptance/v1` or
+`mumei.native-evidence-acceptance/v2` descriptor failed the closed shape
+before this admission. Both are admitted as
 opaque dict records: the stored fold stays representation-level and does
 not interpret their contents. `attempt_bound` still reports false for
 these descriptors — Core emits no `evidence_fingerprint` record pin on
