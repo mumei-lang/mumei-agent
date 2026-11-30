@@ -5518,7 +5518,8 @@ def native_attempt(
         source_path: Absolute path to the declared .mm source file (at
             most 64 KiB).
         bundle_dir: Absolute path of the declared bundle output
-            directory the Core writes the `mumei.native-bundle/v1`
+            directory the Core writes with `mumei.native-bundle/v1` or
+            `mumei.native-bundle/v2`
             members into.
         attempt_timeout_ms: Declared attempt bound in milliseconds.
 

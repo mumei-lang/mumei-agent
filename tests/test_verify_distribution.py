@@ -473,14 +473,19 @@ def test_explicit_core_inconclusive_exits_three(tmp_path, capsys):
 
 def test_multifile_schema_without_sources_is_still_unsupported(tmp_path, capsys):
     core, bundle, source = _fixture(tmp_path)
-    record = json.loads((bundle / RECORD_FILE).read_text())
-    record["schema"] = "mumei.native-multifile-bundle/v1"
-    (bundle / RECORD_FILE).write_text(json.dumps(record))
-    code, out, _ = _run(capsys, _argv(core, bundle, source))
-    assert code == 1
-    assert (
-        json.loads(out)["roles"]["proof_certificate"]["status"] == "unsupported"
-    )
+    for schema in (
+        "mumei.native-multifile-bundle/v1",
+        "mumei.native-multifile-bundle/v2",
+    ):
+        record = json.loads((bundle / RECORD_FILE).read_text())
+        record["schema"] = schema
+        record.pop("sources", None)
+        (bundle / RECORD_FILE).write_text(json.dumps(record))
+        code, out, _ = _run(capsys, _argv(core, bundle, source))
+        assert code == 1
+        role = json.loads(out)["roles"]["proof_certificate"]
+        assert role["status"] == "unsupported"
+        assert role["reason"] == "multifile_certificate_source_binding_not_declared"
 
 
 def test_missing_proof_certificate_is_failed(tmp_path, capsys):
