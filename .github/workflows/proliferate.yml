@@ -172,6 +172,18 @@ jobs:
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.16.0
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
+      - name: Cache Lake build artefacts
+        id: cache-lake
+        uses: actions/cache@v6
+        continue-on-error: true
+        with:
+          path: |
+            mumei-lean/.lake
+            ~/.elan
+          key: lean-e2e-${{ runner.os }}-${{ hashFiles('mumei-lean/lean-toolchain', 'mumei-lean/lakefile.lean') }}
+          restore-keys: |
+            lean-e2e-${{ runner.os }}-
+
       - name: Verify Lean toolchain (diagnostic)
         continue-on-error: true
         run: |
@@ -223,6 +235,7 @@ jobs:
       - name: Install agent dependencies
         working-directory: mumei-agent
         run: uv sync --extra test --frozen
+
 
       - name: Select benchmark-backed LLM model
         id: model_selection
@@ -697,6 +710,78 @@ jobs:
             /tmp/proliferate/benchmark.json
             /tmp/proliferate/vstd_roadmap_gaps.json
             /tmp/proliferate/generated_forge_tasks/*.json
+
+      # ----- Weekly live Lean fallback E2E lane -----
+      # The e2e tests in tests/test_lean_bridge_e2e.py need the real Lean
+      # toolchain plus a warmed .lake build. They are too heavy for PR
+      # gating but exactly right for this weekly lane, which already
+      # provisions elan and the mumei-lean checkout. The .lake cache above
+      # keeps steady-state runs fast; on a miss, `lake exe cache get`
+      # downloads precompiled mathlib oleans so even a cold warm is
+      # minutes rather than a full mathlib compilation. Infrastructure
+      # failures (toolchain, warm) degrade to a warning + skip so cron
+      # noise does not page anyone; genuine test failures fail the job.
+
+      - name: Warm the mumei-lean Lake build
+        id: lake-warm
+        if: always()
+        continue-on-error: true
+        run: |
+          export PATH="$HOME/.elan/bin:$PATH"
+          if ! command -v lake >/dev/null 2>&1; then
+            echo "::warning::lake not on PATH; Lean E2E lane will be skipped"
+            echo "warm=skip" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ ! -f mumei-lean/scripts/bridge.py ]; then
+            echo "::warning::mumei-lean checkout unavailable; Lean E2E lane will be skipped"
+            echo "warm=skip" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cd mumei-lean
+          lake exe cache get || echo "::warning::mathlib cache download incomplete; build may be slow"
+          if timeout 1500 lake build; then
+            echo "warm=ok" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::lake build warm failed; Lean E2E lane will be skipped"
+            echo "warm=skip" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run live Lean fallback E2E tests
+        if: always()
+        working-directory: mumei-agent
+        env:
+          MUMEI_LEAN_REPO: ${{ github.workspace }}/mumei-lean
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export PATH="$HOME/.elan/bin:$PATH"
+          if [ "${{ steps.lake-warm.outputs.warm }}" != "ok" ]; then
+            echo "::warning::live Lean E2E skipped: Lake build not warmed (see warm step)"
+            {
+              echo "## Live Lean fallback E2E"
+              echo "**Status:** skipped (warm unavailable)"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          set +e
+          PYTHONPATH=$PWD .venv/bin/python -m pytest tests/test_lean_bridge_e2e.py --run-integration -q --tb=short
+          rc=$?
+          set -e
+          {
+            echo "## Live Lean fallback E2E"
+            echo "**Status:** $( [ $rc -eq 0 ] && echo passed || echo FAILED )"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ $rc -ne 0 ]; then
+            title="[proliferate] live Lean fallback E2E regression"
+            existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open               --search "in:title \"$title\"" --json number --jq '.[0].number' 2>/dev/null || true)
+            body="The weekly live Lean fallback E2E lane failed on ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} — see the run log for the failing tests. These tests exercise the real mumei-lean bridge (lake build + axiom audit) and their failure means the lean_verified fallback path is broken."
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" --repo "$GITHUB_REPOSITORY"                 --body "$body" || true
+            else
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$title"                 --body "$body" --label lean-fallback 2>/dev/null                 || gh issue create --repo "$GITHUB_REPOSITORY" --title "$title"                 --body "$body" || true
+            fi
+            exit $rc
+          fi
 
       - name: Fail on health regression
         if: always() && steps.health_compare.outputs.health_regression == 'true'
