@@ -123,7 +123,7 @@ jobs:
       OLLAMA_MODEL_ALLOWLIST: qwen3.5:4b,qwen3.5:0.8b,qwen2.5-coder:1.5b,qwen2.5-coder:7b,bonsai-1bit-qwen
     steps:
       - name: Check out mumei-agent
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: mumei-lang/mumei-agent
           ref: develop
