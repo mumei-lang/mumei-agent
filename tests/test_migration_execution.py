@@ -703,7 +703,10 @@ def test_real_mumei_cli_audit_writes_migration_execution(tmp_path: Path) -> None
         check=False,
     )
 
-    assert completed.returncode == 0, completed.stderr
+    # The audit exits 1 because the source has real evidence against it
+    # (division-by-zero) — that is the documented ``audit_exit_code``
+    # classification, independent of migration progress.
+    assert completed.returncode == 1, completed.stderr
     assert "[Step 3/3] Running self-healing loop" in completed.stderr
     audit = json.loads(audit_output.read_text(encoding="utf-8"))
     assert len(audit["migration_hints"]) == 1
@@ -713,8 +716,13 @@ def test_real_mumei_cli_audit_writes_migration_execution(tmp_path: Path) -> None
     assert len(report["candidates"]) == 1
     candidate = report["candidates"][0]
     assert candidate["heal"]["attempted"] is True
-    assert candidate["heal"]["errors"]
-    assert "heal completed with errors" in candidate["evidence_blockers"]
+    # The generated skeleton verifies on the first pass, so the heal loop
+    # never needs the LLM and completes without errors even with no API key
+    # (client construction is lazy). Execution is ready for review rather
+    # than blocked.
+    assert candidate["heal"]["errors"] == []
+    assert "heal completed with errors" not in candidate["evidence_blockers"]
+    assert candidate["execution_state"] == "ready_for_human_review"
     assert candidate["verification"]["contract_proved"] is True
     assert candidate["verification"]["proof_certificate"]["written"] is True
     assert candidate["verification"]["sarif"]["written"] is True

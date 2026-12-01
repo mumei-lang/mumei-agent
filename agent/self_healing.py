@@ -31,6 +31,31 @@ from agent.erosion_guard import create_guard, structured_feedback as erosion_fee
 from agent.meta_architect import MetaArchitect
 from agent.metrics import Metrics
 from agent.mumei_client import create_mumei_client
+
+
+class _LazyLLMClient:
+    """Defer ``config.create_client()`` until the first actual LLM use.
+
+    The heal loop only needs the LLM when a repair attempt is necessary;
+    a skeleton that verifies on the first pass never touches the client.
+    Eager construction used to make ``LLM_API_KEY`` mandatory even for
+    no-op heals. Attribute access triggers creation, so the original
+    ``ValueError`` surfaces unchanged the first time a repair really does
+    need the key.
+    """
+
+    def __init__(self, config) -> None:
+        self._config = config
+        self._client = None
+
+    def _materialize(self):
+        if self._client is None:
+            self._client = self._config.create_client()
+        return self._client
+
+    def __getattr__(self, name):
+        return getattr(self._materialize(), name)
+
 from agent.pattern_library import PatternLibrary
 from agent.strategies.fix_strategy import (
     _aggregate_heal_results,
@@ -394,7 +419,7 @@ def main() -> None:
         lock_arg,
         enabled=config.enable_charter_guard and args.generate is None,
     )
-    client = config.create_client()
+    client = _LazyLLMClient(config)
     # Use the factory so ``USE_MCP_CLIENT=true`` transparently routes
     # verification through the mumei MCP server when it's reachable,
     # while keeping the subprocess CLI as the default/fallback.
