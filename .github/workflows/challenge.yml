@@ -70,7 +70,7 @@ jobs:
 
       - name: Upload results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: challenge-results
           path: ${{ github.event.inputs.log_dir }}
@@ -85,7 +85,7 @@ jobs:
 
       - name: Upload benchmark summary
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: benchmark-summary
           path: benchmark_summary.md
