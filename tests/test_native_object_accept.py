@@ -1171,7 +1171,14 @@ def test_real_core_accepts_native_object(tmp_path, capsys, real_core, source_tex
     assert code == 0, err
     report = json.loads(out)
     assert report["acceptance"] == "accepted"
-    assert report["acceptance_schema"] == NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA
+    # Core emits schema v2 on the object-acceptance lane (producer z3_version)
+    # while the artifact lane still emits v1; the consumer contract is that the
+    # report mirrors whichever supported schema the descriptor carried.
+    assert report["acceptance_schema"] == descriptor["schema_version"]
+    assert report["acceptance_schema"] in {
+        NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA,
+        NATIVE_EVIDENCE_ACCEPTANCE_SCHEMA_V2,
+    }
     assert report["sequence"]["selected_result"] is not None
     assert "object_translation_correspondence" in report["discharged_checks"]
     assert ENTRY_WRAPPER_CHECK in report["discharged_checks"]
