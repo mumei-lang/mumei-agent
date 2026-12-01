@@ -12740,7 +12740,7 @@ def _solidity_format_trace_item(item: _SolidityOpTraceItem) -> str:
 
 
 _SOLIDITY_GUARD_TRACE_TRANSLATOR_VERSION = "mumei-lean-translator-ir-v2"
-_SOLIDITY_GUARD_TRACE_BRIDGE_LEMMA_HASH = "5716cfdd945d68b4a0d75d75c5ade1934cbd76e0dfe16734a8f3dd723cfdd8e9"
+_SOLIDITY_GUARD_TRACE_BRIDGE_LEMMA_HASH = "849a80d4e0bbf5ffaa418b0bb2252d8adaee550d84f707ebacb251883de56136"
 
 
 def extract_solidity_guard_trace_atoms(
