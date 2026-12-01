@@ -679,14 +679,14 @@ jobs:
 
       - name: Upload benchmark history artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: benchmark-history
           path: mumei-agent/docs/BENCHMARK_HISTORY.md
 
       - name: Upload proliferate artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: proliferate-logs
           path: |

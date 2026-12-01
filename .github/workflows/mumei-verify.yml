@@ -91,14 +91,14 @@ jobs:
 
       - name: Upload proof certificates
         if: inputs.proof-cert && hashFiles('proof-certs/*.proof.json') != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: proof-certificates
           path: proof-certs/
 
       - name: Upload verification report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: verification-report
           path: verification-report.md
