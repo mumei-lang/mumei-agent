@@ -516,13 +516,11 @@ def test_carrier_from_ctx_none_without_meta():
 
 def test_carrier_from_ctx_extracts_meta_fields():
     from agent.mcp_server_helpers import _carrier_from_ctx
-    from mcp.types import RequestParams
+    from mcp.types import RequestParamsMeta
 
-    meta = RequestParams.Meta.model_validate(
-        {
-            "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
-            "tracestate": "vendor=1",
-        }
+    meta = RequestParamsMeta(
+        traceparent="00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+        tracestate="vendor=1",
     )
     ctx = SimpleNamespace(request_context=SimpleNamespace(meta=meta))
     carrier = _carrier_from_ctx(ctx)
@@ -533,10 +531,8 @@ def test_carrier_from_ctx_extracts_meta_fields():
 
 def test_carrier_from_ctx_none_for_empty_meta():
     from agent.mcp_server_helpers import _carrier_from_ctx
-    from mcp.types import RequestParams
-
     ctx = SimpleNamespace(
-        request_context=SimpleNamespace(meta=RequestParams.Meta())
+        request_context=SimpleNamespace(meta={})
     )
     assert _carrier_from_ctx(ctx) is None
 

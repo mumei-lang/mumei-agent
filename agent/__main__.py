@@ -1850,7 +1850,7 @@ def main() -> None:
         sol_main(args)
     elif command == "mcp-server":
         # P10 — expose forge / heal / health / propose as MCP tools.
-        # Any extra positional/optional args are ignored: FastMCP's
+        # Any extra positional/optional args are ignored: the SDK's
         # stdio transport does not take CLI flags.
         #
         # ``mcp[cli]`` is an optional extra; surface a clear hint when

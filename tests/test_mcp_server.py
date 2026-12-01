@@ -1,6 +1,6 @@
 """Unit tests for ``agent.mcp_server`` (P10).
 
-Each MCP tool is exercised directly as a Python function — the FastMCP
+Each MCP tool is exercised directly as a Python function — the MCP
 transport is not booted.  External dependencies (``MumeiClient``,
 ``AgentConfig``, ``MumeiForge``) are patched so the suite stays
 hermetic: no LLM calls, no mumei binary required.

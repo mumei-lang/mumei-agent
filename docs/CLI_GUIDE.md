@@ -212,7 +212,7 @@ See `.env.example` for configuration details.
 | `propose` | Generate forge task specs from `analyze-std-gaps` output | `uv run mumei-agent propose --gaps-json gaps.json` (from `analyze-std-gaps --output-json gaps.json`; `--auto` needs the mumei `mcp_server` module on `PYTHONPATH`) |
 | `analyze-std-gaps` | Identify gaps in std/ coverage | `uv run mumei-agent analyze-std-gaps --std-dir ../mumei/std` |
 | `health` | Show agent health status (LLM provider, mumei binary, etc.) | `uv run mumei-agent health` |
-| `mcp-server` | Run mumei-agent as a FastMCP server (forge / heal / health / propose tools) | `uv run mumei-agent mcp-server` |
+| `mcp-server` | Run mumei-agent as an MCP server (forge / heal / health / propose tools) | `uv run mumei-agent mcp-server` |
 
 ## Test Harvest
 

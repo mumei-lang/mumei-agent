@@ -77,7 +77,7 @@ def _load_gaps_from_mcp() -> dict[str, Any]:
             "Error: 'analyze_std_gaps' is not exported by the imported mcp_server module"
         )
 
-    # FastMCP decorates tool callables with a ``.fn`` attribute that
+    # The MCP SDK decorates tool callables with a ``.fn`` attribute that
     # exposes the raw Python function.  Fall back to direct invocation
     # when no such wrapper is present.
     raw_callable = getattr(analyze, "fn", analyze)

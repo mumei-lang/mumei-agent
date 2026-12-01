@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ToolError
 
 from agent import (
     binding_eval as binding_route,
@@ -1490,7 +1490,7 @@ class TestFreshnessEvalTool:
                 },
             )
         )
-        payload = _fold_payload(content[0][0].text)
+        payload = _fold_payload(content.content[0].text)
         assert payload["status"] == "ok"
         assert payload["evaluation"]["freshness_claimed"] is False
 
@@ -2518,7 +2518,7 @@ class TestSignatureMaxAgeDispatch:
         content = asyncio.run(
             mcp_server.mcp.call_tool(tool_name, arguments)
         )
-        payload = _fold_payload(content[0][0].text)
+        payload = _fold_payload(content.content[0].text)
         assert payload["status"] == "ok"
         assert payload[response_key]["envelope_fresh"] is True
 

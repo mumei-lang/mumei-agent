@@ -7,7 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from mcp.server.fastmcp import Context
+from mcp.server.mcpserver import Context
 
 def _json_dumps_utf8(payload: Any, *, default: Any = None) -> str:
     text = json.dumps(payload, ensure_ascii=False, default=default)
@@ -102,7 +102,7 @@ def _carrier_from_ctx(ctx: Context | None) -> dict[str, Any] | None:
     """Build a W3C trace-context carrier from an incoming MCP request's ``_meta``.
 
     External MCP clients (Claude Code, Devin, ...) may attach a ``traceparent`` /
-    ``tracestate`` to the request ``_meta``; FastMCP surfaces that as
+    ``tracestate`` to the request ``_meta``; the SDK surfaces that as
     ``ctx.request_context.meta``.  We dump it to a plain ``{str: str}`` mapping so
     :func:`agent.telemetry.extract_trace_context` can recover the parent trace.
 
@@ -117,10 +117,13 @@ def _carrier_from_ctx(ctx: Context | None) -> dict[str, Any] | None:
         return None
     if meta is None:
         return None
-    try:
-        dumped = meta.model_dump(exclude_none=True)
-    except Exception:
-        return None
+    if isinstance(meta, dict):
+        dumped = {key: value for key, value in meta.items() if value is not None}
+    else:
+        try:
+            dumped = meta.model_dump(exclude_none=True)
+        except Exception:
+            return None
     carrier = {
         str(key): str(value)
         for key, value in dumped.items()
