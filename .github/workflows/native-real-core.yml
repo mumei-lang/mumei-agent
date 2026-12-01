@@ -182,6 +182,7 @@ jobs:
               tests/test_binary_integration.py \
               tests/test_audit.py \
               tests/test_forge_e2e.py \
+              tests/test_migration_execution.py \
               -m integration --run-integration \
               -v --tb=short --junitxml=real-core-junit.xml
 

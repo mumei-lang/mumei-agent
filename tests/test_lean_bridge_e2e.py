@@ -1,4 +1,17 @@
-"""Live E2E tests for the mumei-agent → mumei-lean fallback path."""
+"""Live E2E tests for the mumei-agent → mumei-lean fallback path.
+
+These tests exercise the real Lean toolchain: they need the mumei-lean
+checkout (``MUMEI_LEAN_REPO``, default ``/home/ubuntu/repos/mumei-lean``)
+with a warmed ``.lake`` build cache — a cold mathlib build takes 30+
+minutes, so they are not part of any CI lane. Run them locally with::
+
+    MUMEI_BIN=/path/to/mumei PYTHONPATH=$PWD \
+      .venv/bin/python -m pytest tests/test_lean_bridge_e2e.py --run-integration
+
+The ``mumei_lean_repo`` fixture skips cleanly when the toolchain or the
+checkout is unavailable, and prepends ``~/.elan/bin`` to ``PATH`` when
+``lake`` is only installed there.
+"""
 from __future__ import annotations
 
 import json
@@ -20,6 +33,26 @@ ABS_SATURATING_BODY = (
     "if x == (0 - 9223372036854775807 - 1) then 9223372036854775807 "
     "else if x >= 0 then x else 0 - x"
 )
+
+
+def _translator_constants(repo: Path) -> dict:
+    """Read the current translator provenance constants from mumei-lean.
+
+    Production proof certificates carry ``translator_version`` and
+    ``bridge_lemma_hash`` on every atom; the mumei-lean stale-translator
+    gate refuses to promote atoms that lack matching provenance. Reading
+    the constants at runtime keeps these fixtures valid across mumei-lean
+    translator bumps instead of hardcoding a hash that silently rotts.
+    """
+    source = (repo / "scripts" / "expr_translator.py").read_text(encoding="utf-8")
+    values = {}
+    for line in source.splitlines():
+        for key in ("TRANSLATOR_VERSION", "BRIDGE_LEMMA_HASH"):
+            if line.startswith(f'{key} = "'):
+                values[key.lower()] = line.split('"')[1]
+    if len(values) != 2:
+        pytest.skip("translator constants not found in mumei-lean expr_translator.py")
+    return values
 
 
 @pytest.fixture()
@@ -55,6 +88,11 @@ def std_abs_unknown_cert() -> dict:
                 "z3_result_class": "unknown",
                 "escalation_reason": "timeout",
                 "content_hash": "fixture-abs-saturating",
+                **_translator_constants(
+                    Path(
+                        os.environ.get("MUMEI_LEAN_REPO", "/home/ubuntu/repos/mumei-lean")
+                    ).resolve()
+                ),
             }
         ],
     }
@@ -77,6 +115,11 @@ def std_multi_unknown_cert() -> dict:
                 "z3_result_class": "unknown",
                 "escalation_reason": "timeout",
                 "content_hash": "fixture-abs-saturating",
+                **_translator_constants(
+                    Path(
+                        os.environ.get("MUMEI_LEAN_REPO", "/home/ubuntu/repos/mumei-lean")
+                    ).resolve()
+                ),
             },
             {
                 "name": "list_length",
@@ -88,6 +131,11 @@ def std_multi_unknown_cert() -> dict:
                 "z3_result_class": "unknown",
                 "escalation_reason": "timeout",
                 "content_hash": "fixture-list-length",
+                **_translator_constants(
+                    Path(
+                        os.environ.get("MUMEI_LEAN_REPO", "/home/ubuntu/repos/mumei-lean")
+                    ).resolve()
+                ),
             },
         ],
     }
@@ -227,6 +275,7 @@ def test_proliferate_lean_fallback_summary_json(
         cfg.mumei_bin = "mumei"
         cfg.model = "gpt-test"
         cfg.max_retries = 1
+        cfg.lean_ai_proof_max_attempts = 1
         cfg.mumei_lean_repo = str(mumei_lean_repo)
         cfg.create_client.return_value = MagicMock()
         cfg_mock.return_value = cfg
