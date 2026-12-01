@@ -29,11 +29,28 @@ graph TD
 ```
 
 By default, `agent/mcp_server.py` uses the same OpenAI-compatible LLM endpoint
-as the CLI. Set `USE_MCP_SAMPLING=true` to make all LLM-backed MCP tools request
-completion through standard MCP sampling from the connected client instead, so
-Devin or another MCP client supplies the LLM role without `LLM_API_KEY` being
-configured in mumei-agent. If the client does not support sampling, or sampling
-fails, the agent falls back to the OpenAI-compatible path.
+as the CLI — this is the **primary, specification-endorsed path**. Set
+`USE_MCP_SAMPLING=true` to make all LLM-backed MCP tools request completion
+through standard MCP sampling from the connected client instead, so Devin or
+another MCP client supplies the LLM role without `LLM_API_KEY` being configured
+in mumei-agent. If the client does not support sampling, or sampling fails, the
+agent falls back to the OpenAI-compatible path.
+
+**MCP sampling is a legacy-only capability.** SEP-2577 deprecated sampling as
+of spec revision 2026-07-28 — new implementations should not adopt it, the
+specification's own migration path is *integrate directly with LLM provider
+APIs* (exactly what the OpenAI-compatible path already does), and the feature
+becomes eligible for removal in the first revision on or after **2027-07-28**.
+Sessions negotiated at 2026-07-28 or later have no back-channel: the agent
+detects the negotiated revision and never attempts sampling on them, degrading
+directly to the OpenAI-compatible path instead of sending a request the
+transport guarantees to refuse. The resolver-based `Sample` migration offered
+by the MCP Python SDK v2 is deliberately **not** adopted: it is a transition
+mechanism for the same deprecated feature, and the agent's LLM usage is
+data-dependent iteration (heal loops of shape sample → verify → feed errors
+back) which the resolver's static dependency-DAG model cannot express — see
+[`docs/analysis/2026-12-02-mcp-sampling-legacy-positioning.md`](analysis/2026-12-02-mcp-sampling-legacy-positioning.md)
+for the full assessment.
 
 See [`docs/AGENT_HARNESS_SPEC.md`](./AGENT_HARNESS_SPEC.md) § *MCP sampling
 provider* for the sampling-capable tool list, the MCP 2025-11-25 spec mapping,

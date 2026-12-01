@@ -76,7 +76,7 @@ ENV_VARS: tuple[EnvVar, ...] = (
     EnvVar("LEAN_AI_PROOF_EVIDENCE_DIR", "lean", "value", "", "lean_ai_proof_evidence_dir", "Optional directory for Lean proof evidence."),
     EnvVar("MCP_SAMPLING_MAX_TOKENS", "mcp", "value", "4096", None, "Completion-token limit for LLM requests made through MCP sampling."),
     EnvVar("USE_MCP_CLIENT", "mcp", "toggle", "false", None, "`heal` and `proliferate` route Mumei verification through the MCP client when available and otherwise fall back to the CLI; opt-in and off by default."),
-    EnvVar("USE_MCP_SAMPLING", "mcp", "toggle", "false", "use_mcp_sampling", "LLM calls through the MCP server can use request-context sampling instead of the configured provider; opt-in and off by default, though the Devin wrapper enables it when unset."),
+    EnvVar("USE_MCP_SAMPLING", "mcp", "toggle", "false", "use_mcp_sampling", "LLM calls through the MCP server can use request-context sampling instead of the configured provider; legacy-only (sampling is deprecated as of MCP spec 2026-07-28, never attempted on newer sessions), opt-in and off by default, though the Devin wrapper enables it when unset."),
     EnvVar("PREFER_MCP_GAPS", "mcp", "toggle", "false", None, "Proliferation delegates gap analysis to the MCP server when available and falls back to the local analyzer otherwise; opt-in and off by default."),
     EnvVar("LATENT_PROTOCOL_KEY", "mcp", "value", "", None, "Optional encryption key for latent-protocol state.", sensitive=True),
     EnvVar("LATENT_PROTOCOL_AUDIT_LOG", "mcp", "value", "", None, "Optional path for the latent-protocol audit log."),

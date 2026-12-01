@@ -310,3 +310,87 @@ class TestBasicSamplingMonitoringContract:
 
         provider.complete([{"role": "user", "content": "hi"}], "gpt-4o")
         assert recorded["kwargs"]["max_tokens"] == 123
+
+
+class TestSamplingEraProactiveSkip:
+    """SEP-2577: sampling attempts are refused before sending on 2026-era sessions."""
+
+    def _ctx_with_version(self, session, version):
+        return SimpleNamespace(
+            session=session,
+            request_context=SimpleNamespace(protocol_version=version),
+        )
+
+    def _capable_session(self):
+        async def create_message(messages, **kwargs):
+            raise AssertionError("sampling must not be attempted on a 2026-era session")
+
+        return SimpleNamespace(
+            create_message=create_message,
+            _client_params={"capabilities": {"sampling": {}}},
+        )
+
+    def test_2026_session_skips_sampling_and_engages_fallback(self):
+        calls = []
+
+        class Fallback:
+            def complete(self, messages, model):
+                calls.append(model)
+                return "fallback-text"
+
+        ctx = self._ctx_with_version(self._capable_session(), "2026-07-28")
+        provider = McpSamplingLLMProvider(ctx, fallback=Fallback())
+        assert provider.complete([{"role": "user", "content": "hi"}], "m") == "fallback-text"
+        assert calls == ["m"]
+
+    def test_2026_session_without_fallback_raises_era_error(self):
+        ctx = self._ctx_with_version(self._capable_session(), "2026-07-28")
+        provider = McpSamplingLLMProvider(ctx)
+        with pytest.raises(RuntimeError, match="SEP-2577"):
+            provider.complete([{"role": "user", "content": "hi"}], "m")
+
+    def test_later_revision_also_closed(self):
+        ctx = self._ctx_with_version(self._capable_session(), "2027-01-15")
+        provider = McpSamplingLLMProvider(ctx)
+        with pytest.raises(RuntimeError, match="SEP-2577"):
+            provider.complete([{"role": "user", "content": "hi"}], "m")
+
+    def test_legacy_session_still_samples(self):
+        async def create_message(messages, **kwargs):
+            return mcp_types.CreateMessageResult(
+                role="assistant",
+                content=mcp_types.TextContent(type="text", text="legacy-ok"),
+                model="m",
+            )
+
+        session = SimpleNamespace(
+            create_message=create_message,
+            _client_params={"capabilities": {"sampling": {}}},
+        )
+        ctx = self._ctx_with_version(session, "2025-11-25")
+        provider = McpSamplingLLMProvider(ctx)
+        assert provider.complete([{"role": "user", "content": "hi"}], "m") == "legacy-ok"
+
+    def test_unknown_version_treated_as_legacy(self):
+        async def create_message(messages, **kwargs):
+            return mcp_types.CreateMessageResult(
+                role="assistant",
+                content=mcp_types.TextContent(type="text", text="unknown-ok"),
+                model="m",
+            )
+
+        session = SimpleNamespace(
+            create_message=create_message,
+            _client_params={"capabilities": {"sampling": {}}},
+        )
+        # No request_context at all — test doubles and older shapes stay optimistic.
+        provider = McpSamplingLLMProvider(SimpleNamespace(session=session))
+        assert provider.complete([{"role": "user", "content": "hi"}], "m") == "unknown-ok"
+
+    def test_tools_path_also_skips_on_2026(self):
+        ctx = self._ctx_with_version(self._capable_session(), "2026-07-28")
+        provider = McpSamplingLLMProvider(ctx)
+        with pytest.raises(RuntimeError, match="SEP-2577"):
+            provider.complete_with_tools(
+                [{"role": "user", "content": "hi"}], "m", [WEATHER_TOOL]
+            )

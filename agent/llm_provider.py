@@ -88,6 +88,57 @@ class OpenAILLMProvider:
             return _extract_openai_text(response)
 
 
+# MCP sampling is deprecated as of spec revision 2026-07-28 (SEP-2577) and
+# server-initiated sampling requests raise NoBackChannelError on sessions
+# negotiated at that revision or later.  The specification's own migration
+# path is direct LLM provider integration — which the OpenAI-compatible
+# provider already implements — so sampling is a legacy-only capability:
+# it is attempted only on pre-2026 sessions, and never retried against a
+# 2026-era transport.  Earliest removal: first revision on or after
+# 2027-07-28.
+_NO_BACKCHANNEL_REVISION = "2026-07-28"
+
+
+def _ctx_protocol_version(ctx: Any) -> str | None:
+    """Best-effort read of the negotiated protocol revision from *ctx*.
+
+    Returns ``None`` when the version cannot be determined (older SDK
+    shapes, test doubles, or a context outside an active request) — callers
+    must treat unknown as pre-2026 to preserve the optimistic legacy path.
+    """
+    request_context = getattr(ctx, "request_context", None)
+    version = getattr(request_context, "protocol_version", None)
+    if isinstance(version, str) and version:
+        return version
+    return None
+
+
+def _sampling_era_closed(ctx: Any) -> bool:
+    """True when the session negotiated 2026-07-28 or later (no back-channel)."""
+    version = _ctx_protocol_version(ctx)
+    if version is None:
+        return False
+    # ISO-8601 revision strings compare correctly lexicographically.
+    return version >= _NO_BACKCHANNEL_REVISION
+
+
+def _raise_if_sampling_era_closed(ctx: Any) -> None:
+    """Refuse a sampling attempt on a 2026-era session before it is sent.
+
+    Raising here (rather than letting ``create_message`` fail with
+    ``NoBackChannelError`` mid-request) makes the degradation explicit and
+    keeps the wire free of requests the transport guarantees to refuse.
+    The provider's fallback handles the raise like any sampling failure.
+    """
+    if _sampling_era_closed(ctx):
+        raise RuntimeError(
+            "MCP sampling is unavailable on protocol "
+            f"{_ctx_protocol_version(ctx)} sessions: server-initiated sampling "
+            "was deprecated in 2026-07-28 (SEP-2577) and the transport refuses "
+            "back-channel requests; use a direct LLM provider instead"
+        )
+
+
 class McpSamplingLLMProvider:
     """LLM provider that delegates completion to the connected MCP client."""
 
@@ -121,6 +172,7 @@ class McpSamplingLLMProvider:
     def _complete_via_sampling(self, messages: Sequence[Message], model: str) -> str:
         from mcp import types as mcp_types
 
+        _raise_if_sampling_era_closed(self.ctx)
         if not _client_supports_basic_sampling(self.ctx):
             raise RuntimeError("connected MCP client did not declare sampling capability")
 
@@ -195,6 +247,7 @@ class McpSamplingLLMProvider:
     ) -> "SamplingToolCompletion":
         from mcp import types as mcp_types
 
+        _raise_if_sampling_era_closed(self.ctx)
         if not _client_supports_basic_sampling(self.ctx):
             raise RuntimeError("connected MCP client did not declare sampling capability")
         if not _client_supports_sampling_tools(self.ctx):

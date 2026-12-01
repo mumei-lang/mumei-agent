@@ -91,7 +91,7 @@ Unset optional values are shown as `unset`; toggle defaults are `on` or `off`.
 | `MUMEI_MCP_COMMAND` | value | unset | Optional command used to launch an MCP server; when unset, the built-in default is used. |
 | `MCP_SAMPLING_MAX_TOKENS` | value | 4096 | Completion-token limit for LLM requests made through MCP sampling. |
 | `USE_MCP_CLIENT` | toggle | off | `heal` and `proliferate` route Mumei verification through the MCP client when available and otherwise fall back to the CLI; opt-in and off by default. |
-| `USE_MCP_SAMPLING` | toggle | off | LLM calls through the MCP server can use request-context sampling instead of the configured provider; opt-in and off by default, though the Devin wrapper enables it when unset. |
+| `USE_MCP_SAMPLING` | toggle | off | LLM calls through the MCP server can use request-context sampling instead of the configured provider; legacy-only (sampling is deprecated as of MCP spec 2026-07-28, never attempted on newer sessions), opt-in and off by default, though the Devin wrapper enables it when unset. |
 | `PREFER_MCP_GAPS` | toggle | off | Proliferation delegates gap analysis to the MCP server when available and falls back to the local analyzer otherwise; opt-in and off by default. |
 | `LATENT_PROTOCOL_KEY` | value | unset | Optional encryption key for latent-protocol state. |
 | `LATENT_PROTOCOL_AUDIT_LOG` | value | unset | Optional path for the latent-protocol audit log. |
