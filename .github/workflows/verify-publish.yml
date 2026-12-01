@@ -204,7 +204,7 @@ jobs:
 
       - name: Post PR comment
         if: steps.check_mm.outputs.has_mm == 'true' && github.event_name == 'pull_request'
-        uses: marocchino/sticky-pull-request-comment@v2
+        uses: marocchino/sticky-pull-request-comment@v3
         with:
           header: publish-verification
           path: publish-verification-report.md
