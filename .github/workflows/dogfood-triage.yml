@@ -109,7 +109,7 @@ jobs:
           sudo apt-get install -y llvm-17-dev libpolly-17-dev
 
       - name: Cache cargo registry
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -133,7 +133,7 @@ jobs:
 
       - name: Cache ollama models
         if: env.LLM_PROFILE == 'ollama-local'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.ollama/models
           key: ollama-${{ env.LLM_MODEL_SELECTED }}
@@ -199,7 +199,7 @@ jobs:
       # advisory trend data, and a cache miss only means the first run after
       # the miss reports no trend.
       - name: Restore verdict history
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /tmp/dogfood-history
           key: dogfood-verdict-history-${{ github.run_id }}
