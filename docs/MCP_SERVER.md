@@ -50,7 +50,7 @@ Both approaches are **complementary** — choose based on your use case, or comb
 
 ## MCP Server
 
-`uv run mumei-agent mcp-server` runs mumei-agent as a `FastMCP("Mumei-Agent")`
+`uv run mumei-agent mcp-server` runs mumei-agent as a `MCPServer("Mumei-Agent")`
 server over stdio.  Any MCP-compatible client (Claude Code, Devin,
 Codex, ...) can drive the same forge loop that the CLI exposes.
 

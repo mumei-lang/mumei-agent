@@ -118,7 +118,7 @@ Generate verified `.mm` code from a JSON specification with `uv run mumei-agent 
 | `propose` | Generate forge task specs | `uv run mumei-agent propose --gaps-json gaps.json` (from `analyze-std-gaps --output-json gaps.json`; `--auto` needs the mumei `mcp_server` module on `PYTHONPATH`) |
 | `analyze-std-gaps` | Identify standard-library gaps | `uv run mumei-agent analyze-std-gaps --std-dir ../mumei/std` |
 | `health` | Show provider and binary health | `uv run mumei-agent health` |
-| `mcp-server` | Run the FastMCP server | `uv run mumei-agent mcp-server` |
+| `mcp-server` | Run the MCP server | `uv run mumei-agent mcp-server` |
 
 Pass `--clause-labels` to label existing `requires` clauses from issues whose JSON includes `required_contracts`; auto-detected issues do not carry these labels yet. This option needs a Mumei build with clause-label support (v0.6.21 or later).
 

@@ -57,13 +57,13 @@ def use_mcp_client_enabled() -> bool:
 
 @dataclass
 class _InProcessTool:
-    """Wrapper around an in-process FastMCP tool callable."""
+    """Wrapper around an in-process MCP SDK tool callable."""
 
     name: str
     func: Any
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
-        # FastMCP wraps tools in a callable with optional ``.fn``
+        # The MCP SDK wraps tools in a callable with optional ``.fn``
         # attribute; prefer that when present (matches the pattern in
         # ``agent.propose._load_gaps_from_mcp``).
         raw = getattr(self.func, "fn", self.func)

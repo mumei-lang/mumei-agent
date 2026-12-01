@@ -37,7 +37,7 @@ The lower-level Python modules remain the deterministic runtime:
 
 ## MCP sampling provider
 
-`agent/mcp_server.py` (the `FastMCP("Mumei-Agent")` server) can obtain LLM
+`agent/mcp_server.py` (the `MCPServer("Mumei-Agent")` server) can obtain LLM
 completions either from the OpenAI-compatible endpoint (the CLI default) or,
 when `USE_MCP_SAMPLING=true`, through standard MCP sampling from the connected
 client. This lets Devin or another MCP client supply the LLM role without

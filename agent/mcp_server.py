@@ -36,7 +36,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.mcpserver import Context, MCPServer
 from pydantic import StrictInt
 
 from agent import telemetry
@@ -57,7 +57,7 @@ from agent.prompts.spec_guide import SPEC_GUIDE_DECIDABLE_FRAGMENT
 
 logger = logging.getLogger(__name__)
 
-mcp = FastMCP("Mumei-Agent")
+mcp = MCPServer("Mumei-Agent")
 _active_human_review_tracker = None
 
 from agent.mcp_server_helpers import (
@@ -7006,7 +7006,7 @@ def extract_spec_from_code(
         return _ok(payload)
 
 def main() -> None:
-    """Run the FastMCP server over stdio.
+    """Run the MCP server over stdio.
 
     Used by ``python -m agent mcp-server`` and by MCP client configs
     that spawn the agent as a subprocess.

@@ -32,7 +32,7 @@ def _tools_result(*blocks) -> mcp_types.CreateMessageResultWithTools:
         role="assistant",
         content=list(blocks),
         model="client-model",
-        stopReason="toolUse",
+        stop_reason="toolUse",
     )
 
 
@@ -209,7 +209,7 @@ class TestCompleteWithTools:
 
     def test_result_without_content_raises(self) -> None:
         async def create_message(messages, **kwargs):
-            return SimpleNamespace(content=[], stopReason=None)
+            return SimpleNamespace(content=[], stop_reason=None)
 
         session = SimpleNamespace(
             create_message=create_message,

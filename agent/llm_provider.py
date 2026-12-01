@@ -15,7 +15,7 @@ from agent.config import AgentConfig
 from agent import telemetry
 
 if TYPE_CHECKING:
-    from mcp.server.fastmcp import Context
+    from mcp.server.mcpserver import Context
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +133,7 @@ class McpSamplingLLMProvider:
                 system_prompt=system_prompt or None,
                 model_preferences=mcp_types.ModelPreferences(
                     hints=[mcp_types.ModelHint(name=model)] if model else None,
-                    intelligencePriority=0.8,
+                    intelligence_priority=0.8,
                 ),
                 metadata=telemetry.inject_trace_context(
                     {"mumei_agent_llm_provider": "mcp_sampling"}
@@ -213,7 +213,7 @@ class McpSamplingLLMProvider:
                 system_prompt=system_prompt or None,
                 model_preferences=mcp_types.ModelPreferences(
                     hints=[mcp_types.ModelHint(name=model)] if model else None,
-                    intelligencePriority=0.8,
+                    intelligence_priority=0.8,
                 ),
                 metadata=telemetry.inject_trace_context(
                     {"mumei_agent_llm_provider": "mcp_sampling_tools"}
@@ -292,7 +292,7 @@ def _parse_tool_sampling_result(result: Any) -> SamplingToolCompletion:
     return SamplingToolCompletion(
         text="\n".join(text_parts),
         tool_calls=tool_calls,
-        stop_reason=getattr(result, "stopReason", None),
+        stop_reason=getattr(result, "stop_reason", None),
     )
 
 
