@@ -99,7 +99,7 @@ jobs:
       LLM_MODEL_INPUT: ${{ github.event.inputs.llm_model || 'qwen3.5:4b' }}
     steps:
       - name: Checkout mumei-agent
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: mumei-agent
 

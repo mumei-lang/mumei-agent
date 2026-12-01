@@ -92,7 +92,7 @@ def test_selftest_workflow_exercises_small_repo_and_publishes_timing() -> None:
     verify = workflow["jobs"]["verify-artifact"]
     assert verify["needs"] == "small-repo"
     verify_steps = verify["steps"]
-    assert any(step.get("uses") == "actions/checkout@v4" for step in verify_steps)
+    assert any(step.get("uses") == "actions/checkout@v7" for step in verify_steps)
     download_step = next(step for step in verify_steps if step.get("uses") == "actions/download-artifact@v4")
     assert download_step["with"] == {"name": "mumei-audit-evidence", "path": "evidence"}
     assert "if" not in download_step

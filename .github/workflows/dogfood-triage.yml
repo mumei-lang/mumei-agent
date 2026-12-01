@@ -75,7 +75,7 @@ jobs:
       PER_FILE_TIMEOUT: ${{ github.event.inputs.per_file_timeout || '300' }}
     steps:
       - name: Check out mumei-agent
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: mumei-agent
 
