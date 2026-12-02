@@ -264,8 +264,16 @@ def main() -> None:
             # CI needs a stable operational-error class even when construction
             # or extraction fails before an AuditResult exists. Keep the
             # process error generic because third-party exception text is not
-            # part of the audited output contract.
-            print(f"audit: operational error ({type(exc).__name__})", file=sys.stderr)
+            # part of the audited output contract — with one exception:
+            # MumeiBinaryNotFoundError text is written in mumei_client —
+            # actionable and free of machine-local paths — so it is safe to
+            # print in full; generic exception text stays type-only.
+            from agent.mumei_client import MumeiBinaryNotFoundError
+
+            if isinstance(exc, MumeiBinaryNotFoundError):
+                print(f"audit: operational error: {exc}", file=sys.stderr)
+            else:
+                print(f"audit: operational error ({type(exc).__name__})", file=sys.stderr)
             raise SystemExit(2) from exc
         raise SystemExit(audit_exit_code(result, fail_on=args.fail_on))
     elif command == "extract-spec":
