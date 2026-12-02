@@ -545,3 +545,111 @@ def test_z3_cli_pilot_fails_closed_without_source_input_contract(tmp_path):
     assert out.returncode != 0
     assert "requires the source input contract and format" in out.stderr
     assert "valid" not in out.stdout
+
+
+Z3CLI_ADAPTER = str(REPO_ROOT / "tests" / "fixtures" / "z3cli_adapter.py")
+Z3_BIN = shutil.which("z3") or "/opt/z3-4.14.1/z3-4.14.1-x64-glibc-2.35/bin/z3"
+
+
+def _z3cli_docs(tmp_path, smtlib2_body):
+    """Real-execution z3cli pilot: the schedule lane drives a real z3
+    child process end-to-end through the declared stdin feed."""
+    contract = {
+        "profile": Z3_PROFILE,
+        "method": "deductive_proof",
+        "scope": "unbounded",
+        "correspondence_relation": "exact_model",
+        "correspondence_status": "assumed",
+    }
+    adapters = [
+        _manifest(
+            "z3cli",
+            profiles=[Z3_PROFILE],
+            input_formats=["mumei.source-text/v1"],
+            result_contracts=[contract],
+            required_permissions=["filesystem.read", "process.spawn"],
+            max_timeout_ms=30_000,
+            verdict_markers=[
+                {"stream": "stdout", "contains": "unsat", "outcome": "valid"},
+                {"stream": "stdout", "contains": "sat", "outcome": "failed"},
+                {"stream": "stdout", "contains": "unknown", "outcome": "inconclusive"},
+            ],
+        )
+    ]
+    request = {
+        "profile": Z3_PROFILE,
+        "method": "deductive_proof",
+        "result_contract": contract,
+        "input_format": "mumei.source-text/v1",
+    }
+    observations = [
+        {"adapter_id": "z3cli", "availability": "available",
+         "tool_version": "0", "stamp": 1}
+    ]
+    paths = _write_docs(
+        tmp_path,
+        adapters=adapters,
+        argv_map={
+            "z3cli": {
+                "argv": [PY, Z3CLI_ADAPTER, Z3_BIN],
+                "stdin": "source",
+            }
+        },
+        policy={"allowed_permissions": ["process.spawn", "filesystem.read"],
+                "timeout_ms": 35_000},
+        observations=observations,
+        request=request,
+    )
+    Path(paths["source"]).write_text(
+        "// pilot fixture: declared source bytes carrying an embedded smtlib2 block\n"
+        "// z3cli-pilot-smtlib2-begin\n"
+        f"{smtlib2_body}"
+        "// z3cli-pilot-smtlib2-end\n",
+        encoding="utf-8",
+    )
+    return paths
+
+
+@pytest.mark.skipif(
+    not shutil.which("z3") and not Path(Z3_BIN).is_file(),
+    reason="z3 binary unavailable",
+)
+def test_z3cli_pilot_executes_real_solver_unsat_selects_valid(tmp_path):
+    """The pilot's execution boundary closes: real z3 runs as a child of
+    the adapter, and its unsat output selects with the declared valid
+    outcome. Execution-boundary evidence only — never promotable."""
+    paths = _z3cli_docs(tmp_path, "(assert false)\n(check-sat)\n")
+    doc = _doc(_run(paths))
+    assert doc["outcome"] == "selected"
+    assert doc["selected_adapter_id"] == "z3cli"
+    assert doc["attempts"][0]["terminal_state"] == "exited"
+    assert doc["attempts"][0]["exit_code"] == 0
+
+
+@pytest.mark.skipif(
+    not shutil.which("z3") and not Path(Z3_BIN).is_file(),
+    reason="z3 binary unavailable",
+)
+def test_z3cli_pilot_sat_yields_failed_not_valid(tmp_path):
+    """Negative control: a satisfiable problem must never produce the
+    valid outcome — markers come from real solver stdout, not the host."""
+    paths = _z3cli_docs(tmp_path, "(assert true)\n(check-sat)\n")
+    out = _run(paths)
+    doc = json.loads(out.stdout)
+    attempts = {a["adapter_id"]: a for a in doc["attempts"]}
+    assert attempts["z3cli"]["terminal_state"] == "exited"
+    # 'sat' maps to the failed outcome: the attempt completed but must
+    # not be selected as valid evidence of the obligation.
+    assert doc.get("selected_adapter_id") != "z3cli" or doc["outcome"] != "selected"
+
+
+def test_z3cli_pilot_missing_block_is_visible_not_vacuous(tmp_path):
+    """Input-contract violation (no embedded block) exits 65 — the lane
+    records a failed attempt, never a silent valid."""
+    paths = _z3cli_docs(tmp_path, "")
+    Path(paths["source"]).write_text("// no embedded block at all\n", encoding="utf-8")
+    out = _run(paths)
+    doc = json.loads(out.stdout)
+    attempts = {a["adapter_id"]: a for a in doc["attempts"]}
+    assert attempts["z3cli"]["exit_code"] == 65
+    assert doc.get("selected_adapter_id") != "z3cli"
