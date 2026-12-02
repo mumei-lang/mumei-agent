@@ -100,7 +100,7 @@ jobs:
             http://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-17 main" \
             | sudo tee /etc/apt/sources.list.d/llvm-17.list
           sudo apt-get update
-          sudo apt-get install -y llvm-17-dev libpolly-17-dev
+          sudo apt-get install -y llvm-17-dev libpolly-17-dev z3
 
       - name: Cache cargo registry
         uses: actions/cache@v6
@@ -177,6 +177,7 @@ jobs:
               tests/test_evidence_check_adapter.py \
               tests/test_evidence_check_attempt_acceptance.py \
               tests/test_evidence_check_schedule.py \
+              tests/test_z3cli_evidence_acceptance_probe.py \
               tests/test_verify_accept.py \
               tests/test_verify_attempt.py \
               tests/test_binary_integration.py \

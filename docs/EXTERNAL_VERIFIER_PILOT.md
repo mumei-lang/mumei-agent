@@ -25,3 +25,18 @@ What this closes and what it does not: argv execution, stdin feeding, timeout en
 - **Input correspondence**: the embedded-block extraction is a pilot fixture, not a translation of mumei semantics; `correspondence_status` stays `assumed`.
 
 Adoption recommendation: keep Z3 CLI as a non-promotable pilot only. A future candidate that changes this verdict must bring (a) independent semantics or proof infrastructure — e.g. a solver with machine-checkable proof certificates (CVC5's Alethe/LFSC output, checkable by an independent proof checker) or a verification language with its own kernel (Verus, Dafny) — and (b) an artifact a consumer can re-verify offline, so the evidence path is more than re-execution of the same solver family. The execution-boundary lane closed here is the reusable substrate for that candidate: manifest, argv/stdin feed, markers, sandbox enforcement and negative controls all carry over unchanged.
+
+## Evidence-acceptance probe, closed 2026-12-02 (mumei#1648)
+
+`tests/test_z3cli_evidence_acceptance_probe.py` shapes a **live** z3cli adapter execution (real z3 child, real `unsat`) as a `mumei.verification-evidence/v1` record with the honest correspondence status `assumed` and presents it to real Core's `mumei evidence accept`. The pinned boundary of self-reported solver evidence:
+
+| scenario | pinned verdict |
+|---|---|
+| proof-grade floor, consumer trusts only validated correspondence | **inconclusive** — never accepted; the claim is undecidable for the consumer, not affirmatively false |
+| same floor, consumer explicitly opts into `assumed` correspondence | **accepted** — the trust path is consumer-declared, not producer-claimed; the producer cannot force it |
+| correspondence declared `unsupported` | **rejected** — affirmative failure regardless of other pins |
+| requirement pinning a wrong subject digest | **rejected** — negative control on the pin machinery |
+
+Two representation-level discoveries the format itself enforces: `unsupported` correspondence must be declared in both relation and status (one-sided declarations are representation errors), and it requires a degraded `result` — a record cannot claim both "cannot map" and "established". The schema makes inconsistent self-reports unrepresentable, which is exactly the load-bearing property for non-independent producers.
+
+This closes the issue's acceptance path: z3cli evidence flows through the documented trust path and lands exactly where the independence analysis says it must — consumer-opt-in acceptance at best, never implicit proof-grade. The diversity argument for Verus/Dafny/CVC5 stays open as the follow-up candidate; the lanes closed here (execution boundary + evidence acceptance) are the reusable substrate.
