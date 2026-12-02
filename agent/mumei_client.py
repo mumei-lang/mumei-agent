@@ -54,6 +54,34 @@ def _parse_json_object_from_output(output: str) -> dict:
     return {}
 
 
+class MumeiBinaryNotFoundError(FileNotFoundError):
+    """The configured mumei executable does not resolve.
+
+    A distinct subclass so output surfaces can safely print this message —
+    it is written here, actionable and free of machine-local paths — while
+    keeping generic FileNotFoundError detail out of output (raw errno text
+    can carry machine-local paths, which the output contract redacts)."""
+
+
+def _run_subprocess(cmd: list[str], run_kwargs: dict) -> "subprocess.CompletedProcess[str]":
+    """subprocess.run with an actionable missing-binary error.
+
+    Raw errno text ("No such file or directory: 'mumei'") tells the consumer
+    nothing actionable and, multiplied across a directory audit, reads like
+    per-file extraction breakage rather than the one environment problem it
+    is. Every spawn in this module routes here so callers surface the same
+    actionable message."""
+    try:
+        return subprocess.run(cmd, **run_kwargs)
+    except FileNotFoundError as exc:
+        missing = cmd[0] if cmd else "mumei"
+        raise MumeiBinaryNotFoundError(
+            f"mumei executable '{missing}' not found: install mumei or point "
+            "MUMEI_BIN at the binary (per-file audit errors of this kind mean "
+            "verification never ran for that file)"
+        ) from exc
+
+
 def create_mumei_client(mumei_bin: str = "mumei") -> "MumeiClient":
     """Return a verifier client honoring the ``USE_MCP_CLIENT`` flag.
 
@@ -128,7 +156,7 @@ class MumeiClient:
                 run_kwargs["env"] = run_env
             if cwd is not None:
                 run_kwargs["cwd"] = cwd
-            result = subprocess.run(cmd, **run_kwargs)
+            result = _run_subprocess(cmd, run_kwargs)
             duration_s = time.monotonic() - t0
             span.set_attribute("mumei.exit_code", result.returncode)
             span.set_attribute("mumei.stdout.size", len(result.stdout))
@@ -173,7 +201,7 @@ class MumeiClient:
             run_kwargs: dict[str, Any] = {"capture_output": True, "text": True}
             if verify_env is not None:
                 run_kwargs["env"] = verify_env
-            result = subprocess.run(cmd, **run_kwargs)
+            result = _run_subprocess(cmd, run_kwargs)
             duration_s = time.monotonic() - t0
             span.set_attribute("mumei.exit_code", result.returncode)
             span.set_attribute("mumei.stdout.size", len(result.stdout))

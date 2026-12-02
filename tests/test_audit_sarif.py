@@ -268,6 +268,37 @@ def test_python_module_dispatch_classifies_pre_result_operational_errors(monkeyp
     assert "payment.py" not in stderr
 
 
+def test_missing_mumei_binary_dispatch_prints_actionable_message(monkeypatch, capsys) -> None:
+    """The missing-binary case is the one operational error whose detail is
+    safe and necessary to print: without it the consumer cannot tell an
+    environment problem from per-file extraction breakage."""
+    from agent.mumei_client import MumeiBinaryNotFoundError
+
+    with patch(
+        "agent.audit.AuditPipeline",
+        side_effect=MumeiBinaryNotFoundError(
+            "mumei executable 'mumei' not found: install mumei or point MUMEI_BIN at the binary"
+        ),
+    ):
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["agent", "audit", "--code-file", "payment.py", "--language", "python"],
+        )
+        import agent.__main__ as agent_main
+
+        try:
+            agent_main.main()
+        except SystemExit as exc:
+            assert exc.code == 2
+        else:  # pragma: no cover - guards a silent contract regression
+            raise AssertionError("audit dispatch did not exit")
+
+    stderr = capsys.readouterr().err
+    assert "MUMEI_BIN" in stderr
+    assert "install mumei" in stderr
+
+
 def test_sarif_redacts_machine_local_absolute_paths(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     source = tmp_path / "src" / "missing.py"

@@ -457,3 +457,32 @@ def test_infer_contracts_cargo_run():
         client.infer_contracts("test.mm")
         call_args = mock_run.call_args[0][0]
         assert call_args == ["cargo", "run", "--", "infer-contracts", "test.mm"]
+
+
+def test_missing_binary_error_is_actionable():
+    """A missing mumei executable must surface remediation, not raw errno —
+    multiplied across a directory audit, raw errno reads like per-file
+    extraction breakage rather than the single environment problem it is."""
+    client = MumeiClient()
+    with patch("agent.mumei_client.subprocess.run") as mock_run:
+        mock_run.side_effect = FileNotFoundError(2, "No such file or directory", "mumei")
+        try:
+            client.verify("test.mm")
+            raise AssertionError("expected FileNotFoundError")
+        except FileNotFoundError as exc:
+            message = str(exc)
+            assert "MUMEI_BIN" in message
+            assert "install mumei" in message
+            assert "verification never ran" in message
+
+
+def test_missing_binary_error_names_configured_command():
+    """The message names the configured binary so non-default paths are debuggable."""
+    client = MumeiClient("/custom/path/mumei")
+    with patch("agent.mumei_client.subprocess.run") as mock_run:
+        mock_run.side_effect = FileNotFoundError(2, "No such file or directory", "/custom/path/mumei")
+        try:
+            client.verify("test.mm")
+            raise AssertionError("expected FileNotFoundError")
+        except FileNotFoundError as exc:
+            assert "/custom/path/mumei" in str(exc)
