@@ -3,7 +3,9 @@
 These tests exercise the real Lean toolchain: they need the mumei-lean
 checkout (``MUMEI_LEAN_REPO``, default ``/home/ubuntu/repos/mumei-lean``)
 with a warmed ``.lake`` build cache — a cold mathlib build takes 30+
-minutes, so they are not part of any CI lane. Run them locally with::
+minutes. They run in the cached weekly lane of ``proliferate.yml`` (the
+mathlib cache makes them PR-gating-prohibitive but weekly-feasible);
+run them locally with::
 
     MUMEI_BIN=/path/to/mumei PYTHONPATH=$PWD \
       .venv/bin/python -m pytest tests/test_lean_bridge_e2e.py --run-integration
