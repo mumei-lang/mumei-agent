@@ -22,3 +22,7 @@ tests/fixtures/.mumei_cache
 # verifier cache artifacts from local validation runs
 .mumei/
 .mumei_cache
+
+# stray CLI run outputs (validate/cross-validate write these in cwd)
+report.json
+cross_spec.json
