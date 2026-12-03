@@ -629,6 +629,92 @@ def _infer_param_type(name: str, clauses: list[str]) -> str | None:
     return None
 
 
+_STRUCT_DEF_RE = re.compile(r"^\s*struct\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{(?P<body>.*)\}\s*$", re.DOTALL)
+_STRUCT_FIELD_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z_][A-Za-z0-9_]*)\s*$")
+_RESULT_FIELD_RE = re.compile(r"\bresult\.([A-Za-z_][A-Za-z0-9_]*)\b")
+_RESULT_NESTED_RE = re.compile(r"\bresult\.[A-Za-z_][A-Za-z0-9_]*\s*\.")
+
+
+def _parse_struct_defs(struct_defs) -> tuple[list[dict], str | None]:
+    """Parse simple struct context into a canonical, non-executable shape.
+
+    Only leaf fields with pinned scalar .mm types are supported. Anything
+    else is a render limitation, never a guessed type or copied arbitrary
+    struct text."""
+    if not struct_defs:
+        return [], None
+    if not isinstance(struct_defs, list) or any(not isinstance(raw, str) for raw in struct_defs):
+        return [], "struct_defs must be a list of struct declaration strings"
+    parsed: list[dict] = []
+    names: set[str] = set()
+    for raw in struct_defs:
+        match = _STRUCT_DEF_RE.match(raw)
+        if match is None:
+            return [], "struct_defs contain an unsupported or malformed struct declaration"
+        name = match.group(1)
+        if name in names:
+            return [], f"duplicate struct name {name!r} in struct_defs"
+        names.add(name)
+        fields: list[tuple[str, str]] = []
+        field_names: set[str] = set()
+        for line in match.group("body").replace(";", "\n").splitlines():
+            line = line.strip().rstrip(",")
+            if not line:
+                continue
+            field_match = _STRUCT_FIELD_RE.match(line)
+            if field_match is None:
+                return [], f"struct {name} contains an unsupported field declaration"
+            field_name, field_type = field_match.groups()
+            if field_name in field_names:
+                return [], f"struct {name} duplicates field {field_name!r}"
+            if field_type not in _MM_TYPES:
+                return [], f"struct {name}.{field_name} type {field_type!r} has no safe scalar .mm mapping"
+            field_names.add(field_name)
+            fields.append((field_name, field_type))
+        if not fields:
+            return [], f"struct {name} has no fields"
+        parsed.append({"name": name, "fields": fields})
+    return parsed, None
+
+
+def _render_struct_def(struct: dict) -> str:
+    fields = "\n".join(f"    {name}: {ptype}," for name, ptype in struct["fields"])
+    return f"struct {struct['name']} {{\n{fields}\n}}\n\n"
+
+
+def _struct_stub_body(struct: dict) -> str:
+    values = []
+    for field_name, field_type in struct["fields"]:
+        value = "false" if field_type == "bool" else "0"
+        values.append(f"{field_name}: {value}")
+    return f"{struct['name']} {{ " + ", ".join(values) + " }"
+
+
+def _select_result_struct(atom_name: str, clauses: list[str], struct_defs) -> tuple[dict | None, str | None]:
+    field_refs: set[str] = set()
+    for clause in clauses:
+        field_refs.update(_RESULT_FIELD_RE.findall(clause))
+    if not field_refs:
+        return None, None
+    if any(_RESULT_NESTED_RE.search(clause) for clause in clauses):
+        return None, f"atom {atom_name} uses nested result fields, which extraction rendering does not support"
+    structs, error = _parse_struct_defs(struct_defs)
+    if error is not None:
+        return None, f"struct result context unavailable: {error}"
+    if not structs:
+        return None, f"atom {atom_name} uses result fields but no struct result context was provided"
+    candidates = [
+        struct for struct in structs
+        if field_refs.issubset({field_name for field_name, _ in struct["fields"]})
+    ]
+    if len(candidates) != 1:
+        return None, (
+            f"atom {atom_name} result fields {sorted(field_refs)} do not select exactly one struct "
+            f"({len(candidates)} candidates)"
+        )
+    return candidates[0], None
+
+
 def render_atom_to_mm(atom: dict) -> tuple[str | None, str | None]:
     """Render one extraction atom to a minimal .mm source, conservatively.
 
@@ -670,12 +756,23 @@ def render_atom_to_mm(atom: dict) -> tuple[str | None, str | None]:
     ensures = "".join(f"    ensures: {clause};\n" for clause in (atom.get("ensures") or []))
     if not requires and not ensures:
         return None, f"atom {name} carries no clauses — nothing for the solver to check"
+    result_struct, result_error = _select_result_struct(name, clauses, atom.get("struct_defs"))
+    if result_error is not None:
+        return None, result_error
     params_text = ", ".join(typed_params)
-    source = (
-        f"atom {name}({params_text}) -> i64\n"
-        f"{requires}{ensures}"
-        "    body: 0;\n"
-    )
+    if result_struct is None:
+        source = (
+            f"atom {name}({params_text}) -> i64\n"
+            f"{requires}{ensures}"
+            "    body: 0;\n"
+        )
+    else:
+        source = (
+            _render_struct_def(result_struct)
+            + f"atom {name}({params_text}) -> {result_struct['name']}\n"
+            + f"{requires}{ensures}"
+            + f"    body: {_struct_stub_body(result_struct)};\n"
+        )
     return source, None
 
 
@@ -697,6 +794,36 @@ def _extraction_param_list(value) -> tuple[list, str | None]:
     if isinstance(value, list) and all(isinstance(entry, (str, dict)) for entry in value):
         return list(value), None
     return [], "params must be a string or a list of strings/objects"
+
+
+def _combine_rendered_sources(sources: dict[str, str]) -> tuple[str | None, str | None]:
+    """Combine independently rendered atoms, deduplicating identical struct context.
+
+    Conflicting definitions of the same struct name are a render-boundary
+    failure for the whole combined input rather than an ambiguous verifier
+    result."""
+    struct_blocks: dict[str, str] = {}
+    atom_bodies: list[str] = []
+    for source in sources.values():
+        remainder = source
+        blocks: list[str] = []
+        while remainder.startswith("struct "):
+            end = remainder.find("\n\n")
+            if end == -1:
+                return None, "rendered struct block was not terminated"
+            blocks.append(remainder[: end + 2])
+            remainder = remainder[end + 2 :]
+        for block in blocks:
+            match = re.match(r"struct\s+([A-Za-z_][A-Za-z0-9_]*)", block)
+            if match is None:
+                return None, "rendered struct block was malformed"
+            name = match.group(1)
+            existing = struct_blocks.get(name)
+            if existing is not None and existing != block:
+                return None, f"conflicting struct definitions for {name!r} across extraction atoms"
+            struct_blocks[name] = block
+        atom_bodies.append(remainder)
+    return "".join(struct_blocks.values()) + "\n".join(atom_bodies), None
 
 
 def validate_extracted_atoms(
@@ -723,8 +850,9 @@ def validate_extracted_atoms(
         requires, requires_error = _extraction_string_list(atom.get("requires"), "requires")
         ensures, ensures_error = _extraction_string_list(atom.get("ensures"), "ensures")
         params, params_error = _extraction_param_list(atom.get("params") or atom.get("parameters"))
+        struct_defs, struct_defs_error = _extraction_string_list(atom.get("struct_defs"), "struct_defs")
         name = atom.get("name") or atom.get("function") or "unknown"
-        shape_findings = [error for error in (requires_error, ensures_error, params_error) if error]
+        shape_findings = [error for error in (requires_error, ensures_error, params_error, struct_defs_error) if error]
         if not isinstance(name, str) or not name.strip():
             shape_findings.append("atom name must be a non-empty string")
             name = "unknown"
@@ -733,6 +861,7 @@ def validate_extracted_atoms(
             "params": params,
             "requires": requires,
             "ensures": ensures,
+            "struct_defs": struct_defs,
             "_shape_findings": shape_findings,
         })
 
@@ -759,14 +888,18 @@ def validate_extracted_atoms(
     if solver and rendered_sources:
         import tempfile
 
-        combined = "\n".join(rendered_sources.values())
-        try:
-            with tempfile.NamedTemporaryFile("w", suffix=".mm", delete=False, encoding="utf-8") as handle:
-                handle.write(combined)
-                render_path = handle.name
-        except OSError as exc:
-            render_path = None
-            solver_error = f"could not write rendered .mm: {type(exc).__name__}"
+        combined, combine_error = _combine_rendered_sources(rendered_sources)
+        render_path = None
+        if combine_error is not None:
+            solver_error = f"could not combine rendered extraction atoms: {combine_error}"
+        elif combined is not None:
+            try:
+                with tempfile.NamedTemporaryFile("w", suffix=".mm", delete=False, encoding="utf-8") as handle:
+                    handle.write(combined)
+                    render_path = handle.name
+            except OSError as exc:
+                render_path = None
+                solver_error = f"could not write rendered .mm: {type(exc).__name__}"
         if render_path is not None:
             verify_output, solver_error = _run_mumei_verify(render_path, mumei_bin, timeout_s)
             if verify_output is not None:

@@ -27,7 +27,7 @@ Solver-backed checks run `mumei verify --json --enable-vacuity-check` once per f
 - The artifact classifies the specification **as written**. It never rewrites, weakens or strengthens the specification.
 - `adequacy` is always explicit `not_checkable`: host-domain adequacy — whether the specification says the *right* thing — requires human/domain evidence. Mathematical verification can only establish internal coherence.
 - An LLM-extracted specification is never promoted to adequacy because a solver accepts it; solver acceptance covers internal coherence of the extracted model only. Extraction provenance (`deterministic`/`llm`) is recorded in the artifact.
-- Fail closed: missing or inconclusive solver evidence is `unknown`/`not_checkable`, never `valid`; unavailable verifier execution and extraction inputs that cannot be rendered to `.mm` in this slice carry solver checks as explicit `not_checkable` rather than omitting them.
+- Fail closed: missing or inconclusive solver evidence is `unknown`/`not_checkable`, never `valid`; unavailable verifier execution and extraction inputs that cannot be rendered to `.mm` carry solver checks as explicit `not_checkable` rather than omitting them.
 - Atom status is conservative: an atom is `valid` only when every check produced positive evidence. `unknown` (evidence missing) and `not_checkable` (structurally not runnable in this lane) both cap the atom at `unknown` — missing evidence never collapses into `valid`.
 - Additive only: no audit keys, proof verdicts, fingerprints, gate order or exit-code semantics of existing surfaces change. The process exits 1 when any atom is `invalid` (evidence against the specification), 2 for operational input errors; warnings are review items and do not fail the process.
 
@@ -49,8 +49,11 @@ Extraction-input artifacts carry a typed `extraction_limitations` list so consum
 - `unsupported_assumption` — assumptions the consumer must accept for deterministic findings to mean anything (clauses analyzed as text, not host-language semantics; textual rather than semantic duplicate detection)
 - `missing_traceability` — requirement links absent; findings report per atom only
 
+## Extraction rendering boundary
+
+Extraction atoms are rendered to minimal `.mm` specifications with stub bodies solely so solver checks can evaluate the specification as written. Scalar results preserve the original rendering. When ensures clauses reference direct result fields and the input carries `struct_defs`, the renderer conservatively reconstructs simple scalar-field structs and uses the uniquely matching struct as the result type. Missing, malformed, ambiguous, nested, or non-scalar struct context is a render limitation and fails closed as `not_checkable`; the renderer never guesses field semantics. Reaching a proof attempt only increases measurability. It does not establish extraction fidelity, business adequacy, implementation correctness, or false-acceptance detection.
+
 ## Non-goals for this slice
 
-- Extraction-atom rendering to `.mm` for solver checks (follow-up)
-- Requirement-traceability link resolution (atoms report `not_linked` unless links are provided)
+- General host-language type inference or semantic struct recovery beyond pinned scalar fields
 - Automatic specification repair of any kind
