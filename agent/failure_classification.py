@@ -322,6 +322,9 @@ def validate_classification_artifact(artifact: object) -> list[str]:
         if not isinstance(entry, dict):
             problems.append(f"classifications[{index}] is not an object")
             continue
+        for key in entry:
+            if any(word in str(key).lower() for word in ("approval", "approved")):
+                problems.append(f"classifications[{index}] approval-state field {key!r} is not part of this artifact — classification is never approval")
         category = entry.get("category")
         if category not in CLASSIFICATION_CATEGORIES:
             problems.append(f"classifications[{index}] category {category!r} outside pinned vocabulary")
