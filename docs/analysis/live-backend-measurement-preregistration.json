@@ -16,13 +16,16 @@
   },
   "cost_enforcement": {
     "ceiling_is": "hard cap \u2014 execution halts when estimated cumulative cost reaches the ceiling",
-    "enforcement_owner": "the measurement driver process \u2014 it must check cumulative cost before every attempt and stop before exceeding; no enforcement happens inside CI because execution never happens inside CI"
+    "conservative_cost_upper_bound_per_attempt_usd": 0.05,
+    "driver_rule": "before every attempt, verify cumulative_cost + conservative_cost_upper_bound_per_attempt_usd <= estimated_cost_ceiling_usd; abort the run otherwise",
+    "enforcement_owner": "the measurement driver process \u2014 it must check cumulative cost before every attempt and stop before exceeding; no enforcement happens inside CI because execution never happens inside CI",
+    "max_tokens_per_attempt": 4096
   },
-  "created_at": "2026-12-03T19:55:44Z",
+  "created_at": "2026-12-03T19:58:03Z",
   "execution_permitted": false,
   "go_no_go_prerequisites": [
     "witness/spec-only vacuity design blocker resolved \u2014 the measurement must exercise a meaningful production path rather than mostly failing at the known render wall",
-    "explicit user approval of network access and cost use recorded in an external approval artifact referenced by approval_artifact_ref",
+    "explicit user approval of network access and cost use recorded in an external approval artifact referenced by digest-bound approval_artifact_ref",
     "deterministic fixture controls published alongside any live results so backend variability is separable from harness behavior",
     "backend provider/model identity pinned to exact values before execution \u2014 placeholder identities are never executable"
   ],

@@ -332,8 +332,14 @@ class TestThreeStageReadiness:
             estimated_cost_ceiling_usd=5.0, created_at="2026-01-01T00:00:00Z",
         )
         assert any("approval_artifact_ref" in p for p in validate_live_preregistration(config))
-        # with ref: passes, and execution_permitted true only in this stage
+        # bare string ref is not external evidence — digest-bound object required
         config["approval_artifact_ref"] = "approval-evidence.json"
+        assert any("digest-bound object" in p for p in validate_live_preregistration(config))
+        # self reference rejected
+        config["approval_artifact_ref"] = {"path": "self", "sha256": "0" * 64}
+        assert any("never self" in p for p in validate_live_preregistration(config))
+        # digest-bound object passes, and execution_permitted true only in this stage
+        config["approval_artifact_ref"] = {"path": "approval-evidence.json", "sha256": "d" * 64}
         assert validate_live_preregistration(config) == []
         assert config["execution_permitted"] is True
 
@@ -370,3 +376,61 @@ class TestOutputProvenance:
         assert "hard cap" in enf["ceiling_is"]
         assert "driver" in enf["enforcement_owner"]
         assert "CI" in enf["enforcement_owner"]
+
+
+class TestParentReproFailClosed:
+    def test_provenance_invariants_fail_closed(self) -> None:
+        """Parent repro round-4: these were all problems == [] before the fix."""
+        config = _valid()
+        del config["output_provenance"]
+        assert validate_live_preregistration(config) != []
+        config = _valid()
+        config["output_provenance"] = {"raw_response_retention": "full raw responses stored"}
+        assert validate_live_preregistration(config) != []
+        config = _valid()
+        del config["cost_enforcement"]
+        assert validate_live_preregistration(config) != []
+        config = _valid()
+        config["cost_enforcement"] = {"ceiling_is": "aspirational", "enforcement_owner": "nobody"}
+        assert validate_live_preregistration(config) != []
+
+    def test_stage_boolean_exact_correspondence(self) -> None:
+        """Parent repro round-4: exact stage/boolean correspondence."""
+        # exact_identity_pinned with true/None/"yes" must all fail
+        for bad in (True, None, "yes"):
+            config = build_live_preregistration(
+                provider="openai-compatible", model="exact-model-v1",
+                benchmark_fixture_sha256=SHA, rows_sha256="b" * 64, control_fixture_sha256="c" * 64,
+                go_no_go_prerequisites=list(PREREQS), registration_status="exact_identity_pinned",
+                estimated_cost_ceiling_usd=5.0, created_at="2026-01-01T00:00:00Z",
+            )
+            config["execution_permitted"] = bad
+            assert validate_live_preregistration(config) != [], bad
+        # approved with false/None must fail
+        for bad in (False, None):
+            config = build_live_preregistration(
+                provider="openai-compatible", model="exact-model-v1",
+                benchmark_fixture_sha256=SHA, rows_sha256="b" * 64, control_fixture_sha256="c" * 64,
+                go_no_go_prerequisites=list(PREREQS), registration_status="approved_for_execution",
+                approval_artifact_ref={"path": "a.json", "sha256": "d" * 64},
+                estimated_cost_ceiling_usd=5.0, created_at="2026-01-01T00:00:00Z",
+            )
+            config["execution_permitted"] = bad
+            assert validate_live_preregistration(config) != [], bad
+
+    def test_cost_enforcement_bounded_not_theater(self) -> None:
+        """Hard cap is real: token cap + conservative upper bound + driver rule pinned."""
+        config = _valid()
+        enf = config["cost_enforcement"]
+        assert enf["max_tokens_per_attempt"] > 0
+        assert enf["conservative_cost_upper_bound_per_attempt_usd"] > 0
+        assert "before every attempt" in enf["driver_rule"]
+        # weakening any of them fails closed
+        config["cost_enforcement"]["max_tokens_per_attempt"] = 0
+        assert validate_live_preregistration(config) != []
+        config = _valid()
+        del config["cost_enforcement"]["conservative_cost_upper_bound_per_attempt_usd"]
+        assert validate_live_preregistration(config) != []
+        config = _valid()
+        config["cost_enforcement"]["driver_rule"] = "vibes"
+        assert validate_live_preregistration(config) != []

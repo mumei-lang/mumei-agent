@@ -156,12 +156,7 @@ def validate_live_preregistration(config: object) -> list[str]:
             for field in ("benchmark_fixture", "rows", "control_fixture"):
                 if digests.get(field) == "0" * 64:
                     problems.append(f"input_digests.{field} is the zero placeholder — not a pin; {registration_status} registrations must bind real input digests")
-    if registration_status == "approved_for_execution":
-        approval_ref = config.get("approval_artifact_ref")
-        if not isinstance(approval_ref, str) or not approval_ref.strip():
-            problems.append("approved_for_execution requires approval_artifact_ref — user approval is external evidence, never self-asserted")
-    if registration_status != "approved_for_execution" and config.get("approval_artifact_ref") is not None:
-        problems.append("approval_artifact_ref is meaningless outside approved_for_execution — stage semantics are fail-closed")
+
 
     # created_at honesty: evidence metadata never carries a future timestamp.
     # Templates may use a date-only value; executable registrations must use
@@ -190,6 +185,76 @@ def validate_live_preregistration(config: object) -> list[str]:
         elif registration_status in ("exact_identity_pinned", "approved_for_execution"):
             problems.append("executable registrations must carry a full UTC instant created_at, not date-only")
 
+    # execution_permitted exact stage correspondence — a boolean claiming
+    # permission outside its stage is provenance falsification
+    expected_permission = registration_status == "approved_for_execution"
+    if config.get("execution_permitted") is not expected_permission:
+        problems.append(
+            f"execution_permitted must be exactly {expected_permission} for stage {registration_status} — "
+            "template and exact_identity_pinned stages are never permission, and approved stage must assert it"
+        )
+
+    # approval reference is a digest-bound object — self-assertion or bare
+    # strings are not external evidence
+    approval_ref = config.get("approval_artifact_ref")
+    if registration_status == "approved_for_execution":
+        if not isinstance(approval_ref, dict):
+            problems.append("approval_artifact_ref must be a digest-bound object {path, sha256} — external evidence is never a bare string")
+        else:
+            if not isinstance(approval_ref.get("path"), str) or not approval_ref["path"].strip() or approval_ref["path"] == "self":
+                problems.append("approval_artifact_ref.path must reference an external artifact — never self")
+            ap_sha = approval_ref.get("sha256")
+            if not (isinstance(ap_sha, str) and len(ap_sha) == 64 and all(c in "0123456789abcdef" for c in ap_sha)):
+                problems.append("approval_artifact_ref.sha256 must be a lowercase 64-hex digest binding the approval artifact bytes")
+    elif approval_ref is not None:
+        problems.append("approval_artifact_ref is meaningless outside approved_for_execution — stage semantics are fail-closed")
+
+    # output provenance is an invariant, not builder prose — exact controlled
+    # vocabulary validated fail-closed
+    prov = config.get("output_provenance")
+    if not isinstance(prov, dict):
+        problems.append("output_provenance block missing — output provenance shape must be pinned before any live run")
+    else:
+        expectations = {
+            "raw_response_retention": "none — raw backend responses are never persisted in artifacts, logs, or reports",
+            "timestamp": "UTC instant per attempt",
+        }
+        for key, exact in expectations.items():
+            if prov.get(key) != exact:
+                problems.append(f"output_provenance.{key} must pin the exact controlled text — weakened retention/timestamp provenance is structural failure")
+        draft = prov.get("draft_bytes_recorded_as", "")
+        if not (isinstance(draft, str) and "sha256" in draft and "untrusted" in draft and "never raw text" in draft):
+            problems.append("output_provenance.draft_bytes_recorded_as must pin digest-only untrusted draft recording — never raw text")
+        resp = prov.get("backend_response_recorded_as", "")
+        if not (isinstance(resp, str) and "digest" in resp and "classification" in resp and "never stored" in resp):
+            problems.append("output_provenance.backend_response_recorded_as must pin digest+classification recording with raw responses never stored")
+        for key in ("model_provider_identity", "input_digest_binding", "cost_metadata"):
+            if not isinstance(prov.get(key), str) or not prov[key].strip():
+                problems.append(f"output_provenance.{key} must be pinned non-empty")
+
+    # cost enforcement honesty: hard caps require worst-case bounding, or the
+    # vocabulary must be honest budget limiting — never enforcement theater
+    enf = config.get("cost_enforcement")
+    if not isinstance(enf, dict):
+        problems.append("cost_enforcement block missing — cost semantics must be pinned")
+    else:
+        if enf.get("ceiling_is") != "hard cap — execution halts when estimated cumulative cost reaches the ceiling":
+            problems.append("cost_enforcement.ceiling_is must pin the exact controlled text")
+        if enf.get("enforcement_owner") != "the measurement driver process — it must check cumulative cost before every attempt and stop before exceeding; no enforcement happens inside CI because execution never happens inside CI":
+            problems.append("cost_enforcement.enforcement_owner must pin the exact controlled text")
+        # worst-case bounding is what makes the hard cap real: per-attempt
+        # token cap and conservative per-attempt cost upper bound must be
+        # pinned, so the driver can verify worst-case cumulative cost before
+        # every attempt — otherwise 'stop before exceeding' is impossible
+        tokens = enf.get("max_tokens_per_attempt")
+        if not isinstance(tokens, int) or isinstance(tokens, bool) or tokens < 1:
+            problems.append("cost_enforcement.max_tokens_per_attempt must be a positive integer — the driver cannot bound worst-case cost without a per-attempt token cap")
+        upper = enf.get("conservative_cost_upper_bound_per_attempt_usd")
+        if not isinstance(upper, (int, float)) or isinstance(upper, bool) or upper <= 0:
+            problems.append("cost_enforcement.conservative_cost_upper_bound_per_attempt_usd must be a positive number — pre-attempt worst-case verification requires a conservative per-attempt bound")
+        if enf.get("driver_rule") != "before every attempt, verify cumulative_cost + conservative_cost_upper_bound_per_attempt_usd <= estimated_cost_ceiling_usd; abort the run otherwise":
+            problems.append("cost_enforcement.driver_rule must pin the exact pre-attempt worst-case verification rule")
+
     if config.get("ci_execution") is not False:
         problems.append("ci_execution must be pinned false — live network execution in CI is forbidden")
     return problems
@@ -210,6 +275,8 @@ def build_live_preregistration(
     max_attempts: int = 1,
     max_iterations_per_case: int = 1,
     max_total_cases: int = 10,
+    max_tokens_per_attempt: int = 4096,
+    conservative_cost_upper_bound_per_attempt_usd: float = 0.05,
     endpoint_disclosure: str | None = None,
     estimated_cost_ceiling_usd: float | None = None,
     created_at: str,
@@ -264,5 +331,8 @@ def build_live_preregistration(
         "cost_enforcement": {
             "ceiling_is": "hard cap — execution halts when estimated cumulative cost reaches the ceiling",
             "enforcement_owner": "the measurement driver process — it must check cumulative cost before every attempt and stop before exceeding; no enforcement happens inside CI because execution never happens inside CI",
+            "max_tokens_per_attempt": max_tokens_per_attempt,
+            "conservative_cost_upper_bound_per_attempt_usd": conservative_cost_upper_bound_per_attempt_usd,
+            "driver_rule": "before every attempt, verify cumulative_cost + conservative_cost_upper_bound_per_attempt_usd <= estimated_cost_ceiling_usd; abort the run otherwise",
         },
     }
