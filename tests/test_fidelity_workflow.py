@@ -109,3 +109,30 @@ def test_trust_boundary_in_assembled_artifact() -> None:
     assert "not semantic equivalence" in artifact["trust_boundary"]
     # solver absent: supported must be impossible
     assert artifact["contracts"][0]["status"] != "supported"
+
+
+def test_assembly_threads_traceability_into_spec_validation(tmp_path) -> None:
+    spec = tmp_path / "s.mm"
+    spec.write_text(
+        "atom inc(x: i64)\n"
+        "    requires: x >= 0;\n"
+        "    ensures: result == x + 1;\n"
+        "    body: {\n"
+        "        x + 1\n"
+        "    };\n"
+    )
+    traceability = {
+        "schema": "mumei-agent.requirement-traceability/v1",
+        "requirements": [
+            {
+                "requirement_id": "REQ-1",
+                "status": "formalized",
+                "linked_clauses": [{"atom": "inc", "clause_type": "ensures", "clause_text": "result == x + 1"}],
+                "approval": {"state": "approved", "actor": "test"},
+            }
+        ],
+    }
+    out = assemble_fidelity_inputs(str(spec), mumei_bin=None, traceability=traceability)
+    embedded = out["spec_validation_artifact"]
+    assert embedded["requirements"][0]["requirement_id"] == "REQ-1"
+    assert embedded["atoms"][0]["traceability"]["status"] == "linked"
