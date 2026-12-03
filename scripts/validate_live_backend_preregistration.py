@@ -69,8 +69,8 @@ def validate_live_preregistration(config: object) -> list[str]:
         problems.append("iteration_bound must be a positive integer within the loop's fixed bound (1-3)")
 
     registration_status = config.get("registration_status")
-    if registration_status not in ("template_not_executable", "executable"):
-        problems.append("registration_status must be pinned template_not_executable or executable — execution readiness is machine-readable, never prose")
+    if registration_status not in ("template_not_executable", "exact_identity_pinned", "approved_for_execution"):
+        problems.append("registration_status must be pinned template_not_executable, exact_identity_pinned, or approved_for_execution — execution readiness is machine-readable, never prose")
 
     cost = config.get("cost_controls")
     if not isinstance(cost, dict):
@@ -133,18 +133,35 @@ def validate_live_preregistration(config: object) -> list[str]:
         if not isinstance(meaning, str) or "not" not in meaning:
             problems.append("negative_results_policy.meaning must state what negative results do and do not establish")
 
-    # placeholder identity is never executable — a template-grade artifact
-    # declares template_not_executable and may hold placeholders; an
-    # executable registration must pin exact identities
-    if registration_status == "executable" and isinstance(backend, dict):
+    # Execution readiness is three-staged and fail-closed:
+    #   template_not_executable — placeholders allowed, never runs;
+    #   exact_identity_pinned — exact identity and real digest pins, structurally
+    #     executable but NOT approved: user approval is external evidence,
+    #     never self-asserted by this artifact;
+    #   approved_for_execution — additionally requires an approval_artifact_ref
+    #     pointing at externally recorded approval evidence.
+    # No stage ever means the output is evidence, approval of content, or correctness.
+    if registration_status in ("exact_identity_pinned", "approved_for_execution") and isinstance(backend, dict):
         for field in ("provider", "model"):
             value = backend.get(field)
             if isinstance(value, str) and "to-be-pinned" in value:
-                problems.append(f"executable registration cannot carry placeholder {field} — exact identity required before execution")
+                problems.append(f"{registration_status} registration cannot carry placeholder {field} — exact identity required")
     if registration_status == "template_not_executable":
-        template_flag = config.get("execution_permitted")
-        if template_flag is not False:
+        if config.get("execution_permitted") is not False:
             problems.append("template_not_executable registrations must pin execution_permitted false")
+    else:
+        # zero digests are placeholders, not pins — a registration claiming
+        # structural executability cannot carry them
+        if isinstance(digests, dict):
+            for field in ("benchmark_fixture", "rows", "control_fixture"):
+                if digests.get(field) == "0" * 64:
+                    problems.append(f"input_digests.{field} is the zero placeholder — not a pin; {registration_status} registrations must bind real input digests")
+    if registration_status == "approved_for_execution":
+        approval_ref = config.get("approval_artifact_ref")
+        if not isinstance(approval_ref, str) or not approval_ref.strip():
+            problems.append("approved_for_execution requires approval_artifact_ref — user approval is external evidence, never self-asserted")
+    if registration_status != "approved_for_execution" and config.get("approval_artifact_ref") is not None:
+        problems.append("approval_artifact_ref is meaningless outside approved_for_execution — stage semantics are fail-closed")
 
     # created_at honesty: evidence metadata never carries a future timestamp.
     # Templates may use a date-only value; executable registrations must use
@@ -170,7 +187,7 @@ def validate_live_preregistration(config: object) -> list[str]:
                 problems.append("created_at is in the future — evidence metadata never carries impossible timestamps")
         elif not date_only:
             problems.append("created_at must be a full UTC instant or ISO date-only — arbitrary strings are not evidence metadata")
-        elif registration_status == "executable":
+        elif registration_status in ("exact_identity_pinned", "approved_for_execution"):
             problems.append("executable registrations must carry a full UTC instant created_at, not date-only")
 
     if config.get("ci_execution") is not False:
@@ -189,6 +206,7 @@ def build_live_preregistration(
     stop_policy: str = "single_step",
     iteration_bound: int = 1,
     registration_status: str = "template_not_executable",
+    approval_artifact_ref: str | None = None,
     max_attempts: int = 1,
     max_iterations_per_case: int = 1,
     max_total_cases: int = 10,
@@ -214,7 +232,8 @@ def build_live_preregistration(
         "stop_policy": stop_policy,
         "iteration_bound": iteration_bound,
         "registration_status": registration_status,
-        "execution_permitted": registration_status == "executable",
+        "execution_permitted": registration_status == "approved_for_execution",
+        "approval_artifact_ref": approval_artifact_ref,
         "input_digests": {
             "benchmark_fixture": benchmark_fixture_sha256,
             "rows": rows_sha256,
@@ -233,4 +252,17 @@ def build_live_preregistration(
             ),
         },
         "ci_execution": False,
+        "output_provenance": {
+            "draft_bytes_recorded_as": "sha256 digest of exact untrusted draft bytes — never raw text in the report",
+            "backend_response_recorded_as": "digest plus classification (validated/malformed_or_schema_invalid_output/backend_failure) — raw responses are never stored",
+            "model_provider_identity": "copied verbatim from this registration's backend disclosure",
+            "input_digest_binding": "measurement rows and outputs carry the same digest pins as this registration — mismatched inputs invalidate the run",
+            "timestamp": "UTC instant per attempt",
+            "cost_metadata": "attempt count and per-call token usage when disclosed by the backend, recorded numerically — never estimated silently",
+            "raw_response_retention": "none — raw backend responses are never persisted in artifacts, logs, or reports",
+        },
+        "cost_enforcement": {
+            "ceiling_is": "hard cap — execution halts when estimated cumulative cost reaches the ceiling",
+            "enforcement_owner": "the measurement driver process — it must check cumulative cost before every attempt and stop before exceeding; no enforcement happens inside CI because execution never happens inside CI",
+        },
     }

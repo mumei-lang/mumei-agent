@@ -201,7 +201,7 @@ class TestCreatedAtHonesty:
         config = build_live_preregistration(
             provider="openai-compatible", model="exact-model-v1",
             benchmark_fixture_sha256=SHA, rows_sha256="b" * 64, control_fixture_sha256="c" * 64,
-            go_no_go_prerequisites=list(PREREQS), registration_status="executable",
+            go_no_go_prerequisites=list(PREREQS), registration_status="exact_identity_pinned",
             estimated_cost_ceiling_usd=5.0, created_at="2026-12-03",
         )
         assert any("instant" in p for p in validate_live_preregistration(config))
@@ -271,7 +271,7 @@ class TestRegistrationStatus:
             rows_sha256="b" * 64,
             control_fixture_sha256="c" * 64,
             go_no_go_prerequisites=list(PREREQS),
-            registration_status="executable",
+            registration_status="exact_identity_pinned",
             estimated_cost_ceiling_usd=5.0,
             created_at="2026-01-01T00:00:00Z",
         )
@@ -285,7 +285,7 @@ class TestRegistrationStatus:
             rows_sha256="b" * 64,
             control_fixture_sha256="c" * 64,
             go_no_go_prerequisites=list(PREREQS),
-            registration_status="executable",
+            registration_status="exact_identity_pinned",
             estimated_cost_ceiling_usd=5.0,
             created_at="2026-01-01T00:00:00Z",
         )
@@ -308,3 +308,65 @@ class TestCreatedAtShape:
         config = _valid()
         config["created_at"] = "now"
         assert any("arbitrary" in p or "ISO" in p for p in validate_live_preregistration(config))
+
+
+class TestThreeStageReadiness:
+    def test_zero_digests_rejected_when_not_template(self) -> None:
+        """Blocking 1: zero digests are placeholders, not pins."""
+        for status in ("exact_identity_pinned", "approved_for_execution"):
+            config = build_live_preregistration(
+                provider="openai-compatible", model="exact-model-v1",
+                benchmark_fixture_sha256=SHA, rows_sha256="0" * 64, control_fixture_sha256="0" * 64,
+                go_no_go_prerequisites=list(PREREQS), registration_status=status,
+                approval_artifact_ref="approval.json" if status == "approved_for_execution" else None,
+                estimated_cost_ceiling_usd=5.0, created_at="2026-01-01T00:00:00Z",
+            )
+            problems = validate_live_preregistration(config)
+            assert any("zero placeholder" in p for p in problems), status
+
+    def test_approved_requires_external_approval_ref(self) -> None:
+        config = build_live_preregistration(
+            provider="openai-compatible", model="exact-model-v1",
+            benchmark_fixture_sha256=SHA, rows_sha256="b" * 64, control_fixture_sha256="c" * 64,
+            go_no_go_prerequisites=list(PREREQS), registration_status="approved_for_execution",
+            estimated_cost_ceiling_usd=5.0, created_at="2026-01-01T00:00:00Z",
+        )
+        assert any("approval_artifact_ref" in p for p in validate_live_preregistration(config))
+        # with ref: passes, and execution_permitted true only in this stage
+        config["approval_artifact_ref"] = "approval-evidence.json"
+        assert validate_live_preregistration(config) == []
+        assert config["execution_permitted"] is True
+
+    def test_non_approved_never_execution_permitted(self) -> None:
+        config = _valid()
+        assert config["execution_permitted"] is False  # template
+        config2 = build_live_preregistration(
+            provider="openai-compatible", model="exact-model-v1",
+            benchmark_fixture_sha256=SHA, rows_sha256="b" * 64, control_fixture_sha256="c" * 64,
+            go_no_go_prerequisites=list(PREREQS), registration_status="exact_identity_pinned",
+            estimated_cost_ceiling_usd=5.0, created_at="2026-01-01T00:00:00Z",
+        )
+        assert config2["execution_permitted"] is False  # structural readiness is not approval
+
+    def test_approval_ref_outside_approved_stage_rejected(self) -> None:
+        config = _valid()
+        config["approval_artifact_ref"] = "x.json"
+        assert any("fail-closed" in p or "meaningless" in p for p in validate_live_preregistration(config))
+
+
+class TestOutputProvenance:
+    def test_provenance_schema_pinned(self) -> None:
+        config = _valid()
+        prov = config["output_provenance"]
+        for key in ("draft_bytes_recorded_as", "backend_response_recorded_as", "model_provider_identity",
+                    "input_digest_binding", "timestamp", "cost_metadata", "raw_response_retention"):
+            assert key in prov, key
+        assert "never" in prov["raw_response_retention"]
+        assert "untrusted" in prov["draft_bytes_recorded_as"] or "draft bytes" in prov["draft_bytes_recorded_as"]
+
+    def test_cost_enforcement_owner_pinned(self) -> None:
+        config = _valid()
+        enf = config["cost_enforcement"]
+        assert "hard cap" in enf["ceiling_is"]
+        assert "driver" in enf["enforcement_owner"]
+        assert "CI" in enf["enforcement_owner"]
