@@ -305,3 +305,60 @@ def test_top_level_approval_state_alias_not_admission_evidence(tmp_path: Path) -
                 "requirements": [{"requirement_id": "R", "approval_state": "unreviewed"}]}
     admitted, reason = check_admission(artifact)
     assert admitted is False
+
+
+class TestGateHardening1545:
+    """#1545 fail-closed gate gaps: boundary required, input ref shape
+    validation, collision hard failure."""
+
+    def test_missing_boundary_rejected(self, tmp_path: Path) -> None:
+        report, _ = _build(tmp_path)
+        del report["boundary"]
+        assert validate_loop_report(report) != []
+
+    def test_weakened_boundary_rejected(self, tmp_path: Path) -> None:
+        report, _ = _build(tmp_path)
+        report["boundary"] = "this is adoption evidence and approval"
+        assert validate_loop_report(report) != []
+        report2, _ = _build(tmp_path)
+        report2["boundary"] = report2["boundary"][:20]  # truncated
+        assert validate_loop_report(report2) != []
+
+    def test_input_ref_shape_validation(self, tmp_path: Path) -> None:
+        report, _ = _build(tmp_path)
+        assert validate_loop_report(report) == []
+        for bad in ("not-a-dict", {"path": "spec-validation.json"}, {"sha256": "ab" * 32}, {}):
+            r, _ = _build(tmp_path)
+            r["inputs"]["validation"] = bad
+            assert validate_loop_report(r) != [], bad
+
+    def test_absolute_and_staging_paths_rejected(self, tmp_path: Path) -> None:
+        for bad_path in ("/tmp/x/spec-validation.json", "/tmp/discover-spec-abc/spec-validation.json", "../outside/spec-validation.json"):
+            r, _ = _build(tmp_path)
+            r["inputs"]["validation"]["path"] = bad_path
+            assert validate_loop_report(r) != [], bad_path
+
+    def test_malformed_digests_rejected(self, tmp_path: Path) -> None:
+        for bad_sha in ("zz" * 32, "AB" * 32, "ab" * 31, 12345):
+            r, _ = _build(tmp_path)
+            r["inputs"]["validation"]["sha256"] = bad_sha
+            assert validate_loop_report(r) != [], bad_sha
+
+    def test_collision_is_hard_failure_not_silent(self, tmp_path: Path) -> None:
+        drafts = tmp_path / "drafts"
+        v1 = store_draft_version(b'{"x": 1}', drafts)
+        # corrupt the stored bytes in place
+        target = drafts / Path(v1["path"]).name
+        target.write_bytes(b'{"x": 1} ')  # corruption under same name
+        import pytest
+        with pytest.raises(ValueError):
+            store_draft_version(b'{"x": 1}', drafts)
+
+    def test_valid_report_regression(self, tmp_path: Path) -> None:
+        report, _ = _build(tmp_path)
+        assert validate_loop_report(report) == []
+
+    def test_nested_laundering_regression(self, tmp_path: Path) -> None:
+        report, _ = _build(tmp_path)
+        report["inputs"]["validation"]["approvalStatus"] = "approved"
+        assert validate_loop_report(report) != []
