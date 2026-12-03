@@ -33,7 +33,18 @@ STRONG_SPEC = dict(
 )
 
 MUMEI_BIN = "/home/ubuntu/repos/mumei/target/debug/mumei"
-HAS_SOLVER = Path(MUMEI_BIN).is_file() or shutil.which("mumei") is not None
+def _solver_present() -> bool:
+    try:
+        if Path(MUMEI_BIN).is_file():
+            return True
+    except PermissionError:
+        # inaccessible intermediate directories raise instead of returning
+        # False — absence must degrade to skip, never a collection error
+        pass
+    return shutil.which("mumei") is not None
+
+
+HAS_SOLVER = _solver_present()
 needs_solver = pytest.mark.skipif(not HAS_SOLVER, reason="mumei binary not present in this environment")
 
 

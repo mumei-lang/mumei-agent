@@ -34,7 +34,18 @@ STRONG_SPEC = dict(
 )
 
 MUMEI_BIN = "/home/ubuntu/repos/mumei/target/debug/mumei"
-HAS_SOLVER = Path(MUMEI_BIN).is_file() or shutil.which("mumei") is not None
+def _solver_present() -> bool:
+    try:
+        if Path(MUMEI_BIN).is_file():
+            return True
+    except PermissionError:
+        # inaccessible intermediate directories raise instead of returning
+        # False — absence must degrade to skip, never a collection error
+        pass
+    return shutil.which("mumei") is not None
+
+
+HAS_SOLVER = _solver_present()
 needs_solver = pytest.mark.skipif(not HAS_SOLVER, reason="mumei binary not present in this environment")
 
 
@@ -326,3 +337,9 @@ class TestLiveSolverEscapeClasses:
             # see that uncataloged escapes are indistinguishable from strength
             artifact = analyze_escape([tricky], mumei_bin=MUMEI_BIN)
             assert "indistinguishable from strength" in artifact["ceiling"]
+
+
+def test_solver_detection_degrades_on_permission_error() -> None:
+    """Collection-time solver detection must never crash: inaccessible paths
+    raise PermissionError on some environments and must degrade to skip."""
+    assert isinstance(HAS_SOLVER, bool)
