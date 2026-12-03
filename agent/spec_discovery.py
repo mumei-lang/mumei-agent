@@ -331,6 +331,18 @@ def main(args) -> None:
                 for problem in classification_problems:
                     print(f"Error: failure-classification artifact invalid: {problem}", file=sys.stderr)
                 sys.exit(1)
+            # Repin input references to stable output-relative names: the bytes are
+            # staged and co-published under these names, and digest values bind the
+            # bytes — never the transient staging path (#1536).
+            for _kind, _name in (("validation", "spec-validation.json"), ("verification", None)):
+                _ref = (classification.get("inputs") or {}).get(_kind)
+                if isinstance(_ref, dict) and _name is not None and str(_ref.get("path", "")).endswith(_name):
+                    _ref["path"] = _name
+            for _entry in classification.get("classifications") or []:
+                if isinstance(_entry, dict):
+                    for _ref in _entry.get("evidence_refs") or []:
+                        if isinstance(_ref, dict) and str(_ref.get("path", "")).endswith("spec-validation.json"):
+                            _ref["path"] = "spec-validation.json"
             classification_path = staging / "failure-classification.json"
             classification_path.write_text(
                 json.dumps(classification, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
@@ -357,6 +369,23 @@ def main(args) -> None:
                 for problem in candidate_problems:
                     print(f"Error: refinement-candidates artifact invalid: {problem}", file=sys.stderr)
                 sys.exit(1)
+            # Repin input and evidence-reference paths to stable output-relative
+            # names (#1536) — digest values bind the bytes, never the transient
+            # staging path.
+            _repin = {"spec-validation.json", "failure-classification.json"}
+
+            def _repin_ref(_ref):
+                if isinstance(_ref, dict):
+                    for _name in _repin:
+                        if str(_ref.get("path", "")).endswith(_name):
+                            _ref["path"] = _name
+
+            for _ref in (candidates.get("inputs") or {}).values():
+                _repin_ref(_ref)
+            for _candidate in candidates.get("candidates") or []:
+                if isinstance(_candidate, dict):
+                    for _ref in _candidate.get("evidence_refs") or []:
+                        _repin_ref(_ref)
             candidates_path = staging / "spec-refinement-candidates.json"
             candidates_path.write_text(
                 json.dumps(candidates, indent=2, ensure_ascii=False, sort_keys=True) + chr(10),
@@ -384,6 +413,10 @@ def main(args) -> None:
                     ),
                     "trust_boundary": _LINKAGE_TRUST_BOUNDARY,
                 }
+                # Repin the after-linkage path to the stable output-relative name; the
+                # staging path is transient and unresolvable after cleanup (#1536).
+                if linkage["after"].get("status") == "linked" and str(linkage["after"].get("path", "")).endswith("failure-classification.json"):
+                    linkage["after"]["path"] = "failure-classification.json"
                 prior_validation, prior_validation_error = _load_optional_validation_json(
                     Path(args.refine_against).parent / "spec-validation.json"
                 )
