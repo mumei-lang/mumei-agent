@@ -138,10 +138,13 @@ def generate_candidates(
                 "kind": "resolve_vacuity",
                 "clause": "ensures",
                 "rationale": (
-                    "solver-backed validation found postcondition vacuity — the ensures "
-                    "clauses can be satisfied trivially, so they may not pin intended "
-                    "behavior. The correct strengthening is a human decision; no text "
-                    "is guessed"
+                    "solver-backed validation found postcondition vacuity evidence — "
+                    "in the measured dimensions the ensures clauses as written "
+                    "under-constrain the output (near-vacuous mutants survive), so they "
+                    "may not pin intended behavior. This is weak discrimination in "
+                    "measured dimensions, not logical trivial satisfiability and not "
+                    "proof of wrong intent. The correct strengthening is a human "
+                    "decision; no text is guessed"
                 ),
                 "proposed_clause_text": None,
                 "expected_impact": "strengthens ensures toward intended behavior — never weakening",
@@ -248,6 +251,46 @@ def build_candidates_artifact(
     }
 
 
+def _approval_adjacent_keys(node: dict) -> list[str]:
+    """Approval-adjacent keys anywhere inside a candidate entry, excluding the
+    canonical top-level `approval` object.
+
+    The matching rule is deliberately simple and conservative: a key is
+    approval-adjacent when its lowercase form contains `approv`. That covers
+    `approval_actor`, `approvalState`, `approved_by`, and nested spellings of
+    the same regardless of case or separators. False positives require a
+    legitimate machine key containing `approv` without approval semantics; no
+    such key exists in this artifact's vocabulary, and any future one should
+    rename rather than sit next to the approval boundary. The canonical entry
+    key exactly `approval` is the one exception — but inside it only `state`
+    is permitted: `approval.actor` or deeper nesting is smuggling.
+    """
+    problems: list[str] = []
+
+    def walk(value: object, prefix: str) -> None:
+        if isinstance(value, dict):
+            for key, inner in value.items():
+                location = f"{prefix}.{key}"
+                if "approv" in str(key).lower():
+                    problems.append(location)
+                walk(inner, location)
+        elif isinstance(value, list):
+            for position, inner in enumerate(value):
+                walk(inner, f"{prefix}[{position}]")
+
+    for key, value in node.items():
+        if key == "approval":
+            if isinstance(value, dict):
+                for inner_key in value:
+                    if inner_key != "state":
+                        problems.append(f"approval.{inner_key}")
+            continue
+        if "approv" in str(key).lower():
+            problems.append(str(key))
+        walk(value, str(key))
+    return problems
+
+
 def validate_candidates_artifact(artifact: object) -> list[str]:
     """Structural fail-closed validation. Approval fabrication, overclaim
     vocabulary, and out-of-vocabulary kinds are structural failures."""
@@ -273,9 +316,8 @@ def validate_candidates_artifact(artifact: object) -> list[str]:
         approval = entry.get("approval")
         if not isinstance(approval, dict) or approval.get("state") != "unreviewed":
             problems.append(f"candidates[{index}] approval must be exactly unreviewed — fabricating review is forbidden")
-        for key in entry:
-            if any(w in str(key).lower() for w in ("approved",)) :
-                problems.append(f"candidates[{index}] approval-state field {key!r} is forbidden")
+        for smuggled in _approval_adjacent_keys(entry):
+            problems.append(f"candidates[{index}] approval-state field {smuggled!r} is forbidden")
         rationale = entry.get("rationale")
         if not isinstance(rationale, str) or not rationale.strip():
             problems.append(f"candidates[{index}] missing rationale")

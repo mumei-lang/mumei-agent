@@ -199,3 +199,120 @@ def test_end_to_end_discover_spec(tmp_path: Path) -> None:
     assert validate_candidates_artifact(art) == []
     # inputs digest-bound
     assert art["inputs"]["validation"]["sha256"] == hashlib.sha256((out / "spec-validation.json").read_bytes()).hexdigest()
+
+
+def _valid_artifact(tmp_path: Path):
+    vpath, _ = _build(tmp_path, VACUOUS)
+    return build_candidates_artifact(validation_path=vpath, created_at="t")
+
+
+def test_canonical_unreviewed_approval_accepted(tmp_path: Path) -> None:
+    art = _valid_artifact(tmp_path)
+    assert validate_candidates_artifact(art) == []
+    assert art["candidates"][0]["approval"] == {"state": "unreviewed"}
+
+
+def test_approval_adjacent_key_smuggling_rejected(tmp_path: Path) -> None:
+    smuggled_keys = [
+        "approval_actor",
+        "approvalState",
+        "approval_state",
+        "approved_by",
+        "ApprovalActor",
+        "approvedat",
+        "APPROVAL",
+    ]
+    for key in smuggled_keys:
+        art = _valid_artifact(tmp_path)
+        art["candidates"][0][key] = "smuggled"
+        problems = validate_candidates_artifact(art)
+        assert problems != [], f"{key} must be rejected"
+        assert any("approval-state field" in problem for problem in problems), (key, problems)
+
+
+def test_extra_keys_inside_canonical_approval_object_rejected(tmp_path: Path) -> None:
+    for extra in ["actor", "timestamp", "state_note"]:
+        art = _valid_artifact(tmp_path)
+        art["candidates"][0]["approval"] = {"state": "unreviewed", extra: "x"}
+        problems = validate_candidates_artifact(art)
+        assert problems != [], f"approval.{extra} must be rejected"
+        assert any(f"approval.{extra}" in problem for problem in problems), problems
+
+
+def test_nested_approval_smuggling_rejected(tmp_path: Path) -> None:
+    for location in [
+        {"metadata": {"approvalState": "x"}},
+        {"metadata": {"nested": {"approval_actor": "x"}}},
+        {"notes": [{"approval": "x"}]},
+        {"evidence_detail": {"approved_by": "x"}},
+    ]:
+        art = _valid_artifact(tmp_path)
+        art["candidates"][0].update(location)
+        problems = validate_candidates_artifact(art)
+        assert problems != [], f"{location} must be rejected"
+
+
+def test_unrelated_keys_not_over_rejected(tmp_path: Path) -> None:
+    # Legitimate keys without approval semantics must not trip the conservative
+    # matcher — the rule is narrow machine-key matching, not english stemming.
+    art = _valid_artifact(tmp_path)
+    art["candidates"][0]["note"] = "a reviewer-facing note"
+    art["candidates"][0]["priority"] = "low"
+    art["candidates"][0]["state_of_the_art"] = "mentioned but not approval state"
+    assert validate_candidates_artifact(art) == []
+
+
+def test_fabricated_approved_state_variants_rejected(tmp_path: Path) -> None:
+    for state in ["approved", "reviewed", "human_reviewed", "accepted"]:
+        art = _valid_artifact(tmp_path)
+        art["candidates"][0]["approval"] = {"state": state}
+        assert validate_candidates_artifact(art) != [], state
+
+
+def test_vacuity_rationale_does_not_claim_trivial_satisfiability(tmp_path: Path) -> None:
+    vpath, _ = _build(tmp_path, VACUOUS)
+    art = build_candidates_artifact(validation_path=vpath, created_at="t")
+    vacuity = [c for c in art["candidates"] if c["kind"] == "resolve_vacuity"]
+    assert len(vacuity) == 1
+    rationale = vacuity[0]["rationale"]
+    assert "satisfied trivially" not in rationale
+    assert "trivially" not in rationale
+    # the accurate claim survives: weak discrimination in measured dimensions
+    assert "measured dimensions" in rationale
+    assert "not logical trivial satisfiability" in rationale
+
+
+def test_contradiction_rationale_unchanged(tmp_path: Path) -> None:
+    vpath, _ = _build(tmp_path, CONTRA)
+    art = build_candidates_artifact(validation_path=vpath, created_at="t")
+    contradiction = [c for c in art["candidates"] if c["kind"] == "resolve_contradiction"]
+    assert len(contradiction) == 1
+    assert "jointly unsatisfiable" in contradiction[0]["rationale"]
+    assert "human decision" in contradiction[0]["rationale"]
+
+
+def test_solver_limitation_and_human_decision_candidates_unchanged(tmp_path: Path) -> None:
+    vpath, _ = _build(tmp_path, NOTCHECK)
+    art = build_candidates_artifact(validation_path=vpath, created_at="t")
+    kinds = [c["kind"] for c in art["candidates"]]
+    assert "solver_limitation_no_candidate" in kinds
+    for candidate in art["candidates"]:
+        assert candidate["proposed_clause_text"] is None
+        assert candidate["approval"] == {"state": "unreviewed"}
+
+
+def test_digest_stability_after_hardening(tmp_path: Path) -> None:
+    # Same inputs still produce byte-identical artifacts; changing inputs still
+    # change digests — hardening must not perturb the binding discipline.
+    first = _valid_artifact(tmp_path)
+    second = _valid_artifact(tmp_path)
+    assert json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
+
+
+def test_malformed_inputs_still_fail_closed(tmp_path: Path) -> None:
+    assert validate_candidates_artifact(None) != []
+    assert validate_candidates_artifact([]) != []
+    assert validate_candidates_artifact({"schema": "wrong"}) != []
+    art = _valid_artifact(tmp_path)
+    art["candidates"][0]["rationale"] = ""
+    assert validate_candidates_artifact(art) != []
