@@ -1903,7 +1903,7 @@ def test_audit_pipeline_auto_heal_records_healed_files(tmp_path: Path, capsys) -
     stderr = capsys.readouterr().err
     assert "[Step 1/3] Extracting spec and verifying contracts..." in stderr
     assert (
-        "[Step 2/3] Generating .mm migration skeletons for 1 functions with issues..."
+        "[Step 2/3] Generating .mm migration skeletons for 1 candidate functions..."
         in stderr
     )
     assert "[Step 3/3] Running self-healing loop on generated skeletons..." in stderr
@@ -1931,7 +1931,10 @@ def test_auto_heal_keeps_module_and_qualified_method_skeletons(tmp_path: Path) -
     ]
 
 
-def test_audit_pipeline_auto_migrate_skips_without_violations(tmp_path: Path) -> None:
+def test_audit_pipeline_auto_migrate_no_hints_for_thin_arithmetic(tmp_path: Path) -> None:
+    # #1508: discovery is no longer defect-gated — the advisor is consulted even
+    # without violations, but a thin single-operation function stays below the
+    # suitability threshold, so no candidate is fabricated.
     source = tmp_path / "payment.py"
     source.write_text(
         "def withdraw(balance: int, amount: int) -> int:\n"
@@ -1970,7 +1973,7 @@ def test_audit_pipeline_auto_migrate_skips_without_violations(tmp_path: Path) ->
     assert result.next_steps[0]["priority"] == "info"
     assert "移行" in result.next_steps[0]["action"]
     assert result.next_steps[0]["command"] == ""
-    suggest.assert_not_called()
+    suggest.assert_called_once()
 
 
 def test_audit_pipeline_handles_spec_extraction_failure(tmp_path: Path) -> None:
