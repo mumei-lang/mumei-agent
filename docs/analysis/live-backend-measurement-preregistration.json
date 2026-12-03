@@ -1,0 +1,40 @@
+{
+  "backend": {
+    "kind": "llm",
+    "model": "to-be-pinned-at-execution-time",
+    "network_used": true,
+    "provider": "openai-compatible"
+  },
+  "ci_execution": false,
+  "cost_controls": {
+    "estimated_cost_ceiling_usd": null,
+    "max_attempts": 1,
+    "max_iterations_per_case": 1,
+    "max_total_cases": 71,
+    "requires_explicit_user_approval": true
+  },
+  "created_at": "2026-12-04T00:00:00Z",
+  "go_no_go_prerequisites": [
+    "witness/spec-only vacuity design blocker resolved \u2014 the measurement must exercise a meaningful production path rather than mostly failing at the known render wall",
+    "explicit user approval of network access and cost use recorded for the specific run",
+    "deterministic fixture controls published alongside any live results so backend variability is separable from harness behavior",
+    "backend provider/model identity pinned to exact values before execution \u2014 placeholder identities are never executed"
+  ],
+  "honesty_boundary": "live LLM output is untrusted draft bytes only \u2014 never evidence, approval, correctness, adequacy, defect proof, detection, rejection, or semantic equivalence; routing to review is not detection; no acceptance-rate target is a gate",
+  "input_digests": {
+    "benchmark_fixture": "5f32710cb40d5b99d404fa4922fc760759488d0e7d2acbbf75c00f36e975329e"
+  },
+  "malformed_backend_classification": "separate_from_semantic_outcomes",
+  "negative_results_policy": {
+    "meaning": "negative results \u2014 zero discriminatory routing, backend failures dominating, malformed output dominating \u2014 are measurement outcomes about the production path, not defects in the measurement; they are published at full prominence and do not establish that replacement iteration does or does not work",
+    "publish_regardless_of_outcome": true
+  },
+  "redaction_rules": [
+    "endpoint URLs are printed without userinfo, query, or fragment",
+    "no credential values appear in any artifact, log, prompt echo, report, or error message \u2014 only whether a credential is set",
+    "prompt contents are never logged verbatim unless the run is explicitly designated inspectable and the inputs contain no secrets",
+    "backend responses are recorded as digests plus classification, never as raw text containing potentially sensitive content",
+    "checkout-local paths are redacted from anything model-bound or published"
+  ],
+  "schema": "mumei-agent.live-backend-measurement-preregistration/v1"
+}
