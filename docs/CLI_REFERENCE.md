@@ -27,7 +27,7 @@ A bare `python -m agent <file>` invocation uses `heal` mode. The `mumei-heal`,
 | `audit` | 43 | Audit existing code by extracting specs, verifying contracts, emitting cross_validation_gaps, and optionally producing migration_hints. |
 | `extract-spec` | 22 | Extract Mumei specifications from natural language text. Optionally generate and verify code in one step. |
 | `mine-requirements` | 2 | Mine atomic requirement candidates from Markdown/plain text. Output is discovery input for human review, not approved specification. |
-| `discover-spec` | 10 | Run the Specification Discovery pipeline: mine requirement candidates, acquire a spec, emit the traceability artifact. Output is discovery evidence requiring human review, not approved specification. |
+| `discover-spec` | 12 | Run the Specification Discovery pipeline: mine requirement candidates, acquire a spec, emit the traceability artifact. Output is discovery evidence requiring human review, not approved specification. |
 | `refine-review` | 7 | Diff two requirement traceability revisions into a specification refinement review artifact. Report-only: review evidence, not approval. |
 | `classify-failure` | 4 | Emit a report-only failure-classification evidence artifact from validation/verification evidence. Taxonomy and evidence binding only — not an oracle, not approval. |
 | `validate-spec` | 6 | Validate natural-language specifications for logical health. |
@@ -391,6 +391,8 @@ Run the Specification Discovery pipeline: mine requirement candidates, acquire a
 | `--refine-rationales` | `<REFINE_RATIONALES>` | no | — | Reviewer-controlled JSON object mapping requirement ids to refinement rationales |
 | `--refine-approvals` | `<REFINE_APPROVALS>` | no | — | Reviewer-controlled JSON object mapping requirement ids to approval objects (never inferred) |
 | `--validate-spec` | — | no | — | Emit additive report-only spec-validation.json after traceability validation |
+| `--classify-failures` | — | no | — | Emit additive report-only failure-classification.json from the validation evidence (requires --validate-spec). Taxonomy and evidence binding only — not an oracle, not approval, never a gate. |
+| `--verification-input` | `<VERIFICATION_INPUT>` | no | — | Optional mumei verify --json output feeding counterexample evidence into --classify-failures |
 | `--solver` | — | no | True | With --validate-spec, run solver-backed checks (default) |
 | `--no-solver` | — | no | True | With --validate-spec, disable solver-backed checks explicitly; they remain visible as not_checkable |
 

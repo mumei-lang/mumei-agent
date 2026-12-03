@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -472,3 +473,219 @@ class TestValidationWiring:
         assert any("adequacy" in problem for problem in validate_spec_validation_artifact(artifact))
         artifact["adequacy"] = {"status": "not_checkable"}
         assert validate_spec_validation_artifact(artifact, expect_requirements=True)
+
+
+class TestClassifyFailuresWiring:
+    """#1525: discover-spec --classify-failures wires failure classification as
+    report-only, digest-bound evidence — never a gate, oracle, or approval."""
+
+    def test_classification_absent_by_default(self, tmp_path, deterministic_inputs):
+        md, spec, overlay = deterministic_inputs
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--no-solver")
+        assert not (out / "failure-classification.json").exists()
+
+    def test_requires_validate_spec(self, tmp_path, deterministic_inputs):
+        md, spec, overlay = deterministic_inputs
+        out = tmp_path / "out"
+        with pytest.raises(SystemExit) as exc:
+            _run(md, out, "--spec-file", str(spec), "--classify-failures")
+        assert exc.value.code == 1
+
+    def test_verification_input_requires_classify_failures(self, tmp_path, deterministic_inputs):
+        md, spec, overlay = deterministic_inputs
+        out = tmp_path / "out"
+        verify = _write(tmp_path, "verify.json", json.dumps({"status": "failed"}))
+        with pytest.raises(SystemExit) as exc:
+            _run(md, out, "--spec-file", str(spec), "--validate-spec", "--no-solver",
+                 "--verification-input", str(verify))
+        assert exc.value.code == 1
+
+    def test_classification_emitted_and_structurally_valid(self, tmp_path, deterministic_inputs):
+        md, spec, overlay = deterministic_inputs
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--no-solver", "--classify-failures")
+        artifact = json.loads((out / "failure-classification.json").read_text(encoding="utf-8"))
+        assert artifact["schema"] == "mumei-agent.failure-classification/v1"
+        from agent.failure_classification import validate_classification_artifact
+        assert validate_classification_artifact(artifact) == []
+        assert len(artifact["classifications"]) == 1
+        assert artifact["classifications"][0]["atom"] == "transfer"
+
+    def test_inputs_digest_bound_to_emitted_validation(self, tmp_path, deterministic_inputs):
+        import hashlib
+        md, spec, overlay = deterministic_inputs
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--no-solver", "--classify-failures")
+        artifact = json.loads((out / "failure-classification.json").read_text(encoding="utf-8"))
+        validation_bytes = (out / "spec-validation.json").read_bytes()
+        assert artifact["inputs"]["validation"]["sha256"] == hashlib.sha256(validation_bytes).hexdigest()
+
+    def test_no_solver_yields_not_established_never_spec_defect(self, tmp_path, deterministic_inputs):
+        # Even a deterministic contradiction hint (requires: false) must not
+        # produce specification_defect_candidate without solver evidence —
+        # checkability absence dominates honestly.
+        md, spec, overlay = deterministic_inputs
+        bad_spec = dict(FIXTURE_SPEC)
+        bad_spec["atoms"] = [{"name": "transfer", "requires": "false", "ensures": "result >= 0", "effects": []}]
+        spec = _write(tmp_path, "badspec.json", json.dumps(bad_spec))
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--no-solver", "--classify-failures")
+        artifact = json.loads((out / "failure-classification.json").read_text(encoding="utf-8"))
+        entry = artifact["classifications"][0]
+        assert entry["category"] == "not_established"
+        assert entry["category"] != "specification_defect_candidate"
+
+    def test_missing_verification_input_fails_before_publish(self, tmp_path, deterministic_inputs):
+        md, spec, overlay = deterministic_inputs
+        out = tmp_path / "out"
+        with pytest.raises(SystemExit) as exc:
+            _run(md, out, "--spec-file", str(spec), "--validate-spec", "--no-solver", "--classify-failures",
+                 "--verification-input", str(tmp_path / "nonexistent.json"))
+        assert exc.value.code == 1
+        # fail-closed publish: partial misleading artifacts are never left behind
+        assert not (out / "failure-classification.json").exists()
+        assert not (out / "spec-validation.json").exists()
+
+    def test_no_approval_fields_or_overclaim_vocabulary(self, tmp_path, deterministic_inputs):
+        md, spec, overlay = deterministic_inputs
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--no-solver", "--classify-failures")
+        artifact = json.loads((out / "failure-classification.json").read_text(encoding="utf-8"))
+        assert "approval" not in artifact
+        assert "approved" not in artifact
+        for entry in artifact["classifications"]:
+            assert "approval" not in entry
+            assert "not approval" in entry["boundary"] or "not approval" in artifact["boundary"]
+
+    def test_inputs_not_mutated(self, tmp_path, deterministic_inputs):
+        import hashlib
+        md, spec, overlay = deterministic_inputs
+        verify = _write(tmp_path, "verify.json", json.dumps({"status": "failed", "diagnostics": []}))
+        verify_digest_before = hashlib.sha256(verify.read_bytes()).hexdigest()
+        spec_digest_before = hashlib.sha256(spec.read_bytes()).hexdigest()
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--no-solver", "--classify-failures",
+             "--verification-input", str(verify))
+        assert hashlib.sha256(verify.read_bytes()).hexdigest() == verify_digest_before
+        assert hashlib.sha256(spec.read_bytes()).hexdigest() == spec_digest_before
+
+    def test_counterexample_evidence_flows_into_classification(self, tmp_path, deterministic_inputs):
+        # no-solver validation means spec-internal evidence is incomplete, so a
+        # counterexample can at most yield inconclusive — never a candidate.
+        md, spec, overlay = deterministic_inputs
+        verify = _write(tmp_path, "verify.json", json.dumps({
+            "status": "failed",
+            "diagnostics": [{"atom": "transfer", "code": "failed", "message": "Verification Error: Postcondition not satisfied. Counter-example: amount = 1"}],
+        }))
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--no-solver", "--classify-failures",
+             "--verification-input", str(verify))
+        artifact = json.loads((out / "failure-classification.json").read_text(encoding="utf-8"))
+        assert artifact["classifications"][0]["category"] in ("inconclusive", "not_established")
+        assert artifact["inputs"]["verification"]["sha256"]
+
+    def test_malformed_verification_input_does_not_crash_or_fabricate(self, tmp_path, deterministic_inputs):
+        md, spec, overlay = deterministic_inputs
+        verify = _write(tmp_path, "verify.json", "{not json")
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--no-solver", "--classify-failures",
+             "--verification-input", str(verify))
+        artifact = json.loads((out / "failure-classification.json").read_text(encoding="utf-8"))
+        assert artifact["classifications"][0]["category"] in ("inconclusive", "not_established")
+
+    def test_refinement_chain_coexists_with_classification(self, tmp_path, deterministic_inputs):
+        md, spec, overlay = deterministic_inputs
+        out1 = tmp_path / "out1"
+        _run(md, out1, "--spec-file", str(spec), "--reviewed-requirements", str(overlay),
+             "--validate-spec", "--no-solver")
+        out2 = tmp_path / "out2"
+        _run(md, out2, "--spec-file", str(spec), "--reviewed-requirements", str(overlay),
+             "--validate-spec", "--no-solver", "--classify-failures",
+             "--refine-against", str(out1 / "traceability.json"))
+        assert (out2 / "refinement-review.json").exists()
+        assert (out2 / "failure-classification.json").exists()
+        # unrelated refinement artifact content is not invalidated by classification
+        refinement = json.loads((out2 / "refinement-review.json").read_text(encoding="utf-8"))
+        assert refinement["schema"] == "mumei-agent.spec-refinement-review/v1"
+
+    def test_classification_failure_does_not_rewrite_prior_artifacts(self, tmp_path, deterministic_inputs):
+        import hashlib
+        md, spec, overlay = deterministic_inputs
+        out1 = tmp_path / "out1"
+        _run(md, out1, "--spec-file", str(spec), "--reviewed-requirements", str(overlay),
+             "--validate-spec", "--no-solver")
+        prior_digest = hashlib.sha256((out1 / "traceability.json").read_bytes()).hexdigest()
+        out2 = tmp_path / "out2"
+        _run(md, out2, "--spec-file", str(spec), "--reviewed-requirements", str(overlay),
+             "--validate-spec", "--no-solver", "--classify-failures",
+             "--refine-against", str(out1 / "traceability.json"))
+        assert hashlib.sha256((out1 / "traceability.json").read_bytes()).hexdigest() == prior_digest
+
+    def test_digest_binding_changes_when_input_changes(self, tmp_path, deterministic_inputs):
+        md, spec, overlay = deterministic_inputs
+        out1 = tmp_path / "out1"
+        _run(md, out1, "--spec-file", str(spec), "--validate-spec", "--no-solver", "--classify-failures")
+        a1 = json.loads((out1 / "failure-classification.json").read_text(encoding="utf-8"))
+        changed_spec = dict(FIXTURE_SPEC)
+        changed_spec["atoms"] = [{"name": "transfer_v2", "requires": "amount > 1", "ensures": "result >= 0", "effects": []}]
+        spec2 = _write(tmp_path, "spec2.json", json.dumps(changed_spec))
+        out2 = tmp_path / "out2"
+        _run(md, out2, "--spec-file", str(spec2), "--validate-spec", "--no-solver", "--classify-failures")
+        a2 = json.loads((out2 / "failure-classification.json").read_text(encoding="utf-8"))
+        assert a1["inputs"]["validation"]["sha256"] != a2["inputs"]["validation"]["sha256"]
+
+
+def _solver_binary() -> str | None:
+    """Resolve a usable solver binary the pipeline will actually pick up."""
+    env = os.environ.get("MUMEI_BIN")
+    if env and Path(env).exists():
+        return env
+    candidate = Path("/home/ubuntu/repos/mumei/target/debug/mumei")
+    if candidate.exists():
+        return str(candidate)
+    return None
+
+
+@pytest.mark.skipif(_solver_binary() is None, reason="solver-backed classification tests need the mumei binary")
+class TestClassifyFailuresSolverBacked:
+    """Solver-backed category evidence: candidates only with machine-checkable references."""
+
+    @pytest.fixture(autouse=True)
+    def _set_mumei_bin(self, monkeypatch):
+        monkeypatch.setenv("MUMEI_BIN", _solver_binary())
+
+    def _solver_spec(self, tmp_path, requires: str, ensures: str = "result >= 0") -> Path:
+        spec = dict(FIXTURE_SPEC)
+        spec["atoms"] = [{"name": "transfer", "params": ["amount: i64"], "requires": requires, "ensures": ensures, "effects": []}]
+        return _write(tmp_path, "solver-spec.json", json.dumps(spec))
+
+    def test_contradiction_classifies_specification_defect_candidate(self, tmp_path):
+        md = _write(tmp_path, "requirements.md", FIXTURE_MD)
+        spec = self._solver_spec(tmp_path, "amount > 0 && amount < 0")
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--classify-failures")
+        artifact = json.loads((out / "failure-classification.json").read_text(encoding="utf-8"))
+        entry = artifact["classifications"][0]
+        assert entry["category"] == "specification_defect_candidate"
+        assert any(r["kind"] == "validation_contradiction" for r in entry["evidence_refs"])
+
+    def test_counterexample_with_valid_spec_is_bounded_candidate(self, tmp_path):
+        # Note: with stub-body rendering, solver-all-valid is only reachable when
+        # the spec pins behavior the constant stub satisfies — the candidate path
+        # is deliberately hard to reach, and inconclusive dominates for real
+        # contracts (measurement-consistent, see #1517). ensures result == 0 is
+        # the minimal spec shape that is both satisfied and non-vacuous here.
+        md = _write(tmp_path, "requirements.md", FIXTURE_MD)
+        spec = self._solver_spec(tmp_path, "amount > 0", ensures="result == 0")
+        verify = _write(tmp_path, "verify.json", json.dumps({
+            "status": "failed",
+            "diagnostics": [{"atom": "transfer", "code": "failed", "message": "Verification Error: Postcondition not satisfied. Counter-example: amount = 1"}],
+        }))
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--classify-failures",
+             "--verification-input", str(verify))
+        artifact = json.loads((out / "failure-classification.json").read_text(encoding="utf-8"))
+        entry = artifact["classifications"][0]
+        assert entry["category"] == "implementation_defect_candidate"
+        assert "does not by itself prove" in entry["rationale"]

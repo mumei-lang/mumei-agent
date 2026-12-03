@@ -28,6 +28,7 @@ Fail-closed pipeline rules:
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -140,6 +141,20 @@ def build_parser(parser):
         help="Emit additive report-only spec-validation.json after traceability validation",
     )
     parser.add_argument(
+        "--classify-failures",
+        action="store_true",
+        help=(
+            "Emit additive report-only failure-classification.json from the validation "
+            "evidence (requires --validate-spec). Taxonomy and evidence binding only — "
+            "not an oracle, not approval, never a gate."
+        ),
+    )
+    parser.add_argument(
+        "--verification-input",
+        default=None,
+        help="Optional mumei verify --json output feeding counterexample evidence into --classify-failures",
+    )
+    parser.add_argument(
         "--solver",
         dest="validation_solver",
         action="store_true",
@@ -162,6 +177,12 @@ def main(args) -> None:
         sys.exit(1)
     if not args.validation_solver and not args.validate_spec:
         print("Error: --no-solver requires --validate-spec.", file=sys.stderr)
+        sys.exit(1)
+    if args.classify_failures and not args.validate_spec:
+        print("Error: --classify-failures requires --validate-spec — classification binds validation evidence by digest.", file=sys.stderr)
+        sys.exit(1)
+    if args.verification_input and not args.classify_failures:
+        print("Error: --verification-input requires --classify-failures.", file=sys.stderr)
         sys.exit(1)
     staging = Path(tempfile.mkdtemp(prefix="discover-spec-", dir=str(output_dir.parent if output_dir.parent.exists() else None)))
     try:
@@ -268,6 +289,7 @@ def main(args) -> None:
                 atoms,
                 extraction_provenance="deterministic" if args.spec_file else "llm",
                 source_description="spec.json",
+                mumei_bin=os.environ.get("MUMEI_BIN"),
                 solver=args.validation_solver,
                 traceability=artifact,
             )
@@ -279,6 +301,39 @@ def main(args) -> None:
             validation_path = staging / "spec-validation.json"
             validation_path.write_text(
                 json.dumps(validation, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+
+        # Stage 5b (optional): failure-classification evidence. Report-only
+        # taxonomy and evidence binding — never a gate, never approval, never
+        # a rewrite of the specification or any prior artifact. Classification
+        # inputs are digest-bound exactly as mumei-agent#1523 requires; the
+        # artifact is validated before publish like every other stage output.
+        classification_path = None
+        if args.classify_failures:
+            from agent.failure_classification import (
+                build_classification_artifact,
+                validate_classification_artifact,
+            )
+
+            atom_names = [a.get("atom") for a in validation.get("atoms", []) if isinstance(a, dict) and a.get("atom")]
+            verification_input = Path(args.verification_input) if args.verification_input else None
+            if verification_input is not None and not verification_input.exists():
+                print(f"Error: --verification-input not found: {verification_input}", file=sys.stderr)
+                sys.exit(1)
+            classification = build_classification_artifact(
+                atom_names,
+                validation_path=validation_path,
+                verification_path=verification_input,
+            )
+            classification_problems = validate_classification_artifact(classification)
+            if classification_problems:
+                for problem in classification_problems:
+                    print(f"Error: failure-classification artifact invalid: {problem}", file=sys.stderr)
+                sys.exit(1)
+            classification_path = staging / "failure-classification.json"
+            classification_path.write_text(
+                json.dumps(classification, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
                 encoding="utf-8",
             )
 
@@ -323,6 +378,8 @@ def main(args) -> None:
         names = ["requirements.json", "spec.json", "traceability.json"]
         if validation_path is not None:
             names.append("spec-validation.json")
+        if classification_path is not None:
+            names.append("failure-classification.json")
         if refinement_path is not None:
             names.append("refinement-review.json")
         for name in names:
@@ -330,6 +387,8 @@ def main(args) -> None:
         counts = artifact["coverage"]["by_status"]
         if validation_path is not None:
             print("Specification validation artifact written to spec-validation.json — report-only evidence, not approval")
+        if classification_path is not None:
+            print("Failure-classification artifact written to failure-classification.json — report-only taxonomy evidence, not an oracle, not approval")
         if refinement_path is not None:
             print("Refinement review artifact written to refinement-review.json — review evidence, not approval")
         print(

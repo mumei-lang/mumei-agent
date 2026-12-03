@@ -94,3 +94,9 @@ without invalidating traceability refinement evidence.
   typos remain invalid
 - refinement validation failure leaves no partial artifacts: everything
   is staged and only moved into place after all validations pass
+
+## Failure classification evidence (additive, report-only)
+
+`--classify-failures` (requires `--validate-spec`) emits `failure-classification.json` — a `mumei-agent.failure-classification/v1` artifact classifying each validated atom into the pinned taxonomy (#1523). `--verification-input` optionally feeds a `mumei verify --json` output as counterexample evidence.
+
+Trust boundaries, exactly as the standalone artifact: taxonomy and evidence binding only — not an oracle, not approval, never a gate. Inputs are digest-bound (path + sha256) to the emitted `spec-validation.json`; classification runs inside the staging directory and is validated before publish, so a failure leaves no partial artifacts behind. Solver unavailability or lowering failure remains checkability evidence and never becomes a specification defect; `unknown` and `not_checkable` stay distinct. Note that with stub-body rendering, solver-all-valid is only reachable when a specification pins behavior the constant stub satisfies — so `implementation_defect_candidate` is deliberately hard to reach and `inconclusive` honestly dominates for real contracts, consistent with the #1517 measurement.
