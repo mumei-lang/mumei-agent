@@ -343,6 +343,21 @@ def main(args) -> None:
             rationales = _load_json(Path(args.refine_rationales), "refine rationales") if args.refine_rationales else None
             approvals = _load_json(Path(args.refine_approvals), "refine approvals") if args.refine_approvals else None
             try:
+                from agent.spec_refinement_review import (
+                    _LINKAGE_TRUST_BOUNDARY,
+                    build_failure_classification_linkage,
+                )
+
+                linkage = {
+                    "before": build_failure_classification_linkage(
+                        Path(args.refine_against).parent / "failure-classification.json", label="before"
+                    ),
+                    "after": build_failure_classification_linkage(
+                        classification_path if classification_path is not None else (staging / "failure-classification.json"),
+                        label="after",
+                    ),
+                    "trust_boundary": _LINKAGE_TRUST_BOUNDARY,
+                }
                 prior_validation, prior_validation_error = _load_optional_validation_json(
                     Path(args.refine_against).parent / "spec-validation.json"
                 )
@@ -357,6 +372,7 @@ def main(args) -> None:
                     after_validation=validation,
                     before_validation_error=prior_validation_error,
                     after_validation_error=current_validation_error,
+                    failure_classification_linkage=linkage,
                     created_at=datetime.now(timezone.utc).isoformat(),
                 )
             except Exception as exc:
