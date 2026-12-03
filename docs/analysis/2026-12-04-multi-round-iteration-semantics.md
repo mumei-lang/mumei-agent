@@ -99,8 +99,15 @@ statistics. Round outcomes are disjoint by construction:
   into failure counts and never into iteration-quality statistics such as resolution
   rates.
 
-`classify_round_outcome` in the config module enforces this partition; unknown
-vocabulary fails closed. The single-step precedent (#1565) already separates
+`classify_round_outcome` in the config module enforces this partition fail-closed in
+both directions: generation outcomes are a closed vocabulary pinned to the production
+`REPLACEMENT_GENERATION_OUTCOMES`, and a semantic outcome is returned only when the
+round's generation outcome is `bytes_obtained` **and** the round record carries
+`validation_outcome: validation_completed` — bytes existing is never evidence of
+validation, so round records must pin validation completion explicitly. `pending`,
+`admission_refused_no_call`, and every backend/infrastructure outcome yield no semantic
+outcome regardless of labels attached. Unknown generation or validation vocabulary
+raises rather than silently partitioning. The single-step precedent (#1565) already separates
 `not_measurable` rows from headline denominators; multi-round aggregation extends the
 same discipline per round.
 

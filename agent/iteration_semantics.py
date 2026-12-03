@@ -61,10 +61,10 @@ BOUNDARY = (
 )
 
 PROHIBITED_CLAIMS = (
-    "adoption",
-    "correctness",
-    "approval",
-    "semantic_equivalence",
+    "adoption",  # prohibited claim — never assertable by iteration evidence
+    "correctness",  # prohibited claim — never assertable by iteration evidence
+    "approval",  # prohibited claim — never assertable by iteration evidence
+    "semantic_equivalence",  # prohibited claim — never assertable by iteration evidence
 )
 
 DEFAULT_CONFIG: dict[str, Any] = {
@@ -202,16 +202,58 @@ def validate_burden_series(burden_per_version: object) -> list[str]:
     return problems
 
 
-def classify_round_outcome(generation_outcome: str, *, semantic_outcome: str | None) -> str | None:
-    """Aggregation discipline: infrastructure failure rounds contribute no semantic outcome.
+# Closed generation-outcome vocabulary, mirroring production
+# agent/draft_refinement_loop.py::REPLACEMENT_GENERATION_OUTCOMES. Semantic iteration
+# evidence may only ever derive from rounds whose replacement bytes actually entered
+# the deterministic validation path — pinned here as `bytes_obtained` PLUS an explicit
+# per-round `validation_outcome` of `validation_completed`. `bytes_obtained` alone
+# means only that bytes exist; it says nothing about validation.
+GENERATION_OUTCOMES = frozenset({
+    "not_justified",
+    "pending",
+    "bytes_obtained",
+    "backend_not_configured",
+    "backend_failure",
+    "malformed_or_schema_invalid_output",
+    "admission_refused_no_call",
+})
 
-    Returns the semantic outcome for validated rounds, None for infrastructure/failure
-    rounds (they aggregate only into failure counts, never into iteration-quality
-    statistics). Unknown vocabulary is a fail-closed error (returns None and is the
-    caller's signal the input is malformed).
+VALIDATION_OUTCOMES = frozenset({
+    "validation_completed",
+    "validation_not_attempted",
+    "validation_infrastructure_failure",
+})
+
+
+def classify_round_outcome(
+    generation_outcome: str,
+    *,
+    validation_outcome: str | None = None,
+    semantic_outcome: str | None = None,
+) -> str | None:
+    """Aggregation discipline, fail-closed in both vocabularies.
+
+    Returns the semantic outcome only for rounds that provably entered and completed
+    the deterministic validation path; None for everything else (infrastructure and
+    non-semantic rounds aggregate only into their own counts, never into
+    iteration-quality statistics). Raises ValueError on unknown generation or
+    validation vocabulary — malformed round records are never silently partitioned.
     """
-    if generation_outcome in INFRASTRUCTURE_ROUND_OUTCOMES:
+    if generation_outcome not in GENERATION_OUTCOMES:
+        raise ValueError(f"unknown generation outcome {generation_outcome!r} — round record malformed")
+    if validation_outcome is not None and validation_outcome not in VALIDATION_OUTCOMES:
+        raise ValueError(f"unknown validation outcome {validation_outcome!r} — round record malformed")
+
+    if generation_outcome == "not_justified":
+        # a semantic determination by itself: machine evidence did not justify iteration
+        return "not_justified" if semantic_outcome == "not_justified" else None
+    if generation_outcome in ("pending", "admission_refused_no_call"):
         return None
-    if semantic_outcome in SEMANTIC_ROUND_OUTCOMES:
+    if generation_outcome in ("backend_not_configured", "backend_failure", "malformed_or_schema_invalid_output"):
+        return None
+    # bytes_obtained: semantic outcome only when validation actually completed
+    if validation_outcome != "validation_completed":
+        return None
+    if semantic_outcome in SEMANTIC_ROUND_OUTCOMES - {"not_justified"}:
         return semantic_outcome
     return None

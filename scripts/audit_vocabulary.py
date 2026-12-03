@@ -51,8 +51,8 @@ def _rel(path: Path) -> str:
 # pattern matching is involved at all. Extending coverage requires reviewing the new
 # line and writing its classification here explicitly.
 REVIEWED_ALLOWLIST = {
-    'adoption|"adoption",': 'prohibited_claims_list',
-    'correctness|"correctness",': 'prohibited_claims_list',
+    'adoption|"adoption",  # prohibited claim — never assertable by iteration evidence': 'prohibited_claims_list',
+    'correctness|"correctness",  # prohibited claim — never assertable by iteration evidence': 'prohibited_claims_list',
     'adequacy|"adequacy": _adequacy_block("none"),': 'explicit_not_checkable_block',
     'adequacy|"adequacy": _adequacy_block(extraction_provenance),': 'explicit_not_checkable_block',
     'adequacy|adequacy = artifact.get("adequacy")': 'explicit_not_checkable_block',
