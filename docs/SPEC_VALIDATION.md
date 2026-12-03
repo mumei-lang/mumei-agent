@@ -30,6 +30,16 @@ Solver-backed checks run `mumei verify --json --enable-vacuity-check` once per f
 - Atom status is conservative: an atom is `valid` only when every check produced positive evidence. `unknown` (evidence missing) and `not_checkable` (structurally not runnable in this lane) both cap the atom at `unknown` — missing evidence never collapses into `valid`.
 - Additive only: no audit keys, proof verdicts, fingerprints, gate order or exit-code semantics of existing surfaces change. The process exits 1 when any atom is `invalid` (evidence against the specification), 2 for operational input errors; warnings are review items and do not fail the process.
 
+## Per-requirement roll-up
+
+With `--traceability-json` (a `mumei-agent.requirement-traceability/v1` artifact), the validation artifact additively gains a `requirements` array: worst-status aggregation across each requirement's linked atoms, with the same conservative cap — `unknown`/`not_checkable` never collapse into `valid`. Linked atoms gain `requirement_ids` in their traceability block.
+
+Roll-up statuses extend the atom vocabulary with `not_established`:
+
+- requirement with no linked clauses → `not_established` (the roll-up is not meaningful; unformalized intent must not silently pass)
+- links pointing at atoms absent from the validation input → `invalid`, naming the missing atoms. A silent link typo must never read as a satisfied requirement; consumers validating an atom subset should pass a matching traceability subset
+- no traceability input → nothing changes: first-slice per-atom/artifact semantics are preserved verbatim
+
 ## Extraction limitations
 
 Extraction-input artifacts carry a typed `extraction_limitations` list so consumers never have to guess whether a missing capability means "checked and fine" or "never evaluated":

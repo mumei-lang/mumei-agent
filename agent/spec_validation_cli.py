@@ -22,6 +22,10 @@ def build_parser(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument(
+        "--traceability-json",
+        help="Optional mumei-agent.requirement-traceability/v1 artifact for per-requirement roll-up.",
+    )
+    parser.add_argument(
         "--extraction-provenance",
         choices=["deterministic", "llm"],
         default="llm",
@@ -44,6 +48,19 @@ def build_parser(parser: argparse.ArgumentParser) -> None:
         help="Skip solver-backed checks; they report not_checkable explicitly.",
     )
     parser.add_argument("--output", help="Write the artifact JSON here instead of stdout.")
+
+
+def _load_json(path: str) -> dict | None:
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        print(f"validate-spec-artifact: unreadable input {path!r}: {type(exc).__name__}", file=sys.stderr)
+        raise SystemExit(2) from None
+    if not isinstance(data, dict):
+        print(f"validate-spec-artifact: {path!r} is not a JSON object", file=sys.stderr)
+        raise SystemExit(2)
+    return data
 
 
 def _load_extraction_atoms(path: str) -> tuple[list[dict], str | None]:
@@ -76,6 +93,7 @@ def main(args: argparse.Namespace) -> None:
             args.spec_file,
             mumei_bin=args.mumei_bin,
             solver=args.solver,
+            traceability=_load_json(args.traceability_json) if args.traceability_json else None,
         )
     else:
         atoms, error = _load_extraction_atoms(args.extraction_json)
@@ -86,6 +104,7 @@ def main(args: argparse.Namespace) -> None:
             atoms,
             extraction_provenance=args.extraction_provenance,
             source_description=str(args.extraction_json),
+            traceability=_load_json(args.traceability_json) if args.traceability_json else None,
         )
 
     if artifact.get("schema") != SCHEMA:  # pragma: no cover - assembly invariant
