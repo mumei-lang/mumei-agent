@@ -240,3 +240,55 @@ class TestArtifactOverwritePrevention:
             data = (tmp_path / ref["path"]).read_bytes()
             assert hashlib.sha256(data).hexdigest() == ref["sha256"]
         assert refs[0]["sha256"] != refs[1]["sha256"]  # distinct drafts, both preserved
+
+
+class TestTerminalStateBurden:
+    """terminal_state_review is the core #1570 burden — the wiring must carry
+    the row terminal state into the persisted draft, never structurally
+    zeroing it into permanent not_established."""
+
+    def test_canonical_terminal_state_established_load(self, tmp_path: Path) -> None:
+        report, out_path = _run_pipeline(tmp_path)
+        row = report["rows"][0]
+        assert row.get("terminal_state")  # harness recomputed it
+        ref = row["replacement_draft_ref"]
+        draft = json.loads((tmp_path / ref["path"]).read_bytes())
+        assert draft.get("terminal_state") == row["terminal_state"]
+        from scripts.aggregate_replacement_measurement import aggregate_rows
+        agg = aggregate_rows(report["rows"], evidence_root=tmp_path)
+        comp = agg["draft_content_burden"]["components"]["terminal_state_review"]
+        assert comp["drafts_established"] == 1
+        assert comp["drafts_not_established"] == 0
+
+    def _synthetic_draft_burden(self, tmp_path: Path, draft_extra):
+        """Hand-built artifact + ref: states the harness never emits must
+        still fail closed at aggregation."""
+        draft = {
+            "schema": "mumei-agent.replacement-draft/v1",
+            "case_id": "c1", "run": 1,
+            "requires": [], "ensures": [],
+        }
+        draft.update(draft_extra)
+        data = json.dumps(draft, indent=2, sort_keys=True).encode()
+        ddir = tmp_path / "replacement-drafts"
+        ddir.mkdir(exist_ok=True)
+        (ddir / "synthetic.json").write_bytes(data)
+        rows = [{
+            "id": "c1", "run": 1, "iterations": 1, "replacement_outcome": "validated",
+            "is_false_acceptance": True, "is_correct_behavior": False,
+            "routed_to_review": True, "terminal_state": "no_progress",
+            "replacement_draft_ref": {"path": "replacement-drafts/synthetic.json", "sha256": hashlib.sha256(data).hexdigest()},
+        }]
+        from scripts.aggregate_replacement_measurement import aggregate_rows
+        agg = aggregate_rows(rows, evidence_root=tmp_path)
+        return agg["draft_content_burden"]["components"]["terminal_state_review"]
+
+    def test_missing_terminal_state_not_established(self, tmp_path: Path) -> None:
+        comp = self._synthetic_draft_burden(tmp_path, {})
+        assert comp["drafts_established"] == 0
+        assert comp["drafts_not_established"] == 1
+
+    def test_unknown_terminal_state_never_zero(self, tmp_path: Path) -> None:
+        comp = self._synthetic_draft_burden(tmp_path, {"terminal_state": "typo_state_not_canonical"})
+        assert comp["drafts_established"] == 0  # unknown strings fail closed — never established-zero
+        assert comp["drafts_not_established"] == 1

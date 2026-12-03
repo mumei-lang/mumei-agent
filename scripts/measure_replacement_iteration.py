@@ -700,6 +700,13 @@ def main() -> None:
             # so the key only exists when the payload actually carries it.
             if "rationale" in payload:
                 draft["rationale"] = payload["rationale"]
+            # terminal_state is the core reviewer-burden component (#1570):
+            # the measurement row recomputes it per replacement, and omitting
+            # it here structurally zeroed terminal_state_review into permanent
+            # not_established. Presence semantics again — a row without the
+            # field leaves the key absent, never fabricated.
+            if row.get("terminal_state") is not None:
+                draft["terminal_state"] = row["terminal_state"]
             data = json.dumps(draft, indent=2, sort_keys=True).encode()
             run_key = row.get("run")
             # the digest suffix is the uniqueness guarantee: rows are not
