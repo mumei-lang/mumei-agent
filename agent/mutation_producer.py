@@ -165,7 +165,7 @@ def assemble_fidelity_inputs(
     from agent.contract_fidelity import assess_contracts
     from agent.spec_validation import parse_mm_atoms, validate_mm_spec
 
-    spec_validation = validate_mm_spec(spec_path, mumei_bin=mumei_bin, timeout_s=timeout_s * 2)
+    spec_validation = validate_mm_spec(spec_path, mumei_bin=mumei_bin, timeout_s=timeout_s * 2, traceability=traceability)
     produced = produce_mutation_evidence(spec_path, mumei_bin=mumei_bin, timeout_s=timeout_s)
     atom_names = [a["name"] for a in parse_mm_atoms(open(spec_path, encoding="utf-8").read())]
     contracts = [
