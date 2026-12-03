@@ -121,8 +121,11 @@ class TestFailClosed:
         agg = aggregate_rows(rows)
         assert agg["malformed_input_rows"] == 1
         assert agg["overall"] == "partially_not_established"
-        # discriminatory computed only over well-formed rows
-        assert agg["discriminatory_routing_cases"] == 1
+        # discriminatory count is not_established when malformed rows exist —
+        # dropped rows could hide correct-behavior rows and manufacture
+        # discrimination out of malformed input
+        assert agg["discriminatory_routing_cases"] is None
+        assert "not_established" in agg["discriminatory_routing_cases_note"]
 
     def test_non_list_input_not_established(self) -> None:
         agg = aggregate_rows({"not": "a list"})
@@ -203,3 +206,71 @@ class TestCliAggregationIntegration:
         assert report["aggregation"]["schema"] == AGGREGATION_SCHEMA
         assert report["aggregation"]["false_acceptance_rows"]["routed_to_review"] == 1
         assert "honesty_boundary" in report["aggregation"]
+
+
+class TestShapeValidation:
+    def test_type_confusion_rejected_not_coerced(self) -> None:
+        # string "false" must never count as routed
+        row = _row("a")
+        row["routed_to_review"] = "false"
+        agg = aggregate_rows([row])
+        assert agg["malformed_input_rows"] == 1
+        # string iterations must never crash aggregation
+        row = _row("a")
+        row["iterations"] = "1"
+        agg = aggregate_rows([row])
+        assert agg["malformed_input_rows"] == 1
+        # bool is not an int run number
+        row = _row("a")
+        row["run"] = True
+        assert aggregate_rows([row])["malformed_input_rows"] == 1
+        # non-bool proof_attempt_reached
+        row = _row("a")
+        row["proof_attempt_reached"] = "yes"
+        assert aggregate_rows([row])["malformed_input_rows"] == 1
+        # negative iterations
+        row = _row("a")
+        row["iterations"] = -1
+        assert aggregate_rows([row])["malformed_input_rows"] == 1
+        # unknown outcome vocabulary
+        row = _row("a")
+        row["replacement_outcome"] = "it_passed_great"
+        assert aggregate_rows([row])["malformed_input_rows"] == 1
+
+    def test_valid_shapes_pass(self) -> None:
+        row = _row("a", fa=True, routed=True, iterations=1,
+                   replacement_outcome="validated", proof_attempt_reached=True,
+                   terminal_state="no_progress",
+                   validation_transitions={"before": "invalid", "after": "valid"})
+        agg = aggregate_rows([row])
+        assert agg["malformed_input_rows"] == 0
+
+    def test_malformed_rows_cannot_manufacture_discrimination(self) -> None:
+        """Blocking 2: dropping a malformed correct row must not create a
+        discriminatory case that honest input would not have."""
+        honest = [
+            _row("case_a", fa=True, routed=True),
+            _row("case_a", correct=True, routed=True),  # routed correct row disqualifies
+        ]
+        assert aggregate_rows(honest)["discriminatory_routing_cases"] == 0
+        # now corrupt the correct row's shape — the count must vanish, not appear
+        corrupted = [dict(honest[0]), dict(honest[1])]
+        corrupted[1]["routed_to_review"] = "not-a-bool"
+        agg = aggregate_rows(corrupted)
+        assert agg["malformed_input_rows"] == 1
+        assert agg["discriminatory_routing_cases"] is None  # never manufactured as 1
+
+    def test_transition_identity_not_overwritable(self) -> None:
+        row = _row("a", iterations=1, replacement_outcome="validated",
+                   validation_transitions={"before": "invalid", "after": "valid", "id": "forged", "run": 99})
+        agg = aggregate_rows([row])
+        detail = agg["validation_transitions"][0]
+        assert detail["id"] == "a"  # row identity authoritative, input keys cannot overwrite
+        assert detail["run"] == 1
+        assert detail["before"] == "invalid"
+
+    def test_non_dict_transitions_no_crash(self) -> None:
+        row = _row("a")
+        row["validation_transitions"] = "not-a-dict"
+        agg = aggregate_rows([row])
+        assert agg["malformed_input_rows"] == 1  # shape-invalid, never crashes

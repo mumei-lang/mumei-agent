@@ -43,6 +43,38 @@ REQUIRED_MEASUREMENT_FIELDS = (
 )
 
 
+VALID_REPLACEMENT_OUTCOMES = frozenset({
+    "not_attempted", "validated", "malformed_replacement_output", "backend_no_output", "input_not_established",
+})
+
+
+def _row_shape_valid(row: dict) -> bool:
+    """Semantic shape validation: digest pins stop input tampering, but a
+    pinned input with wrong types is still not an interpretable measurement
+    row. Strict types, never coercion — a string "false" is not a boolean."""
+    if not isinstance(row.get("id"), str) or not row["id"]:
+        return False
+    if not isinstance(row.get("run"), int) or isinstance(row.get("run"), bool):
+        return False
+    for flag in ("is_false_acceptance", "is_correct_behavior", "routed_to_review"):
+        if not isinstance(row.get(flag), bool):
+            return False
+    if "proof_attempt_reached" in row and row["proof_attempt_reached"] is not None and not isinstance(row["proof_attempt_reached"], bool):
+        return False
+    if "iterations" in row and (not isinstance(row["iterations"], int) or isinstance(row["iterations"], bool) or row["iterations"] < 0):
+        return False
+    outcome = row.get("replacement_outcome")
+    if outcome is not None and (not isinstance(outcome, str) or outcome not in VALID_REPLACEMENT_OUTCOMES):
+        return False
+    terminal = row.get("terminal_state")
+    if terminal is not None and not isinstance(terminal, str):
+        return False
+    trans = row.get("validation_transitions")
+    if trans is not None and not isinstance(trans, dict):
+        return False
+    return True
+
+
 def aggregate_rows(rows: list) -> dict:
     """Aggregate validated measurement rows into the registered vocabulary.
 
@@ -76,7 +108,7 @@ def aggregate_rows(rows: list) -> dict:
 
     valid_rows = []
     for row in rows:
-        if not isinstance(row, dict) or any(f not in row for f in REQUIRED_ROW_FIELDS):
+        if not isinstance(row, dict) or any(f not in row for f in REQUIRED_ROW_FIELDS) or not _row_shape_valid(row):
             malformed_inputs += 1
             continue
         valid_rows.append(row)
@@ -117,18 +149,31 @@ def aggregate_rows(rows: list) -> dict:
         trans = row.get("validation_transitions")
         if trans is not None:
             transitions_count += 1
-            transitions_detail.append({"id": row["id"], "run": row["run"], **trans})
+            # copy only the transition semantics — row identity is
+            # authoritative and must never be overwritten by input keys
+            entry = {"before": trans.get("before"), "after": trans.get("after")}
+            entry["id"] = row["id"]
+            entry["run"] = row["run"]
+            transitions_detail.append(entry)
 
-    # strict discriminatory routing cases — verbatim #1558 definition
-    discriminatory_cases = 0
+    # strict discriminatory routing cases — verbatim #1558 definition.
+    # Fail-closed boundary: the strict definition depends on correct-behavior
+    # rows existing and not being routed. Dropping malformed rows can hide
+    # exactly those rows, manufacturing discrimination out of malformed input.
+    # When any input row is malformed the count itself is not established.
+    discriminatory_cases: int | None = 0
     discriminatory_ids: list[str] = []
-    for case_id, case_rows in sorted(case_index.items()):
-        fa_rows_routed = any(r["is_false_acceptance"] and r["routed_to_review"] for r in case_rows)
-        correct_rows_exist = any(r["is_correct_behavior"] for r in case_rows)
-        correct_rows_routed = any(r["is_correct_behavior"] and r["routed_to_review"] for r in case_rows)
-        if fa_rows_routed and correct_rows_exist and not correct_rows_routed:
-            discriminatory_cases += 1
-            discriminatory_ids.append(case_id)
+    if malformed_inputs > 0:
+        discriminatory_cases = None
+        discriminatory_ids = []
+    else:
+        for case_id, case_rows in sorted(case_index.items()):
+            fa_rows_routed = any(r["is_false_acceptance"] and r["routed_to_review"] for r in case_rows)
+            correct_rows_exist = any(r["is_correct_behavior"] for r in case_rows)
+            correct_rows_routed = any(r["is_correct_behavior"] and r["routed_to_review"] for r in case_rows)
+            if fa_rows_routed and correct_rows_exist and not correct_rows_routed:
+                discriminatory_cases += 1
+                discriminatory_ids.append(case_id)
 
     overall = "established" if malformed_inputs == 0 else "partially_not_established"
     return {
@@ -140,6 +185,10 @@ def aggregate_rows(rows: list) -> dict:
         ),
         "malformed_input_rows": malformed_inputs,
         "discriminatory_routing_cases": discriminatory_cases,
+        "discriminatory_routing_cases_note": (
+            None if discriminatory_cases is not None
+            else "not_established: malformed input rows present — dropped rows could hide or reveal correct-behavior rows, so the strict discriminatory count cannot be honestly computed"
+        ),
         "discriminatory_routing_case_ids": discriminatory_ids,
         "discriminatory_definition": (
             "strict: at least one false-acceptance row routed to review AND at least one "
