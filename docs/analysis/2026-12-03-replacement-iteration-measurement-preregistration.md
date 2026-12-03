@@ -54,3 +54,13 @@ Not established: any claim about whether replacement iteration improves
 discriminatory routing — no measurement with real replacement content has
 run yet, and this slice deliberately does not fabricate one. Negative
 results, when the measurement runs, will be reported at full prominence.
+
+## Backend execution policy (post-review pinning)
+
+- `llm` pre-registrations are **unsupported** in the deterministic harness
+  and fail closed (`unsupported_backend`, nonzero exit) — executing them here
+  would falsify backend provenance by emitting `not_attempted` rows under an
+  llm label. Live-backend measurement is a separate follow-up.
+- Measurement rows are digest-pinned (`input_digests.rows`) in addition to
+  the benchmark fixture pin: the measured input is exactly the registered
+  input, or nothing is reported.

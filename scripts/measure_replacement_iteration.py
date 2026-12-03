@@ -72,6 +72,9 @@ def validate_measurement_config(config: object) -> list[str]:
     digests = config.get("input_digests")
     if not isinstance(digests, dict) or not digests.get("benchmark_fixture"):
         problems.append("input_digests.benchmark_fixture pin missing — inputs must be digest-pinned before interpretation")
+    rows_pin = digests.get("rows") if isinstance(digests, dict) else None
+    if not (isinstance(rows_pin, str) and len(rows_pin) == 64 and rows_pin == rows_pin.lower() and all(c in "0123456789abcdef" for c in rows_pin)):
+        problems.append("input_digests.rows pin missing or malformed — measurement rows must be digest-pinned; unpinned rows are a fail-open provenance gap")
     elif not (isinstance(digests["benchmark_fixture"], str) and len(digests["benchmark_fixture"]) == 64 and digests["benchmark_fixture"] == digests["benchmark_fixture"].lower() and all(c in "0123456789abcdef" for c in digests["benchmark_fixture"])):
         problems.append("input_digests.benchmark_fixture must be a lowercase 64-hex sha256")
     if config.get("redaction_statement") != REDACTION_STATEMENT:
@@ -97,6 +100,7 @@ def build_config(
     fixture_sha256: str | None = None,
     iteration_bound: int = 1,
     stop_policy: str = "single_step",
+    rows_sha256: str | None = None,
     created_at: str,
 ) -> dict:
     backend: dict = {"kind": backend_kind, "network_used": backend_kind == "llm"}
@@ -112,7 +116,7 @@ def build_config(
         "backend": backend,
         "iteration_bound": iteration_bound,
         "stop_policy": stop_policy,
-        "input_digests": {"benchmark_fixture": benchmark_fixture_sha256},
+        "input_digests": {"benchmark_fixture": benchmark_fixture_sha256, "rows": rows_sha256 or "" * 64},
         "redaction_statement": REDACTION_STATEMENT,
         "honesty_boundary": HONESTY_BOUNDARY,
     }
@@ -155,6 +159,7 @@ def measure_iterations(
     backend: FixtureBackend | None,
     validate_fn,
     benchmark_fixture_bytes: bytes,
+    rows_bytes: bytes,
     replacement_fixture_bytes: bytes | None = None,
 ) -> dict:
     """Run replacement-iteration measurement over case rows.
@@ -172,6 +177,22 @@ def measure_iterations(
     # Digest pins are bindings, not decoration: the measured bytes must hash
     # to the pre-registered pins or the measurement is not the one that was
     # registered — fail closed, never reinterpret.
+    if config["backend"]["kind"] == "llm":
+        # Live backends are out of this slice's scope — executing an llm
+        # pre-registration against the deterministic harness would falsify
+        # backend provenance (rows would be not_attempted under an llm label).
+        return {
+            "schema": REPORT_SCHEMA,
+            "overall": "not_established",
+            "reason": "unsupported_backend: llm measurement requires the separate live-backend follow-up — the deterministic harness never executes llm pre-registrations",
+        }
+    actual_rows = hashlib.sha256(rows_bytes).hexdigest()
+    if actual_rows != config["input_digests"]["rows"]:
+        return {
+            "schema": REPORT_SCHEMA,
+            "overall": "not_established",
+            "reason": "rows bytes do not match the pre-registered digest pin — measurement rows are not the registered input",
+        }
     actual_benchmark = hashlib.sha256(benchmark_fixture_bytes).hexdigest()
     if actual_benchmark != config["input_digests"]["benchmark_fixture"]:
         return {
@@ -262,7 +283,9 @@ def main() -> None:
     """Deterministic none/fixture measurement CLI. No network, ever."""
     import argparse
 
-    parser = argparse.ArgumentParser(description="Pre-registered replacement-iteration measurement (deterministic backends only)")
+    parser = argparse.ArgumentParser(
+        description="Pre-registered replacement-iteration measurement (deterministic none/fixture backends only — llm pre-registrations are unsupported here and fail closed)"
+    )
     parser.add_argument("--config", type=Path, required=True, help="pre-registration config JSON")
     parser.add_argument("--rows", type=Path, required=True, help="case rows JSON (list of row objects)")
     parser.add_argument("--benchmark-fixture", type=Path, required=True, help="benchmark fixture bytes for digest verification")
@@ -273,7 +296,8 @@ def main() -> None:
 
     try:
         config = json.loads(args.config.read_bytes())
-        rows_source = json.loads(args.rows.read_bytes())
+        rows_bytes = args.rows.read_bytes()
+        rows_source = json.loads(rows_bytes)
     except (OSError, ValueError) as exc:
         print(f"Error: measurement inputs unreadable or malformed: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -309,6 +333,7 @@ def main() -> None:
         backend=backend,
         validate_fn=validate_fn,
         benchmark_fixture_bytes=args.benchmark_fixture.read_bytes(),
+        rows_bytes=rows_bytes,
         replacement_fixture_bytes=replacement_fixture_bytes,
     )
     tables = iteration_tables(report)
