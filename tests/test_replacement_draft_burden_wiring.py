@@ -186,3 +186,57 @@ class TestBurdenAggregation:
         assert "defect-free" not in blob
         # ceiling present and negated
         assert "never" in blob
+
+
+class TestRationalePresenceSemantics:
+    """#1570 presence semantics: absent rationale field is not_established,
+    explicit null is recorded-zero, present rationale is load 1 — the wiring
+    must never falsify absence into recorded-zero."""
+
+    def _rationale_component(self, tmp_path: Path, replacement_extra=None):
+        report, out_path = _run_pipeline(tmp_path, replacement_extra=replacement_extra)
+        from scripts.aggregate_replacement_measurement import aggregate_rows
+        agg = aggregate_rows(report["rows"], evidence_root=tmp_path)
+        comp = agg["draft_content_burden"]["components"]["rationale_review"]
+        ref = report["rows"][0]["replacement_draft_ref"]
+        draft = json.loads((tmp_path / ref["path"]).read_bytes())
+        return comp, draft
+
+    def test_missing_rationale_not_established(self, tmp_path: Path) -> None:
+        comp, draft = self._rationale_component(tmp_path)
+        assert "rationale" not in draft  # absent payload field stays absent — never written as null
+        assert comp["drafts_not_established"] == 1
+        assert comp["drafts_established"] == 0
+
+    def test_explicit_null_rationale_recorded_zero(self, tmp_path: Path) -> None:
+        comp, draft = self._rationale_component(tmp_path, replacement_extra={"rationale": None})
+        assert "rationale" in draft and draft["rationale"] is None  # explicit null is recorded
+        assert comp["drafts_established"] == 1
+        assert comp["load"] == 0
+
+    def test_present_rationale_load_one(self, tmp_path: Path) -> None:
+        comp, draft = self._rationale_component(tmp_path, replacement_extra={"rationale": "domain justification for the replacement"})
+        assert draft["rationale"]
+        assert comp["drafts_established"] == 1
+        assert comp["load"] == 1
+
+
+class TestArtifactOverwritePrevention:
+    def test_duplicate_identity_rows_never_overwrite(self, tmp_path: Path) -> None:
+        """Two rows sharing (id, run) identity still differ in per-row
+        validation_transitions — identity-only naming would overwrite one
+        artifact and break the other's digest binding."""
+        rows_extra = [{
+            "id": "c1", "run": 1, "iteration_justified": True,
+            "corrected_validation_status": "valid",  # differs from the first row's "invalid"
+            "is_false_acceptance": True, "is_correct_behavior": False, "routed_to_review": True,
+        }]
+        report, out_path = _run_pipeline(tmp_path, rows_extra=rows_extra)
+        refs = [r["replacement_draft_ref"] for r in report["rows"] if "replacement_draft_ref" in r]
+        assert len(refs) == 2
+        paths = [r["path"] for r in refs]
+        assert len(set(paths)) == 2, f"overwrite: both rows mapped to {paths[0]}"
+        for ref in refs:
+            data = (tmp_path / ref["path"]).read_bytes()
+            assert hashlib.sha256(data).hexdigest() == ref["sha256"]
+        assert refs[0]["sha256"] != refs[1]["sha256"]  # distinct drafts, both preserved
