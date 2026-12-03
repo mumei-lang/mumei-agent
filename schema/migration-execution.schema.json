@@ -17,26 +17,67 @@
     "summary"
   ],
   "properties": {
-    "schema": {"const": "mumei.migration-execution/v1"},
-    "generated_at": {"type": "string"},
+    "schema": {
+      "const": "mumei.migration-execution/v1"
+    },
+    "generated_at": {
+      "type": "string"
+    },
     "source": {
       "type": "object",
-      "required": ["path", "language", "kind", "sha256"],
+      "required": [
+        "path",
+        "language",
+        "kind",
+        "sha256"
+      ],
       "properties": {
-        "path": {"type": "string"},
-        "language": {"type": "string"},
-        "kind": {"enum": ["file", "directory"]},
-        "sha256": {"type": ["string", "null"]}
+        "path": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "file",
+            "directory"
+          ]
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
       }
     },
-    "audit": {"type": "object"},
+    "audit": {
+      "type": "object"
+    },
     "selection": {
       "type": "object",
-      "required": ["basis", "requested_functions", "missing_requested_functions"],
+      "required": [
+        "basis",
+        "requested_functions",
+        "missing_requested_functions"
+      ],
       "properties": {
-        "basis": {"type": "string"},
-        "requested_functions": {"type": "array", "items": {"type": "string"}},
-        "missing_requested_functions": {"type": "array", "items": {"type": "string"}}
+        "basis": {
+          "type": "string"
+        },
+        "requested_functions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "missing_requested_functions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       }
     },
     "candidates": {
@@ -59,27 +100,141 @@
           "execution_state"
         ],
         "properties": {
-          "function_name": {"type": "string"},
-          "source_provenance": {"type": "object"},
-          "selection": {"type": "object"},
-          "extracted_contract": {"type": "object", "description": "Contract clauses with credential-sensitive string-literal contents redacted; string_literals_present records presence and string_literals_redacted records sensitive redaction."},
-          "generated_mm": {"type": "object"},
-          "heal": {"type": "object"},
-          "verification": {"type": "object"},
-          "unbound_audit_diagnostics": {"type": "object", "description": "Host-audit diagnostic evidence explicitly not bound to execution of the generated/healed .mm artifact; never semantic-equivalence proof or a formal verdict."},
-          "contract_provenance": {"type": "object", "description": "Original skeleton and final generated/healed contract hashes and clauses for contract-erosion review; requires_delta and ensures_delta are exact normalized-conjunct added/removed lists, not semantic-equivalence judgments."},
-          "contract_erosion": {"type": "object", "description": "Additive Core erosion-check execution provenance for the original/final generated contract pair. It records check status, summary, atom names/statuses and counts only; it is not a verification_status, proof grade, proof acceptance verdict, counterexample copy, or execution-state input."},
-          "evidence_blockers": {"type": "array"},
-          "operational_errors": {"type": "array", "items": {"type": "string"}},
-          "review_required": {"type": "boolean"},
-          "execution_state": {"enum": ["not_attempted", "blocked", "operational_error", "ready_for_human_review"]}
+          "function_name": {
+            "type": "string"
+          },
+          "source_provenance": {
+            "type": "object"
+          },
+          "selection": {
+            "type": "object"
+          },
+          "extracted_contract": {
+            "type": "object",
+            "description": "Contract clauses with credential-sensitive string-literal contents redacted; string_literals_present records presence and string_literals_redacted records sensitive redaction."
+          },
+          "generated_mm": {
+            "type": "object"
+          },
+          "heal": {
+            "type": "object"
+          },
+          "verification": {
+            "type": "object"
+          },
+          "unbound_audit_diagnostics": {
+            "type": "object",
+            "description": "Host-audit diagnostic evidence explicitly not bound to execution of the generated/healed .mm artifact; never semantic-equivalence proof or a formal verdict."
+          },
+          "contract_provenance": {
+            "type": "object",
+            "description": "Original skeleton and final generated/healed contract hashes and clauses for contract-erosion review; requires_delta and ensures_delta are exact normalized-conjunct added/removed lists, not semantic-equivalence judgments."
+          },
+          "contract_erosion": {
+            "type": "object",
+            "description": "Additive Core erosion-check execution provenance for the original/final generated contract pair. It records check status, summary, atom names/statuses and counts only; it is not a verification_status, proof grade, proof acceptance verdict, counterexample copy, or execution-state input."
+          },
+          "evidence_blockers": {
+            "type": "array"
+          },
+          "operational_errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "review_required": {
+            "type": "boolean"
+          },
+          "execution_state": {
+            "enum": [
+              "not_attempted",
+              "blocked",
+              "operational_error",
+              "ready_for_human_review"
+            ]
+          }
         }
       }
     },
-    "operational_errors": {"type": "array", "items": {"type": "string"}},
-    "artifact_paths": {"type": "object"},
-    "evidence_boundary": {"type": "array", "items": {"type": "string"}},
-    "summary": {"type": "object"}
+    "operational_errors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "artifact_paths": {
+      "type": "object"
+    },
+    "evidence_boundary": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "summary": {
+      "type": "object"
+    },
+    "edge_classification": {
+      "type": "object",
+      "description": "Additive optional producer-declared edge classification metadata (mumei-agent#1510). Vocabulary is owned by the consumer taxonomy (mumei-demo/scripts/evidence_edges.py); values are producer_declared input for drift detection only and never upgrade consumer-pinned classifications, suitability triage, or weak true/true provenance. Absence means not_established.",
+      "properties": {
+        "metadata_provenance": {
+          "type": "string",
+          "enum": [
+            "producer_declared"
+          ]
+        },
+        "taxonomy_source": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "edge": {
+                "type": "string"
+              },
+              "endpoints": {
+                "type": "string"
+              },
+              "class": {
+                "type": "string",
+                "enum": [
+                  "content_identity",
+                  "semantic_equality",
+                  "translation_validation",
+                  "finite_observation",
+                  "producer_declared",
+                  "assumed_correspondence",
+                  "unsupported",
+                  "not_established"
+                ]
+              },
+              "basis": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "edge",
+              "endpoints",
+              "class",
+              "basis"
+            ]
+          }
+        }
+      },
+      "required": [
+        "metadata_provenance",
+        "taxonomy_source",
+        "note",
+        "edges"
+      ]
+    }
   },
   "additionalProperties": true
 }

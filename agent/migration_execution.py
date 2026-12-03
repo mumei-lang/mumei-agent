@@ -25,6 +25,112 @@ from agent.secret_redaction import redact_secrets
 
 SCHEMA = "mumei.migration-execution/v1"
 
+# --- producer-declared edge classification (mumei-agent#1510) ----------------
+#
+# Contract: mumei docs/analysis/2026-12-03-producer-edge-metadata-contract.md.
+# The vocabulary is OWNED by the consumer taxonomy
+# (mumei-demo/scripts/evidence_edges.py); the strings below are a dependency
+# to track, never a competing taxonomy. Renaming or splitting a class is a
+# consumer taxonomy-version event, not a producer decision. Every value emitted
+# here is producer_declared input whose entire value is semantic drift
+# detection: it can never upgrade suitability triage, blocked/weak true/true
+# provenance, extraction confidence, fidelity status, or any consumer-pinned
+# edge classification.
+EDGE_CLASS_VOCABULARY = frozenset({
+    "content_identity",
+    "semantic_equality",
+    "translation_validation",
+    "finite_observation",
+    "producer_declared",
+    "assumed_correspondence",
+    "unsupported",
+    "not_established",
+})
+
+_EDGE_CLASSIFICATION_NOTE = (
+    "producer_classification metadata is producer_declared input, additive and optional. "
+    "It never upgrades or replaces consumer-pinned edge classifications: absence means "
+    "not_established, unknown vocabulary fails closed consumer-side, and no value here is "
+    "evidence of host semantic equivalence, business adequacy, approval, or whole-file "
+    "migration readiness."
+)
+
+
+def _edge_classification_block() -> dict[str, object]:
+    """Static producer-declared classification of the edges this artifact describes.
+
+    Covers only the extraction/reporting/migration-output linkage the artifact
+    already carries — no inferred host semantic equivalence. The classes are
+    structural facts about the pipeline, identical for defect-driven and
+    suitability-triage candidates."""
+    return {
+        "metadata_provenance": "producer_declared",
+        "taxonomy_source": "mumei-demo/scripts/evidence_edges.py",
+        "note": _EDGE_CLASSIFICATION_NOTE,
+        "edges": [
+            {
+                "edge": "source_digest_binding",
+                "endpoints": "host source file -> recorded source.sha256",
+                "class": "content_identity",
+                "basis": "digest pins the exact input bytes; identity only, never semantic content",
+            },
+            {
+                "edge": "extraction_linkage",
+                "endpoints": "host function -> extracted spec / migration hint",
+                "class": "assumed_correspondence",
+                "basis": "joined by function name and source span by construction; not proven",
+            },
+            {
+                "edge": "migration_output_linkage",
+                "endpoints": "migration hint -> generated .mm skeleton artifact",
+                "class": "assumed_correspondence",
+                "basis": "skeleton is producer-generated from the extracted spec; correspondence to host behavior is not established",
+            },
+            {
+                "edge": "skeleton_verification_verdict",
+                "endpoints": "generated .mm skeleton -> verification verdict recorded per candidate",
+                "class": "producer_declared",
+                "basis": "the verdict is the producer verifier's own descriptor for the skeleton as written, digest-bound but not independently recomputed here",
+            },
+        ],
+    }
+
+
+def validate_edge_classification_metadata(block: object) -> list[str]:
+    """Structural mirror of consumer fail-closed expectations (contract section 5).
+
+    Returns a list of problems; empty means structurally acceptable. This is a
+    producer-side sanity check only — it is not evidence and never reclassifies
+    anything. Malformed metadata is never partially creditworthy: any structural
+    defect is a problem, not a warning."""
+    problems: list[str] = []
+    if not isinstance(block, dict):
+        return ["edge_classification is not an object"]
+    if block.get("metadata_provenance") != "producer_declared":
+        problems.append("metadata_provenance must be producer_declared")
+    edges = block.get("edges")
+    if not isinstance(edges, list):
+        problems.append("edges must be a list")
+        return problems
+    for index, edge in enumerate(edges):
+        if not isinstance(edge, dict):
+            problems.append(f"edges[{index}] is not an object")
+            continue
+        edge_class = edge.get("class")
+        if not isinstance(edge_class, str) or not edge_class:
+            problems.append(f"edges[{index}] missing class string")
+        elif edge_class not in EDGE_CLASS_VOCABULARY:
+            # unknown vocabulary fails closed consumer-side; the producer must
+            # never emit it in the first place
+            problems.append(f"edges[{index}] class {edge_class!r} outside consumer-pinned vocabulary")
+        elif edge_class in {"unsupported", "not_established"}:
+            # terminal absence classes are not positive claims (contract section 5)
+            problems.append(f"edges[{index}] terminal absence class {edge_class!r} is not a valid positive claim")
+        for key in ("edge", "endpoints", "basis"):
+            if not isinstance(edge.get(key), str) or not edge.get(key):
+                problems.append(f"edges[{index}] missing {key}")
+    return problems
+
 
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -980,6 +1086,7 @@ def build_migration_execution(
             "review_required": False,
         },
         "artifact_paths": {"migration_execution": str(output_path), "generated_artifacts": str(artifact_dir)},
+        "edge_classification": _edge_classification_block(),
         "evidence_boundary": [
             "A verified generated .mm skeleton proves only the skeleton contract as written; it is not proof that host-language code implements the same behavior.",
             "Behavioral replay, native execution, and body-port entries are diagnostic evidence only and are not semantic-equivalence proof or formal verdicts.",
