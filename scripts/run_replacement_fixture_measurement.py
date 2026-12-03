@@ -107,6 +107,18 @@ def derive_rows(loop_report_bytes: bytes) -> list[dict]:
 
 
 
+def resolve_mumei_bin() -> str:
+    """Resolve the producing mumei binary once — env override, PATH, then the
+    conventional sibling-checkout location. The SAME resolved binary must be
+    passed to every validate_case call AND hashed for provenance; resolving
+    it in two places or after the fact is exactly the provenance drift this
+    function exists to prevent."""
+    import os
+    import shutil
+
+    return os.environ.get("MUMEI_BIN") or shutil.which("mumei") or "/home/ubuntu/repos/mumei/target/debug/mumei"
+
+
 def regenerate_validation_artifacts(rows: list[dict]) -> dict:
     """Regenerate v0 validation artifacts for iteration-justified rows.
 
@@ -132,6 +144,12 @@ def regenerate_validation_artifacts(rows: list[dict]) -> dict:
     loop_report = json.loads(LOOP_REPORT.read_bytes())
     lowering_index = {(r["id"], r["run"]): (r.get("lowering"), r.get("harness_defect")) for r in loop_report.get("rows") or []}
 
+    # Resolved ONCE before the loop — the same binary validates every row
+    # and is the binary whose digest the provenance records. Anything else
+    # is provenance drift: the artifact would claim evidence bytes it does
+    # not actually carry.
+    mumei_bin = resolve_mumei_bin()
+
     for row in rows:
         if not row.get("iteration_justified"):
             continue
@@ -140,7 +158,7 @@ def regenerate_validation_artifacts(rows: list[dict]) -> dict:
         if case is None:
             problems.append(f"benchmark case missing for justified row {key}")
             continue
-        result = validate_case(case, solver=True)
+        result = validate_case(case, solver=True, mumei_bin=mumei_bin)
         artifact = copy.deepcopy(result["artifact"])
         lowering, _defect = lowering_index.get(key, (None, None))
         if lowering != "reached":
@@ -167,7 +185,6 @@ def regenerate_validation_artifacts(rows: list[dict]) -> dict:
     # regeneration provenance: regenerated deterministic validation evidence,
     # never the original measurement bytes — the producing binary and solver
     # mode are pinned so consumers can assess reproducibility honestly
-    import shutil
     import subprocess
 
     # The producing binary is resolved at runtime (env override, then PATH,
@@ -175,9 +192,6 @@ def regenerate_validation_artifacts(rows: list[dict]) -> dict:
     # committed artifact by digest + version output only — the machine-local
     # path is execution detail, never committed evidence. The digest is always
     # of the binary that actually ran, so provenance cannot drift from reality.
-    import os
-
-    mumei_bin = os.environ.get("MUMEI_BIN") or shutil.which("mumei") or "/home/ubuntu/repos/mumei/target/debug/mumei"
     bin_sha = sha256_file(Path(mumei_bin)) if Path(mumei_bin).is_file() else None
     try:
         version_out = subprocess.run([mumei_bin, "--version"], capture_output=True, text=True, timeout=10).stdout.strip()

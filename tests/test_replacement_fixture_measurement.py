@@ -330,6 +330,44 @@ class TestCanonicalV1CandidatesChain:
         assert row.get("routing_change_classification") == "routing_removed_due_to_measurability_loss"
 
 
+class TestProvenanceDriftPrevention:
+    """The binary whose digest the provenance records must be the binary that
+    actually validates — resolving in two places or post-hoc is drift."""
+
+    def test_validate_case_receives_resolved_binary(self, tmp_path: Path, monkeypatch) -> None:
+        import scripts.measure_spec_validation_false_acceptance as fa
+        import scripts.run_replacement_fixture_measurement as pipeline
+
+        seen = {}
+
+        def spy_validate(case, *, solver=True, mumei_bin=None):
+            seen["mumei_bin"] = mumei_bin
+            # minimal artifact shape the correction loop tolerates
+            return {"artifact": {"schema": "mumei-agent.spec-validation/v1", "atoms": [], "summary": {}}}
+
+        monkeypatch.setattr(fa, "validate_case", spy_validate)
+        monkeypatch.setattr(pipeline, "EVIDENCE", tmp_path)
+        monkeypatch.setattr(pipeline, "REPO", tmp_path)
+        (tmp_path / "validation_v0").mkdir(exist_ok=True)
+        (tmp_path / "candidates_v0").mkdir(exist_ok=True)
+        rows = [{"id": "PY01-D10", "run": 1, "iteration_justified": True}]
+        pipeline.regenerate_validation_artifacts(rows)
+        assert seen.get("mumei_bin") == pipeline.resolve_mumei_bin(),             "validate_case must receive the same binary the provenance resolves — never a divergent default"
+
+    def test_committed_provenance_digest_matches_resolved_binary(self) -> None:
+        import hashlib as hl
+        import scripts.run_replacement_fixture_measurement as pipeline
+
+        evidence = Path(__file__).resolve().parent.parent / "artifacts" / "replacement_measurement"
+        if not (evidence / "regeneration_provenance.json").exists():
+            pytest.skip("measurement artifacts not present in this checkout")
+        prov = json.loads((evidence / "regeneration_provenance.json").read_text())
+        resolved = pipeline.resolve_mumei_bin()
+        actual = hl.sha256(Path(resolved).read_bytes()).hexdigest()
+        assert prov["mumei_bin"]["sha256"] == actual,             "committed provenance digest does not match the binary this machine would resolve — provenance drift"
+        assert "path" not in prov["mumei_bin"], "machine-local path must never be committed"
+
+
 class TestCommittedArtifactIntegrity:
     """The committed measurement artifacts are consistent with their pins —
     staleness here means the committed evidence is not the registered measurement."""
