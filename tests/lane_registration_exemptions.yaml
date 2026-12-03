@@ -13,16 +13,16 @@
 # (stale documentation) and entries whose items are lane-covered after all
 # (unnecessary exemptions must be removed, or they silently re-hide gaps).
 #
-- nodeid: tests/test_spec_extractor_e2e.py
+- nodeid: tests/test_spec_extractor_e2e.py::test_extract_spec_examples_return_valid_forge_task_specs
   reason: >-
-    module-wide integration mark, but the real gate is LLM credentials
-    (3 of 4 items skip without LLM_API_KEY) rather than the mumei binary.
-    No CI lane carries LLM credentials, and the zero-skip floor of the
-    native-real-core lane rejects environmentally-skipped items, so the
-    file cannot join either existing lane as marked today. The correct
-    resolution is marker reclassification — the credential-free item does
-    not need the mumei binary and belongs in the default lane — tracked
-    as a follow-up (#1480); changing test metadata is deliberately out of scope
-    for the lane-gate PR itself.
+    requires live LLM API credentials (LLM_API_KEY/OPENAI_API_KEY) — no CI lane
+    carries credentials, and an environmentally-skipped item inside a lane is
+    exactly the hidden-test shape the lane gate exists to prevent. The test is
+    marked llm and deliberately excluded from all lanes until a
+    credential-carrying lane exists. Local-only execution:
+    pytest tests/test_spec_extractor_e2e.py -m llm with credentials set.
+    The credential-free parser test in the same file runs in the default
+    ci.yml lane. If a credential lane ever covers these items, this exemption
+    becomes stale and the gate fails until it is removed.
   owner: mumei-agent maintainers
   review_date: "2026-03-01"

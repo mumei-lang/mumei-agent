@@ -9,9 +9,6 @@ from agent.config import AgentConfig
 from agent.spec_extractor import _validate_extracted_spec, extract_spec
 
 
-pytestmark = pytest.mark.integration
-
-
 _LLM_ENV_VARS = ("LLM_API_KEY", "OPENAI_API_KEY")
 
 
@@ -44,6 +41,7 @@ def _assert_valid_forge_task_spec(spec: dict[str, object]) -> None:
         assert atom.get("inputs") or atom.get("params")
 
 
+@pytest.mark.llm
 @pytest.mark.parametrize(
     ("natural_language", "domain_hint"),
     [
