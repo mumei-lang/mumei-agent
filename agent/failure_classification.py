@@ -109,28 +109,68 @@ def _validation_atom_signals(validation: dict, atom_name: str) -> dict:
 
 
 def _verification_signals(verification: dict | None, atom_name: str) -> dict:
-    """Extract counterexample/outcome signals from a mumei verify --json style
-    output. Shape-conservative: unrecognized shapes yield absence, never guesses."""
+    """Extract counterexample/outcome signals for one atom from a real
+    `mumei verify --json` output. Shape-conservative and atom-scoped:
+    per-atom evidence lives only in diagnostics keyed by the exact atom
+    name. Top-level failure_type/status merely echoes the first failure in
+    a multi-atom file, so it is attributed to the target atom only when no
+    diagnostics name other atoms. File-level diagnostics (atom == "")
+    establish nothing per-atom. Absence of diagnostics for the target atom
+    is ambiguous (verified vs skipped vs unreported) and never treated as
+    evidence. Unrecognized shapes yield absence, never guesses."""
     if verification is None:
         return {"present": False}
-    status = verification.get("status")
-    signals: dict = {"present": True, "verify_status": status}
-    if status == "unverifiable" or verification.get("failure_type") == "unverifiable":
-        signals["capability_limited"] = True
-    if verification.get("failure_type") == "spec_lowering_failed":
-        signals["spec_lowering_failed"] = True
+    if not isinstance(verification, dict):
+        return {"present": True, "malformed": True}
     diagnostics = verification.get("diagnostics")
-    if isinstance(diagnostics, list):
-        atom_diags = [
-            d for d in diagnostics
-            if isinstance(d, dict) and (d.get("atom") == atom_name or d.get("atom") == "")
-        ]
-        cex = [
-            d for d in atom_diags
-            if "counter" in str(d.get("message", "")).lower() or d.get("counter_example")
-        ]
-        signals["has_counterexample"] = bool(cex)
-        signals["counterexample_refs"] = [str(d.get("message", ""))[:160] for d in cex[:3]]
+    signals: dict = {"present": True, "verify_status": verification.get("status")}
+    diag_list = diagnostics if isinstance(diagnostics, list) else []
+
+    named: dict[str, list[dict]] = {}
+    for d in diag_list:
+        if isinstance(d, dict) and isinstance(d.get("atom"), str) and d.get("atom"):
+            named.setdefault(d["atom"], []).append(d)
+
+    other_atoms = set(named) - {atom_name}
+    atom_diags = named.get(atom_name, [])
+
+    # duplicate diagnostics for the same atom with conflicting failure types
+    # are ambiguous — fail closed rather than cherry-pick one
+    if len(atom_diags) > 1:
+        types = {str(d.get("failure_type")) for d in atom_diags}
+        if len(types) > 1:
+            signals["ambiguous_duplicate_diagnostics"] = True
+            return signals
+
+    for d in atom_diags:
+        ftype = d.get("failure_type")
+        if ftype == "unverifiable":
+            signals["capability_limited"] = True
+        elif ftype == "spec_lowering_failed":
+            signals["spec_lowering_failed"] = True
+        else:
+            tags = d.get("tags")
+            message = str(d.get("message", ""))
+            tagged_failure = isinstance(tags, list) and ("z3_sat" in tags or "failed" in tags) and d.get("severity") == "error"
+            legacy_message_failure = d.get("severity") in (None, "error") and "counter" in message.lower()
+            if tagged_failure or legacy_message_failure:
+                signals["has_counterexample"] = True
+                refs = signals.setdefault("counterexample_refs", [])
+                if len(refs) < 3:
+                    refs.append(message[:160])
+                signals["counterexample_failure_type"] = ftype
+
+    # top-level failure_type echoes the FIRST failing diagnostic in a
+    # multi-atom file — attribute it to the target atom only when no
+    # diagnostics name other atoms and the atom itself has no diagnostics
+    # contradicting it. This preserves single-atom-file backward
+    # compatibility without ever mixing evidence across atoms.
+    if not other_atoms and not atom_diags:
+        top_ftype = verification.get("failure_type")
+        if verification.get("status") == "unverifiable" or top_ftype == "unverifiable":
+            signals["capability_limited"] = True
+        if top_ftype == "spec_lowering_failed":
+            signals["spec_lowering_failed"] = True
     return signals
 
 
