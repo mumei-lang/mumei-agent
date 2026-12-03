@@ -327,6 +327,56 @@ def _worst_status(checks: dict[str, dict]) -> str:
 REQUIREMENT_ROLLUP_STATUSES = ("valid", "warning", "invalid", "unknown", "not_established")
 
 
+def validate_spec_validation_artifact(artifact: dict, *, expect_requirements: bool = False) -> list[str]:
+    """Structural validation for the additive spec-validation artifact.
+
+    This validates artifact shape only. It never re-checks the semantic
+    verdicts and never promotes solver acceptance into business adequacy."""
+    problems: list[str] = []
+    if not isinstance(artifact, dict):
+        return ["artifact must be a JSON object"]
+    if artifact.get("schema") != SCHEMA:
+        problems.append("unexpected schema")
+    source = artifact.get("spec_source")
+    if not isinstance(source, dict) or source.get("kind") not in {"mm", "extraction"}:
+        problems.append("spec_source missing or has unsupported kind")
+    if source and source.get("extraction_provenance") not in {"none", "deterministic", "llm"}:
+        problems.append("extraction provenance outside pinned vocabulary")
+    atoms = artifact.get("atoms")
+    if not isinstance(atoms, list):
+        problems.append("atoms must be a list")
+        atoms = []
+    for index, atom in enumerate(atoms):
+        if not isinstance(atom, dict):
+            problems.append(f"atom {index} is not an object")
+            continue
+        if not atom.get("atom"):
+            problems.append(f"atom {index} has no name")
+        if atom.get("status") not in STATUSES:
+            problems.append(f"atom {atom.get('atom', index)} status outside vocabulary")
+        if not isinstance(atom.get("checks"), dict) or not atom["checks"]:
+            problems.append(f"atom {atom.get('atom', index)} checks missing or empty")
+        if not isinstance(atom.get("traceability"), dict):
+            problems.append(f"atom {atom.get('atom', index)} traceability block missing")
+    adequacy = artifact.get("adequacy")
+    if not isinstance(adequacy, dict) or adequacy.get("status") != "not_checkable":
+        problems.append("adequacy must remain explicit not_checkable")
+    if not isinstance(artifact.get("extraction_limitations"), list):
+        problems.append("extraction_limitations must be a list")
+    summary = artifact.get("summary")
+    if not isinstance(summary, dict) or summary.get("atoms") != len(atoms):
+        problems.append("summary atom count inconsistent")
+    if expect_requirements:
+        requirements = artifact.get("requirements")
+        if not isinstance(requirements, list):
+            problems.append("requirement roll-up missing despite traceability input")
+        else:
+            req_summary = artifact.get("requirements_summary")
+            if not isinstance(req_summary, dict) or req_summary.get("total") != len(requirements):
+                problems.append("requirement roll-up summary inconsistent")
+    return problems
+
+
 def _apply_traceability(atom_entries: list[dict], artifact: dict, traceability: dict | None) -> None:
     """Additively attach requirement links and a per-requirement roll-up.
 
@@ -625,11 +675,14 @@ def validate_extracted_atoms(
     never implementation behavior."""
     normalized_atoms = []
     for atom in atoms:
+        requires = atom.get("requires") or []
+        ensures = atom.get("ensures") or []
+        params = atom.get("params") or atom.get("parameters") or []
         normalized_atoms.append({
             "name": atom.get("name") or atom.get("function") or "unknown",
-            "params": list(atom.get("params") or atom.get("parameters") or []),
-            "requires": list(atom.get("requires") or []),
-            "ensures": list(atom.get("ensures") or []),
+            "params": [params] if isinstance(params, str) else list(params),
+            "requires": [requires] if isinstance(requires, str) else list(requires),
+            "ensures": [ensures] if isinstance(ensures, str) else list(ensures),
         })
 
     rendered_sources: dict[str, str] = {}

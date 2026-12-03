@@ -27,7 +27,7 @@ A bare `python -m agent <file>` invocation uses `heal` mode. The `mumei-heal`,
 | `audit` | 43 | Audit existing code by extracting specs, verifying contracts, emitting cross_validation_gaps, and optionally producing migration_hints. |
 | `extract-spec` | 22 | Extract Mumei specifications from natural language text. Optionally generate and verify code in one step. |
 | `mine-requirements` | 2 | Mine atomic requirement candidates from Markdown/plain text. Output is discovery input for human review, not approved specification. |
-| `discover-spec` | 7 | Run the Specification Discovery pipeline: mine requirement candidates, acquire a spec, emit the traceability artifact. Output is discovery evidence requiring human review, not approved specification. |
+| `discover-spec` | 9 | Run the Specification Discovery pipeline: mine requirement candidates, acquire a spec, emit the traceability artifact. Output is discovery evidence requiring human review, not approved specification. |
 | `refine-review` | 5 | Diff two requirement traceability revisions into a specification refinement review artifact. Report-only: review evidence, not approval. |
 | `validate-spec` | 6 | Validate natural-language specifications for logical health. |
 | `validate-spec-artifact` | 8 | Emit the additive mumei-agent.spec-validation/v1 artifact: consistency, vacuity and adequacy-boundary checks for a .mm specification or an extraction fixture. |
@@ -389,6 +389,8 @@ Run the Specification Discovery pipeline: mine requirement candidates, acquire a
 | `--refine-against` | `<REFINE_AGAINST>` | no | — | Previous traceability artifact to diff against, emitting refinement-review.json |
 | `--refine-rationales` | `<REFINE_RATIONALES>` | no | — | Reviewer-controlled JSON object mapping requirement ids to refinement rationales |
 | `--refine-approvals` | `<REFINE_APPROVALS>` | no | — | Reviewer-controlled JSON object mapping requirement ids to approval objects (never inferred) |
+| `--validate-spec` | — | no | — | Emit additive report-only spec-validation.json after traceability validation |
+| `--validation-no-solver` | — | no | — | With --validate-spec, disable solver-backed checks explicitly; they remain visible as not_checkable |
 
 
 ## `mumei-agent refine-review`

@@ -302,3 +302,115 @@ class TestRefinementWiring:
         assert entry["approval"]["state"] == "human_reviewed"
         others = [r for r in refinement["refinements"] if r["requirement_id"] != "REQ-001"]
         assert all(r["approval"]["state"] == "unreviewed" for r in others)
+
+
+class TestValidationWiring:
+    """#1512: discover-spec --validate-spec composes spec-validation as report-only evidence."""
+
+    def test_validation_absent_by_default(self, tmp_path, deterministic_inputs):
+        md, spec, overlay = deterministic_inputs
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(spec), "--reviewed-requirements", str(overlay))
+        assert not (out / "spec-validation.json").exists()
+
+    def test_validation_artifact_emitted_with_requirement_rollup(self, tmp_path, deterministic_inputs):
+        md, spec, overlay = deterministic_inputs
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(spec), "--reviewed-requirements", str(overlay),
+             "--validate-spec", "--validation-no-solver")
+        validation = json.loads((out / "spec-validation.json").read_text(encoding="utf-8"))
+        assert validation["schema"] == "mumei-agent.spec-validation/v1"
+        assert validation["spec_source"]["extraction_provenance"] == "deterministic"
+        assert validation["adequacy"]["status"] == "not_checkable"
+        assert validation["requirements_summary"]["total"] == 3
+        req1 = next(r for r in validation["requirements"] if r["requirement_id"] == "REQ-001")
+        assert req1["linked_atoms"] == ["transfer"]
+        atom = validation["atoms"][0]
+        assert atom["traceability"]["status"] == "linked"
+        assert "REQ-001" in atom["traceability"]["requirement_ids"]
+
+    def test_validation_no_solver_is_explicit_not_checkable(self, tmp_path, deterministic_inputs):
+        md, spec, overlay = deterministic_inputs
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--validation-no-solver")
+        validation = json.loads((out / "spec-validation.json").read_text(encoding="utf-8"))
+        checks = validation["atoms"][0]["checks"]
+        assert checks["precondition_satisfiability"]["status"] == "not_checkable"
+        assert "solver checks disabled" in checks["precondition_satisfiability"]["findings"][0]
+        assert checks["postcondition_vacuity"]["status"] == "not_checkable"
+
+    def test_invalid_spec_is_visible_but_not_pipeline_rejection(self, tmp_path):
+        md = _write(tmp_path, "requirements.md", FIXTURE_MD)
+        bad_spec = dict(FIXTURE_SPEC)
+        bad_spec["atoms"] = [{"name": "transfer", "requires": "false", "ensures": "result >= 0", "effects": []}]
+        spec = _write(tmp_path, "spec.json", json.dumps(bad_spec))
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--validation-no-solver")
+        validation = json.loads((out / "spec-validation.json").read_text(encoding="utf-8"))
+        assert validation["atoms"][0]["status"] == "invalid"
+        assert validation["adequacy"]["status"] == "not_checkable"
+        # Discovery publishes report-only evidence; semantic invalidity is not approval,
+        # rejection, or silent pipeline failure in this additive slice.
+
+    def test_scalar_clause_strings_are_single_clauses_not_characters(self, tmp_path, deterministic_inputs):
+        md, spec, overlay = deterministic_inputs
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--validation-no-solver")
+        validation = json.loads((out / "spec-validation.json").read_text(encoding="utf-8"))
+        findings = validation["atoms"][0]["checks"]["disconnected_clauses"]["findings"]
+        assert not any(len(f) <= 20 and "ensures clause references" in f for f in findings)
+
+    def test_validation_refinement_composition(self, tmp_path, deterministic_inputs):
+        md, spec, overlay, out1 = TestRefinementWiring()._first_run(tmp_path, OVERLAY)
+        out2 = tmp_path / "run2"
+        _run(md, out2, "--spec-file", str(spec), "--reviewed-requirements", str(overlay),
+             "--refine-against", str(out1 / "traceability.json"),
+             "--validate-spec", "--validation-no-solver")
+        assert (out2 / "spec-validation.json").exists()
+        assert (out2 / "refinement-review.json").exists()
+
+    def test_llm_extraction_provenance_is_conservative(self, tmp_path, monkeypatch):
+        md = _write(tmp_path, "requirements.md", FIXTURE_MD)
+
+        def fake_extract_main(args):
+            Path(args.output).write_text(json.dumps(FIXTURE_SPEC), encoding="utf-8")
+
+        import agent.extract_spec
+        monkeypatch.setattr(agent.extract_spec, "main", fake_extract_main)
+        out = tmp_path / "out"
+        _run(md, out, "--validate-spec", "--validation-no-solver")
+        validation = json.loads((out / "spec-validation.json").read_text(encoding="utf-8"))
+        assert validation["spec_source"]["extraction_provenance"] == "llm"
+        assert any(entry["kind"] == "extraction_gap" for entry in validation["extraction_limitations"])
+
+    def test_malformed_atoms_fail_closed_without_partial_outputs(self, tmp_path, deterministic_inputs):
+        md, _, overlay = deterministic_inputs
+        bad_spec = _write(tmp_path, "bad.json", json.dumps({"atoms": ["not-an-object"]}))
+        out = tmp_path / "out"
+        with pytest.raises(SystemExit) as exc:
+            _run(md, out, "--spec-file", str(bad_spec), "--reviewed-requirements", str(overlay),
+                 "--validate-spec", "--validation-no-solver")
+        assert exc.value.code == 1
+        assert not (out / "traceability.json").exists()
+        assert not (out / "spec-validation.json").exists()
+
+    def test_validation_no_solver_requires_validate_spec(self, tmp_path, deterministic_inputs):
+        md, spec, overlay = deterministic_inputs
+        with pytest.raises(SystemExit) as exc:
+            _run(md, tmp_path / "out", "--spec-file", str(spec), "--reviewed-requirements", str(overlay),
+                 "--validation-no-solver")
+        assert exc.value.code == 1
+
+    def test_spec_validation_structural_validator_fail_closed(self):
+        from agent.spec_validation import validate_spec_validation_artifact
+        artifact = {
+            "schema": "mumei-agent.spec-validation/v1",
+            "spec_source": {"path": "x", "kind": "extraction", "extraction_provenance": "deterministic"},
+            "atoms": [{"atom": "a", "status": "valid", "traceability": {"status": "not_linked"}, "checks": {"c": {}}}],
+            "adequacy": {"status": "valid"},
+            "extraction_limitations": [],
+            "summary": {"atoms": 1},
+        }
+        assert any("adequacy" in problem for problem in validate_spec_validation_artifact(artifact))
+        artifact["adequacy"] = {"status": "not_checkable"}
+        assert validate_spec_validation_artifact(artifact, expect_requirements=True)
