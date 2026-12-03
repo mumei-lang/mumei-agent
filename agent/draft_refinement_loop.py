@@ -61,6 +61,11 @@ def check_admission(traceability: dict | None) -> tuple[bool, str]:
     reviewed/approved/adopted state refuses to run — never inferred."""
     if traceability is None:
         return False, "traceability artifact missing or malformed — admission refuses to run"
+    if traceability.get("schema") != "mumei-agent.requirement-traceability/v1":
+        return False, (
+            "traceability artifact is not schema mumei-agent.requirement-traceability/v1 — "
+            "admission only trusts the existing traceability vocabulary, refusing"
+        )
     entries = traceability.get("requirements")
     if not isinstance(entries, list) or not entries:
         return False, "traceability artifact has no requirement entries — draft state unknown, refusing"
@@ -72,7 +77,7 @@ def check_admission(traceability: dict | None) -> tuple[bool, str]:
             state = entry["approval"].get("state")
         if state != "unreviewed":
             return False, (
-                f"requirement {entry.get('id', index)} carries approval state {state!r}, not an explicit "
+                f"requirement {entry.get('requirement_id', entry.get('id', index))} carries approval state {state!r}, not an explicit "
                 "unreviewed draft state — absent/unknown/reviewed/adopted states refuse to run"
             )
     return True, "all requirement entries carry explicit unreviewed draft state"
@@ -208,6 +213,36 @@ def build_loop_report(
     return report, (None if admitted else admission_reason)
 
 
+
+def _laundering_key(key: object) -> str | None:
+    """Approval-adjacent or adoption metadata key detection, tolerant of
+    snake_case, camelCase and separator variants. The canonical top-level
+    ``approval`` object is the only permitted shape and is handled by the
+    caller — everything resembling approval-granting or adoption metadata
+    anywhere else is laundering."""
+    text = str(key).lower().replace("-", "_")
+    compact = text.replace("_", "")
+    if compact in ("approval",):
+        return None  # canonical key; caller validates the object shape separately
+    for word in ("approved", "approvalstate", "approvalactor", "approvedby", "adopted", "adoption"):
+        if word in compact:
+            return str(key)
+    return None
+
+
+def _scan_laundering(obj: object, where: str) -> list[str]:
+    problems: list[str] = []
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            hit = _laundering_key(key)
+            if hit is not None:
+                problems.append(f"{where}: approval/adoption metadata field {hit!r} is forbidden — the loop never adopts or approves")
+            problems.extend(_scan_laundering(value, f"{where}.{key}"))
+    elif isinstance(obj, list):
+        for index, item in enumerate(obj):
+            problems.extend(_scan_laundering(item, f"{where}[{index}]"))
+    return problems
+
 def validate_loop_report(report: object) -> list[str]:
     """Structural fail-closed validation. Approval laundering, out-of-vocabulary
     terminal states, and overclaim vocabulary are structural failures."""
@@ -222,9 +257,7 @@ def validate_loop_report(report: object) -> list[str]:
     approval = report.get("approval")
     if not isinstance(approval, dict) or approval.get("state") != "unreviewed":
         problems.append("approval must be exactly unreviewed — the loop never grants review")
-    for key in report:
-        if "approved" in str(key).lower() or "adopted" in str(key).lower():
-            problems.append(f"field {key!r} is forbidden — the loop never adopts or approves")
+    problems.extend(_scan_laundering(report, "report"))
     admission = report.get("admission")
     if not isinstance(admission, dict) or not isinstance(admission.get("admitted"), bool):
         problems.append("admission block missing or malformed")

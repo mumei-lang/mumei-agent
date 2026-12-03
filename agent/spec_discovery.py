@@ -493,14 +493,20 @@ def main(args) -> None:
             names.append("loop-report.json")
         if refinement_path is not None:
             names.append("refinement-review.json")
-        for name in names:
-            shutil.move(str(staging / name), str(output_dir / name))
         if loop_path is not None and (staging / "drafts").exists():
             (output_dir / "drafts").mkdir(exist_ok=True)
-            for draft_file in (staging / "drafts").iterdir():
+            for draft_file in sorted((staging / "drafts").iterdir()):
                 target = output_dir / "drafts" / draft_file.name
-                if not target.exists():
-                    shutil.move(str(draft_file), str(target))
+                if target.exists():
+                    # content-addressed store: an existing target must be the same
+                    # bytes — anything else is corruption or collision, never silent
+                    if target.read_bytes() != draft_file.read_bytes():
+                        print(f"Error: draft store conflict at {target.name} — existing bytes differ, refusing to overwrite", file=sys.stderr)
+                        sys.exit(1)
+                    continue
+                shutil.move(str(draft_file), str(target))
+        for name in names:
+            shutil.move(str(staging / name), str(output_dir / name))
         counts = artifact["coverage"]["by_status"]
         if validation_path is not None:
             print("Specification validation artifact written to spec-validation.json — report-only evidence, not approval")

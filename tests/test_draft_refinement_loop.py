@@ -21,7 +21,7 @@ def _traceability(tmp_path: Path, state: str | None = "unreviewed") -> Path:
     entry = {"id": "REQ-001", "status": "formalized"}
     if state is not None:
         entry["approval_state"] = state
-    artifact = {"schema": "x", "requirements": [entry]}
+    artifact = {"schema": "mumei-agent.requirement-traceability/v1", "requirements": [entry]}
     p = tmp_path / "traceability.json"
     p.write_text(json.dumps(artifact))
     return p
@@ -78,7 +78,7 @@ def test_valid_unreviewed_draft_admitted_clean_terminal(tmp_path: Path) -> None:
 
 
 def test_admission_refused_when_state_missing(tmp_path: Path) -> None:
-    admitted, reason = check_admission({"requirements": [{"id": "R", "status": "formalized"}]})
+    admitted, reason = check_admission({"schema": "mumei-agent.requirement-traceability/v1", "requirements": [{"id": "R", "status": "formalized"}]})
     assert admitted is False
     assert "refus" in reason
 
@@ -244,3 +244,39 @@ def test_backward_compat_no_flag_no_report(tmp_path: Path) -> None:
     build_parser(parser)
     main(parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec), "--validate-spec", "--no-solver"]))
     assert not (out / "loop-report.json").exists()
+
+
+def test_admission_refused_on_wrong_or_missing_schema(tmp_path: Path) -> None:
+    for bad in ({"requirements": [{"approval_state": "unreviewed"}]},
+                {"schema": "x", "requirements": [{"approval_state": "unreviewed"}]},
+                {"schema": "mumei-agent.requirement-traceability/v2", "requirements": [{"approval_state": "unreviewed"}]}):
+        admitted, reason = check_admission(bad)
+        assert admitted is False
+        assert "schema" in reason or "traceability" in reason
+
+
+def test_laundering_variants_rejected(tmp_path: Path) -> None:
+    for injection in (
+        {"approval_actor": "someone"},
+        {"approvalActor": "someone"},
+        {"approvalState": "approved"},
+        {"approvedBy": "x"},
+        {"adoption": {"state": "adopted"}},
+    ):
+        report, _ = _build(tmp_path)
+        report.update(injection)
+        assert validate_loop_report(report) != [], injection
+
+
+def test_nested_laundering_rejected(tmp_path: Path) -> None:
+    report, _ = _build(tmp_path)
+    report["draft_versions"][0]["approval_actor"] = "smuggled"
+    assert validate_loop_report(report) != []
+    report2, _ = _build(tmp_path)
+    report2["inputs"]["validation"]["approved"] = True
+    assert validate_loop_report(report2) != []
+
+
+def test_canonical_approval_object_accepted(tmp_path: Path) -> None:
+    report, _ = _build(tmp_path)
+    assert validate_loop_report(report) == []
