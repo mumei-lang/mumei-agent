@@ -2,17 +2,21 @@
 
 **Read first — capability boundary.** Every replacement in this measurement was authored by an agent as a pre-committed deterministic fixture. This measurement exercises harness plumbing, outcome structure, and the production admission/terminal/routing rules end-to-end. It measures **no live LLM capability whatsoever** — no model was run, no network was touched, no cost was incurred. Nothing here is evidence that a live replacement loop would produce these corrections, nor that the corrections are semantically right for the domain. Fixture bytes are untrusted draft bytes of exactly the same class as LLM output and pass through the same validation path.
 
+## Evidence grade — read before any other section
+
+This is a **remediated second execution, not an untouched single-shot pre-registered measurement**. The measured specification content (requires/ensures clauses) was frozen before the first execution and never changed; however, the witness/render scaffolding was added only after the first execution observed the stub-body blind spot. The pilot observation and remediation are fully disclosed here and in git history — treat the evidence grade as pilot-informed infrastructure remediation, not pure pre-registration.
+
 ## Pre-registration
 
 The measurement is pinned in `artifacts/replacement_measurement/measurement_config.json`:
 
 - input digests: benchmark fixture bytes, measurement rows bytes, replacement fixture bytes, all sha256-pinned; stale or wrong bytes fail closed before any interpretation
 - backend: `fixture` — the only no-network backend; any provider/model/backend-shape outside the pre-registered kind is refused
-- rows derivation: `measurement_rows_input.json` derives deterministically from `docs/analysis/draft_refinement_loop_measurement_report.json` (#1558, digest in config disclosure) with verbatim semantics — 213 rows kept, harness-defect rows never dropped, no post-hoc manual edits. Derivation rules (`is_false_acceptance` = buggy outcome `proven`; `is_correct_behavior` = buggy `refuted` + fixed `proven`; `routed_to_review`, `iteration_justified`, `proof_attempt_reached` mappings) are explicit in `artifacts/replacement_measurement/measurement_rows.json` provenance
+- rows derivation: the pure derived rows (`measurement_rows_derived.json`) derive deterministically from `docs/analysis/draft_refinement_loop_measurement_report.json` (#1558, digest in config disclosure) with verbatim semantics — 213 rows kept, harness-defect rows never dropped, no post-hoc manual edits. The measurement input (`measurement_rows_input.json`) is the pure derivation **plus a separate documented evidence-attachment enrichment step** (digest-bound v0 candidates references on the 26 justified rows); base semantic fields are byte-identical between the two artifacts, enrichment provenance is explicit in `measurement_rows.json`. Derivation rules (`is_false_acceptance` = buggy outcome `proven`; `is_correct_behavior` = buggy `refuted` + fixed `proven`; `routed_to_review`, `iteration_justified`, `proof_attempt_reached` mappings) are explicit in `artifacts/replacement_measurement/measurement_rows.json` provenance
 - `iteration_justified` is the **production admission rule** of `agent/draft_replacement_input.py::iteration_justified` — contradiction/vacuity machine evidence only, never speculative rewriting of clean drafts. This measurement reproduces the shipped rule; it is not a measurement-time tuning choice and not evidence the rule is optimal
 - v0 validation artifacts are **regenerated deterministic evidence**, never the original measurement bytes — mumei binary sha256/version, solver, correction rule, and created_at pinned in `artifacts/replacement_measurement/regeneration_provenance.json`. The solver-evidence correction of #1556 applies: where lowering is not `reached`, solver-basis checks are corrected to `not_checkable` and never treated as loop evidence
 
-## Semantic measurement rules (fixed before execution)
+## Semantic measurement rules (fixed before the remediating execution; the v1 recompute rule itself postdates the pilot observation and is disclosed as such)
 
 - rows with a validated replacement recompute terminal state and routing from the **v1** validation artifact through the canonical candidates machinery (`generate_candidates` → `determine_terminal_state`); routing is the shipped predicate of `measure_draft_refinement_loop.py::tabulate` verbatim: `bool(contradiction_or_vacuity_candidates) or terminal_state in ("no_progress", "human_decision_required")`
 - v0 terminal/routing are preserved as `baseline_terminal_state`/`baseline_routed_to_review`; final semantic fields are the v1 results — never mixed

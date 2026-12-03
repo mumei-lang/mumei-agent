@@ -306,12 +306,28 @@ def measure_iterations(
                     # baseline fields; the final semantic fields are the v1
                     # results. The routing predicate is the shipped semantics
                     # of measure_draft_refinement_loop.tabulate, verbatim.
-                    from agent.spec_refinement_candidates import generate_candidates
+                    from agent.spec_refinement_candidates import generate_candidates, BOUNDARY as CANDIDATES_BOUNDARY
                     from agent.draft_refinement_loop import determine_terminal_state
 
+                    # v1 validation is persisted BEFORE candidate generation so
+                    # the candidates artifact can bind the real evidence bytes —
+                    # canonical input binding (repo-relative path + sha256 of the
+                    # exact validation bytes), never a fake inline path. Without
+                    # a sink (unit tests only) the ref carries an explicit
+                    # non-persisted sentinel plus the real digest of the
+                    # validation bytes — still never a fabricated location.
+                    v1_val_ref = artifact_sink(row.get("id"), row.get("run"), "validation_v1", v1) if artifact_sink is not None else None
+                    if v1_val_ref is not None:
+                        validation_ref = {"path": v1_val_ref["path"], "sha256": v1_val_ref["sha256"]}
+                    else:
+                        canonical_v1_bytes = json.dumps(v1, indent=2, sort_keys=True).encode() + b"\n"
+                        validation_ref = {
+                            "path": "inline-validation-not-persisted",
+                            "sha256": hashlib.sha256(canonical_v1_bytes).hexdigest(),
+                        }
                     v1_candidates = generate_candidates(
                         validation=v1,
-                        validation_ref={"path": "measurement-inline-v1"},
+                        validation_ref=validation_ref,
                     )
                     v1_kinds = [c.get("kind") for c in v1_candidates if isinstance(c, dict)]
                     v1_terminal, v1_terminal_reason = determine_terminal_state(
@@ -327,12 +343,33 @@ def measure_iterations(
                     entry["routed_to_review"] = bool(
                         sum(1 for k in v1_kinds if k in ("resolve_contradiction", "resolve_vacuity"))
                     ) or v1_terminal in ("no_progress", "human_decision_required")
+                    # machine-readable separation: routing loss caused by
+                    # measurability loss (witness inexpressible, incomplete
+                    # evidence) is not the same class as routing resolved by a
+                    # clean validated replacement — consumers must not read
+                    # both as improvement
+                    if (
+                        entry.get("baseline_routed_to_review") is True
+                        and entry["routed_to_review"] is False
+                        and v1_terminal == "input_not_established"
+                    ):
+                        entry["routing_change_classification"] = "routing_removed_due_to_measurability_loss"
+                    elif entry.get("baseline_routed_to_review") is True and entry["routed_to_review"] is False:
+                        entry["routing_change_classification"] = "routing_removed_after_clean_validation"
+                    # Canonical candidates artifact — same structure as
+                    # build_candidates_artifact output: schema, digest-bound
+                    # inputs, generation status/note, boundary, candidates.
+                    v1_candidates_artifact = {
+                        "schema": "mumei-agent.spec-refinement-candidates/v1",
+                        "created_at": config.get("created_at"),
+                        "inputs": {"validation": validation_ref},
+                        "candidates": v1_candidates,
+                        "generation_status": "complete",
+                        "generation_note": "candidates derived deterministically from evidence — review before any use",
+                        "boundary": CANDIDATES_BOUNDARY,
+                    }
                     if artifact_sink is not None:
-                        v1_val_ref = artifact_sink(row.get("id"), row.get("run"), "validation_v1", v1)
-                        v1_cand_ref = artifact_sink(
-                            row.get("id"), row.get("run"), "candidates_v1",
-                            {"schema": "mumei-agent.spec-refinement-candidates/v1", "created_at": config.get("created_at"), "candidates": v1_candidates, "boundary": "measurement-inline generation — review before any use"},
-                        )
+                        v1_cand_ref = artifact_sink(row.get("id"), row.get("run"), "candidates_v1", v1_candidates_artifact)
                         refs = dict(entry.get("evidence_refs") or {})
                         if v1_cand_ref is not None:
                             refs["v1_candidates"] = v1_cand_ref

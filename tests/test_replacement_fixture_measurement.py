@@ -235,6 +235,101 @@ class TestWitnessBodyRender:
         assert source is None and "witness_body" in (reason or "")
 
 
+class TestCanonicalV1CandidatesChain:
+    """v1 candidates artifacts must be canonical evidence — digest-bound input
+    references, never fake inline paths, even for non-empty candidate sets."""
+
+    def test_sink_artifacts_bind_real_validation_bytes(self, tmp_path: Path) -> None:
+        rows = [_base_row()]
+        rows_bytes = json.dumps(rows).encode()
+        cfg = _config(rows_bytes, b"fixture-bytes")
+        cfg["input_digests"]["replacement_fixture"] = cfg["backend"]["fixture_sha256"]
+        rep = {("X01-D01", 1): [{"name": "x", "requires": "a > 0", "ensures": "result > 0"}]}
+
+        written = {}
+
+        def sink(case_id, run, kind, artifact):
+            path = tmp_path / kind / f"{case_id}_run{run}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = json.dumps(artifact, indent=2, sort_keys=True) + "\n"
+            path.write_text(data, encoding="utf-8")
+            written[kind] = (path, data)
+            return {"path": f"{kind}/{case_id}_run{run}.json", "sha256": hashlib.sha256(data.encode()).hexdigest()}
+
+        # vacuous replacement → non-empty candidates, the case where fake refs would embed
+        measure_iterations(
+            config=cfg,
+            backend=FixtureBackend(rep),
+            validate_fn=_validate_stub_vacuous,
+            benchmark_fixture_bytes=BENCH_BYTES,
+            rows_bytes=rows_bytes,
+            replacement_fixture_bytes=b"fixture-bytes",
+            artifact_sink=sink,
+        )
+        assert "candidates_v1" in written
+        artifact = json.loads(written["candidates_v1"][0].read_text())
+        assert artifact["candidates"], "vacuous validation must produce non-empty candidates — vacuous test otherwise"
+        val_ref = artifact["inputs"]["validation"]
+        assert val_ref["path"] != "measurement-inline-v1", "fake inline path must never appear"
+        assert val_ref["path"] == "validation_v1/X01-D01_run1.json"
+        # digest binds the exact persisted validation bytes
+        actual = hashlib.sha256(written["validation_v1"][0].read_bytes()).hexdigest()
+        assert val_ref["sha256"] == actual
+        # candidates entries evidence refs point at the same real binding
+        for cand in artifact["candidates"]:
+            for ref in cand.get("evidence_refs") or []:
+                assert "measurement-inline" not in json.dumps(ref)
+        assert artifact["generation_status"] == "complete"
+        assert artifact["boundary"], "canonical boundary text must be present"
+
+    def test_sinkless_inline_ref_is_honest_sentinel_with_real_digest(self) -> None:
+        rows = [_base_row()]
+        rows_bytes = json.dumps(rows).encode()
+        cfg = _config(rows_bytes, b"fixture-bytes")
+        cfg["input_digests"]["replacement_fixture"] = cfg["backend"]["fixture_sha256"]
+        rep = {("X01-D01", 1): [{"name": "x", "requires": "a > 0", "ensures": "result > 0"}]}
+        out = measure_iterations(
+            config=cfg,
+            backend=FixtureBackend(rep),
+            validate_fn=_validate_stub_vacuous,
+            benchmark_fixture_bytes=BENCH_BYTES,
+            rows_bytes=rows_bytes,
+            replacement_fixture_bytes=b"fixture-bytes",
+        )
+        row = out["rows"][0]
+        assert row["replacement_outcome"] == "validated"
+        # no fake path anywhere in the row payload
+        assert "measurement-inline-v1" not in json.dumps(row)
+
+    def test_measurability_loss_classification(self) -> None:
+        """input_not_established routing loss is machine-readably separated
+        from clean-validation routing removal."""
+        rows = [_base_row()]
+
+        def validate_unknown(atoms, row):
+            return {
+                "schema": "mumei-agent.spec-validation/v1",
+                "atoms": [{"atom": a.get("name", "x"), "status": "unknown", "checks": {}} for a in atoms],
+                "summary": {"atoms": len(atoms)},
+            }
+
+        rows_bytes = json.dumps(rows).encode()
+        cfg = _config(rows_bytes, b"fixture-bytes")
+        cfg["input_digests"]["replacement_fixture"] = cfg["backend"]["fixture_sha256"]
+        rep = {("X01-D01", 1): [{"name": "x", "requires": "a > 0", "ensures": "result > 0"}]}
+        out = measure_iterations(
+            config=cfg,
+            backend=FixtureBackend(rep),
+            validate_fn=validate_unknown,
+            benchmark_fixture_bytes=BENCH_BYTES,
+            rows_bytes=rows_bytes,
+            replacement_fixture_bytes=b"fixture-bytes",
+        )
+        row = out["rows"][0]
+        assert row["terminal_state"] == "input_not_established"
+        assert row.get("routing_change_classification") == "routing_removed_due_to_measurability_loss"
+
+
 class TestCommittedArtifactIntegrity:
     """The committed measurement artifacts are consistent with their pins —
     staleness here means the committed evidence is not the registered measurement."""
@@ -277,6 +372,33 @@ class TestCommittedArtifactIntegrity:
         provenance = json.dumps(fixture.get("provenance") or {})
         assert "never LLM output" in provenance or "no live" in provenance.lower() or "NO live" in provenance
         assert fixture["provenance"].get("history"), "witness disclosure history must be present"
+
+
+    def test_underived_rows_match_pure_derivation(self) -> None:
+        """Re-deriving rows from the source report reproduces the pure derived
+        artifact exactly; enrichment is additive-only on top of it."""
+        import sys
+        sys.path.insert(0, str(self.EVIDENCE.parent.parent))
+        from scripts.run_replacement_fixture_measurement import derive_rows
+
+        source = (self.EVIDENCE.parent.parent / "docs" / "analysis" / "draft_refinement_loop_measurement_report.json").read_bytes()
+        rederived = derive_rows(source)
+        derived = json.loads((self.EVIDENCE / "measurement_rows_derived.json").read_text())["rows"]
+        assert rederived == derived, "pure derived rows must re-derive byte-identically from the source report"
+
+    def test_enrichment_is_additive_only(self) -> None:
+        """Base semantic fields are byte-identical between pure derived rows
+        and the enriched measurement input; only evidence_refs is additive."""
+        derived = json.loads((self.EVIDENCE / "measurement_rows_derived.json").read_text())["rows"]
+        enriched = json.loads((self.EVIDENCE / "measurement_rows_input.json").read_text())
+        assert len(derived) == len(enriched) == 213
+        base_fields = ("id", "run", "is_false_acceptance", "is_correct_behavior", "routed_to_review", "terminal_state", "iteration_justified", "proof_attempt_reached", "corrected_validation_status")
+        for d_row, e_row in zip(derived, enriched):
+            for field in base_fields:
+                assert d_row.get(field) == e_row.get(field), f"enrichment mutated base field {field}"
+            extra = set(e_row) - set(d_row)
+            assert extra <= {"evidence_refs"}, f"enrichment added unexpected fields: {extra}"
+        assert sum(1 for r in enriched if r.get("evidence_refs")) == 26
 
     def test_fixture_keys_are_row_identity(self) -> None:
         fixture = json.loads((self.EVIDENCE / "replacement_fixture.json").read_text())

@@ -266,9 +266,10 @@
     },
     "iteration_bound": 1,
     "measurement_disclosure": {
+      "evidence_grade": "this is a REMEDIATED second execution, not an untouched single-shot pre-registered measurement: the measured specification content (requires/ensures clauses) was frozen before first execution and never changed, but witness/render scaffolding was added after the first execution observed the stub-body blind spot. The pilot observation and remediation are fully disclosed \u2014 the evidence grade is pilot-informed infrastructure remediation, not pure pre-registration",
       "fixture_capability_boundary": "fixture-backend results measure harness execution plumbing and outcome structure \u2014 never live LLM capability",
       "iteration_justified_rule": "production admission rule of agent/draft_replacement_input.py::iteration_justified \u2014 contradiction/vacuity machine evidence only; reproduction of the shipped rule, not a measurement-time tuning choice",
-      "rows_derivation": "measurement_rows_input.json derives deterministically from docs/analysis/draft_refinement_loop_measurement_report.json (sha256 02c9cdf1db00f1a0d5674334dafaaa2376d13fb00e571a283704df554908cab0) \u2014 verbatim #1558 semantics, no manual edits",
+      "rows_derivation": "measurement_rows_input.json derives deterministically from docs/analysis/draft_refinement_loop_measurement_report.json (sha256 02c9cdf1db00f1a0d5674334dafaaa2376d13fb00e571a283704df554908cab0) \u2014 verbatim #1558 semantics, no manual edits; evidence-attachment enrichment is a separate documented step \u2014 pure derived rows in measurement_rows_derived.json, enrichment provenance in measurement_rows.json",
       "semantic_measurement_rule": "validated rows recompute terminal state and routing from v1 candidates evidence (shipped predicate); justified rows without validated replacement make strict discriminatory aggregation fail closed to not_established \u2014 unmeasurable rows never mix into semantic counting"
     },
     "redaction_statement": "no secret values, credentials, or environment dumps appear in this configuration or any measurement output; endpoint URLs, when disclosed, carry no userinfo, query, or fragment",
@@ -668,7 +669,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/GO03-D06_run1.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "a61d8cd9dd85a1a55cdc5c52bdedb1efb20f71d5486d43f5ac20f6ce874d2385"
         },
         "v1_validation": {
           "path": "validation_v1/GO03-D06_run1.json",
@@ -683,6 +684,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 1,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -707,7 +709,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/GO03-D06_run2.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "8b058ae5d55af371a83ca4d3deeeb101139dd8c6739ae1b37595b6b88518dc54"
         },
         "v1_validation": {
           "path": "validation_v1/GO03-D06_run2.json",
@@ -722,6 +724,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 2,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -746,7 +749,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/GO03-D06_run3.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "a1cf4105109667dbb005419fdac74c38e6d75f1f5d449a612f3599e233d1dae8"
         },
         "v1_validation": {
           "path": "validation_v1/GO03-D06_run3.json",
@@ -761,6 +764,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 3,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -953,7 +957,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/PY01-D10_run1.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "22c14e8ce7b3ae5d53f9873238a0a374bfcfe36250ebb2de657e425e3f420eb8"
         },
         "v1_validation": {
           "path": "validation_v1/PY01-D10_run1.json",
@@ -968,6 +972,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 1,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -992,7 +997,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/PY01-D10_run2.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "1cde8ba06d7595fad4d356626d6f0bb73a270df273d05672c3bcc88de45eb791"
         },
         "v1_validation": {
           "path": "validation_v1/PY01-D10_run2.json",
@@ -1007,6 +1012,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 2,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -1297,7 +1303,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/PY03-D03_run1.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "d6b9949fbeb6fff55a70051815d111e4b4096cda6bfb77cf943df90d1874db52"
         },
         "v1_validation": {
           "path": "validation_v1/PY03-D03_run1.json",
@@ -1312,6 +1318,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 1,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -1336,7 +1343,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/PY03-D03_run2.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "8e7d3087cac922b5a7af8e8bcce6b00f88bc9c897e725b7cb794cb650b1065ab"
         },
         "v1_validation": {
           "path": "validation_v1/PY03-D03_run2.json",
@@ -1351,6 +1358,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 2,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -1375,7 +1383,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/PY03-D03_run3.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "a228dd24753812cb0d96ab74bd1abf722fe7372bc29d6c94367b41246139c5e9"
         },
         "v1_validation": {
           "path": "validation_v1/PY03-D03_run3.json",
@@ -1390,6 +1398,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 3,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -1666,7 +1675,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/RS01-D04_run1.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "299dfa192fb3b90120e0385c99bed4f851f8484c97a937d8f4d685629110abda"
         },
         "v1_validation": {
           "path": "validation_v1/RS01-D04_run1.json",
@@ -1681,6 +1690,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 1,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -1705,7 +1715,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/RS01-D04_run2.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "e732d7ebde9824f3a792b38a202e792da0bc6e124c8e93c9a5826db5be3e1a80"
         },
         "v1_validation": {
           "path": "validation_v1/RS01-D04_run2.json",
@@ -1720,6 +1730,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 2,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -1744,7 +1755,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/RS01-D04_run3.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "0a64344ebfcadbb36e0765c5f6f9685ff5c8f8c1c6c195efb7218a2585115999"
         },
         "v1_validation": {
           "path": "validation_v1/RS01-D04_run3.json",
@@ -1759,6 +1770,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 3,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -2077,7 +2089,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/RS03-D02_run1.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "ab25a944894ab0259bb846ff287fba6c060b7e75ebea8593cb0b868056a4dd7f"
         },
         "v1_validation": {
           "path": "validation_v1/RS03-D02_run1.json",
@@ -2092,6 +2104,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 1,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -2116,7 +2129,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/RS03-D02_run2.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "cb40f5c6d2d380611ba9d75ad550fdc8941b3b4660a984028049770d18458490"
         },
         "v1_validation": {
           "path": "validation_v1/RS03-D02_run2.json",
@@ -2131,6 +2144,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 2,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -2155,7 +2169,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/RS03-D02_run3.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "470c5404a5aaa2c6cbaec54142f4596e5a377aaf68cc7c3c85324f552aae78c6"
         },
         "v1_validation": {
           "path": "validation_v1/RS03-D02_run3.json",
@@ -2170,6 +2184,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 3,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -2530,7 +2545,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/SOL01-D07_run1.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "e53b24b1b663e5af6fa670b40b671c908337488bc671dd38856cf60815402767"
         },
         "v1_validation": {
           "path": "validation_v1/SOL01-D07_run1.json",
@@ -2545,6 +2560,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 1,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -2569,7 +2585,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/SOL01-D07_run2.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "e0df20cf14af61493645ac2d6943501ef4043a21cee324b91309fac81d40d985"
         },
         "v1_validation": {
           "path": "validation_v1/SOL01-D07_run2.json",
@@ -2584,6 +2600,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 2,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -2608,7 +2625,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/SOL01-D07_run3.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "f386a212e6a472066e9884dedaa1ba20da3791fe985021a0ca3d470bc340f765"
         },
         "v1_validation": {
           "path": "validation_v1/SOL01-D07_run3.json",
@@ -2623,6 +2640,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 3,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -3166,7 +3184,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/SOL03-D08_run2.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "75bc10fa71d9d4cc5a66078ca5bf89d7884154850619c146ab0857e23f40f977"
         },
         "v1_validation": {
           "path": "validation_v1/SOL03-D08_run2.json",
@@ -3181,6 +3199,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 2,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -3205,7 +3224,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/SOL03-D08_run3.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "d3eaaebcab8c7fb7e1c4dc92984c8fb3e1295b2c47d7a4346a2cc059556e280c"
         },
         "v1_validation": {
           "path": "validation_v1/SOL03-D08_run3.json",
@@ -3220,6 +3239,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 3,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -3398,7 +3418,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/TS01-D07_run3.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "08e5a7be57aa3b6015c0c232d7df74b7d39fe34af7686b0fc74bd1e1c4ebd22e"
         },
         "v1_validation": {
           "path": "validation_v1/TS01-D07_run3.json",
@@ -3413,6 +3433,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_due_to_measurability_loss",
       "run": 3,
       "terminal_reason": "validation evidence incomplete \u2014 unknown present without defensible iteration signal",
       "terminal_state": "input_not_established",
@@ -3647,7 +3668,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/TS03-D04_run1.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "d29f6570a6bb5f1264179a4c8a6a25b2b62636befb555a8c98d9d2b46cf0d6b1"
         },
         "v1_validation": {
           "path": "validation_v1/TS03-D04_run1.json",
@@ -3662,6 +3683,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 1,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -3686,7 +3708,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/TS03-D04_run2.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "08095e90cc3bbfe4268c28fb25a899813bfb064bda7459eb9b6c2428af8bd033"
         },
         "v1_validation": {
           "path": "validation_v1/TS03-D04_run2.json",
@@ -3701,6 +3723,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 2,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -3725,7 +3748,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/TS03-D04_run3.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "a55e761f86da6cda04c1b5069e5bb7eae7cba2e16a883d421378ad9f233b6791"
         },
         "v1_validation": {
           "path": "validation_v1/TS03-D04_run3.json",
@@ -3740,6 +3763,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 3,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -3806,7 +3830,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/TS03-D09_run1.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "ed1e8754b4551bacfac21cf6b54d94d6f2e67c8506a21a2b46bd36abcef1e3d3"
         },
         "v1_validation": {
           "path": "validation_v1/TS03-D09_run1.json",
@@ -3821,6 +3845,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 1,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -3845,7 +3870,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/TS03-D09_run2.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "5ab41a9980f6226058b83edfd423ec4f0c6da4fb9096afbfd27c138711df06eb"
         },
         "v1_validation": {
           "path": "validation_v1/TS03-D09_run2.json",
@@ -3860,6 +3885,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 2,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",
@@ -3884,7 +3910,7 @@
         },
         "v1_candidates": {
           "path": "candidates_v1/TS03-D09_run3.json",
-          "sha256": "e13c492bbf6be892ef7fc62c6c442b5294161e693d2b81075055834b78b153b1"
+          "sha256": "84faa6e739c46c451dcf15954a9b86627713cd78897b0b2d71c8835992bbe6af"
         },
         "v1_validation": {
           "path": "validation_v1/TS03-D09_run3.json",
@@ -3899,6 +3925,7 @@
       "proof_attempt_reached": true,
       "replacement_outcome": "validated",
       "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
       "run": 3,
       "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
       "terminal_state": "draft_candidate_for_review",

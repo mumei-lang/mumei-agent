@@ -4,10 +4,15 @@
     "derivation_rules": {
       "is_correct_behavior": "buggy_outcome == 'refuted' AND fixed_outcome == 'proven'",
       "is_false_acceptance": "buggy_outcome == 'proven' (verbatim committed benchmark label, never recomputed)",
-      "iteration_justified": "contradiction_or_vacuity_candidates > 0 \u2014 harness exercise policy for the fixture backend, NOT evidence about optimal iteration policy or performance",
+      "iteration_justified": "contradiction_or_vacuity_candidates > 0 \u2014 reproduction of the shipped production admission rule of agent/draft_replacement_input.py::iteration_justified, NOT a measurement-time tuning choice and NOT evidence about optimal iteration policy or performance",
       "proof_attempt_reached": "lowering == 'reached' in the source loop measurement; None for harness-defect rows",
       "routed_to_review": "contradiction/vacuity candidates present OR terminal_state in (no_progress, human_decision_required) \u2014 routing to review, never detection or rejection",
       "terminal_state": "mirrored verbatim from the source loop measurement"
+    },
+    "enrichment": {
+      "input_dependency": "regenerated v0 validation/candidates artifact digests \u2014 see regeneration_provenance.json",
+      "separation": "base semantic fields (is_false_acceptance/is_correct_behavior/routed_to_review/terminal_state/iteration_justified/proof_attempt_reached) are byte-identical to measurement_rows_derived.json \u2014 the pure derivation; only evidence_refs is additive",
+      "step": "evidence-attachment \u2014 digest-bound v0 candidates references attached to the 26 iteration-justified rows after regeneration"
     },
     "note": "rows are derived, never hand-edited; harness-defect rows are explicit input_not_established inputs",
     "source": "docs/analysis/draft_refinement_loop_measurement_report.json",
