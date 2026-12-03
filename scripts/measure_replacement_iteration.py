@@ -527,11 +527,15 @@ def main() -> None:
                 escape_artifacts.append((row["id"], row.get("run"), ev))
                 continue
             from agent.replacement_escape_evidence import resolve_verifier_provenance
-            bin_path = _os.environ.get("MUMEI_BIN")
-            verifier_prov = resolve_verifier_provenance(bin_path)
+            import shutil as _shutil
+            # single resolution shared by provenance and analysis — provenance
+            # digests exactly the binary the analysis uses, never diverges
+            resolved_bin = _os.environ.get("MUMEI_BIN") or _shutil.which("mumei")
+            verifier_prov = resolve_verifier_provenance(resolved_bin)
             ev = build_escape_evidence(
                 draft_bytes=raw, atoms=atoms,
                 verifier_provenance=verifier_prov, solver=not args.no_solver,
+                mumei_bin=resolved_bin,
                 created_at=datetime.now(timezone.utc).isoformat(),
             )
             escape_artifacts.append((row["id"], row.get("run"), ev))

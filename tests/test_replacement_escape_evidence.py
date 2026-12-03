@@ -366,3 +366,92 @@ class TestProvenanceAnalysisConsistency:
         prov = artifact["verifier_provenance"]
         assert prov["mumei_bin_present"] is False
         assert "not_established" in prov["mumei_bin_sha256"]
+
+
+def _write_fixture_inputs(tmp_path: Path) -> Path:
+    """Shared measurement-harness input writer for CLI-path provenance tests."""
+    from scripts.measure_replacement_iteration import build_config
+
+    rows_content = json.dumps([{
+        "id": "c1", "run": 1, "iteration_justified": True,
+        "corrected_validation_status": "invalid", "is_false_acceptance": True,
+        "is_correct_behavior": False, "routed_to_review": True,
+    }])
+    replacements = [{"id": "c1", "run": 1, "atoms": [ATOM]}]
+    fixture_content = json.dumps({"replacements": replacements})
+    bench = b"bench"
+    config = build_config(
+        backend_kind="fixture",
+        benchmark_fixture_sha256=hashlib.sha256(bench).hexdigest(),
+        fixture_sha256=hashlib.sha256(fixture_content.encode()).hexdigest(),
+        rows_sha256=hashlib.sha256(rows_content.encode()).hexdigest(),
+        created_at="2026-01-01T00:00:00Z",
+    )
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    (tmp_path / "rows.json").write_text(rows_content)
+    (tmp_path / "bench.json").write_bytes(bench)
+    (tmp_path / "fixture.json").write_text(fixture_content)
+    return tmp_path / "out.json"
+
+
+def _run_cli(tmp_path: Path, env_extra: dict) -> dict:
+    import os
+    import subprocess
+    import sys
+    out_path = _write_fixture_inputs(tmp_path)
+    env = dict(os.environ)
+    env.update(env_extra)
+    for key in ("MUMEI_BIN",):
+        if key not in env_extra:
+            env.pop(key, None)
+    result = subprocess.run(
+        [sys.executable, "scripts/measure_replacement_iteration.py",
+         "--config", str(tmp_path / "config.json"), "--rows", str(tmp_path / "rows.json"),
+         "--benchmark-fixture", str(tmp_path / "bench.json"),
+         "--replacement-fixture", str(tmp_path / "fixture.json"), "--output", str(out_path)],
+        capture_output=True, text=True, cwd=Path(__file__).parent.parent, env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(out_path.read_text())
+
+
+def _cli_artifact(report: dict, tmp_path: Path) -> dict:
+    ref = report["escape_evidence"]["artifacts"][0]
+    return json.loads((tmp_path / ref["path"]).read_bytes())
+
+
+class TestMeasurementCliProvenanceConsistency:
+    def test_cli_env_unset_path_present(self, tmp_path: Path) -> None:
+        import os
+        import shutil as _sh
+        fake_dir = tmp_path / "solverbin"
+        fake_dir.mkdir()
+        fake = fake_dir / "mumei"
+        fake.write_bytes(b"path-binary-bytes")
+        fake.chmod(0o755)
+        env = {"PATH": f"{fake_dir}:{os.environ.get('PATH', '')}", "NO_SOLVER": "1"}
+        report = _run_cli(tmp_path, env)
+        artifact = _cli_artifact(report, tmp_path)
+        prov = artifact["verifier_provenance"]
+        # provenance digests exactly the PATH binary the analysis would use
+        assert prov["mumei_bin_present"] is True
+        assert prov["mumei_bin_sha256"] == hashlib.sha256(b"path-binary-bytes").hexdigest()
+
+    def test_cli_env_explicit(self, tmp_path: Path) -> None:
+        fake = tmp_path / "solver"
+        fake.write_bytes(b"env-binary")
+        report = _run_cli(tmp_path, {"MUMEI_BIN": str(fake)})
+        artifact = _cli_artifact(report, tmp_path)
+        assert artifact["verifier_provenance"]["mumei_bin_sha256"] == hashlib.sha256(b"env-binary").hexdigest()
+
+    def test_cli_binary_absent_honest(self, tmp_path: Path) -> None:
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        report = _run_cli(tmp_path, {"PATH": str(empty)})
+        artifact = _cli_artifact(report, tmp_path)
+        prov = artifact["verifier_provenance"]
+        assert prov["mumei_bin_present"] is False
+        assert "not_established" in prov["mumei_bin_sha256"]
+        # absent binary must never produce semantic verdicts
+        for entry in artifact["atoms"]:
+            assert entry["failure_class"] != "verifier_reached_semantic_verdict"
