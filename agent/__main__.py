@@ -17,6 +17,7 @@ _SUBCOMMANDS = {
     "mine-requirements",
     "discover-spec",
     "refine-review",
+    "classify-failure",
     "validate-spec",
     "validate-spec-artifact",
     "validate-contract-fidelity",
@@ -338,6 +339,21 @@ def main() -> None:
         refine_build_parser(parser)
         args = parser.parse_args(argv[1:])
         refine_main(args)
+    elif command == "classify-failure":
+        import argparse
+        from agent.failure_classification import build_parser as classify_build_parser, main as classify_main
+
+        parser = argparse.ArgumentParser(
+            prog="python -m agent classify-failure",
+            description=(
+                "Emit a report-only failure-classification evidence artifact from "
+                "validation/verification evidence. Taxonomy and evidence binding only — "
+                "not an oracle, not approval."
+            ),
+        )
+        classify_build_parser(parser)
+        args = parser.parse_args(argv[1:])
+        raise SystemExit(classify_main(args))
     elif command == "validate-spec":
         import argparse
         from agent.cross_validation import (
