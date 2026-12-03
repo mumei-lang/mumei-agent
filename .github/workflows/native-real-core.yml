@@ -184,6 +184,10 @@ jobs:
               tests/test_audit.py \
               tests/test_forge_e2e.py \
               tests/test_migration_execution.py \
+              tests/test_integration_e2e.py \
+              tests/test_publish_e2e.py \
+              tests/test_spec_extractor_e2e.py \
+              tests/test_cross_validation.py \
               -m integration --run-integration \
               -v --tb=short --junitxml=real-core-junit.xml
 
