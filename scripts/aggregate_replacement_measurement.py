@@ -14,6 +14,7 @@ is routed. Cases without correct-behavior rows are excluded entirely.
 """
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -78,7 +79,198 @@ def _row_shape_valid(row: dict) -> bool:
     return True
 
 
-def aggregate_rows(rows: list) -> dict:
+BURDEN_COMPONENTS = (
+    "candidates_v0",
+    "candidates_v1",
+    "terminal_draft_versions",
+    "validation_transitions_review",
+    "loop_report_components",
+)
+
+BURDEN_DEFINITION = (
+    "reviewer burden is the structural load of proposals and terminal states a human reviewer "
+    "must inspect to make decisions — it is never human approval, correctness, defect rejection, "
+    "or adoption. Components are enumerated per artifact kind; components that cannot be resolved "
+    "are not_established, never zero, never absent"
+)
+
+
+def _safe_ref_path(path: object) -> str | None:
+    """Consumption-side path defense, same rules as the reviewer-consumption
+    layer: stable relative paths only — absolute, traversal, and staging
+    prefixes are refused before any byte is read."""
+    if not isinstance(path, str) or not path:
+        return None
+    if path.startswith("/") or path.startswith("~"):
+        return None
+    parts = path.split("/")
+    if any(p in ("..", "") for p in parts):
+        return None
+    if parts[0] in ("staging", ".staging") or "discover-spec-" in path:
+        return None
+    return path
+
+
+def _valid_sha(value: object) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+def resolve_candidates_ref(ref: object, evidence_root: Path) -> dict:
+    """Resolve one candidates artifact reference. Returns a component dict:
+    status established only when path shape + exact-bytes digest + canonical
+    artifact validation all pass; otherwise unresolvable with the reason —
+    never imputed, never counted."""
+    component: dict = {"status": "unresolvable", "reason": None}
+    if not isinstance(ref, dict):
+        component["reason"] = "reference is not an object"
+        return component
+    path = _safe_ref_path(ref.get("path"))
+    if path is None:
+        component["reason"] = "reference path unsafe — absolute, traversal, or staging paths are refused"
+        return component
+    sha = ref.get("sha256")
+    if not _valid_sha(sha):
+        component["reason"] = "reference sha256 missing or malformed"
+        return component
+    try:
+        data = (evidence_root / path).read_bytes()
+    except OSError:
+        component["reason"] = "referenced bytes missing — artifact cannot be re-verified"
+        return component
+    import hashlib as _h
+
+    if _h.sha256(data).hexdigest() != sha:
+        component["reason"] = "digest mismatch — binding provably stale or tampered"
+        return component
+    try:
+        doc = json.loads(data)
+    except ValueError:
+        component["reason"] = "referenced bytes are not valid JSON — malformed artifact"
+        return component
+    from agent.spec_refinement_candidates import validate_candidates_artifact
+
+    problems = validate_candidates_artifact(doc)
+    if problems:
+        component["reason"] = f"canonical candidates artifact validation failed: {problems[0]}"
+        return component
+    candidates = doc.get("candidates") or []
+    kinds = [c.get("kind") for c in candidates if isinstance(c, dict)]
+    component["status"] = "established"
+    component["reason"] = None
+    component["candidate_count"] = len(candidates)
+    component["human_decision_items"] = sum(1 for k in kinds if k == "human_decision_required")
+    component["unresolved_items"] = sum(
+        1 for c in candidates
+        if isinstance(c, dict) and c.get("kind") in ("resolve_contradiction", "resolve_vacuity", "add_missing_precondition", "strengthen_postcondition")
+    )
+    return component
+
+
+def resolve_reviewer_burden(rows: list, evidence_root: Path | None) -> dict:
+    """Reviewer-burden resolution over measurement rows. Every component is
+    enumerated; unresolvable components are not_established — never zero,
+    never absent. Backend failure/malformed/not_attempted rows never
+    contribute candidate burden: semantic outcomes stay separated."""
+    components: dict = {}
+
+    # candidates components: resolvable only through digest-bound references
+    validated_rows_total = sum(1 for row in rows if row.get("replacement_outcome") == "validated")
+    for key in ("v0_candidates", "v1_candidates"):
+        name = "candidates_v0" if key == "v0_candidates" else "candidates_v1"
+        refs = []
+        for row in rows:
+            if row.get("replacement_outcome") in ("malformed_replacement_output", "backend_no_output", "not_attempted", "input_not_established"):
+                continue  # backend/malformed rows never contribute candidate burden — separated
+            refs_list = row.get("evidence_refs")
+            if isinstance(refs_list, dict) and isinstance(refs_list.get(key), dict):
+                # measurement row identity is (id, run) — case id alone would
+                # collapse distinct runs into one denominator entry
+                refs.append(((row.get("id"), row.get("run")), refs_list[key]))
+        # coverage denominator: consumers must see how many validated rows
+        # carry references — partial coverage is machine-readable, and
+        # absence of refs is never treated as zero burden
+        rows_with_refs = len({row_id for row_id, _ in refs})
+        coverage = {
+            "validated_rows": validated_rows_total,
+            "refs_present_rows": rows_with_refs,
+            "rows_without_refs": max(0, validated_rows_total - rows_with_refs),
+        }
+        if evidence_root is None:
+            components[name] = {"status": "not_established", "reason": "no evidence root supplied — references cannot be resolved in this slice configuration", "coverage": coverage}
+        elif not refs:
+            components[name] = {"status": "not_established", "reason": "no digest-bound references present in measurement rows — absence is never zero burden", "coverage": coverage}
+        else:
+            # dedup by exact artifact identity (path + sha256): the same
+            # artifact referenced by many rows is one unit of reviewer load,
+            # never counted repeatedly
+            unique: dict = {}
+            for _row_id, ref in refs:
+                identity = (ref.get("path"), ref.get("sha256"))
+                unique.setdefault(identity, ref)
+            resolutions = [resolve_candidates_ref(ref, evidence_root) for ref in unique.values()]
+            if all(r["status"] == "established" for r in resolutions):
+                components[name] = {
+                    "status": "established",
+                    "raw_ref_count": len(refs),
+                    "unique_artifacts": len(resolutions),
+                    "resolved_refs": len(resolutions),
+                    "candidate_count": sum(r["candidate_count"] for r in resolutions),
+                    "human_decision_items": sum(r["human_decision_items"] for r in resolutions),
+                    "unresolved_items": sum(r["unresolved_items"] for r in resolutions),
+                    "coverage": coverage,
+                }
+            else:
+                components[name] = {
+                    "status": "unresolvable",
+                    "reason": resolutions[0].get("reason") if resolutions else "no references",
+                    "failed_refs": sum(1 for r in resolutions if r["status"] != "established"),
+                    "total_refs": len(resolutions),
+                    "coverage": coverage,
+                }
+
+    # terminal draft versions: loop-report territory — explicitly out of
+    # this slice's resolution scope, never zero, never absent
+    components["terminal_draft_versions"] = {
+        "status": "not_established",
+        "reason": "loop-report draft-version burden is outside this slice — candidates artifact references only; loop-report resolution belongs to the reviewer-consumption layer",
+    }
+    components["loop_report_components"] = {
+        "status": "not_established",
+        "reason": "loop-report artifact resolution is outside this slice — enumerated so consumers know the component exists and is not established",
+    }
+
+    # validation transitions review: only rows whose outcome evidences an
+    # actual semantic validation run contribute — backend failure/malformed/
+    # not_attempted rows never manufacture transition burden
+    transitions = sum(
+        1 for row in rows
+        if row.get("validation_transitions") is not None and row.get("replacement_outcome") == "validated"
+    )
+    components["validation_transitions_review"] = {
+        "status": "established",
+        "transitions_to_review": transitions,
+        "scope_note": "only validated rows contribute — backend failure/malformed/not_attempted rows are excluded, consistent with the separation boundary",
+    }
+
+    established = [n for n, c in components.items() if c["status"] == "established"]
+    unestablished = [n for n, c in components.items() if c["status"] != "established"]
+    return {
+        "definition": BURDEN_DEFINITION,
+        # resolvable means fully resolvable: every enumerated component is
+        # established. Partial establishment is never reported as resolvable —
+        # consumers must read component-level state.
+        "resolvable": not unestablished,
+        "any_components_established": bool(established),
+        "partially_established": bool(established) and bool(unestablished),
+        "components": components,
+        "note": (
+            "component-level establish state is authoritative — consumers must inspect "
+            "components individually; a partially established burden is never reported as fully resolvable"
+        ),
+    }
+
+
+def aggregate_rows(rows: list, *, evidence_root: Path | None = None) -> dict:
     """Aggregate validated measurement rows into the registered vocabulary.
 
     Fail-closed contract: any row missing required base measurement fields
@@ -96,10 +288,7 @@ def aggregate_rows(rows: list) -> dict:
     iterations_total = 0
     transitions_count = 0
     transitions_detail: list[dict] = []
-    reviewer_burden = {
-        "resolvable": False,
-        "note": "reviewer burden is aggregated only when the underlying artifact evidence is resolvable — never invented; this slice does not resolve artifacts",
-    }
+    reviewer_burden = None  # computed after rows are collected
 
     if not isinstance(rows, list):
         return {
@@ -183,6 +372,7 @@ def aggregate_rows(rows: list) -> dict:
                 discriminatory_ids.append(case_id)
 
     overall = "established" if malformed_inputs == 0 else "partially_not_established"
+    reviewer_burden = resolve_reviewer_burden(valid_rows, evidence_root)
     return {
         "schema": AGGREGATION_SCHEMA,
         "overall": overall,
