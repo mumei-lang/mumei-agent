@@ -20,7 +20,7 @@ from agent.draft_refinement_loop import (
 def _traceability(tmp_path: Path, state: str | None = "unreviewed") -> Path:
     entry = {"id": "REQ-001", "status": "formalized"}
     if state is not None:
-        entry["approval_state"] = state
+        entry["approval"] = {"state": state}
     artifact = {"schema": "mumei-agent.requirement-traceability/v1", "requirements": [entry]}
     p = tmp_path / "traceability.json"
     p.write_text(json.dumps(artifact))
@@ -78,7 +78,7 @@ def test_valid_unreviewed_draft_admitted_clean_terminal(tmp_path: Path) -> None:
 
 
 def test_admission_refused_when_state_missing(tmp_path: Path) -> None:
-    admitted, reason = check_admission({"schema": "mumei-agent.requirement-traceability/v1", "requirements": [{"id": "R", "status": "formalized"}]})
+    admitted, reason = check_admission({"schema": "mumei-agent.requirement-traceability/v1", "requirements": [{"requirement_id": "R", "status": "formalized"}]})
     assert admitted is False
     assert "refus" in reason
 
@@ -247,9 +247,9 @@ def test_backward_compat_no_flag_no_report(tmp_path: Path) -> None:
 
 
 def test_admission_refused_on_wrong_or_missing_schema(tmp_path: Path) -> None:
-    for bad in ({"requirements": [{"approval_state": "unreviewed"}]},
-                {"schema": "x", "requirements": [{"approval_state": "unreviewed"}]},
-                {"schema": "mumei-agent.requirement-traceability/v2", "requirements": [{"approval_state": "unreviewed"}]}):
+    for bad in ({"requirements": [{"approval": {"state": "unreviewed"}}]},
+                {"schema": "x", "requirements": [{"approval": {"state": "unreviewed"}}]},
+                {"schema": "mumei-agent.requirement-traceability/v2", "requirements": [{"approval": {"state": "unreviewed"}}]}):
         admitted, reason = check_admission(bad)
         assert admitted is False
         assert "schema" in reason or "traceability" in reason
@@ -280,3 +280,28 @@ def test_nested_laundering_rejected(tmp_path: Path) -> None:
 def test_canonical_approval_object_accepted(tmp_path: Path) -> None:
     report, _ = _build(tmp_path)
     assert validate_loop_report(report) == []
+
+
+def test_approval_extra_keys_laundering_rejected(tmp_path: Path) -> None:
+    report, _ = _build(tmp_path)
+    report["approval"] = {"state": "unreviewed", "actor": "smuggled"}
+    assert validate_loop_report(report) != []
+    report2, _ = _build(tmp_path)
+    report2["approval"] = {"state": "unreviewed", "reviewed_by": "x"}
+    assert validate_loop_report(report2) != []
+
+
+def test_vocabulary_level_variants_rejected(tmp_path: Path) -> None:
+    for key in ("approvalStatus", "approval_state", "approved-by", "adoptedAt", "adoptionState"):
+        report, _ = _build(tmp_path)
+        report[key] = "anything"
+        assert validate_loop_report(report) != [], key
+
+
+def test_top_level_approval_state_alias_not_admission_evidence(tmp_path: Path) -> None:
+    """Canonical traceability vocabulary is nested approval.state only —
+    a top-level approval_state alias is not evidence and must refuse."""
+    artifact = {"schema": "mumei-agent.requirement-traceability/v1",
+                "requirements": [{"requirement_id": "R", "approval_state": "unreviewed"}]}
+    admitted, reason = check_admission(artifact)
+    assert admitted is False

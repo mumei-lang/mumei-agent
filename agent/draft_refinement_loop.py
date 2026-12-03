@@ -72,9 +72,8 @@ def check_admission(traceability: dict | None) -> tuple[bool, str]:
     for index, entry in enumerate(entries):
         if not isinstance(entry, dict):
             return False, f"requirement {index} malformed — refusing"
-        state = entry.get("approval_state")
-        if state is None and isinstance(entry.get("approval"), dict):
-            state = entry["approval"].get("state")
+        approval = entry.get("approval")
+        state = approval.get("state") if isinstance(approval, dict) else None
         if state != "unreviewed":
             return False, (
                 f"requirement {entry.get('requirement_id', entry.get('id', index))} carries approval state {state!r}, not an explicit "
@@ -214,29 +213,24 @@ def build_loop_report(
 
 
 
-def _laundering_key(key: object) -> str | None:
-    """Approval-adjacent or adoption metadata key detection, tolerant of
-    snake_case, camelCase and separator variants. The canonical top-level
-    ``approval`` object is the only permitted shape and is handled by the
-    caller — everything resembling approval-granting or adoption metadata
-    anywhere else is laundering."""
-    text = str(key).lower().replace("-", "_")
-    compact = text.replace("_", "")
-    if compact in ("approval",):
-        return None  # canonical key; caller validates the object shape separately
-    for word in ("approved", "approvalstate", "approvalactor", "approvedby", "adopted", "adoption"):
-        if word in compact:
-            return str(key)
-    return None
+def _is_approval_or_adoption_vocabulary(key: object) -> bool:
+    """Any key containing approval-granting or adoption vocabulary, tolerant
+    of snake_case/camelCase/separator variants: approvalStatus, approval_actor,
+    approved-by, adoptedAt, adoptionState, ... Enumerating shapes is hopeless,
+    so the vocabulary itself is rejected — the single canonical exception is
+    the top-level ``approval`` object, handled by the caller."""
+    compact = str(key).lower().replace("_", "").replace("-", "").replace(" ", "")
+    return "approv" in compact or "adopt" in compact
 
 
-def _scan_laundering(obj: object, where: str) -> list[str]:
+def _scan_laundering(obj: object, where: str, *, canonical: bool = False) -> list[str]:
     problems: list[str] = []
     if isinstance(obj, dict):
         for key, value in obj.items():
-            hit = _laundering_key(key)
-            if hit is not None:
-                problems.append(f"{where}: approval/adoption metadata field {hit!r} is forbidden — the loop never adopts or approves")
+            if canonical and str(key) == "approval":
+                pass  # exact-shape validated separately by the caller
+            elif _is_approval_or_adoption_vocabulary(key):
+                problems.append(f"{where}: approval/adoption vocabulary field {key!r} is forbidden — the loop never adopts or approves")
             problems.extend(_scan_laundering(value, f"{where}.{key}"))
     elif isinstance(obj, list):
         for index, item in enumerate(obj):
@@ -255,9 +249,9 @@ def validate_loop_report(report: object) -> list[str]:
     if terminal not in TERMINAL_STATES:
         problems.append(f"terminal_state {terminal!r} outside pinned vocabulary")
     approval = report.get("approval")
-    if not isinstance(approval, dict) or approval.get("state") != "unreviewed":
-        problems.append("approval must be exactly unreviewed — the loop never grants review")
-    problems.extend(_scan_laundering(report, "report"))
+    if approval != {"state": "unreviewed"}:
+        problems.append('approval must be exactly {"state": "unreviewed"} — extra keys launder actor/state claims the loop never grants')
+    problems.extend(_scan_laundering(report, "report", canonical=True))
     admission = report.get("admission")
     if not isinstance(admission, dict) or not isinstance(admission.get("admitted"), bool):
         problems.append("admission block missing or malformed")
