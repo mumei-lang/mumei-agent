@@ -337,6 +337,32 @@ def main(args) -> None:
                 encoding="utf-8",
             )
 
+        # Stage 5c (optional, automatic with validation): report-only refinement
+        # candidates derived deterministically from validation/classification
+        # evidence — never rewrites, always unreviewed.
+        candidates_path = None
+        if validation_path is not None:
+            from agent.spec_refinement_candidates import (
+                build_candidates_artifact,
+                validate_candidates_artifact,
+            )
+
+            candidates = build_candidates_artifact(
+                validation_path=validation_path,
+                classification_path=classification_path,
+                created_at=datetime.now(timezone.utc).isoformat(),
+            )
+            candidate_problems = validate_candidates_artifact(candidates)
+            if candidate_problems:
+                for problem in candidate_problems:
+                    print(f"Error: refinement-candidates artifact invalid: {problem}", file=sys.stderr)
+                sys.exit(1)
+            candidates_path = staging / "spec-refinement-candidates.json"
+            candidates_path.write_text(
+                json.dumps(candidates, indent=2, ensure_ascii=False, sort_keys=True) + chr(10),
+                encoding="utf-8",
+            )
+
         # Stage 6 (optional): refinement review against the prior artifact.
         refinement_path = None
         if prior is not None:
@@ -396,6 +422,8 @@ def main(args) -> None:
             names.append("spec-validation.json")
         if classification_path is not None:
             names.append("failure-classification.json")
+        if candidates_path is not None:
+            names.append("spec-refinement-candidates.json")
         if refinement_path is not None:
             names.append("refinement-review.json")
         for name in names:
@@ -405,6 +433,8 @@ def main(args) -> None:
             print("Specification validation artifact written to spec-validation.json — report-only evidence, not approval")
         if classification_path is not None:
             print("Failure-classification artifact written to failure-classification.json — report-only taxonomy evidence, not an oracle, not approval")
+        if candidates_path is not None:
+            print("Refinement-candidates artifact written to spec-refinement-candidates.json — reviewable proposals, never rewrites, unreviewed")
         if refinement_path is not None:
             print("Refinement review artifact written to refinement-review.json — review evidence, not approval")
         print(
