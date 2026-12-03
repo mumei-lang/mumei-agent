@@ -317,7 +317,7 @@ class TestValidationWiring:
         md, spec, overlay = deterministic_inputs
         out = tmp_path / "out"
         _run(md, out, "--spec-file", str(spec), "--reviewed-requirements", str(overlay),
-             "--validate-spec", "--validation-no-solver")
+             "--validate-spec", "--no-solver")
         validation = json.loads((out / "spec-validation.json").read_text(encoding="utf-8"))
         assert validation["schema"] == "mumei-agent.spec-validation/v1"
         assert validation["spec_source"]["extraction_provenance"] == "deterministic"
@@ -332,7 +332,7 @@ class TestValidationWiring:
     def test_validation_no_solver_is_explicit_not_checkable(self, tmp_path, deterministic_inputs):
         md, spec, overlay = deterministic_inputs
         out = tmp_path / "out"
-        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--validation-no-solver")
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--no-solver")
         validation = json.loads((out / "spec-validation.json").read_text(encoding="utf-8"))
         checks = validation["atoms"][0]["checks"]
         assert checks["precondition_satisfiability"]["status"] == "not_checkable"
@@ -345,7 +345,7 @@ class TestValidationWiring:
         bad_spec["atoms"] = [{"name": "transfer", "requires": "false", "ensures": "result >= 0", "effects": []}]
         spec = _write(tmp_path, "spec.json", json.dumps(bad_spec))
         out = tmp_path / "out"
-        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--validation-no-solver")
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--no-solver")
         validation = json.loads((out / "spec-validation.json").read_text(encoding="utf-8"))
         assert validation["atoms"][0]["status"] == "invalid"
         assert validation["adequacy"]["status"] == "not_checkable"
@@ -355,17 +355,42 @@ class TestValidationWiring:
     def test_scalar_clause_strings_are_single_clauses_not_characters(self, tmp_path, deterministic_inputs):
         md, spec, overlay = deterministic_inputs
         out = tmp_path / "out"
-        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--validation-no-solver")
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--no-solver")
         validation = json.loads((out / "spec-validation.json").read_text(encoding="utf-8"))
         findings = validation["atoms"][0]["checks"]["disconnected_clauses"]["findings"]
         assert not any(len(f) <= 20 and "ensures clause references" in f for f in findings)
+
+    def test_scalar_clause_string_renders_as_one_clause(self):
+        from agent.spec_validation import validate_extracted_atoms
+        artifact = validate_extracted_atoms(
+            [{"name": "f", "params": ["x: i64"], "requires": "x > 0", "ensures": "result >= 0"}],
+            extraction_provenance="deterministic",
+            source_description="fixture",
+            solver=False,
+        )
+        checks = artifact["atoms"][0]["checks"]
+        duplicate_findings = checks["duplicate_clauses"]["findings"]
+        assert not any(len(finding) <= 3 for finding in duplicate_findings)
+
+    def test_structural_validator_handles_non_object_spec_source(self):
+        from agent.spec_validation import validate_spec_validation_artifact
+        artifact = {
+            "schema": "mumei-agent.spec-validation/v1",
+            "spec_source": "not-an-object",
+            "atoms": [],
+            "adequacy": {"status": "not_checkable"},
+            "extraction_limitations": [],
+            "summary": {"atoms": 0},
+        }
+        problems = validate_spec_validation_artifact(artifact)
+        assert any("spec_source" in problem for problem in problems)
 
     def test_validation_refinement_composition(self, tmp_path, deterministic_inputs):
         md, spec, overlay, out1 = TestRefinementWiring()._first_run(tmp_path, OVERLAY)
         out2 = tmp_path / "run2"
         _run(md, out2, "--spec-file", str(spec), "--reviewed-requirements", str(overlay),
              "--refine-against", str(out1 / "traceability.json"),
-             "--validate-spec", "--validation-no-solver")
+             "--validate-spec", "--no-solver")
         assert (out2 / "spec-validation.json").exists()
         assert (out2 / "refinement-review.json").exists()
 
@@ -378,7 +403,7 @@ class TestValidationWiring:
         import agent.extract_spec
         monkeypatch.setattr(agent.extract_spec, "main", fake_extract_main)
         out = tmp_path / "out"
-        _run(md, out, "--validate-spec", "--validation-no-solver")
+        _run(md, out, "--validate-spec", "--no-solver")
         validation = json.loads((out / "spec-validation.json").read_text(encoding="utf-8"))
         assert validation["spec_source"]["extraction_provenance"] == "llm"
         assert any(entry["kind"] == "extraction_gap" for entry in validation["extraction_limitations"])
@@ -389,16 +414,29 @@ class TestValidationWiring:
         out = tmp_path / "out"
         with pytest.raises(SystemExit) as exc:
             _run(md, out, "--spec-file", str(bad_spec), "--reviewed-requirements", str(overlay),
-                 "--validate-spec", "--validation-no-solver")
+                 "--validate-spec", "--no-solver")
         assert exc.value.code == 1
         assert not (out / "traceability.json").exists()
         assert not (out / "spec-validation.json").exists()
 
-    def test_validation_no_solver_requires_validate_spec(self, tmp_path, deterministic_inputs):
+
+    def test_malformed_atom_fields_are_invalid_evidence_not_crash(self, tmp_path, deterministic_inputs):
+        md, _, _overlay = deterministic_inputs
+        bad_spec = _write(tmp_path, "bad-fields.json", json.dumps({
+            "atoms": [{"name": "transfer", "params": 1, "requires": [1], "ensures": "result >= 0"}]
+        }))
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(bad_spec),
+             "--validate-spec", "--no-solver")
+        validation = json.loads((out / "spec-validation.json").read_text(encoding="utf-8"))
+        assert validation["atoms"][0]["status"] == "invalid"
+        assert validation["atoms"][0]["checks"]["input_shape"]["status"] == "invalid"
+
+    def test_no_solver_requires_validate_spec(self, tmp_path, deterministic_inputs):
         md, spec, overlay = deterministic_inputs
         with pytest.raises(SystemExit) as exc:
             _run(md, tmp_path / "out", "--spec-file", str(spec), "--reviewed-requirements", str(overlay),
-                 "--validation-no-solver")
+                 "--no-solver")
         assert exc.value.code == 1
 
     def test_spec_validation_structural_validator_fail_closed(self):

@@ -131,8 +131,16 @@ def build_parser(parser):
         help="Emit additive report-only spec-validation.json after traceability validation",
     )
     parser.add_argument(
-        "--validation-no-solver",
+        "--solver",
+        dest="validation_solver",
         action="store_true",
+        default=True,
+        help="With --validate-spec, run solver-backed checks (default)",
+    )
+    parser.add_argument(
+        "--no-solver",
+        dest="validation_solver",
+        action="store_false",
         help="With --validate-spec, disable solver-backed checks explicitly; they remain visible as not_checkable",
     )
     return parser
@@ -143,8 +151,8 @@ def main(args) -> None:
     if (args.refine_rationales or args.refine_approvals) and not args.refine_against:
         print("Error: --refine-rationales/--refine-approvals require --refine-against.", file=sys.stderr)
         sys.exit(1)
-    if args.validation_no_solver and not args.validate_spec:
-        print("Error: --validation-no-solver requires --validate-spec.", file=sys.stderr)
+    if not args.validation_solver and not args.validate_spec:
+        print("Error: --no-solver requires --validate-spec.", file=sys.stderr)
         sys.exit(1)
     staging = Path(tempfile.mkdtemp(prefix="discover-spec-", dir=str(output_dir.parent if output_dir.parent.exists() else None)))
     try:
@@ -250,7 +258,7 @@ def main(args) -> None:
                 atoms,
                 extraction_provenance="deterministic" if args.spec_file else "llm",
                 source_description="spec.json",
-                solver=not args.validation_no_solver,
+                solver=args.validation_solver,
                 traceability=artifact,
             )
             validation_problems = validate_spec_validation_artifact(validation, expect_requirements=True)

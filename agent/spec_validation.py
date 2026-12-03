@@ -238,12 +238,12 @@ def _solver_checks(
     if solver_error is not None:
         return {
             "precondition_satisfiability": {
-                "status": "unknown",
+                "status": "not_checkable",
                 "findings": [f"solver evidence unavailable: {solver_error}"],
                 "basis": "solver",
             },
             "postcondition_vacuity": {
-                "status": "unknown",
+                "status": "not_checkable",
                 "findings": [f"solver evidence unavailable: {solver_error}"],
                 "basis": "solver",
             },
@@ -340,7 +340,7 @@ def validate_spec_validation_artifact(artifact: dict, *, expect_requirements: bo
     source = artifact.get("spec_source")
     if not isinstance(source, dict) or source.get("kind") not in {"mm", "extraction"}:
         problems.append("spec_source missing or has unsupported kind")
-    if source and source.get("extraction_provenance") not in {"none", "deterministic", "llm"}:
+    if isinstance(source, dict) and source.get("extraction_provenance") not in {"none", "deterministic", "llm"}:
         problems.append("extraction provenance outside pinned vocabulary")
     atoms = artifact.get("atoms")
     if not isinstance(atoms, list):
@@ -654,6 +654,26 @@ def render_atom_to_mm(atom: dict) -> tuple[str | None, str | None]:
     return source, None
 
 
+def _extraction_string_list(value, field: str) -> tuple[list[str], str | None]:
+    if value is None:
+        return [], None
+    if isinstance(value, str):
+        return [value], None
+    if isinstance(value, list) and all(isinstance(entry, str) for entry in value):
+        return list(value), None
+    return [], f"{field} must be a string or a list of strings"
+
+
+def _extraction_param_list(value) -> tuple[list, str | None]:
+    if value is None:
+        return [], None
+    if isinstance(value, str):
+        return [value], None
+    if isinstance(value, list) and all(isinstance(entry, (str, dict)) for entry in value):
+        return list(value), None
+    return [], "params must be a string or a list of strings/objects"
+
+
 def validate_extracted_atoms(
     atoms: list[dict],
     *,
@@ -675,15 +695,28 @@ def validate_extracted_atoms(
     never implementation behavior."""
     normalized_atoms = []
     for atom in atoms:
-        requires = atom.get("requires") or []
-        ensures = atom.get("ensures") or []
-        params = atom.get("params") or atom.get("parameters") or []
+        requires, requires_error = _extraction_string_list(atom.get("requires"), "requires")
+        ensures, ensures_error = _extraction_string_list(atom.get("ensures"), "ensures")
+        params, params_error = _extraction_param_list(atom.get("params") or atom.get("parameters"))
+        name = atom.get("name") or atom.get("function") or "unknown"
+        shape_findings = [error for error in (requires_error, ensures_error, params_error) if error]
+        if not isinstance(name, str) or not name.strip():
+            shape_findings.append("atom name must be a non-empty string")
+            name = "unknown"
         normalized_atoms.append({
-            "name": atom.get("name") or atom.get("function") or "unknown",
-            "params": [params] if isinstance(params, str) else list(params),
-            "requires": [requires] if isinstance(requires, str) else list(requires),
-            "ensures": [ensures] if isinstance(ensures, str) else list(ensures),
+            "name": name,
+            "params": params,
+            "requires": requires,
+            "ensures": ensures,
+            "_shape_findings": shape_findings,
         })
+
+    name_counts: dict[str, int] = {}
+    for atom in normalized_atoms:
+        name_counts[atom["name"]] = name_counts.get(atom["name"], 0) + 1
+    for atom in normalized_atoms:
+        if name_counts[atom["name"]] > 1:
+            atom["_shape_findings"].append(f"duplicate atom name {atom['name']!r} makes per-atom solver evidence ambiguous")
 
     rendered_sources: dict[str, str] = {}
     render_failures: dict[str, str] = {}
@@ -726,7 +759,14 @@ def validate_extracted_atoms(
     atom_entries = []
     counts = {status: 0 for status in STATUSES}
     for atom, normalized in zip(atoms, normalized_atoms):
-        checks = _deterministic_clause_checks(normalized)
+        checks = {}
+        if normalized["_shape_findings"]:
+            checks["input_shape"] = {
+                "status": "invalid",
+                "findings": normalized["_shape_findings"],
+                "basis": "deterministic",
+            }
+        checks.update(_deterministic_clause_checks(normalized))
         if not solver:
             checks["precondition_satisfiability"] = {
                 "status": "not_checkable",

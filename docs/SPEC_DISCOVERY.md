@@ -7,7 +7,7 @@ additive command:
 ```bash
 python -m agent discover-spec --input requirements.md --output-dir out/ \
   [--spec-file spec.json] [--reviewed-requirements overlay.json] \
-  [--validate-spec] [--validation-no-solver]
+  [--validate-spec] [--no-solver]
 ```
 
 Outputs in `--output-dir`: `requirements.json` (mined candidates),
@@ -53,15 +53,17 @@ Any stage failure exits 1 and leaves no partial artifacts:
 - overlay failure: unknown id or malformed file
 - extraction failure: LLM/backend error (in-process `extract-spec` path)
 - validation failure: dangling clause link or invalid artifact
-- specification-validation input failure: malformed extraction atoms or a
-  structurally invalid validation artifact
+- specification-validation input failure: non-object extraction atoms or a
+  structurally invalid validation artifact. Malformed field shapes inside an
+  atom are preserved as `input_shape` invalid evidence rather than crashing
+  or becoming positive evidence
 
 `--validate-spec` is additive and report-only. An `invalid` atom in
 `spec-validation.json` is specification-quality evidence, not approval,
 rejection, business adequacy, or a rewrite of the specification; it does
 not change the discovery pipeline's exit semantics in this slice. CI that
 wants a hard gate can run `validate-spec-artifact` separately. Solver-backed
-checks run by default when validation is enabled. `--validation-no-solver`
+checks run by default when validation is enabled. `--no-solver`
 disables them explicitly, and they remain visible as `not_checkable` rather
 than being dropped or reported valid. Deterministic `--spec-file` input is
 marked `deterministic`; the LLM extraction path is marked `llm` and keeps
