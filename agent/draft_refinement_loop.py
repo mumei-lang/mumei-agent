@@ -400,6 +400,11 @@ def validate_loop_report(report: object) -> list[str]:
             sha = version.get("sha256")
             if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
                 problems.append(f"draft_versions[{index}] requires a 64-hex sha256 pin")
+            vpath = version.get("path")
+            if not isinstance(vpath, str) or not vpath:
+                problems.append(f"draft_versions[{index}] requires a path string")
+            elif vpath.startswith("/") or "discover-spec-" in vpath or ".." in vpath.split("/"):
+                problems.append(f"draft_versions[{index}] path must be a stable relative path — absolute/staging/traversal paths are forbidden")
     generation = report.get("replacement_generation")
     if generation is not None:
         if not isinstance(generation, dict):
