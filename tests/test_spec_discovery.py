@@ -393,6 +393,26 @@ class TestValidationWiring:
              "--validate-spec", "--no-solver")
         assert (out2 / "spec-validation.json").exists()
         assert (out2 / "refinement-review.json").exists()
+        refinement = json.loads((out2 / "refinement-review.json").read_text(encoding="utf-8"))
+        assert refinement["validation_transitions"]["status"] == "not_established"
+
+    def test_validation_refinement_transition_comparison_end_to_end(self, tmp_path):
+        md = _write(tmp_path, "requirements.md", FIXTURE_MD)
+        spec = _write(tmp_path, "spec.json", json.dumps(FIXTURE_SPEC))
+        overlay = _write(tmp_path, "overlay.json", json.dumps(OVERLAY))
+        out1 = tmp_path / "run1"
+        _run(md, out1, "--spec-file", str(spec), "--reviewed-requirements", str(overlay),
+             "--validate-spec", "--no-solver")
+        out2 = tmp_path / "run2"
+        _run(md, out2, "--spec-file", str(spec), "--reviewed-requirements", str(overlay),
+             "--refine-against", str(out1 / "traceability.json"),
+             "--validate-spec", "--no-solver")
+        refinement = json.loads((out2 / "refinement-review.json").read_text(encoding="utf-8"))
+        validation = refinement["validation_transitions"]
+        assert validation["status"] == "established"
+        transfer = next(t for t in validation["atom_transitions"] if t["atom"] == "transfer")
+        assert transfer["before_status"] == transfer["after_status"]
+        assert "approval" not in transfer
 
     def test_llm_extraction_provenance_is_conservative(self, tmp_path, monkeypatch):
         md = _write(tmp_path, "requirements.md", FIXTURE_MD)

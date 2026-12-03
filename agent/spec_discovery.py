@@ -53,6 +53,15 @@ def _load_json(path: Path, what: str) -> object:
         raise TraceabilityError(f"cannot read {what}: {exc}") from exc
 
 
+def _load_optional_validation_json(path: Path) -> tuple[object, str | None]:
+    if not path.exists():
+        return None, f"validation artifact missing at {path.name}"
+    try:
+        return json.loads(path.read_text(encoding="utf-8")), None
+    except (OSError, json.JSONDecodeError) as exc:
+        return None, f"validation artifact unreadable: {type(exc).__name__}"
+
+
 def apply_reviewed_overlay(
     candidates: list[RequirementInput],
     overlay_entries: list[dict],
@@ -253,6 +262,7 @@ def main(args) -> None:
         # report-only inside discovery: an invalid spec is evidence in the
         # artifact, not approval/rejection or a pipeline rewrite.
         validation_path = None
+        validation = None
         if args.validate_spec:
             validation = validate_extracted_atoms(
                 atoms,
@@ -278,9 +288,20 @@ def main(args) -> None:
             rationales = _load_json(Path(args.refine_rationales), "refine rationales") if args.refine_rationales else None
             approvals = _load_json(Path(args.refine_approvals), "refine approvals") if args.refine_approvals else None
             try:
+                prior_validation, prior_validation_error = _load_optional_validation_json(
+                    Path(args.refine_against).parent / "spec-validation.json"
+                )
+                if validation is None:
+                    current_validation_error = "current validation artifact not emitted — pass --validate-spec to enable comparison"
+                else:
+                    current_validation_error = None
                 refinement = diff_traceability_revisions(
                     prior, artifact,
                     rationales=rationales, approvals=approvals,
+                    before_validation=prior_validation,
+                    after_validation=validation,
+                    before_validation_error=prior_validation_error,
+                    after_validation_error=current_validation_error,
                     created_at=datetime.now(timezone.utc).isoformat(),
                 )
             except Exception as exc:

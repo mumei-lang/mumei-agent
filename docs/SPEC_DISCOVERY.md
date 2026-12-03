@@ -79,7 +79,10 @@ refinement evidence: the new artifact carries a revision chain
 (`number`/`parent_revision`/`change_reason`) and the pipeline diffs
 prior → new with the `refine-review` logic (#1497 — composed, not
 duplicated), writing `refinement-review.json` alongside the other
-outputs.
+outputs. When validation artifacts exist for both revisions, the refinement
+artifact also carries additive `validation_transitions`; missing or malformed
+validation input degrades that comparison to explicit `not_established`
+without invalidating traceability refinement evidence.
 
 - `--refine-rationales` / `--refine-approvals` are reviewer-controlled
   JSON inputs; both require `--refine-against`
