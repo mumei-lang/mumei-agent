@@ -474,8 +474,56 @@ def validate_extracted_atoms(
         },
         "atoms": atom_entries,
         "adequacy": _adequacy_block(extraction_provenance),
-        "extraction_limitations": [
-            "solver-backed checks not_checkable: extraction atoms are not rendered to .mm in this slice"
-        ],
+        "extraction_limitations": _extraction_limitations(extraction_provenance),
         "summary": counts | {"atoms": len(atoms)},
     }
+
+
+def _extraction_limitations(extraction_provenance: str) -> list[dict]:
+    """Typed classification of what this extraction artifact cannot evidence.
+
+    Every entry is explicit rather than omitted: consumers must not have to
+    guess whether a missing capability means "checked and fine" or "never
+    evaluated". kinds:
+    - extraction_gap: evidence the extraction lane structurally cannot produce here
+    - unsupported_assumption: an assumption the consumer must accept for the
+      deterministic findings to mean anything — flagged, never silently made
+    - missing_traceability: requirement links absent from the input"""
+    limitations = [
+        {
+            "kind": "extraction_gap",
+            "detail": "solver-backed checks not_checkable: extraction atoms are not rendered to .mm in this slice",
+            "affected_checks": ["precondition_satisfiability", "postcondition_vacuity"],
+        },
+        {
+            "kind": "unsupported_assumption",
+            "detail": (
+                "clauses are treated as text for deterministic checks; their meaning in the host "
+                "language semantics is not modeled, so a clause that is vacuous in host semantics "
+                "but not textually literal-true is not detected"
+            ),
+        },
+        {
+            "kind": "unsupported_assumption",
+            "detail": (
+                "clause duplicates and disconnectedness are judged on normalized text; "
+                "semantically equivalent but textually different clauses are not detected"
+            ),
+        },
+        {
+            "kind": "missing_traceability",
+            "detail": "no requirement-traceability links were provided with this input; findings report per atom only",
+        },
+    ]
+    if extraction_provenance == "llm":
+        limitations.append(
+            {
+                "kind": "extraction_gap",
+                "detail": (
+                    "LLM extraction fidelity is itself unverified: clauses may paraphrase or omit "
+                    "host-code behavior, so even internally valid findings do not evidence the "
+                    "specification matches the source"
+                ),
+            }
+        )
+    return limitations

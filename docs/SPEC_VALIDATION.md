@@ -30,6 +30,14 @@ Solver-backed checks run `mumei verify --json --enable-vacuity-check` once per f
 - Atom status is conservative: an atom is `valid` only when every check produced positive evidence. `unknown` (evidence missing) and `not_checkable` (structurally not runnable in this lane) both cap the atom at `unknown` — missing evidence never collapses into `valid`.
 - Additive only: no audit keys, proof verdicts, fingerprints, gate order or exit-code semantics of existing surfaces change. The process exits 1 when any atom is `invalid` (evidence against the specification), 2 for operational input errors; warnings are review items and do not fail the process.
 
+## Extraction limitations
+
+Extraction-input artifacts carry a typed `extraction_limitations` list so consumers never have to guess whether a missing capability means "checked and fine" or "never evaluated":
+
+- `extraction_gap` — evidence the lane structurally cannot produce (solver checks without `.mm` rendering; LLM extraction fidelity, which is itself unverified)
+- `unsupported_assumption` — assumptions the consumer must accept for deterministic findings to mean anything (clauses analyzed as text, not host-language semantics; textual rather than semantic duplicate detection)
+- `missing_traceability` — requirement links absent; findings report per atom only
+
 ## Non-goals for this slice
 
 - Extraction-atom rendering to `.mm` for solver checks (follow-up)
