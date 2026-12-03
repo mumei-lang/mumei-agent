@@ -33,7 +33,15 @@ STRONG_SPEC = dict(
 )
 
 MUMEI_BIN = "/home/ubuntu/repos/mumei/target/debug/mumei"
-HAS_SOLVER = Path(MUMEI_BIN).is_file() or shutil.which("mumei") is not None
+def _solver_present() -> bool:
+    try:
+        return Path(MUMEI_BIN).is_file() or shutil.which("mumei") is not None
+    except OSError:
+        # CI hosts may carry an unreadable sibling path — unreadable is absent
+        return False
+
+
+HAS_SOLVER = _solver_present()
 needs_solver = pytest.mark.skipif(not HAS_SOLVER, reason="mumei binary not present in this environment")
 
 
