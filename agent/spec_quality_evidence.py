@@ -110,6 +110,65 @@ def assess_refinement_review(path: Path | None) -> dict[str, Any]:
     return {"status": "established", "reason": "weakening/dropped entries are human-reviewed", **detail}
 
 
+def assess_spec_validation(path: Path | None) -> dict[str, Any]:
+    """Consume a ``mumei-agent.spec-validation/v1`` artifact.
+
+    Tier mapping: invalid atoms are positive contradiction evidence
+    (``contradicted``); warning/unknown atoms cap at ``weak``; all-valid
+    atoms are ``established`` — internal consistency only, never adequacy,
+    per the artifact's own trust boundary.
+    """
+    if path is None or not path.exists():
+        return {"status": "not_established", "reason": "artifact not supplied"}
+    data, error = _load(path)
+    if error:
+        return {"status": "not_established", "reason": error}
+    if data.get("schema") != "mumei-agent.spec-validation/v1" or not isinstance(data.get("atoms"), list):
+        return {"status": "not_established", "reason": "not a valid mumei-agent.spec-validation/v1 artifact"}
+    atoms = data["atoms"]
+    if not atoms:
+        return {"status": "not_established", "reason": "artifact covers no atoms"}
+    statuses = [atom.get("status", "unknown") for atom in atoms if isinstance(atom, dict)]
+    detail = {"atoms": len(statuses)}
+    if "invalid" in statuses:
+        return {"status": "contradicted", "reason": "atoms contradictory per spec-validation solver evidence", **detail}
+    if "warning" in statuses or "unknown" in statuses:
+        return {"status": "weak", "reason": "atoms weak/vacuous or without positive solver evidence", **detail}
+    if all(status == "valid" for status in statuses):
+        return {"status": "established", "reason": "internal consistency established — not business/domain adequacy", **detail}
+    return {"status": "weak", "reason": "atoms not positively validated", **detail}
+
+
+def assess_contract_fidelity(path: Path | None) -> dict[str, Any]:
+    """Consume a ``mumei-agent.contract-fidelity/v1`` artifact.
+
+    The artifact's own vocabulary is mapped onto the layer tiers; its
+    internal LLM cap is preserved — ``supported`` already requires
+    deterministic extraction plus solver validation plus complete mutation
+    evidence, so an LLM-produced contract alone can never read as
+    established here.
+    """
+    if path is None or not path.exists():
+        return {"status": "not_established", "reason": "artifact not supplied"}
+    data, error = _load(path)
+    if error:
+        return {"status": "not_established", "reason": error}
+    if data.get("schema") != "mumei-agent.contract-fidelity/v1" or not isinstance(data.get("summary"), dict):
+        return {"status": "not_established", "reason": "not a valid mumei-agent.contract-fidelity/v1 artifact"}
+    summary = data["summary"]
+    total = summary.get("contracts", 0)
+    detail = {"contracts": total, "summary": {k: v for k, v in summary.items() if k != "contracts"}}
+    if not total:
+        return {"status": "not_established", "reason": "artifact covers no contracts", **detail}
+    if summary.get("contradicted"):
+        return {"status": "contradicted", "reason": "contracts contradicted by sensitivity/coverage evidence", **detail}
+    if summary.get("unsupported"):
+        return {"status": "unsupported", "reason": "contracts unsupported by the evidence layers", **detail}
+    if summary.get("weak") or summary.get("needs_review"):
+        return {"status": "weak", "reason": "contracts weak or needing review — LLM-produced contracts cap here without independent evidence", **detail}
+    return {"status": "established", "reason": "contracts supported — sensitivity evidence, not semantic equivalence", **detail}
+
+
 def assess_spec_quality(evidence_dir: str | Path) -> dict[str, Any]:
     """Assess all layers from a directory of evidence artifacts.
 
@@ -121,9 +180,9 @@ def assess_spec_quality(evidence_dir: str | Path) -> dict[str, Any]:
         "requirement_traceability": assess_traceability(base / "traceability.json"),
         "spec_refinement_review": assess_refinement_review(base / "refinement-review.json"),
     }
-    for layer in ("spec_validation", "contract_fidelity"):
-        layers[layer] = {"status": "not_established", "reason": "artifact type not yet produced by the pipeline"}
-    worst_order = ("not_established", "unsupported", "weak", "established")
+    layers["spec_validation"] = assess_spec_validation(base / "spec-validation.json")
+    layers["contract_fidelity"] = assess_contract_fidelity(base / "contract-fidelity.json")
+    worst_order = ("contradicted", "not_established", "unsupported", "weak", "established")
     statuses = [layer["status"] for layer in layers.values()]
     overall = "established"
     for status in worst_order:
