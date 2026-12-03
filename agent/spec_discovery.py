@@ -445,6 +445,12 @@ def main(args) -> None:
 
                 before_validation = json.loads(validation_path.read_text(encoding="utf-8"))
                 transitions = compare_validation_revisions(before_validation, replacement_validation)
+                from agent.spec_refinement_candidates import generate_candidates
+
+                v1_candidates = generate_candidates(
+                    validation=replacement_validation,
+                    validation_ref={"path": "spec-validation-v1.json"},
+                )
 
             report, _refusal = build_loop_report(
                 traceability_path=traceability_path,
@@ -457,6 +463,7 @@ def main(args) -> None:
                 replacement_draft_bytes=replacement_bytes,
                 replacement_validation_path=replacement_validation_path,
                 validation_transitions=transitions,
+                replacement_candidates=v1_candidates if args.replacement_draft else None,
             )
             problems = validate_loop_report(report)
             if problems:

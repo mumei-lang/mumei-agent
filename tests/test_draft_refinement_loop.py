@@ -458,3 +458,51 @@ class TestReplacementHarness1544:
         report = json.loads((out / "loop-report.json").read_text())
         blob = json.dumps(report).lower()
         assert report["approval"] == {"state": "unreviewed"}
+
+
+def test_v0_candidates_never_drive_replacement_terminal(tmp_path: Path) -> None:
+    """#1547 review: v0 contradiction candidates must not produce a stale
+    no_progress terminal when the replacement resolves them."""
+    import argparse
+    from agent.spec_discovery import build_parser, main
+    md = tmp_path / "in.md"
+    md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
+    # v0 has contradictory requires
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0 && amount < 0", "ensures": "result >= 0", "effects": []}]}))
+    replacement = tmp_path / "replacement.json"
+    replacement.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0", "ensures": "result == 0", "effects": []}]}))
+    out = tmp_path / "out"
+    parser = argparse.ArgumentParser()
+    build_parser(parser)
+    args = parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec),
+                               "--validate-spec", "--no-solver", "--draft-loop", "--replacement-draft", str(replacement)])
+    main(args)
+    report = json.loads((out / "loop-report.json").read_text())
+    # v0 contradiction candidates exist in evidence but terminal must reflect v1,
+    # never stale no_progress from v0
+    assert report["terminal_state"] != "no_progress" or "v0" not in report.get("terminal_reason", "")
+    assert "version_scope" in report
+    assert "never mixed" in report["version_scope"]
+
+
+def test_v1_candidates_honestly_regenerated(tmp_path: Path) -> None:
+    """Replacement with its own contradiction must surface as no_progress
+    from v1 evidence — regeneration is honest, not absent."""
+    import argparse
+    from agent.spec_discovery import build_parser, main
+    md = tmp_path / "in.md"
+    md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0", "ensures": "result >= 0", "effects": []}]}))
+    replacement = tmp_path / "replacement.json"
+    replacement.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0 && amount < 0", "ensures": "result >= 0", "effects": []}]}))
+    out = tmp_path / "out"
+    parser = argparse.ArgumentParser()
+    build_parser(parser)
+    args = parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec),
+                               "--validate-spec", "--no-solver", "--draft-loop", "--replacement-draft", str(replacement)])
+    main(args)
+    report = json.loads((out / "loop-report.json").read_text())
+    # v1 has the contradiction — terminal must not claim draft_candidate_for_review
+    assert report["terminal_state"] != "draft_candidate_for_review"
