@@ -20,6 +20,11 @@ from agent.audit_baseline import (
     active_findings,
     has_unbaselined_refuted_without_findings,
 )
+from agent.audit_findings import (
+    _is_encoding_gap,
+    _is_malformed,
+    _violation_tier,
+)
 from agent.audit_models import AuditDirectoryResult, AuditResult
 
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
@@ -32,6 +37,14 @@ _RULES = {
         "name": "VerificationViolation",
         "shortDescription": {"text": "Evidence against the audited code"},
         "defaultConfiguration": {"level": "error"},
+        "properties": {
+            # This rule spans tiers: deterministic/native-replay rows are
+            # verified defect evidence in any lane, while solver-backed rows
+            # in an LLM-extraction lane are hypotheses about the code. Read
+            # the per-result mumei:evidence_tier property — the rule alone
+            # does not establish the tier.
+            "mumei:tier_note": "per-result evidence tier varies by extraction lane"
+        },
     },
     "mumei.audit/spec-health": {
         "name": "SpecHealthDiagnostic",
@@ -146,6 +159,7 @@ def sarif_document(result: AuditResult | AuditDirectoryResult) -> dict:
                 _redact_message(error, [result.source_dir]),
                 result.source_dir,
                 None,
+                evidence_tier="environment",
                 baseline_state=_baseline_state(
                     baseline_states,
                     _redact_message(error, [result.source_dir]),
@@ -160,6 +174,11 @@ def sarif_document(result: AuditResult | AuditDirectoryResult) -> dict:
             _file_sarif_results(result, baseline_states=baseline_states)
         )
 
+    tier_counts: dict[str, int] = {}
+    for row in results:
+        tier = (row.get("properties") or {}).get("mumei:evidence_tier")
+        if tier:
+            tier_counts[tier] = tier_counts.get(tier, 0) + 1
     return {
         "$schema": SARIF_SCHEMA,
         "version": SARIF_VERSION,
@@ -174,6 +193,12 @@ def sarif_document(result: AuditResult | AuditDirectoryResult) -> dict:
                             for rule_id, rule in _RULES.items()
                         ],
                     }
+                },
+                # Run-level tier totals so a consumer can weight a review
+                # queue without re-walking every result — defect evidence
+                # first, hypotheses and diagnostics visibly separate.
+                "properties": {
+                    "mumei:evidence_tier_counts": dict(sorted(tier_counts.items()))
                 },
                 "results": results,
             }
@@ -201,6 +226,7 @@ def _file_sarif_results(
 ) -> list[dict]:
     output: list[dict] = []
     baseline_states = baseline_states or {}
+    llm_extraction = getattr(result, "spec_extraction_llm", False)
     output.extend(
         _finding_result(
             "mumei.audit/verification-violation",
@@ -208,6 +234,7 @@ def _file_sarif_results(
             _redact_message(violation, [result.source_file]),
             result.source_file,
             None,
+            evidence_tier=_violation_tier(violation, llm_extraction),
             baseline_state=_baseline_state(
                 baseline_states,
                 _redact_message(violation, [result.source_file]),
@@ -224,6 +251,11 @@ def _file_sarif_results(
             _redact_message(issue, [result.source_file]),
             result.source_file,
             None,
+            evidence_tier=(
+                "environment" if _is_malformed(issue)
+                else "unsupported_extraction" if _is_encoding_gap(issue)
+                else "spec_quality"
+            ),
             baseline_state=_baseline_state(
                 baseline_states,
                 _redact_message(issue, [result.source_file]),
@@ -240,6 +272,7 @@ def _file_sarif_results(
             _redact_message(gap, [result.source_file]),
             result.source_file,
             None,
+            evidence_tier="spec_quality",
             baseline_state=_baseline_state(
                 baseline_states,
                 _redact_message(gap, [result.source_file]),
@@ -264,6 +297,7 @@ def _file_sarif_results(
             _redact_message(error, [result.source_file]),
             result.source_file,
             None,
+            evidence_tier="environment",
             baseline_state=_baseline_state(
                 baseline_states,
                 _redact_message(error, [result.source_file]),
@@ -338,6 +372,7 @@ def _trusted_atom_sarif_results(
                 + (f": {atom.get('atom')}" if atom.get("atom") else ""),
                 source,
                 line if type(line) is int and line > 0 else None,
+                evidence_tier="spec_quality",
                 baseline_state=_baseline_state(
                     baseline_states or {},
                     "trusted atom bypasses Z3 verification"
@@ -357,6 +392,7 @@ def _finding_result(
     source_file: str,
     line: int | None,
     *,
+    evidence_tier: str | None = None,
     baseline_state: str | None = None,
 ) -> dict:
     text = str(message)
@@ -374,6 +410,12 @@ def _finding_result(
         "locations": [{"physicalLocation": physical_location}],
         "partialFingerprints": {"mumeiAuditFinding/v1": fingerprint},
     }
+    if evidence_tier:
+        # SARIF consumers filter or group on the property bag — one rule
+        # (verification-violation) spans tiers depending on the extraction
+        # lane, so the tier cannot live in rule metadata and must ride on
+        # the result itself.
+        row["properties"] = {"mumei:evidence_tier": evidence_tier}
     if baseline_state:
         row["baselineState"] = baseline_state
         if baseline_state == "unchanged":
