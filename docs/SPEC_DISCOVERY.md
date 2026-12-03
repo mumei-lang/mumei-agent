@@ -126,8 +126,14 @@ touches the network. Iteration is justified only by contradiction/vacuity
 machine evidence; clean drafts are never rewritten speculatively.
 
 `--llm-replacement` additionally calls the configured LLM backend — only
-when iteration is justified. The prompt contains exactly the artifact
-content: no secrets, no environment dumps, no checkout-local paths. LLM
+when iteration is justified. The prompt is exactly the full
+replacement-input artifact: no environment variables or credentials are
+intentionally included, but the draft text itself is transmitted to the
+configured endpoint — never use this flow on secret-bearing drafts. The
+generation outcome (configured / backend failure / malformed output / not
+justified, never secret values) is recorded machine-readably in the loop
+report, and an opted-in-but-failed generation terminates as
+`input_not_established`, never as silent v0 fallback. LLM
 output is untrusted draft bytes only: parsed and schema-checked as JSON,
 never executed, never adopted, never merged into the original spec. Valid
 bytes flow through exactly the same deterministic harness path as an

@@ -347,3 +347,63 @@ class TestReviewFixes1554:
         report = json.loads((out / "loop-report.json").read_text())
         v1 = next(v for v in report["draft_versions"] if v["version"] == 1)
         assert v1["source"] == "operator-supplied replacement draft"
+
+
+class TestGenerationOutcomeReview:
+    def test_unconfigured_backend_records_machine_readable_outcome(self, tmp_path: Path, monkeypatch) -> None:
+        """#1554 review 4: opted-in but failed generation is machine-readable
+        in the report and terminal is input_not_established, not silent fallback."""
+        monkeypatch.delenv("LLM_API_KEY", raising=False)
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        out, _ = _pipeline(tmp_path, "--llm-replacement")
+        report = json.loads((out / "loop-report.json").read_text())
+        gen = report["replacement_generation"]
+        assert gen["opted_in"] is True
+        assert gen["outcome"] in ("backend_not_configured", "not_justified")
+        assert SECRET_SENTINEL not in json.dumps(gen)
+        if gen["outcome"] != "not_justified":
+            assert report["terminal_state"] == "input_not_established"
+            assert "no usable replacement bytes" in report["terminal_reason"]
+
+    def test_malformed_output_recorded(self, tmp_path: Path, monkeypatch) -> None:
+        import pytest
+        from tests.test_spec_discovery import _solver_binary
+        binary = _solver_binary()
+        if binary is None:
+            pytest.skip("solver binary unavailable")
+        monkeypatch.setenv("MUMEI_BIN", binary)
+        monkeypatch.setenv("LLM_API_KEY", SECRET_SENTINEL)
+        from agent import draft_replacement_input as dri
+        monkeypatch.setattr(dri, "request_replacement", lambda provider, artifact, *, model: None)
+        monkeypatch.setattr("agent.llm_provider.OpenAILLMProvider", lambda config: object())
+        md = tmp_path / "in.md"
+        md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
+        spec = tmp_path / "spec.json"
+        spec.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "false", "ensures": "result >= 0", "effects": []}]}))
+        out = tmp_path / "out"
+        parser = argparse.ArgumentParser()
+        build_parser(parser)
+        main(parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec),
+                                "--validate-spec", "--draft-loop", "--llm-replacement"]))
+        report = json.loads((out / "loop-report.json").read_text())
+        assert report["replacement_generation"]["outcome"] == "malformed_or_schema_invalid_output"
+        assert report["terminal_state"] == "input_not_established"
+        assert "machinery" not in report["terminal_reason"]
+
+    def test_no_machinery_vocabulary_gone(self, tmp_path: Path) -> None:
+        """Review 4: the stale 'no replacement-draft machinery' claim is gone
+        from every terminal path — the implementation has the machinery."""
+        out, _ = _pipeline(tmp_path)
+        report = json.loads((out / "loop-report.json").read_text())
+        assert "no replacement-draft machinery" not in report["terminal_reason"]
+
+    def test_prompt_is_full_artifact(self) -> None:
+        """#1554 review 5: prompt is exactly the full artifact — no subset
+        discrepancy between docs and implementation."""
+        artifact = build_replacement_input(draft_bytes=b"{}", validation={}, candidates=_candidates(), classification=None, created_at="now")
+        messages = build_messages(artifact)
+        payload = json.loads(messages[1]["content"])
+        assert payload["boundary"] == artifact["boundary"]
+        assert payload["prohibitions"] == artifact["prohibitions"]
+        assert payload["schema"] == artifact["schema"]
+        assert "never use this flow on secret-bearing drafts" in payload["boundary"]

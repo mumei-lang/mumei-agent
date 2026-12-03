@@ -33,7 +33,10 @@ PROHIBITIONS = (
 BOUNDARY = (
     "the replacement input and any LLM response are untrusted draft material only — "
     "never evidence, never approval, never adoption. Only independently re-validated "
-    "machine artifacts are evidence about a draft as written"
+    "machine artifacts are evidence about a draft as written. When the LLM backend is "
+    "called, the full artifact including the draft text is transmitted to the configured "
+    "endpoint — no environment variables or credentials are intentionally included, but "
+    "the draft text itself is sent, so never use this flow on secret-bearing drafts"
 )
 
 
@@ -136,15 +139,12 @@ def _quote_findings(validation: dict) -> list[dict]:
 
 
 def build_messages(artifact: dict) -> list[dict]:
-    """Chat messages for the LLM backend. Content is exactly the artifact:
-    machine evidence quotes, draft text, prohibitions — never secrets,
-    environment dumps, checkout-local sensitive paths, or unrelated files."""
-    user = json.dumps({
-        "instructions": artifact["instructions"],
-        "prohibitions": artifact["prohibitions"],
-        "machine_evidence": artifact["machine_evidence"],
-        "draft": artifact["draft_text"],
-    }, ensure_ascii=False)
+    """Chat messages for the LLM backend. Content is exactly the full
+    replacement-input artifact — machine evidence references and quotes,
+    draft text, prohibitions, boundary. No environment variables or
+    credentials are ever intentionally included, but the draft text itself
+    is transmitted: do not use this on secret-bearing drafts."""
+    user = json.dumps(artifact, ensure_ascii=False, sort_keys=True)
     return [
         {"role": "system", "content": "You produce replacement specification drafts. Output only valid JSON with an atoms list."},
         {"role": "user", "content": user},

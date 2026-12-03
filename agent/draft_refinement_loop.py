@@ -102,9 +102,9 @@ def determine_terminal_state(
     classification: dict | None,
     candidates: dict | None,
 ) -> tuple[str, str]:
-    """Terminal state from machine evidence only. Slice 1 has no replacement
-    machinery, so defect signals that would trigger iteration terminate as
-    explicit no_progress rather than churning or guessing."""
+    """Terminal state from machine evidence only. Defect signals that would
+    trigger iteration terminate as explicit no_progress when no replacement
+    input is available — never churning or guessing."""
     atoms = validation.get("atoms") if isinstance(validation, dict) else None
     if not isinstance(atoms, list) or not atoms:
         return "input_not_established", "validation artifact covers no atoms — honest iteration impossible"
@@ -119,8 +119,8 @@ def determine_terminal_state(
         return "human_decision_required", "evidence requires a domain/specification decision the loop cannot make"
     if any(k in ("resolve_contradiction", "resolve_vacuity") for k in candidate_kinds):
         return "no_progress", (
-            "contradiction/vacuity evidence present but this slice has no replacement-draft machinery — "
-            "explicit stop rather than churn; human review required to progress"
+            "contradiction/vacuity evidence present but no replacement input is available — "
+            "iteration cannot honestly progress; explicit stop rather than churn, human review required"
         )
 
     statuses = [a.get("status") for a in atoms if isinstance(a, dict)]
@@ -150,6 +150,7 @@ def build_loop_report(
     replacement_candidates_path: Path | None = None,
     replacement_input_path: Path | None = None,
     replacement_source: str = "operator-supplied replacement draft",
+    replacement_generation: dict | None = None,
 ) -> tuple[dict, str | None]:
     """Build the terminal loop report. Returns (report, refusal_reason).
     When admission is refused the report is still emitted with
@@ -214,7 +215,19 @@ def build_loop_report(
             inputs["replacement_input"] = bound
 
     missing_inputs = draft_raw is None or validation is None or traceability is None
-    if not admitted:
+    generation_failed = (
+        replacement_generation is not None
+        and replacement_generation.get("opted_in") is True
+        and replacement_generation.get("outcome") != "bytes_obtained"
+    )
+    if generation_failed:
+        outcome = replacement_generation.get("outcome")
+        terminal, terminal_reason = "input_not_established", (
+            f"explicit LLM replacement opt-in produced no usable replacement bytes (outcome: {outcome}) — "
+            "the requested iteration input was never established; this is not a validation result, "
+            "not approval, and not evidence about any draft"
+        )
+    elif not admitted:
         terminal, terminal_reason = "input_not_established", ADMISSION_REFUSAL + f" ({admission_reason})"
     elif missing_inputs:
         terminal, terminal_reason = "input_not_established", "draft, validation, or traceability input missing or malformed — iteration impossible"
@@ -282,6 +295,7 @@ def build_loop_report(
         "iteration_bound": 3,
         "terminal_state": terminal,
         "terminal_reason": terminal_reason,
+        **({"replacement_generation": replacement_generation} if replacement_generation is not None else {}),
         "approval": {"state": "unreviewed"},
         "boundary": BOUNDARY,
     }

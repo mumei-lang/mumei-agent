@@ -436,6 +436,7 @@ def main(args) -> None:
             transitions = None
             replacement_input_path = None
             replacement_source = "operator-supplied replacement draft"
+            replacement_generation = None
             if args.generate_replacement_input or args.llm_replacement:
                 from agent.draft_replacement_input import (
                     build_replacement_input,
@@ -467,6 +468,8 @@ def main(args) -> None:
                     json.dumps(replacement_input, indent=2, ensure_ascii=False, sort_keys=True) + chr(10),
                     encoding="utf-8",
                 )
+                if args.llm_replacement:
+                    replacement_generation = {"opted_in": True, "iteration_justified": bool(replacement_input["iteration_justified"]), "outcome": "not_justified" if not replacement_input["iteration_justified"] else "pending"}
                 if args.llm_replacement and replacement_input["iteration_justified"]:
                     from agent.draft_replacement_input import request_replacement
 
@@ -476,6 +479,7 @@ def main(args) -> None:
 
                         config = AgentConfig()
                         if not config.api_key:
+                            replacement_generation["outcome"] = "backend_not_configured"
                             print("Note: --llm-replacement requested but no LLM backend configured — no replacement generated; iteration fails closed as not established", file=sys.stderr)
                         else:
                             provider = OpenAILLMProvider(config)
@@ -484,11 +488,14 @@ def main(args) -> None:
                                 replacement_bytes = llm_bytes
                                 # provenance is recorded from the call path, never
                                 # inferred from byte content — even byte-identical
-                                # output stays untrusted LLM output
-                                replacement_source = "untrusted LLM output"
+                                output_is = "untrusted LLM output"
+                                replacement_source = output_is
+                                replacement_generation["outcome"] = "bytes_obtained"
                             else:
+                                replacement_generation["outcome"] = "malformed_or_schema_invalid_output"
                                 print("Note: LLM replacement output missing/malformed/schema-invalid — fails closed, no replacement bytes used", file=sys.stderr)
                     except Exception as exc:
+                        replacement_generation["outcome"] = f"backend_failure:{type(exc).__name__}"
                         print(f"Note: LLM backend unavailable ({type(exc).__name__}) — fails closed, no replacement bytes used", file=sys.stderr)
             if args.replacement_draft:
                 rpath = Path(args.replacement_draft)
@@ -577,6 +584,7 @@ def main(args) -> None:
                 replacement_candidates_path=(staging / "spec-refinement-candidates-v1.json") if replacement_bytes is not None else None,
                 replacement_input_path=replacement_input_path,
                 replacement_source=replacement_source,
+                replacement_generation=replacement_generation,
             )
             problems = validate_loop_report(report)
             if problems:
