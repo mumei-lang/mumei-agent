@@ -524,22 +524,25 @@ def main() -> None:
                     draft_bytes=raw, detail="replacement bytes unparseable at evidence stage",
                     created_at=datetime.now(timezone.utc).isoformat(),
                 )
-                escape_artifacts.append((row["id"], ev))
+                escape_artifacts.append((row["id"], row.get("run"), ev))
                 continue
-            verifier_prov = {"mumei_bin_present": bool(_os.environ.get("MUMEI_BIN"))}
+            from agent.replacement_escape_evidence import resolve_verifier_provenance
+            bin_path = _os.environ.get("MUMEI_BIN")
+            verifier_prov = resolve_verifier_provenance(bin_path)
             ev = build_escape_evidence(
                 draft_bytes=raw, atoms=atoms,
                 verifier_provenance=verifier_prov, solver=not args.no_solver,
                 created_at=datetime.now(timezone.utc).isoformat(),
             )
-            escape_artifacts.append((row["id"], ev))
+            escape_artifacts.append((row["id"], row.get("run"), ev))
     if escape_artifacts:
         escape_dir = args.output.parent / "escape-evidence"
         escape_dir.mkdir(exist_ok=True)
         refs = []
-        for case_id, artifact in escape_artifacts:
+        for case_id, run, artifact in escape_artifacts:
             data = json.dumps(artifact, indent=2, sort_keys=True).encode()
-            fname = f"escape-evidence-{case_id}.json"
+            run_key = run
+            fname = f"escape-evidence-{case_id}-run{run_key}.json" if run_key is not None else f"escape-evidence-{case_id}.json"
             (escape_dir / fname).write_bytes(data)
             refs.append({
                 "case_id": case_id,

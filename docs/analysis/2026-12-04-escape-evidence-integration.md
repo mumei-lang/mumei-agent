@@ -40,6 +40,11 @@ into replacement-draft validation and measurement evidence.
 
 ## Limits, honestly
 
+- Verifier provenance is machine-readable: binary sha256, resolved path,
+  and source commit (or honest not_established) — required keys, validated
+  fail-closed
+- Artifact filenames are (case id, run)-scoped so multi-run cases never
+  overwrite each other
 - Coverage is two cataloged escape classes (never_success, constant_output)
   over a renderable subset — most real-world shapes are `not_established`
 - Verifier operational failure dominates in environments without a trusted

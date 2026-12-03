@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from pathlib import Path
 
 SCHEMA = "mumei-agent.replacement-escape-evidence/v1"
 
@@ -24,7 +26,7 @@ FAILURE_SEPARATION = frozenset({
     "verifier_operational_failure",
     "spec_lowering_failure",
     "malformed_draft_input",
-    "genuine_semantic_verdict",
+    "verifier_reached_semantic_verdict",
     "not_applicable_shape",
 })
 
@@ -33,6 +35,55 @@ INTERPRETATION_CEILING = (
     "specification as written — it is never routing input, adoption evidence, approval, "
     "correctness, defect detection, semantic equivalence, or proof of specification strength; "
     "absence of detected escape is never proof of absence"
+)
+
+
+def resolve_verifier_provenance(mumei_bin: str | None) -> dict:
+    """Machine-readable verifier provenance for reproduction (#1583).
+    Binary digest + resolved trusted path + source commit when discoverable —
+    never fabricated; absent components are honest not_established."""
+    import hashlib as _h
+    import subprocess
+    prov: dict = {
+        "mumei_bin_present": False,
+        "mumei_bin_sha256": "not_established — no verifier binary",
+        "mumei_bin_resolved_path": "not_established — no verifier binary",
+        "mumei_source_commit": "not_established — no verifier binary",
+    }
+    if not mumei_bin:
+        return prov
+    try:
+        binary = Path(mumei_bin)
+        data = binary.read_bytes()
+    except (OSError, PermissionError):
+        prov["mumei_bin_sha256"] = "not_established — binary unreadable"
+        prov["mumei_bin_resolved_path"] = "not_established — binary unreadable"
+        prov["mumei_source_commit"] = "not_established — binary unreadable"
+        return prov
+    prov["mumei_bin_present"] = True
+    prov["mumei_bin_sha256"] = _h.sha256(data).hexdigest()
+    try:
+        prov["mumei_bin_resolved_path"] = str(binary.resolve())
+    except OSError:
+        prov["mumei_bin_resolved_path"] = str(binary)
+    # source commit: the solver repo lives next to the binary in this workspace
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(binary.parent.parent.parent), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=10,
+        )
+        commit = result.stdout.strip()
+        if result.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", commit):
+            prov["mumei_source_commit"] = commit
+        else:
+            prov["mumei_source_commit"] = "not_established — source repo not resolvable from binary path"
+    except (OSError, subprocess.TimeoutExpired):
+        prov["mumei_source_commit"] = "not_established — source repo not resolvable from binary path"
+    return prov
+
+
+VERIFIER_PROVENANCE_KEYS = frozenset(
+    {"mumei_bin_present", "mumei_bin_sha256", "mumei_bin_resolved_path", "mumei_source_commit"}
 )
 
 
@@ -45,6 +96,15 @@ def validate_escape_evidence_artifact(artifact: object) -> list[str]:
         problems.append(f"schema must be {SCHEMA}")
     if artifact.get("interpretation_ceiling") != INTERPRETATION_CEILING:
         problems.append("interpretation_ceiling must be the exact pinned text — a weakened ceiling is structural failure")
+    prov = artifact.get("verifier_provenance")
+    if not isinstance(prov, dict):
+        problems.append("verifier_provenance missing or not an object — reproduction impossible")
+    else:
+        missing = VERIFIER_PROVENANCE_KEYS - prov.keys()
+        if missing:
+            problems.append(f"verifier_provenance missing keys: {sorted(missing)}")
+        if not isinstance(prov.get("mumei_bin_present"), bool):
+            problems.append("mumei_bin_present not a strict bool")
     blob = json.dumps(artifact)
     if "non_vacuous" in blob:
         problems.append("forbidden vocabulary non_vacuous present — absence of detected escape is never proof of specification strength")
@@ -97,8 +157,8 @@ def build_escape_evidence(
     }
     if validation_path is not None:
         binding["validation_path"] = validation_path
-    if verifier_provenance is not None:
-        binding["verifier_provenance"] = verifier_provenance
+    if verifier_provenance is None:
+        verifier_provenance = resolve_verifier_provenance(mumei_bin)
 
     invocation_failure = None
     analysis = None
@@ -123,7 +183,7 @@ def build_escape_evidence(
     else:
         for entry in analysis.get("atoms", []):
             classes = entry.get("escape_classes") or {}
-            failure_class = "genuine_semantic_verdict"
+            failure_class = "verifier_reached_semantic_verdict"
             statuses = [c.get("status") for c in classes.values() if isinstance(c, dict)]
             reasons = " ".join(str(c.get("reason") or "") for c in classes.values() if isinstance(c, dict)).lower()
             if all(s == "not_applicable" for s in statuses) and statuses:
@@ -154,6 +214,7 @@ def build_escape_evidence(
             "not_established, never silently strong"
         ),
         "input_binding": binding,
+        "verifier_provenance": dict(verifier_provenance),
         "atoms": atom_entries,
         "failure_separation": (
             "verifier operational failure, spec lowering failure, malformed draft input, "
@@ -186,6 +247,7 @@ def escape_evidence_for_malformed_draft(*, draft_bytes: bytes, detail: str, crea
             "reason": detail,
         }],
         "failure_separation": "malformed draft input is classified separately from semantic outcomes",
+        "verifier_provenance": resolve_verifier_provenance(None),
     }
     problems = validate_escape_evidence_artifact(artifact)
     if problems:

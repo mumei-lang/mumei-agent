@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 
 from agent.replacement_escape_evidence import (
+    resolve_verifier_provenance,
     INTERPRETATION_CEILING,
     OUTCOMES,
     SCHEMA,
@@ -123,7 +124,7 @@ class TestFailureSeparation:
 
     def test_failure_classes_disjoint_from_semantics(self) -> None:
         artifact = escape_evidence_for_malformed_draft(draft_bytes=b"x", detail="d", created_at="now")
-        assert artifact["atoms"][0]["failure_class"] != "genuine_semantic_verdict"
+        assert artifact["atoms"][0]["failure_class"] != "verifier_reached_semantic_verdict"
 
 
 class TestCeilingAndCoverage:
@@ -245,3 +246,84 @@ class TestCliIntegration:
         row = report["rows"][0]
         assert row["replacement_outcome"] == "validated"
         assert "escape" not in json.dumps(row.get("validation_transitions") or {})
+
+
+class TestRunIdentityAndProvenance:
+    def test_multi_run_distinct_artifacts(self, tmp_path: Path) -> None:
+        """Blocking fix: same case id across runs must not overwrite — filenames
+        and refs are (id, run)-scoped, digests verify on disk."""
+        import subprocess
+        import sys
+        from scripts.measure_replacement_iteration import build_config
+
+        rows_content = json.dumps([
+            {"id": "c1", "run": 1, "iteration_justified": True,
+             "corrected_validation_status": "invalid", "is_false_acceptance": True,
+             "is_correct_behavior": False, "routed_to_review": True},
+            {"id": "c1", "run": 2, "iteration_justified": True,
+             "corrected_validation_status": "invalid", "is_false_acceptance": True,
+             "is_correct_behavior": False, "routed_to_review": True},
+        ])
+        replacements = [
+            {"id": "c1", "run": 1, "atoms": [ATOM]},
+            {"id": "c1", "run": 2, "atoms": [ATOM]},
+        ]
+        fixture_content = json.dumps({"replacements": replacements})
+        bench = b"bench"
+        config = build_config(
+            backend_kind="fixture",
+            benchmark_fixture_sha256=hashlib.sha256(bench).hexdigest(),
+            fixture_sha256=hashlib.sha256(fixture_content.encode()).hexdigest(),
+            rows_sha256=hashlib.sha256(rows_content.encode()).hexdigest(),
+            created_at="2026-01-01T00:00:00Z",
+        )
+        (tmp_path / "config.json").write_text(json.dumps(config))
+        (tmp_path / "rows.json").write_text(rows_content)
+        (tmp_path / "bench.json").write_bytes(bench)
+        (tmp_path / "fixture.json").write_text(fixture_content)
+        out_path = tmp_path / "out.json"
+        result = subprocess.run(
+            [sys.executable, "scripts/measure_replacement_iteration.py",
+             "--config", str(tmp_path / "config.json"), "--rows", str(tmp_path / "rows.json"),
+             "--benchmark-fixture", str(tmp_path / "bench.json"),
+             "--replacement-fixture", str(tmp_path / "fixture.json"), "--output", str(out_path)],
+            capture_output=True, text=True, cwd=Path(__file__).parent.parent,
+        )
+        assert result.returncode == 0, result.stderr
+        report = json.loads(out_path.read_text())
+        artifacts = report["escape_evidence"]["artifacts"]
+        paths = [a["path"] for a in artifacts]
+        assert len(paths) == len(set(paths)), f"overwrite risk: paths not distinct: {paths}"
+        for ref in artifacts:
+            artifact_path = out_path.parent / ref["path"]
+            assert artifact_path.exists()
+            assert hashlib.sha256(artifact_path.read_bytes()).hexdigest() == ref["sha256"]
+
+    def test_provenance_required_keys(self) -> None:
+        artifact = build_escape_evidence(
+            draft_bytes=b"x", atoms=[ATOM], solver=False, created_at="2026-01-01T00:00:00Z",
+        )
+        for key in ("mumei_bin_present", "mumei_bin_sha256", "mumei_bin_resolved_path", "mumei_source_commit"):
+            assert key in artifact["verifier_provenance"]
+        assert validate_escape_evidence_artifact(artifact) == []
+
+    def test_provenance_deletion_fails_closed(self) -> None:
+        artifact = build_escape_evidence(
+            draft_bytes=b"x", atoms=[ATOM], solver=False, created_at="2026-01-01T00:00:00Z",
+        )
+        for key in ("mumei_bin_present", "mumei_bin_sha256", "mumei_bin_resolved_path", "mumei_source_commit"):
+            broken = json.loads(json.dumps(artifact))
+            del broken["verifier_provenance"][key]
+            assert validate_escape_evidence_artifact(broken), f"missing {key} must fail closed"
+        broken = json.loads(json.dumps(artifact))
+        del broken["verifier_provenance"]
+        assert validate_escape_evidence_artifact(broken)
+
+    def test_real_binary_provenance_digest(self) -> None:
+        prov = resolve_verifier_provenance("/home/ubuntu/repos/mumei/target/debug/mumei")
+        if Path("/home/ubuntu/repos/mumei/target/debug/mumei").is_file():
+            assert prov["mumei_bin_present"] is True
+            assert len(prov["mumei_bin_sha256"]) == 64
+            assert "not_established" not in prov["mumei_bin_resolved_path"]
+        else:
+            assert prov["mumei_bin_present"] is False
