@@ -566,6 +566,83 @@ def main() -> None:
         }
     report["escape_evidence"] = escape_section
 
+
+    # additive witness-sensitivity evidence (#1584): heuristic report-only,
+    # caller-supplied witnesses with verified provenance only — no synthesis.
+    witness_section = {"status": "not_produced", "reason": "no validated replacement atoms in this run"}
+    witness_artifacts = []
+    if report.get("rows") and not args.no_solver:
+        import os as _os2
+        import shutil as _shutil2
+        from datetime import datetime, timezone
+
+        from agent.replacement_witness_evidence import build_witness_evidence, resolve_witness_provenance
+        # single resolution shared by provenance and analysis — never diverges
+        resolved_bin_w = _os2.environ.get("MUMEI_BIN") or _shutil2.which("mumei")
+        witnesses_index: dict = {}
+        if args.replacement_fixture is not None:
+            try:
+                fixture_payload = json.loads(args.replacement_fixture.read_bytes())
+                for entry in fixture_payload.get("replacements") or []:
+                    if isinstance(entry, dict) and isinstance(entry.get("witnesses"), list):
+                        witnesses_index[(entry.get("id"), entry.get("run"))] = entry["witnesses"]
+            except (OSError, ValueError):
+                witnesses_index = {}  # malformed fixture already fails closed upstream
+        for row in report["rows"]:
+            if row.get("replacement_outcome") != "validated":
+                continue
+            if backend is None:
+                continue
+            raw = backend.replacement_for(row["id"], row.get("run"))
+            if raw is None:
+                continue
+            try:
+                payload = json.loads(raw)
+                atoms = payload.get("atoms") or []
+            except (ValueError, AttributeError):
+                continue  # malformed drafts surface in their own failure class upstream; witness analysis needs parseable atoms
+            witnesses = witnesses_index.get((row["id"], row.get("run"))) or []
+            pairs = []
+            for index, atom in enumerate(atoms):
+                witness = witnesses[index] if index < len(witnesses) and isinstance(witnesses[index], dict) else None
+                pairs.append((atom, witness))
+            if not pairs:
+                continue
+            try:
+                ev = build_witness_evidence(
+                    draft_bytes=raw, atom_witness_pairs=pairs,
+                    solver_bin=resolved_bin_w,
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                )
+            except ValueError:
+                continue  # never ship invalid artifacts
+            ev["verifier_provenance"] = resolve_witness_provenance(resolved_bin_w)
+            witness_artifacts.append((row["id"], row.get("run"), ev))
+    if witness_artifacts:
+        witness_dir = args.output.parent / "witness-evidence"
+        witness_dir.mkdir(exist_ok=True)
+        refs = []
+        for case_id, run, artifact in witness_artifacts:
+            data = json.dumps(artifact, indent=2, sort_keys=True).encode()
+            fname = f"witness-evidence-{case_id}-run{run}.json" if run is not None else f"witness-evidence-{case_id}.json"
+            (witness_dir / fname).write_bytes(data)
+            refs.append({
+                "case_id": case_id,
+                "path": f"witness-evidence/{fname}",
+                "sha256": hashlib.sha256(data).hexdigest(),
+                # per-atom states, never aggregated — mixed states must not
+                # look uniform via the first atom
+                "atom_states": [
+                    {"atom": entry.get("atom", "unknown"), "state": entry.get("state", "analysis_aborted")}
+                    for entry in artifact.get("atoms", [])
+                ],
+            })
+        witness_section = {
+            "status": "produced",
+            "artifacts": refs,
+            "note": "additive heuristic report-only evidence — never routing input, adoption evidence, approval, correctness, defect detection, semantic equivalence, or vacuity evidence; no witness synthesis",
+        }
+    report["witness_evidence"] = witness_section
     if report.get("rows") is not None:
         from scripts.aggregate_replacement_measurement import aggregate_rows
 
