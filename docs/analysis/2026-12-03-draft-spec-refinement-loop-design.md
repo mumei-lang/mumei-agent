@@ -21,7 +21,7 @@ No resulting contract is adopted automatically. The loop produces a better-revie
 
 An LLM-written contract begins as an **unapproved draft**. Replacing or discarding that draft before adoption is not a specification weakening event in the hazardous sense, because there is no trusted prior specification to weaken. The hazard begins only after a reviewer or downstream consumer treats a draft as adopted.
 
-Therefore the loop must maintain two disjoint regimes:
+Therefore the loop must maintain two disjoint regimes. The machine representation must be fail-closed: the loop may run only when the input draft carries an explicit machine-readable `unreviewed`/draft state in the traceability or refinement-review vocabulary. Absence of that marker, an unknown state, or any reviewed/adopted state is not a draft and must refuse to run. Slice 2 must reuse the existing refinement-review approval vocabulary rather than inventing a parallel state machine:
 
 | regime | permissible automation | required evidence |
 |---|---|---|
@@ -60,7 +60,7 @@ Consequence: the loop must not claim that iterating until validation is clean es
 | counterexample / implementation-defect candidate | `human_decision_required` | the counterexample does not distinguish implementation defect from specification defect |
 | solver limitation / not_checkable | `solver_limitation_no_candidate`; no rewrite | inability to check is not evidence against the draft |
 | unknown / incomplete evidence | explicit no-progress or human review, not churn | missing evidence must not cause speculative edits |
-| deterministic informativeness warning | review note only; never sole rewrite trigger | benchmark evidence shows anti-correlated adoption noise |
+| deterministic informativeness warning | review note only; never a rewrite trigger, sole or contributing | benchmark evidence shows anti-correlated adoption noise; it may be surfaced for review but must not influence iteration control flow |
 | clean internal validation | stop as `draft_candidate_for_review` | internal consistency only; still no adoption or adequacy |
 
 A signal may trigger at most one iteration per draft version. Repeating the same signal class with no new external evidence must terminate as `no_progress`, not loop until the verifier is appeased.
