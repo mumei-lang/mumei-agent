@@ -1,0 +1,45 @@
+# Specification validation artifact
+
+`mumei-agent validate-spec-artifact` emits the additive `mumei-agent.spec-validation/v1` artifact ([mumei-agent#1483](https://github.com/mumei-lang/mumei-agent/issues/1483)): a classification of whether a candidate specification is internally useful *before* implementation verification is treated as adoption evidence.
+
+```bash
+uv run python -m agent validate-spec-artifact --spec-file contracts.mm
+uv run python -m agent validate-spec-artifact --extraction-json extracted.json --extraction-provenance llm
+```
+
+## What it checks
+
+Per atom, with statuses drawn from `valid` / `warning` / `invalid` / `unknown` / `not_checkable`:
+
+| Check | Basis | Meaning |
+|---|---|---|
+| `precondition_satisfiability` | solver | `invalid` when the requires clause is unsatisfiable (solver `requires_unsat`); `unknown` when solver evidence is missing — never a silent pass |
+| `postcondition_vacuity` | solver | `warning` when the verifier's vacuity mutation analysis reports surviving mutants; `unknown` when the analysis never ran |
+| `clause_informativeness` | deterministic | literal `requires: true` (non-informative) and `ensures: true` (vacuous) are warnings; literal `requires: false` is invalid |
+| `duplicate_clauses` | deterministic | exact duplicates after whitespace normalization |
+| `disconnected_clauses` | deterministic | conservative: an ensures clause referencing neither `result` nor any parameter — only the clear case is flagged |
+
+Solver-backed checks run `mumei verify --json --enable-vacuity-check` once per file and map diagnostics back per atom. Only evidence *about the specification* is extracted — a failing body is not a spec defect. When a requires contradiction aborts the proof attempt, vacuity is honestly `unknown` because the mutation analysis never ran. When the verifier completes with overall success and no diagnostic for an atom, that is positive evidence (the run includes requires-unsat detection and vacuity analysis), not absence of evidence.
+
+## Trust boundary
+
+- The artifact classifies the specification **as written**. It never rewrites, weakens or strengthens the specification.
+- `adequacy` is always explicit `not_checkable`: host-domain adequacy — whether the specification says the *right* thing — requires human/domain evidence. Mathematical verification can only establish internal coherence.
+- An LLM-extracted specification is never promoted to adequacy because a solver accepts it; solver acceptance covers internal coherence of the extracted model only. Extraction provenance (`deterministic`/`llm`) is recorded in the artifact.
+- Fail closed: missing solver evidence is `unknown`/`not_checkable`, never `valid`; extraction inputs that cannot be rendered to `.mm` in this slice carry solver checks as explicit `not_checkable` rather than omitting them.
+- Atom status is conservative: an atom is `valid` only when every check produced positive evidence. `unknown` (evidence missing) and `not_checkable` (structurally not runnable in this lane) both cap the atom at `unknown` — missing evidence never collapses into `valid`.
+- Additive only: no audit keys, proof verdicts, fingerprints, gate order or exit-code semantics of existing surfaces change. The process exits 1 when any atom is `invalid` (evidence against the specification), 2 for operational input errors; warnings are review items and do not fail the process.
+
+## Extraction limitations
+
+Extraction-input artifacts carry a typed `extraction_limitations` list so consumers never have to guess whether a missing capability means "checked and fine" or "never evaluated":
+
+- `extraction_gap` — evidence the lane structurally cannot produce (solver checks without `.mm` rendering; LLM extraction fidelity, which is itself unverified)
+- `unsupported_assumption` — assumptions the consumer must accept for deterministic findings to mean anything (clauses analyzed as text, not host-language semantics; textual rather than semantic duplicate detection)
+- `missing_traceability` — requirement links absent; findings report per atom only
+
+## Non-goals for this slice
+
+- Extraction-atom rendering to `.mm` for solver checks (follow-up)
+- Requirement-traceability link resolution (atoms report `not_linked` unless links are provided)
+- Automatic specification repair of any kind

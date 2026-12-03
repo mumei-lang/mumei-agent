@@ -18,3 +18,7 @@ tools/go-types/go-types
 /tools/ts-bindings/node_modules/
 tests/fixtures/.mumei/
 tests/fixtures/.mumei_cache
+
+# verifier cache artifacts from local validation runs
+.mumei/
+.mumei_cache

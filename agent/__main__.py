@@ -16,6 +16,7 @@ _SUBCOMMANDS = {
     "extract-spec",
     "mine-requirements",
     "validate-spec",
+    "validate-spec-artifact",
     "validate-code",  # deprecated verify-foreign is integrated here.
     "validate-spec-to-code",
     "validate-code-to-spec",
@@ -319,6 +320,24 @@ def main() -> None:
         build_validate_spec_parser(parser)
         args = parser.parse_args(argv[1:])
         main_validate_spec(args)
+    elif command == "validate-spec-artifact":
+        import argparse
+        from agent.spec_validation_cli import (
+            build_parser as spec_validation_build_parser,
+            main as spec_validation_main,
+        )
+
+        parser = argparse.ArgumentParser(
+            prog="python -m agent validate-spec-artifact",
+            description=(
+                "Emit the additive mumei-agent.spec-validation/v1 artifact: "
+                "consistency, vacuity and adequacy-boundary checks for a .mm "
+                "specification or an extraction fixture."
+            ),
+        )
+        spec_validation_build_parser(parser)
+        args = parser.parse_args(argv[1:])
+        spec_validation_main(args)
     elif command == "validate-code":
         import argparse
         from agent.cross_validation import (

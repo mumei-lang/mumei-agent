@@ -213,6 +213,7 @@ jobs:
               tests/test_proliferate_sibling_lemmas.py::test_real_mumei_claims_exposes_g4_grade \
               tests/test_verify_schedule.py::test_exported_triple_passes_the_real_claim_gate \
               tests/test_body_port.py::test_porter_verifies_with_mumei \
+              tests/test_spec_validation.py \
               tests/test_erosion_binary_integration.py::test_real_mumei_erosion_binary_detects_weakened_contract_and_body_only_change \
               -m "not integration" \
               -v --tb=short --junitxml=real-core-unmarked-junit.xml
