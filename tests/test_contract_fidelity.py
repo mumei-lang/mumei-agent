@@ -170,3 +170,15 @@ def test_cli_unreadable_input_is_operational_error() -> None:
         text=True,
     )
     assert proc.returncode == 2
+
+
+def test_mutation_attribution_atoms_without_coverage_not_supported() -> None:
+    """Mutation suites attributed to other atoms cannot evidence this contract."""
+    out = assess_one("mutation_blind")
+    assert out["status"] != "supported"
+
+
+def test_unattributed_mutations_cover_all_atoms() -> None:
+    unattributed = [{"mutation_id": "m", "should_reject": True, "observed": "rejected"}]
+    out = assess_one("strong_deterministic", mutations=unattributed)
+    assert out["status"] == "supported"

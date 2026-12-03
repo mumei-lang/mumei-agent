@@ -104,7 +104,18 @@ def assess_contract(
     mutation_accepted: list[str] = []
     mutation_missing = False
     if mutations is not None:
+        # mutations apply to this contract when unattributed, or when their
+        # atoms intersect the contract's atoms; unattributed mutation suites
+        # cannot evidence atoms they were never run against
+        contract_atoms = set(contract.get("atoms", []))
+        relevant = []
         for mut in mutations:
+            mut_atoms = mut.get("atoms")
+            if mut_atoms is None or contract_atoms & set(mut_atoms):
+                relevant.append(mut)
+        if contract_atoms and not any(set(mut.get("atoms") or contract_atoms) & contract_atoms for mut in mutations):
+            mutation_missing = True
+        for mut in relevant:
             if mut.get("should_reject") and mut.get("observed") == "accepted":
                 mutation_accepted.append(mut.get("mutation_id", "?"))
             elif mut.get("observed") in (None, "not_run"):
