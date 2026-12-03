@@ -354,3 +354,62 @@ class TestLineageWithRetries:
         dup["draft_sha256"] = "e" * 64
         bad["rounds"].append(dup)
         assert any("same version" in p for p in validate_series(bad))
+
+class TestBurdenCoverage:
+    def test_partial_coverage_never_established(self):
+        # reproduction shape: v0 burden present, v1 missing, v2 present
+        val = {0: {"validation_outcome": "validation_completed", "candidates": candidates("resolve_contradiction"),
+                   "terminal_state": "no_progress", "burden": None},
+               1: {"validation_outcome": "validation_completed", "candidates": no_candidates(),
+                   "terminal_state": "draft_candidate_for_review", "burden": 30}}
+        initial = {"candidates": candidates("resolve_contradiction"), "terminal_state": "no_progress", "burden": 10}
+        series = run(ScriptedProvider({}, val), initial=initial)
+        assert series["versions"] == 3
+        assert series["burden_established"] is False
+        cov = series["burden_coverage"]
+        assert cov["partial"] is True
+        assert cov["missing_versions"] == [1]
+        assert cov["covered_versions"] == 2 and cov["total_versions"] == 3
+        # per-version presence machine-readable
+        pv = {e["version_index"]: e["burden"] for e in series["burden_per_version"]}
+        assert pv[0] == 10 and pv[1] is None and pv[2] == 30
+        assert validate_series(series) == []
+
+    def test_sparse_series_marked_established_is_malformed(self):
+        import copy
+        series = run(ScriptedProvider({}, {}))
+        bad = copy.deepcopy(series)
+        bad["burden_established"] = True
+        bad["burden_coverage"]["missing_versions"] = [1]
+        assert any("partial coverage" in p for p in validate_series(bad))
+
+    def test_missing_coverage_field_rejected(self):
+        series = run(ScriptedProvider({}, {}))
+        bad = {k: v for k, v in series.items() if k != "burden_coverage"}
+        assert validate_series(bad)
+
+    def test_complete_coverage_established(self):
+        series = run(ScriptedProvider({}, {}))
+        assert series["burden_established"] is True
+        assert series["burden_coverage"]["partial"] is False
+        assert series["burden_series"] == [3, 5]
+
+class TestInitialDraftAnchor:
+    def test_v0_digest_pinned_in_series(self):
+        series = run(ScriptedProvider({}, {}))
+        assert series["initial_draft_sha256"] == sha256_text("draft-v0")
+        assert series["rounds"][0]["parent_draft_sha256"] == series["initial_draft_sha256"]
+
+    def test_v1_parent_mismatch_against_anchor_rejected(self):
+        import copy
+        series = run(ScriptedProvider({}, {}))
+        bad = copy.deepcopy(series)
+        bad["rounds"][0]["parent_draft_sha256"] = "f" * 64
+        assert any("pinned initial draft" in p for p in validate_series(bad))
+
+    def test_missing_anchor_rejected(self):
+        import copy
+        series = run(ScriptedProvider({}, {}))
+        bad = copy.deepcopy(series)
+        del bad["initial_draft_sha256"]
+        assert any("unanchored" in p for p in validate_series(bad))

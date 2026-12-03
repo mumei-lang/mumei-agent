@@ -59,6 +59,26 @@ The fixture-driven measurement surfaced design-relevant behaviors worth recordin
 5. **Semantic outcomes are per-round, not per-series.** A series can contain both
    a regression round and a later resolution round; series-level aggregation must
    preserve the round-level partition rather than collapse to a verdict.
+6. **Sparse burden series must never read as complete.** Per-version burden
+   presence/absence is machine-readable (`burden_per_version`, `burden_coverage`);
+   `burden_established` is true only when every committed version carries a numeric
+   burden. A series with partial coverage carrying a sparse numeric list is
+   indistinguishable from a complete one without per-version presence tracking —
+   the failure mode independent review caught.
+7. **v0 needs its own anchor.** Without `initial_draft_sha256` in the series record,
+   a series with zero iterations leaves the initial draft entirely unanchored, and
+   even with iterations v1's parent binding could not be checked against an
+   independent pin. The pin is now mandatory and validated against v1's parent digest.
+   Residual limitation: for a zero-iteration series the anchor binds nothing further —
+   consumers verifying the initial draft must still match it against the pinned digest
+   externally.
+
+## Clarifications
+
+- `input_not_established` is both a final terminal state and capped at 1: the cap is
+  fixed at exactly 1 (`max_input_not_established_rounds` default) and exists for
+  defense in depth against drivers that misclassify the state as retryable — the two
+  mechanisms never conflict, because both produce immediate termination.
 
 ## Boundary
 

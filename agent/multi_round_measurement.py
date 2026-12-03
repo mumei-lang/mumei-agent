@@ -94,7 +94,9 @@ def measure_series(
         raise ValueError("config rejected fail-closed: " + "; ".join(config_problems))
 
     rounds: list[dict] = []
-    burden_series: list[float] = []
+    # burden presence tracked per committed version — a sparse numeric series must
+    # never read as a complete monotone series
+    burden_entries: list[dict] = []
     accounting = {
         "semantic": {},
         "infrastructure": {},
@@ -110,21 +112,35 @@ def measure_series(
     }
 
     def record_stop(reason: str) -> dict:
+        committed = [e for e in burden_entries]
+        numeric = [e["burden"] for e in committed if e["burden"] is not None]
+        missing = [e["version_index"] for e in committed if e["burden"] is None]
+        complete = bool(committed) and not missing
         series = {
             "schema": SCHEMA,
+            "initial_draft_sha256": sha256_text(initial_draft),
             "rounds": rounds,
             "stop_reason": reason,
             "versions": len(drafts),
-            "burden_series": burden_series,
-            "burden_established": bool(burden_series) and all(b is not None for b in burden_series),
+            # burden_series exists only when every committed version carries a numeric
+            # burden — partial coverage never reads as a complete monotone series
+            "burden_series": [e["burden"] for e in committed] if complete else numeric,
+            "burden_established": complete,
+            "burden_per_version": [
+                {"version_index": e["version_index"], "burden": e["burden"]} for e in committed
+            ],
+            "burden_coverage": {
+                "covered_versions": len(committed) - len(missing),
+                "total_versions": len(committed),
+                "missing_versions": missing,
+                "partial": bool(missing) and len(missing) < len(committed),
+            },
             "accounting": accounting,
             "boundary": BOUNDARY,
         }
         return series
 
-    # v0 burden if provided
-    if isinstance(current.get("burden"), (int, float)) and not isinstance(current.get("burden"), bool):
-        burden_series.append(current["burden"])
+    burden_entries.append({"version_index": 0, "burden": current.get("burden") if isinstance(current.get("burden"), (int, float)) and not isinstance(current.get("burden"), bool) else None})
 
     # v0 terminal state may itself end the series before any iteration
     stop, why = stop_required(current.get("terminal_state") or "", no_progress_count=0, config=cfg)
@@ -244,8 +260,10 @@ def measure_series(
         )
         accounting["semantic"][outcome] = accounting["semantic"].get(outcome, 0) + 1
 
-        if isinstance(burden, (int, float)) and not isinstance(burden, bool):
-            burden_series.append(burden)
+        burden_entries.append({
+            "version_index": version_index,
+            "burden": burden if isinstance(burden, (int, float)) and not isinstance(burden, bool) else None,
+        })
 
         drafts.append(draft_text)
         rounds.append(round_record)
@@ -315,11 +333,32 @@ def validate_series(series: object) -> list[str]:
             lr = committed[idx]
             if lr.get("parent_version_index") != idx - 1:
                 problems.append(f"version {idx}: parent_version_index must be {idx - 1}")
+            if idx == 1:
+                anchor = series.get("initial_draft_sha256")
+                if not isinstance(anchor, str) or len(anchor) != 64:
+                    problems.append("initial_draft_sha256 pin missing — v0 is unanchored without it")
+                elif lr.get("parent_draft_sha256") != anchor:
+                    problems.append("version 1 parent digest does not bind to the pinned initial draft bytes")
             if idx >= 2 and lr.get("parent_draft_sha256") != seen.get(idx - 1):
                 problems.append(f"version {idx}: parent digest does not bind to the previous version bytes")
             seen[idx] = lr.get("draft_sha256")
 
     burden = series.get("burden_series")
+    coverage = series.get("burden_coverage")
+    if not isinstance(coverage, dict):
+        problems.append("burden_coverage missing — per-version presence/absence must be machine-readable")
+    else:
+        total = coverage.get("total_versions")
+        covered = coverage.get("covered_versions")
+        missing = coverage.get("missing_versions")
+        if not isinstance(total, int) or not isinstance(covered, int) or not isinstance(missing, list):
+            problems.append("burden_coverage malformed")
+        elif series.get("burden_established") and missing:
+            problems.append(
+                f"burden_established with missing versions {missing} — partial coverage can never be established"
+            )
+        elif isinstance(burden, list) and len(burden) != total and series.get("burden_established"):
+            problems.append("established burden_series length does not cover all committed versions")
     if series.get("burden_established"):
         problems.extend(validate_burden_series(burden))
 
