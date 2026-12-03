@@ -365,6 +365,12 @@ def main() -> None:
     )
     tables = iteration_tables(report)
     report["tables"] = tables
+    if report.get("rows") is not None:
+        from scripts.aggregate_replacement_measurement import aggregate_rows
+
+        # aggregation consumes exactly the pin-verified rows — the input
+        # binding was established before any row was produced
+        report["aggregation"] = aggregate_rows(report["rows"])
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + chr(10))
     if report.get("overall") == "not_established":
         print(f"measurement not established: {report['reason']}", file=sys.stderr)
