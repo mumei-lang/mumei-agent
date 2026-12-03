@@ -216,18 +216,28 @@ def resolve_reviewer_burden(rows: list, evidence_root: Path | None) -> dict:
         "reason": "loop-report artifact resolution is outside this slice — enumerated so consumers know the component exists and is not established",
     }
 
-    # validation transitions review: established from row-level evidence
-    transitions = sum(1 for row in rows if row.get("validation_transitions") is not None)
+    # validation transitions review: only rows whose outcome evidences an
+    # actual semantic validation run contribute — backend failure/malformed/
+    # not_attempted rows never manufacture transition burden
+    transitions = sum(
+        1 for row in rows
+        if row.get("validation_transitions") is not None and row.get("replacement_outcome") == "validated"
+    )
     components["validation_transitions_review"] = {
         "status": "established",
         "transitions_to_review": transitions,
+        "scope_note": "only validated rows contribute — backend failure/malformed/not_attempted rows are excluded, consistent with the separation boundary",
     }
 
     established = [n for n, c in components.items() if c["status"] == "established"]
     unestablished = [n for n, c in components.items() if c["status"] != "established"]
     return {
         "definition": BURDEN_DEFINITION,
-        "resolvable": bool(established) and not any(c["status"] == "unresolvable" for c in components.values()),
+        # resolvable means fully resolvable: every enumerated component is
+        # established. Partial establishment is never reported as resolvable —
+        # consumers must read component-level state.
+        "resolvable": not unestablished,
+        "any_components_established": bool(established),
         "partially_established": bool(established) and bool(unestablished),
         "components": components,
         "note": (

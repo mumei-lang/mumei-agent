@@ -423,7 +423,9 @@ class TestBurdenResolution:
         # v0 established but v1/loop components not_established — partially established
         assert burden["components"]["candidates_v0"]["status"] == "established"
         assert burden["partially_established"] is True
-        assert burden["resolvable"] is True  # no unresolvable refs, established exist
+        # partially established is never reported as resolvable (blocking 1)
+        assert burden["resolvable"] is False
+        assert burden["any_components_established"] is True
         # component-level state is the authority — not_established components explicit
         assert burden["components"]["candidates_v1"]["status"] == "not_established"
 
@@ -452,3 +454,45 @@ class TestBurdenResolution:
             resolve_reviewer_burden([_row_with_ref("a", "v0_candidates", path, sha)], tmp_path)
         finally:
             socket.socket.connect = original
+
+
+class TestResolvableSemantics:
+    def test_partial_burden_never_resolvable(self, tmp_path: Path) -> None:
+        """Blocking 1: burden is resolvable only when every component is
+        established — terminal/loop components are not_established in this
+        slice, so resolvable is always False here."""
+        path, sha = _write_candidates(tmp_path, "c.json", ["human_decision_required"])
+        rows = [
+            _row_with_ref("a", "v0_candidates", path, sha),
+            _row_with_ref("a", "v1_candidates", path, sha),
+        ]
+        agg = aggregate_rows(rows, evidence_root=tmp_path)
+        burden = agg["reviewer_burden"]
+        # even with both candidates resolved, loop/terminal components are
+        # not_established in this slice — never fully resolvable
+        assert burden["resolvable"] is False
+        assert burden["partially_established"] is True
+        assert burden["any_components_established"] is True
+
+    def test_transitions_only_from_validated_rows(self, tmp_path: Path) -> None:
+        """Blocking 2: backend failure/malformed rows never manufacture
+        transition burden."""
+        from scripts.aggregate_replacement_measurement import resolve_reviewer_burden
+        trans = {"before": "invalid", "after": "valid"}
+        rows = [
+            _row("v", replacement_outcome="validated", iterations=1, validation_transitions=trans),
+            _row("m", replacement_outcome="malformed_replacement_output", validation_transitions=trans),
+            _row("b", replacement_outcome="backend_no_output", validation_transitions=trans),
+            _row("n", replacement_outcome="not_attempted", validation_transitions=trans),
+        ]
+        comp = resolve_reviewer_burden(rows, tmp_path)["components"]["validation_transitions_review"]
+        assert comp["transitions_to_review"] == 1  # only the validated row
+        assert "excluded" in comp["scope_note"]
+
+    def test_resolvable_true_only_when_all_established(self, tmp_path: Path) -> None:
+        """Direct component-state verification: resolvable requires zero
+        unestablished components."""
+        from scripts.aggregate_replacement_measurement import resolve_reviewer_burden
+        burden = resolve_reviewer_burden([], tmp_path)
+        # no rows at all — candidates not_established, so never resolvable
+        assert burden["resolvable"] is False
