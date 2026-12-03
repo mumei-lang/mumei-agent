@@ -166,6 +166,14 @@ class TestTautologyResistance:
             cls, _ = audit_vocabulary.classify_guarded(tok, f'result = "{tok}"')
             assert cls == "ambiguous", tok
 
+    def test_bare_prohibited_claim_line_without_context_is_ambiguous(self) -> None:
+        # the allowlist keys pin the full commented line — a bare `"adoption",`
+        # or `"correctness",` anywhere else can never ride the prohibition context
+        cls, _ = audit_vocabulary.classify_guarded("adoption", '"adoption",')
+        assert cls == "ambiguous"
+        cls2, _ = audit_vocabulary.classify_guarded("correctness", '"correctness",')
+        assert cls2 == "ambiguous"
+
     def test_negated_lines_still_classify_without_allowlist(self) -> None:
         cls, _ = audit_vocabulary.classify_guarded("vacuous", 'note = "vacuous" is never a positive verdict here')
         assert cls == "negated_or_ceiling"

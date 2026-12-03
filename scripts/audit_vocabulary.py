@@ -51,6 +51,8 @@ def _rel(path: Path) -> str:
 # pattern matching is involved at all. Extending coverage requires reviewing the new
 # line and writing its classification here explicitly.
 REVIEWED_ALLOWLIST = {
+    'adoption|"adoption",  # prohibited claim — never assertable by iteration evidence': 'prohibited_claims_list',
+    'correctness|"correctness",  # prohibited claim — never assertable by iteration evidence': 'prohibited_claims_list',
     'adequacy|"adequacy": _adequacy_block("none"),': 'explicit_not_checkable_block',
     'adequacy|"adequacy": _adequacy_block(extraction_provenance),': 'explicit_not_checkable_block',
     'adequacy|adequacy = artifact.get("adequacy")': 'explicit_not_checkable_block',
@@ -181,6 +183,7 @@ CLASSIFICATION_REASONS = {
     "internal_consistency_status": "pinned per-check internal-consistency status vocabulary; artifacts carry the machine-readable interpretation_ceiling — never a spec-strength verdict",
     "operational_verifier_verdict": "passthrough of the verifier's operational outcome for audited code — never a specification strength claim",
     "operational_validity_check": "structural/representation validity of inputs or artifacts, not specification verdicts",
+    "prohibited_claims_list": "prohibited-claims vocabulary list entries — prohibition of verdict claims, never a claim itself",
     "prohibition_scan_token": "inside approval-smuggling forbidden-token scanning machinery — prohibition, not a verdict",
     "approval_state_machine": "explicit approval state machine values — never bare affirmative without human state",
     "evidence_data_key": "review-required candidate payloads — data keys, never verdicts",
