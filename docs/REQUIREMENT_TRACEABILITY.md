@@ -66,3 +66,22 @@ The emitter consumes atomic requirements and a forge task spec as given
 inputs and validates/links them deterministically. Requirement mining,
 LLM-assisted clause linking, the approval workflow and CLI/audit/migration
 wiring are deliberately follow-ups.
+
+## Extraction wiring
+
+`extract-spec` emits the artifact as an additive opt-in output:
+
+```bash
+python -m agent extract-spec --text "..." --output spec.json \
+  --requirements-file requirements.json --traceability-output traceability.json
+```
+
+`--requirements-file` is a JSON list of atomic requirement inputs
+(`requirement_id`, `source`, `extracted_text`, optional `status`,
+`linked_clauses`, `evidence_paths`, `approval_state`, `approval_actor`,
+`rationale`). The two options must be given together, and the combination
+with `--check-contradiction-only` is rejected. A dangling clause link —
+one that does not exist verbatim in the extracted spec — fails the run
+with exit 1 rather than emitting an unsupported claim. The canonical spec
+output payload, exit codes and all other keys are unchanged when the
+options are absent.

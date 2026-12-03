@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import copy
 import json
 import os
@@ -316,6 +317,16 @@ def build_parser(parser=None):
         default=None,
         help="Path to forge_log.json when --forge runs",
     )
+    parser.add_argument(
+        "--requirements-file",
+        default=None,
+        help="Path to a JSON list of atomic requirements for traceability linking",
+    )
+    parser.add_argument(
+        "--traceability-output",
+        default=None,
+        help="Write a requirement traceability artifact (mumei-agent.requirement-traceability/v1) to this path; requires --requirements-file",
+    )
     return parser
 
 def main(args=None):
@@ -326,6 +337,18 @@ def main(args=None):
 
     if args.generate and not args.generate_output:
         print("Error: --generate-output is required when --generate is set.", file=sys.stderr)
+        sys.exit(1)
+    if args.requirements_file and not args.traceability_output:
+        print("Error: --requirements-file has no effect without --traceability-output.", file=sys.stderr)
+        sys.exit(1)
+    if args.traceability_output and not args.requirements_file:
+        print("Error: --traceability-output requires --requirements-file.", file=sys.stderr)
+        sys.exit(1)
+    if args.traceability_output and args.check_contradiction_only:
+        print(
+            "Error: --traceability-output is not supported with --check-contradiction-only.",
+            file=sys.stderr,
+        )
         sys.exit(1)
     if args.generate and args.check_contradiction_only:
         print(
@@ -605,6 +628,36 @@ def main(args=None):
         encoding="utf-8",
     )
     print(f"Extracted spec written to {args.output}")
+
+    if args.traceability_output:
+        from agent.requirement_traceability import (
+            TraceabilityError,
+            emit_traceability_artifact,
+            load_requirements_file,
+        )
+
+        try:
+            requirements = load_requirements_file(args.requirements_file)
+            artifact = emit_traceability_artifact(
+                requirements,
+                spec=spec,
+                spec_evidence_path=args.output,
+                created_at=datetime.now(timezone.utc).isoformat(),
+            )
+        except TraceabilityError as exc:
+            print(f"Error: requirement traceability failed: {exc}", file=sys.stderr)
+            sys.exit(1)
+        traceability_path = Path(args.traceability_output).expanduser()
+        try:
+            traceability_path.parent.mkdir(parents=True, exist_ok=True)
+            traceability_path.write_text(
+                json.dumps(artifact, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            print(f"Error: cannot write traceability artifact: {exc}", file=sys.stderr)
+            sys.exit(1)
+        print(f"Requirement traceability artifact written to {args.traceability_output}")
 
     if not args.generate:
         emit_observation_report()

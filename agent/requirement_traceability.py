@@ -307,3 +307,46 @@ def validate_artifact(artifact: dict[str, Any]) -> list[str]:
     elif coverage.get("by_status") != counts:
         problems.append("coverage.by_status does not match the requirement entries")
     return problems
+
+
+def load_requirements_file(path: str) -> list[RequirementInput]:
+    """Load atomic requirement inputs from a JSON file (list of objects).
+
+    Fail-closed: malformed entries raise TraceabilityError rather than
+    being skipped, so requirements are never silently dropped.
+    """
+    import json as _json
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = _json.load(handle)
+    except (OSError, _json.JSONDecodeError) as exc:
+        raise TraceabilityError(f"cannot read requirements file: {exc}") from exc
+    _require(isinstance(data, list), "requirements file must be a JSON list")
+    requirements: list[RequirementInput] = []
+    for index, entry in enumerate(data):
+        where = f"requirements[{index}]"
+        _require(isinstance(entry, dict), f"{where} must be an object")
+        links = []
+        for link in entry.get("linked_clauses", []) or []:
+            _require(isinstance(link, dict), f"{where}: linked_clauses entries must be objects")
+            links.append(
+                ClauseLink(
+                    atom=link.get("atom", ""),
+                    clause_type=link.get("clause_type", ""),
+                    clause_text=link.get("clause_text", ""),
+                )
+            )
+        requirements.append(
+            RequirementInput(
+                requirement_id=entry.get("requirement_id", ""),
+                source=entry.get("source", ""),
+                extracted_text=entry.get("extracted_text", ""),
+                status=entry.get("status"),
+                linked_clauses=links,
+                evidence_paths=list(entry.get("evidence_paths", []) or []),
+                approval_state=entry.get("approval_state", "unreviewed"),
+                approval_actor=entry.get("approval_actor"),
+                rationale=entry.get("rationale"),
+            )
+        )
+    return requirements
