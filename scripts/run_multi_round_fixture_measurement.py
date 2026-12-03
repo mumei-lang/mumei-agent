@@ -76,6 +76,26 @@ GENERATION_OUTCOMES = frozenset({
 })
 
 
+def _candidates_problems(candidates: object, where: str) -> list[str]:
+    """Candidates shape is machine input to the admission rule — malformed
+    shapes must be rejected pre-measurement, never crash inside
+    iteration_justified or silently read as absence."""
+    if candidates is None:
+        return []
+    if not isinstance(candidates, dict):
+        return [f"{where}: candidates must be null or an object"]
+    inner = candidates.get("candidates")
+    if inner is not None and not isinstance(inner, list):
+        return [f"{where}: candidates.candidates must be a list when present"]
+    if isinstance(inner, list):
+        for index, cand in enumerate(inner):
+            if not isinstance(cand, dict):
+                return [f"{where}: candidates.candidates[{index}] is not an object"]
+            if not isinstance(cand.get("kind"), str):
+                return [f"{where}: candidates.candidates[{index}].kind must be a string"]
+    return []
+
+
 def validate_fixture(fixture: object) -> list[str]:
     """Fail-closed structural validation of the round-provider fixture."""
     problems: list[str] = []
@@ -111,6 +131,7 @@ def validate_fixture(fixture: object) -> list[str]:
             burden = iv.get("burden")
             if burden is not None and (not isinstance(burden, (int, float)) or isinstance(burden, bool) or burden < 0):
                 problems.append(f"row {row_id}: initial burden malformed")
+            problems.extend(_candidates_problems(iv.get("candidates"), f"row {row_id} initial_validation"))
         attempts = row.get("attempts")
         if not isinstance(attempts, list):
             problems.append(f"row {row_id}: attempts missing — provider replay must be explicit")
@@ -129,8 +150,14 @@ def validate_fixture(fixture: object) -> list[str]:
                 problems.append(f"row {row_id}: attempts[{aindex}] validation record malformed")
             else:
                 vts = val.get("terminal_state")
-                if val.get("validation_outcome") == "validation_completed" and vts is not None and vts not in TERMINAL_STATES:
-                    problems.append(f"row {row_id}: attempts[{aindex}] terminal_state {vts!r} outside canonical vocabulary")
+                if val.get("validation_outcome") == "validation_completed":
+                    # terminal state is mandatory on completed validation — a missing
+                    # state reads as a final semantic stop downstream, masking malformed input
+                    if vts is None:
+                        problems.append(f"row {row_id}: attempts[{aindex}] validation_completed without terminal_state — malformed input must never read as a semantic stop")
+                    elif vts not in TERMINAL_STATES:
+                        problems.append(f"row {row_id}: attempts[{aindex}] terminal_state {vts!r} outside canonical vocabulary")
+                problems.extend(_candidates_problems(val.get("candidates"), f"row {row_id} attempts[{aindex}] validation"))
                 burden = val.get("burden")
                 if burden is not None and (not isinstance(burden, (int, float)) or isinstance(burden, bool) or burden < 0):
                     problems.append(f"row {row_id}: attempts[{aindex}] burden malformed")

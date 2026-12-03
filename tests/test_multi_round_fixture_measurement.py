@@ -92,6 +92,46 @@ class TestFixtureValidation:
         del row["initial_validation"]
         assert validate_fixture(json.loads(_fixture([row])))
 
+    def test_malformed_initial_candidates_rejected(self):
+        """parent repro: candidates='bad' crashed inside iteration_justified —
+        malformed candidates shapes are machine input to admission and must be
+        rejected pre-measurement, never crash or read as absence."""
+        row = _row(initial_candidates="bad")
+        problems = validate_fixture(json.loads(_fixture([row])))
+        assert any("candidates" in prob for prob in problems)
+
+    def test_candidates_inner_list_enforced(self):
+        row = _row(initial_candidates={"candidates": "not-a-list"})
+        assert validate_fixture(json.loads(_fixture([row])))
+        row2 = _row(initial_candidates={"candidates": [{"kind": 42}]})
+        assert validate_fixture(json.loads(_fixture([row2])))
+        row3 = _row(initial_candidates={"candidates": ["just-a-string"]})
+        assert validate_fixture(json.loads(_fixture([row3])))
+        # valid shapes still pass
+        assert validate_fixture(json.loads(_fixture([_row(initial_candidates=None)]))) == []
+        assert validate_fixture(json.loads(_fixture([_row()]))) == []
+
+    def test_attempt_candidates_shape_rejected(self):
+        att = _attempt("draft-v1-r1", terminal="no_progress", burden=3)
+        att["validation"]["candidates"] = "bad"
+        problems = validate_fixture(json.loads(_fixture([_row(attempts=[att])])))
+        assert any("candidates" in prob for prob in problems)
+
+    def test_validation_completed_without_terminal_state_rejected(self):
+        """parent repro: terminal_state missing read as terminal_state_final —
+        malformed input must never present as a semantic stop."""
+        att = {"generation": {"generation_outcome": "bytes_obtained", "draft_text": "x"},
+               "validation": {"validation_outcome": "validation_completed", "candidates": {"candidates": []}}}
+        problems = validate_fixture(json.loads(_fixture([_row(attempts=[att])])))
+        assert any("terminal_state" in prob for prob in problems)
+
+    def test_parent_repro_end_to_end_not_established(self, tmp_path):
+        """the exact parent repro now fails closed pre-measurement instead of crashing."""
+        row = _row(initial_candidates="bad")
+        report = _run(tmp_path, _fixture([row]))
+        assert report["overall"] == "not_established"
+        assert report.get("fixture_problems")
+
 
 class TestMeasurementExecution:
     def test_clean_terminal_series_measured(self, tmp_path):
