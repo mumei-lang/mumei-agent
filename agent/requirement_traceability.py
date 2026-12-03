@@ -64,6 +64,14 @@ HUMAN_IMPLYING_KINDS = ("human_reviewed", "reviewer-curated")
 # can infer exactly one thing from a well-formed reference — that the producer
 # claims a review event is inspectable at that location — and nothing else.
 #
+# Query strings are accepted as locators (many review systems encode the event
+# id in the query). Whether a query carries secret-like material is impossible
+# to detect mechanically — a secret can be any string — so the schema makes no
+# claim there: keeping credentials out of the reference is a producer
+# responsibility, and consumers must not treat the absence of detection as
+# evidence of absence. What the schema does reject outright is userinfo, which
+# has exactly one purpose in a URL: carrying credentials.
+#
 # Migration semantics: this tightening lands before any adopted artifact
 # carries a ``review_reference`` at all (#1548 introduced the field in the same
 # pre-adoption window; existing real-lane artifacts carry no provenance block
@@ -79,8 +87,13 @@ def _is_inspectable_url(value: str) -> bool:
     """Absolute http(s) URL that can in principle locate a specific event."""
     if not isinstance(value, str) or not value.strip():
         return False
+    stripped = value.strip()
+    # interior whitespace or control characters make the locator ambiguous —
+    # and never belong in committed evidence text
+    if stripped != value or any(ord(c) < 0x21 or ord(c) == 0x7F for c in stripped):
+        return False
     try:
-        parsed = urllib.parse.urlparse(value.strip())
+        parsed = urllib.parse.urlparse(stripped)
     except ValueError:
         return False
     if parsed.scheme not in {"http", "https"}:

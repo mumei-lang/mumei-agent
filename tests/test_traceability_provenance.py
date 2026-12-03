@@ -186,6 +186,37 @@ def test_wellformed_url_accepted_structurally():
         assert problems == [], f"{value!r} is a locatable reference: {problems}"
 
 
+def test_whitespace_and_control_characters_rejected():
+    bad = [
+        " https://example.com/review/1",  # leading whitespace — ambiguous locator
+        "https://example.com/review/1 ",  # trailing whitespace
+        "https://example.com/review\t/1",
+        "https://example.com/review\n/1",
+        "https://example.com/review/1\x7f",
+        "https://example.com/re view/1",  # interior space
+    ]
+    for value in bad:
+        problems = validate_provenance_block({"provenance": {"kind": "human_reviewed", "review_reference": value}})
+        assert problems, f"{value!r} must be rejected — whitespace/control characters never belong in evidence references"
+
+
+def test_query_locator_accepted_but_producer_declared():
+    # query-only locators remain structurally acceptable — but nothing is
+    # verified about their content; secret detection is impossible and the
+    # schema claims none
+    value = "https://example.com/review?id=12345"
+    problems = validate_provenance_block({"provenance": {"kind": "human_reviewed", "review_reference": value}})
+    assert problems == [], "query-only locators are inspectable in shape"
+    # the reference passes shape validation even with query content that LOOKS
+    # secret-like — pinning that the schema makes no detection claim either way:
+    # producers bear the responsibility, consumers must not rely on non-detection
+    looks_secret = "https://example.com/review?token=abcdef123456"
+    assert validate_provenance_block({"provenance": {"kind": "human_reviewed", "review_reference": looks_secret}}) == [], (
+        "shape validation neither detects nor clears secret-like query content — "
+        "this test documents the boundary, it does not endorse the practice"
+    )
+
+
 def test_reference_object_form():
     ref = {"url": "https://github.com/org/repo/pull/1#pullrequestreview-2", "event": "pull_request_review", "captured_at": "2026-12-04"}
     problems = validate_provenance_block({"provenance": {"kind": "human_reviewed", "review_reference": ref}})
