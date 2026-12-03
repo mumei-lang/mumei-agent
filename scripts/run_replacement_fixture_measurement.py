@@ -107,6 +107,24 @@ def derive_rows(loop_report_bytes: bytes) -> list[dict]:
 
 
 
+def _mumei_source_commit() -> str | None:
+    """Best-effort portable identity anchor: the git commit of the sibling
+    mumei checkout, when resolvable. Never machine-local paths."""
+    import subprocess
+
+    for candidate in (REPO.parent / "mumei",):
+        try:
+            out = subprocess.run(
+                ["git", "-C", str(candidate), "rev-parse", "HEAD"],
+                capture_output=True, text=True, timeout=10,
+            )
+            if out.returncode == 0 and out.stdout.strip():
+                return out.stdout.strip()
+        except Exception:
+            continue
+    return None
+
+
 def resolve_mumei_bin() -> str:
     """Resolve the producing mumei binary once — env override, PATH, then the
     conventional sibling-checkout location. The SAME resolved binary must be
@@ -212,6 +230,12 @@ def regenerate_validation_artifacts(rows: list[dict]) -> dict:
             "version_output": version_out,
             "identity_note": "portable identity is digest + version output; the machine-local binary path is environment-dependent execution detail and intentionally not committed",
         },
+        "reproducibility_note": (
+            "the binary digest verifies same-environment regeneration — it does NOT guarantee portable "
+            "reproducibility: a different machine or local build produces a different binary for the same "
+            "source. mumei_source_commit, when resolvable, is the portable cross-machine identity anchor"
+        ),
+        "mumei_source_commit": _mumei_source_commit(),
         "solver": True,
         "correction_rule": "solver-basis checks on non-reaching renders overwritten to not_checkable — identical to the loop measurement correction",
     }

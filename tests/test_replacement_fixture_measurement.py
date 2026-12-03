@@ -362,21 +362,26 @@ class TestProvenanceDriftPrevention:
         prov = json.loads((tmp_path / "regeneration_provenance.json").read_text())
         assert prov["mumei_bin"]["sha256"] == hashlib.sha256(fake_bin.read_bytes()).hexdigest()
 
-    def test_committed_provenance_digest_matches_resolved_binary(self) -> None:
-        import hashlib as hl
-        import scripts.run_replacement_fixture_measurement as pipeline
-
+    def test_committed_provenance_shape_and_negative_controls(self) -> None:
+        """Shape-level honesty only: the committed provenance digest is the
+        identity of the binary THAT PRODUCED the artifacts at generation time
+        — comparing it against whatever binary this machine happens to
+        resolve is conceptually wrong (different machine, different local
+        build). What can be pinned everywhere: no machine-local path, digest
+        format, identity note present."""
         evidence = Path(__file__).resolve().parent.parent / "artifacts" / "replacement_measurement"
         if not (evidence / "regeneration_provenance.json").exists():
             pytest.skip("measurement artifacts not present in this checkout")
         prov = json.loads((evidence / "regeneration_provenance.json").read_text())
-        resolved = pipeline.resolve_mumei_bin()
-        try:
-            actual = hl.sha256(Path(resolved).read_bytes()).hexdigest()
-        except OSError:
-            pytest.skip("resolved mumei binary unreadable in this environment — digest integrity is verifiable only where the binary exists")
-        assert prov["mumei_bin"]["sha256"] == actual,             "committed provenance digest does not match the binary this machine would resolve — provenance drift"
-        assert "path" not in prov["mumei_bin"], "machine-local path must never be committed"
+        binary = prov["mumei_bin"]
+        assert "path" not in binary, "machine-local path must never be committed"
+        digest = binary.get("sha256")
+        assert isinstance(digest, str) and len(digest) == 64 and all(c in "0123456789abcdef" for c in digest)
+        assert binary.get("version_output"), "version output is part of the portable identity"
+        assert binary.get("identity_note"), "portable-identity scoping note must be present"
+        assert prov.get("reproducibility_note"), "reproducibility limits must be explicit"
+        # negative control: no machine-local absolute path anywhere in the artifact
+        assert "/home/" not in json.dumps(prov), "machine-local absolute paths must not appear in committed provenance"
 
 
 class TestCommittedArtifactIntegrity:
