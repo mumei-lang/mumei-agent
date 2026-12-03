@@ -25,8 +25,11 @@ def _valid(**overrides) -> dict:
         provider="openai-compatible",
         model="example-model",
         benchmark_fixture_sha256=SHA,
+        rows_sha256="b" * 64,
+        control_fixture_sha256="c" * 64,
         go_no_go_prerequisites=list(PREREQS),
-        created_at="now",
+        estimated_cost_ceiling_usd=5.0,
+        created_at="2026-01-01T00:00:00Z",
     )
     config.update(overrides)
     return config
@@ -140,7 +143,8 @@ class TestRedaction:
             validate_live_preregistration(_valid())
             build_live_preregistration(
                 provider="p", model="m", benchmark_fixture_sha256=SHA,
-                go_no_go_prerequisites=["x"], created_at="now",
+                rows_sha256="b" * 64, control_fixture_sha256="c" * 64,
+                go_no_go_prerequisites=["x"], estimated_cost_ceiling_usd=1.0, created_at="2026-01-01T00:00:00Z",
             )
         finally:
             socket.socket.connect = original
@@ -168,3 +172,139 @@ class TestNegativeResults:
         blob = json.dumps({k: v for k, v in config.items() if k not in ("honesty_boundary", "negative_results_policy")}).lower()
         for forbidden in ("acceptance_rate", "defect_proof", "semantic_equivalence"):
             assert forbidden not in blob
+
+
+class TestCreatedAtHonesty:
+    def test_future_timestamp_rejected(self) -> None:
+        config = _valid()
+        config["created_at"] = "2999-01-01T00:00:00Z"
+        assert any("future" in p for p in validate_live_preregistration(config))
+
+    def test_malformed_timestamp_rejected(self) -> None:
+        config = _valid()
+        config["created_at"] = "not-a-date"
+        assert any("ISO" in p for p in validate_live_preregistration(config))
+        config["created_at"] = ""
+        assert any("created_at" in p for p in validate_live_preregistration(config))
+
+    def test_past_utc_instant_accepted(self) -> None:
+        config = _valid()
+        config["created_at"] = "2020-01-01T00:00:00Z"
+        assert validate_live_preregistration(config) == []
+
+    def test_date_only_acceptable_for_template_not_executable(self) -> None:
+        config = _valid()
+        config["created_at"] = "2026-12-03"
+        assert validate_live_preregistration(config) == []
+
+    def test_date_only_rejected_for_executable(self) -> None:
+        config = build_live_preregistration(
+            provider="openai-compatible", model="exact-model-v1",
+            benchmark_fixture_sha256=SHA, rows_sha256="b" * 64, control_fixture_sha256="c" * 64,
+            go_no_go_prerequisites=list(PREREQS), registration_status="executable",
+            estimated_cost_ceiling_usd=5.0, created_at="2026-12-03",
+        )
+        assert any("instant" in p for p in validate_live_preregistration(config))
+
+
+class TestStopPolicyPinning:
+    def test_stop_policy_required_closed_vocabulary(self) -> None:
+        config = _valid()
+        del config["stop_policy"]
+        assert any("stop_policy" in p for p in validate_live_preregistration(config))
+        config["stop_policy"] = "until_it_passes"
+        assert any("stop_policy" in p for p in validate_live_preregistration(config))
+
+    def test_iteration_bound_pinned(self) -> None:
+        config = _valid()
+        del config["iteration_bound"]
+        assert any("iteration_bound" in p for p in validate_live_preregistration(config))
+        config["iteration_bound"] = 99
+        assert any("iteration_bound" in p for p in validate_live_preregistration(config))
+
+    def test_single_step_consistency(self) -> None:
+        config = _valid()
+        config["stop_policy"] = "single_step"
+        config["cost_controls"]["max_iterations_per_case"] = 2
+        assert any("single_step" in p for p in validate_live_preregistration(config))
+        config["cost_controls"]["max_iterations_per_case"] = 1
+        assert validate_live_preregistration(config) == []
+
+    def test_fixed_bound_cap_consistency(self) -> None:
+        config = _valid()
+        config["stop_policy"] = "fixed_bound"
+        config["iteration_bound"] = 2
+        config["cost_controls"]["max_iterations_per_case"] = 3
+        assert any("iteration_bound" in p for p in validate_live_preregistration(config))
+
+
+class TestControlDigests:
+    def test_rows_and_control_fixture_required(self) -> None:
+        for field in ("rows", "control_fixture"):
+            config = _valid()
+            del config["input_digests"][field]
+            assert any(field in p for p in validate_live_preregistration(config)), field
+            config = _valid()
+            config["input_digests"][field] = "ZZ" * 32
+            assert any(field in p for p in validate_live_preregistration(config)), field
+
+
+class TestRegistrationStatus:
+    def test_status_pinned_machine_readable(self) -> None:
+        config = _valid()
+        del config["registration_status"]
+        assert any("registration_status" in p for p in validate_live_preregistration(config))
+        config["registration_status"] = "ready-ish"
+        assert any("registration_status" in p for p in validate_live_preregistration(config))
+
+    def test_template_must_pin_execution_not_permitted(self) -> None:
+        config = _valid()
+        config["registration_status"] = "template_not_executable"
+        config["execution_permitted"] = True
+        assert any("execution_permitted" in p for p in validate_live_preregistration(config))
+
+    def test_executable_rejects_placeholder_identity(self) -> None:
+        config = build_live_preregistration(
+            provider="openai-compatible",
+            model="to-be-pinned-at-execution-time",
+            benchmark_fixture_sha256=SHA,
+            rows_sha256="b" * 64,
+            control_fixture_sha256="c" * 64,
+            go_no_go_prerequisites=list(PREREQS),
+            registration_status="executable",
+            estimated_cost_ceiling_usd=5.0,
+            created_at="2026-01-01T00:00:00Z",
+        )
+        assert any("placeholder" in p for p in validate_live_preregistration(config))
+
+    def test_executable_with_exact_identity_passes(self) -> None:
+        config = build_live_preregistration(
+            provider="openai-compatible",
+            model="exact-model-v1",
+            benchmark_fixture_sha256=SHA,
+            rows_sha256="b" * 64,
+            control_fixture_sha256="c" * 64,
+            go_no_go_prerequisites=list(PREREQS),
+            registration_status="executable",
+            estimated_cost_ceiling_usd=5.0,
+            created_at="2026-01-01T00:00:00Z",
+        )
+        assert validate_live_preregistration(config) == []
+
+
+class TestCostCeiling:
+    def test_null_ceiling_rejected(self) -> None:
+        config = _valid()
+        config["cost_controls"]["estimated_cost_ceiling_usd"] = None
+        assert any("unpriced" in p or "positive" in p for p in validate_live_preregistration(config))
+        config["cost_controls"]["estimated_cost_ceiling_usd"] = 0
+        assert any("positive" in p for p in validate_live_preregistration(config))
+        config["cost_controls"]["estimated_cost_ceiling_usd"] = -1
+        assert any("positive" in p for p in validate_live_preregistration(config))
+
+
+class TestCreatedAtShape:
+    def test_arbitrary_string_rejected(self) -> None:
+        config = _valid()
+        config["created_at"] = "now"
+        assert any("arbitrary" in p or "ISO" in p for p in validate_live_preregistration(config))

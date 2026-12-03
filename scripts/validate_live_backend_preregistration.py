@@ -15,7 +15,7 @@ from __future__ import annotations
 SCHEMA = "mumei-agent.live-backend-measurement-preregistration/v1"
 
 BACKEND_KINDS = frozenset({"llm"})
-STOP_POLICIES = frozenset({"fixed_bound"})
+STOP_POLICIES = frozenset({"single_step", "fixed_bound"})
 
 # What is and is not evidence — verbatim honesty boundary, consistent with
 # the deterministic measurement slices (#1558 vocabulary).
@@ -61,6 +61,17 @@ def validate_live_preregistration(config: object) -> list[str]:
             elif any(part in endpoint for part in ("@", "?", "#")):
                 problems.append("endpoint_disclosure carries userinfo/query/fragment — credentials in URLs are forbidden")
 
+    stop_policy = config.get("stop_policy")
+    if stop_policy not in STOP_POLICIES:
+        problems.append(f"stop_policy must be pinned from closed vocabulary {sorted(STOP_POLICIES)} — undeclared stop policy is measurement theater")
+    iteration_bound = config.get("iteration_bound")
+    if not isinstance(iteration_bound, int) or isinstance(iteration_bound, bool) or iteration_bound < 1 or iteration_bound > 3:
+        problems.append("iteration_bound must be a positive integer within the loop's fixed bound (1-3)")
+
+    registration_status = config.get("registration_status")
+    if registration_status not in ("template_not_executable", "executable"):
+        problems.append("registration_status must be pinned template_not_executable or executable — execution readiness is machine-readable, never prose")
+
     cost = config.get("cost_controls")
     if not isinstance(cost, dict):
         problems.append("cost_controls block missing — unpriced measurement is never pre-registrable")
@@ -71,12 +82,18 @@ def validate_live_preregistration(config: object) -> list[str]:
                 problems.append(f"cost_controls.{field} must be a positive integer")
         if isinstance(cost.get("max_iterations_per_case"), int) and not isinstance(cost.get("max_iterations_per_case"), bool) and cost["max_iterations_per_case"] > 3:
             problems.append("cost_controls.max_iterations_per_case exceeds the loop's fixed bound of 3")
-        if cost.get("estimated_cost_ceiling_usd") is not None:
-            ceiling = cost["estimated_cost_ceiling_usd"]
-            if not isinstance(ceiling, (int, float)) or isinstance(ceiling, bool) or ceiling <= 0:
-                problems.append("estimated_cost_ceiling_usd must be a positive number when declared")
         if cost.get("requires_explicit_user_approval") is not True:
             problems.append("cost_controls must pin requires_explicit_user_approval true — live network/cost use is never implicit")
+        # stop policy and iteration semantics must agree — a single_step
+        # registration declaring multi-iteration caps is config theater
+        per_case = cost.get("max_iterations_per_case")
+        if stop_policy == "single_step" and isinstance(per_case, int) and per_case != 1:
+            problems.append("single_step stop policy requires max_iterations_per_case exactly 1 — larger caps declare unimplemented iteration")
+        if stop_policy == "fixed_bound" and isinstance(iteration_bound, int) and isinstance(per_case, int) and per_case > iteration_bound:
+            problems.append("max_iterations_per_case cannot exceed the pinned iteration_bound")
+        ceiling = cost.get("estimated_cost_ceiling_usd")
+        if not isinstance(ceiling, (int, float)) or isinstance(ceiling, bool) or ceiling <= 0:
+            problems.append("estimated_cost_ceiling_usd must be a positive number — an unpriced measurement is never pre-registrable; attempt caps alone do not price a run")
 
     go_no_go = config.get("go_no_go_prerequisites")
     if not isinstance(go_no_go, list) or not go_no_go:
@@ -85,10 +102,17 @@ def validate_live_preregistration(config: object) -> list[str]:
         problems.append("go_no_go_prerequisites entries must be non-empty strings")
 
     digests = config.get("input_digests")
+
+    def _pin_ok(value: object) -> bool:
+        return isinstance(value, str) and len(value) == 64 and value == value.lower() and all(c in "0123456789abcdef" for c in value)
+
     if not isinstance(digests, dict) or not digests.get("benchmark_fixture"):
         problems.append("input_digests.benchmark_fixture pin missing")
-    elif not (isinstance(digests["benchmark_fixture"], str) and len(digests["benchmark_fixture"]) == 64 and all(c in "0123456789abcdef" for c in digests["benchmark_fixture"])):
+    elif not _pin_ok(digests["benchmark_fixture"]):
         problems.append("input_digests.benchmark_fixture must be a lowercase 64-hex sha256")
+    for control in ("rows", "control_fixture"):
+        if not isinstance(digests, dict) or not _pin_ok(digests.get(control)):
+            problems.append(f"input_digests.{control} pin missing or malformed — deterministic fixture controls separating backend variability from harness behavior must be digest-pinned; unpinned controls mean execution is not permitted")
 
     if config.get("malformed_backend_classification") != "separate_from_semantic_outcomes":
         problems.append("malformed-output/backend-failure classification must be pinned separate_from_semantic_outcomes — conflation is structural failure")
@@ -109,6 +133,46 @@ def validate_live_preregistration(config: object) -> list[str]:
         if not isinstance(meaning, str) or "not" not in meaning:
             problems.append("negative_results_policy.meaning must state what negative results do and do not establish")
 
+    # placeholder identity is never executable — a template-grade artifact
+    # declares template_not_executable and may hold placeholders; an
+    # executable registration must pin exact identities
+    if registration_status == "executable" and isinstance(backend, dict):
+        for field in ("provider", "model"):
+            value = backend.get(field)
+            if isinstance(value, str) and "to-be-pinned" in value:
+                problems.append(f"executable registration cannot carry placeholder {field} — exact identity required before execution")
+    if registration_status == "template_not_executable":
+        template_flag = config.get("execution_permitted")
+        if template_flag is not False:
+            problems.append("template_not_executable registrations must pin execution_permitted false")
+
+    # created_at honesty: evidence metadata never carries a future timestamp.
+    # Templates may use a date-only value; executable registrations must use
+    # a real UTC instant that is not in the future at validation time.
+    created_at = config.get("created_at")
+    if not isinstance(created_at, str) or not created_at.strip():
+        problems.append("created_at missing — evidence metadata must be honest about when the registration was created")
+    else:
+        from datetime import datetime, timezone
+
+        parsed = None
+        date_only = False
+        try:
+            if created_at.endswith("Z"):
+                parsed = datetime.fromisoformat(created_at[:-1] + "+00:00")
+            elif len(created_at) == 10:
+                datetime.fromisoformat(created_at)
+                date_only = True
+        except ValueError:
+            problems.append("created_at is not a valid ISO date or instant")
+        if parsed is not None:
+            if parsed > datetime.now(timezone.utc):
+                problems.append("created_at is in the future — evidence metadata never carries impossible timestamps")
+        elif not date_only:
+            problems.append("created_at must be a full UTC instant or ISO date-only — arbitrary strings are not evidence metadata")
+        elif registration_status == "executable":
+            problems.append("executable registrations must carry a full UTC instant created_at, not date-only")
+
     if config.get("ci_execution") is not False:
         problems.append("ci_execution must be pinned false — live network execution in CI is forbidden")
     return problems
@@ -119,7 +183,12 @@ def build_live_preregistration(
     provider: str,
     model: str,
     benchmark_fixture_sha256: str,
+    rows_sha256: str,
+    control_fixture_sha256: str,
     go_no_go_prerequisites: list[str],
+    stop_policy: str = "single_step",
+    iteration_bound: int = 1,
+    registration_status: str = "template_not_executable",
     max_attempts: int = 1,
     max_iterations_per_case: int = 1,
     max_total_cases: int = 10,
@@ -142,7 +211,15 @@ def build_live_preregistration(
             "requires_explicit_user_approval": True,
         },
         "go_no_go_prerequisites": go_no_go_prerequisites,
-        "input_digests": {"benchmark_fixture": benchmark_fixture_sha256},
+        "stop_policy": stop_policy,
+        "iteration_bound": iteration_bound,
+        "registration_status": registration_status,
+        "execution_permitted": registration_status == "executable",
+        "input_digests": {
+            "benchmark_fixture": benchmark_fixture_sha256,
+            "rows": rows_sha256,
+            "control_fixture": control_fixture_sha256,
+        },
         "malformed_backend_classification": "separate_from_semantic_outcomes",
         "redaction_rules": list(REDACTION_RULES),
         "honesty_boundary": HONESTY_BOUNDARY,
