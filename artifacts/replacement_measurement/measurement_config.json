@@ -1,0 +1,25 @@
+{
+  "backend": {
+    "fixture_sha256": "7f056f3b97027d6b9d318806b80c6ce2b9ee5f339bfb72072f39f7af2cbf36d7",
+    "kind": "fixture",
+    "network_used": false
+  },
+  "created_at": "2026-12-04",
+  "honesty_boundary": "routing to review is not detection, rejection, defect proof, correctness, adoption, or semantic equivalence; LLM output is untrusted draft bytes only; no acceptance-rate target is a gate",
+  "input_digests": {
+    "benchmark_fixture": "5f32710cb40d5b99d404fa4922fc760759488d0e7d2acbbf75c00f36e975329e",
+    "replacement_fixture": "7f056f3b97027d6b9d318806b80c6ce2b9ee5f339bfb72072f39f7af2cbf36d7",
+    "rows": "b48d79c78841318c65c0e189e898efe04df6aff2f0d81bc6b2547a2cebffc5e3"
+  },
+  "iteration_bound": 1,
+  "measurement_disclosure": {
+    "evidence_grade": "this is a REMEDIATED second execution, not an untouched single-shot pre-registered measurement: the measured specification content (requires/ensures clauses) was frozen before first execution and never changed, but witness/render scaffolding was added after the first execution observed the stub-body blind spot. The pilot observation and remediation are fully disclosed \u2014 the evidence grade is pilot-informed infrastructure remediation, not pure pre-registration",
+    "fixture_capability_boundary": "fixture-backend results measure harness execution plumbing and outcome structure \u2014 never live LLM capability",
+    "iteration_justified_rule": "production admission rule of agent/draft_replacement_input.py::iteration_justified \u2014 contradiction/vacuity machine evidence only; reproduction of the shipped rule, not a measurement-time tuning choice",
+    "rows_derivation": "measurement_rows_input.json derives deterministically from docs/analysis/draft_refinement_loop_measurement_report.json (sha256 02c9cdf1db00f1a0d5674334dafaaa2376d13fb00e571a283704df554908cab0) \u2014 verbatim #1558 semantics, no manual edits; evidence-attachment enrichment is a separate documented step \u2014 pure derived rows in measurement_rows_derived.json, enrichment provenance in measurement_rows.json",
+    "semantic_measurement_rule": "validated rows recompute terminal state and routing from v1 candidates evidence (shipped predicate); justified rows without validated replacement make strict discriminatory aggregation fail closed to not_established \u2014 unmeasurable rows never mix into semantic counting"
+  },
+  "redaction_statement": "no secret values, credentials, or environment dumps appear in this configuration or any measurement output; endpoint URLs, when disclosed, carry no userinfo, query, or fragment",
+  "schema": "mumei-agent.replacement-iteration-measurement-config/v1",
+  "stop_policy": "single_step"
+}

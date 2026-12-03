@@ -1,0 +1,14 @@
+{
+  "correction_rule": "solver-basis checks on non-reaching renders overwritten to not_checkable \u2014 identical to the loop measurement correction",
+  "created_at": "2026-12-04",
+  "honesty": "these validation artifacts are REGENERATED deterministic validation evidence, not the original loop-measurement bytes \u2014 the committed report carries row summaries only, so validation was re-executed through the same validate_case pipeline with the same solver-evidence correction. Regeneration is not a reproduction claim about the original measurement run",
+  "mumei_bin": {
+    "identity_note": "portable identity is digest + version output; the machine-local binary path is environment-dependent execution detail and intentionally not committed",
+    "sha256": "ca123255a47a96b68a48c224ac47aa9db199ecd67d19eaf3610720d9266ae083",
+    "version_output": "mumei 0.7.3"
+  },
+  "mumei_source_commit": "addc323d7ab5f6eecbd1754588945db96d2240c2",
+  "reproducibility_note": "the binary digest verifies same-environment regeneration \u2014 it does NOT guarantee portable reproducibility: a different machine or local build produces a different binary for the same source. mumei_source_commit, when resolvable, is the portable cross-machine identity anchor",
+  "schema": "mumei-agent.replacement-measurement-regeneration-provenance/v1",
+  "solver": true
+}

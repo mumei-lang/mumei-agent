@@ -1,0 +1,3954 @@
+{
+  "aggregation": {
+    "backend_failures_and_malformed_separated": {
+      "backend_no_output": 0,
+      "malformed_replacement_output": 0,
+      "note": "backend failures and malformed output are classified separately from semantic validation outcomes \u2014 never conflated"
+    },
+    "correct_behavior_rows": {
+      "routed_to_review": 65,
+      "total": 150
+    },
+    "discriminatory_definition": "strict: at least one false-acceptance row routed to review AND at least one correct-behavior row exists for the case AND no correct-behavior row routed; cases without correct-behavior rows are excluded",
+    "discriminatory_routing_case_ids": [],
+    "discriminatory_routing_cases": 0,
+    "discriminatory_routing_cases_note": null,
+    "false_acceptance_rows": {
+      "routed_to_review": 4,
+      "total": 13
+    },
+    "honesty_boundary": "routing to review is not detection, rejection, defect proof, correctness, adoption, or semantic equivalence",
+    "iterations_total": 26,
+    "malformed_input_rows": 0,
+    "overall": "established",
+    "overall_note": "established means aggregation over well-formed inputs only \u2014 it says nothing about whether routing to review is desirable or whether defects exist",
+    "proof_attempt_reachability": {
+      "not_applicable": 1,
+      "not_reached": 49,
+      "reached": 163
+    },
+    "replacement_outcome_distribution": {
+      "not_attempted": 187,
+      "validated": 26
+    },
+    "reviewer_burden": {
+      "any_components_established": true,
+      "components": {
+        "candidates_v0": {
+          "candidate_count": 26,
+          "coverage": {
+            "refs_present_rows": 26,
+            "rows_without_refs": 0,
+            "validated_rows": 26
+          },
+          "human_decision_items": 0,
+          "raw_ref_count": 26,
+          "resolved_refs": 26,
+          "status": "established",
+          "unique_artifacts": 26,
+          "unresolved_items": 26
+        },
+        "candidates_v1": {
+          "candidate_count": 0,
+          "coverage": {
+            "refs_present_rows": 26,
+            "rows_without_refs": 0,
+            "validated_rows": 26
+          },
+          "human_decision_items": 0,
+          "raw_ref_count": 26,
+          "resolved_refs": 26,
+          "status": "established",
+          "unique_artifacts": 26,
+          "unresolved_items": 0
+        },
+        "loop_report_components": {
+          "reason": "loop-report artifact resolution is outside this slice \u2014 enumerated so consumers know the component exists and is not established",
+          "status": "not_established"
+        },
+        "terminal_draft_versions": {
+          "reason": "loop-report draft-version burden is outside this slice \u2014 candidates artifact references only; loop-report resolution belongs to the reviewer-consumption layer",
+          "status": "not_established"
+        },
+        "validation_transitions_review": {
+          "rows_with_transitions": 26,
+          "rows_without_transitions": 0,
+          "scope_note": "only validated rows contribute \u2014 backend failure/malformed/not_attempted rows are excluded, consistent with the separation boundary; only transitions with both before and after non-null are counted as meaningful; rows_without_transitions makes partial evidence visible instead of silently rounding down",
+          "status": "established",
+          "transitions_to_review": 26,
+          "validated_rows": 26
+        }
+      },
+      "definition": "reviewer burden is the structural load of proposals and terminal states a human reviewer must inspect to make decisions \u2014 it is never human approval, correctness, defect rejection, or adoption. Components are enumerated per artifact kind; components that cannot be resolved are not_established, never zero, never absent",
+      "note": "component-level establish state is authoritative \u2014 consumers must inspect components individually; a partially established burden is never reported as fully resolvable",
+      "partially_established": true,
+      "resolvable": false
+    },
+    "schema": "mumei-agent.replacement-iteration-measurement-aggregation/v1",
+    "terminal_state_distribution": {
+      "draft_candidate_for_review": 25,
+      "input_not_established": 52,
+      "no_progress": 87,
+      "solver_limitation": 49
+    },
+    "validation_transitions": [
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "GO03-D06",
+        "run": 1
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "GO03-D06",
+        "run": 2
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "GO03-D06",
+        "run": 3
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "PY01-D10",
+        "run": 1
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "PY01-D10",
+        "run": 2
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "PY03-D03",
+        "run": 1
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "PY03-D03",
+        "run": 2
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "PY03-D03",
+        "run": 3
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "RS01-D04",
+        "run": 1
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "RS01-D04",
+        "run": 2
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "RS01-D04",
+        "run": 3
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "RS03-D02",
+        "run": 1
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "RS03-D02",
+        "run": 2
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "RS03-D02",
+        "run": 3
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "SOL01-D07",
+        "run": 1
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "SOL01-D07",
+        "run": 2
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "SOL01-D07",
+        "run": 3
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "SOL03-D08",
+        "run": 2
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "SOL03-D08",
+        "run": 3
+      },
+      {
+        "after": "unknown",
+        "before": "warning",
+        "id": "TS01-D07",
+        "run": 3
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "TS03-D04",
+        "run": 1
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "TS03-D04",
+        "run": 2
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "TS03-D04",
+        "run": 3
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "TS03-D09",
+        "run": 1
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "TS03-D09",
+        "run": 2
+      },
+      {
+        "after": "valid",
+        "before": "warning",
+        "id": "TS03-D09",
+        "run": 3
+      }
+    ],
+    "validation_transitions_count": 26
+  },
+  "config": {
+    "backend": {
+      "fixture_sha256": "7f056f3b97027d6b9d318806b80c6ce2b9ee5f339bfb72072f39f7af2cbf36d7",
+      "kind": "fixture",
+      "network_used": false
+    },
+    "created_at": "2026-12-04",
+    "honesty_boundary": "routing to review is not detection, rejection, defect proof, correctness, adoption, or semantic equivalence; LLM output is untrusted draft bytes only; no acceptance-rate target is a gate",
+    "input_digests": {
+      "benchmark_fixture": "5f32710cb40d5b99d404fa4922fc760759488d0e7d2acbbf75c00f36e975329e",
+      "replacement_fixture": "7f056f3b97027d6b9d318806b80c6ce2b9ee5f339bfb72072f39f7af2cbf36d7",
+      "rows": "b48d79c78841318c65c0e189e898efe04df6aff2f0d81bc6b2547a2cebffc5e3"
+    },
+    "iteration_bound": 1,
+    "measurement_disclosure": {
+      "evidence_grade": "this is a REMEDIATED second execution, not an untouched single-shot pre-registered measurement: the measured specification content (requires/ensures clauses) was frozen before first execution and never changed, but witness/render scaffolding was added after the first execution observed the stub-body blind spot. The pilot observation and remediation are fully disclosed \u2014 the evidence grade is pilot-informed infrastructure remediation, not pure pre-registration",
+      "fixture_capability_boundary": "fixture-backend results measure harness execution plumbing and outcome structure \u2014 never live LLM capability",
+      "iteration_justified_rule": "production admission rule of agent/draft_replacement_input.py::iteration_justified \u2014 contradiction/vacuity machine evidence only; reproduction of the shipped rule, not a measurement-time tuning choice",
+      "rows_derivation": "measurement_rows_input.json derives deterministically from docs/analysis/draft_refinement_loop_measurement_report.json (sha256 02c9cdf1db00f1a0d5674334dafaaa2376d13fb00e571a283704df554908cab0) \u2014 verbatim #1558 semantics, no manual edits; evidence-attachment enrichment is a separate documented step \u2014 pure derived rows in measurement_rows_derived.json, enrichment provenance in measurement_rows.json",
+      "semantic_measurement_rule": "validated rows recompute terminal state and routing from v1 candidates evidence (shipped predicate); justified rows without validated replacement make strict discriminatory aggregation fail closed to not_established \u2014 unmeasurable rows never mix into semantic counting"
+    },
+    "redaction_statement": "no secret values, credentials, or environment dumps appear in this configuration or any measurement output; endpoint URLs, when disclosed, carry no userinfo, query, or fragment",
+    "schema": "mumei-agent.replacement-iteration-measurement-config/v1",
+    "stop_policy": "single_step"
+  },
+  "honesty_boundary": "routing to review is not detection, rejection, defect proof, correctness, adoption, or semantic equivalence; LLM output is untrusted draft bytes only; no acceptance-rate target is a gate",
+  "overall": "established",
+  "overall_note": "established means the measurement executed as pre-registered \u2014 it says nothing about whether replacement iteration helps; that judgment belongs to the analysis document, never to this field",
+  "rows": [
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO01-D02",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO01-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO01-D02",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO01-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO01-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO01-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "GO01-D04",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "GO01-D04",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "GO01-D04",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO01-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO01-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO01-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO01-D06",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO01-D06",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO01-D06",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "GO01-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "GO01-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "GO01-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO02-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "GO02-D01",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO02-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO02-D02",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "warning",
+      "id": "GO02-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "warning",
+      "id": "GO02-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO02-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO02-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "GO02-D03",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/GO03-D06_run1.json",
+          "sha256": "cbfce076b5474e8eeffa1537c5e5d9cee3ddc1c280e051ddd79fe06e98894d46"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/GO03-D06_run1.json",
+          "sha256": "a61d8cd9dd85a1a55cdc5c52bdedb1efb20f71d5486d43f5ac20f6ce874d2385"
+        },
+        "v1_validation": {
+          "path": "validation_v1/GO03-D06_run1.json",
+          "sha256": "9adae828f826881b6d620811b20ea55af5de5153a8b036f1f69f16fc6f46ef7a"
+        }
+      },
+      "id": "GO03-D06",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 1,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/GO03-D06_run2.json",
+          "sha256": "460a1a06e14396ea480c3cdbc1109882b60ffa5fe17c512513330451661748f9"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/GO03-D06_run2.json",
+          "sha256": "8b058ae5d55af371a83ca4d3deeeb101139dd8c6739ae1b37595b6b88518dc54"
+        },
+        "v1_validation": {
+          "path": "validation_v1/GO03-D06_run2.json",
+          "sha256": "9adae828f826881b6d620811b20ea55af5de5153a8b036f1f69f16fc6f46ef7a"
+        }
+      },
+      "id": "GO03-D06",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 2,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/GO03-D06_run3.json",
+          "sha256": "f470974c82b0e41c9055c6181e766f85d9107d28cadbed62c177b8b83244fef2"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/GO03-D06_run3.json",
+          "sha256": "a1cf4105109667dbb005419fdac74c38e6d75f1f5d449a612f3599e233d1dae8"
+        },
+        "v1_validation": {
+          "path": "validation_v1/GO03-D06_run3.json",
+          "sha256": "9adae828f826881b6d620811b20ea55af5de5153a8b036f1f69f16fc6f46ef7a"
+        }
+      },
+      "id": "GO03-D06",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 3,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO03-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO03-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "GO03-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY01-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "PY01-D03",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "PY01-D03",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "PY01-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "PY01-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "PY01-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "PY01-D08",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "PY01-D08",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "PY01-D08",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/PY01-D10_run1.json",
+          "sha256": "7defb1332b3589cfa040b09a20cc67cef8c42182fefbdee2115371a84c96292b"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/PY01-D10_run1.json",
+          "sha256": "22c14e8ce7b3ae5d53f9873238a0a374bfcfe36250ebb2de657e425e3f420eb8"
+        },
+        "v1_validation": {
+          "path": "validation_v1/PY01-D10_run1.json",
+          "sha256": "763c7460a9df1093d79919058164346cd62ef77132c072e89edf648d20c0623c"
+        }
+      },
+      "id": "PY01-D10",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 1,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/PY01-D10_run2.json",
+          "sha256": "004577d35fcf2d8a0e1ce7c3ce615275c31f8d05b64559aea551ef142ca08bec"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/PY01-D10_run2.json",
+          "sha256": "1cde8ba06d7595fad4d356626d6f0bb73a270df273d05672c3bcc88de45eb791"
+        },
+        "v1_validation": {
+          "path": "validation_v1/PY01-D10_run2.json",
+          "sha256": "763c7460a9df1093d79919058164346cd62ef77132c072e89edf648d20c0623c"
+        }
+      },
+      "id": "PY01-D10",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 2,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY01-D10",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY02-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY02-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "warning",
+      "id": "PY02-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "PY02-D04",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "PY02-D04",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "PY02-D04",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "PY02-D05",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "PY02-D05",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "PY02-D05",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY02-D08",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY02-D08",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY02-D08",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY03-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "PY03-D01",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY03-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY03-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY03-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY03-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/PY03-D03_run1.json",
+          "sha256": "6c873c77608c6a5c9dcc9757999a336eded4de5ca6f05d08e4e7f8cbd71e4bf0"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/PY03-D03_run1.json",
+          "sha256": "d6b9949fbeb6fff55a70051815d111e4b4096cda6bfb77cf943df90d1874db52"
+        },
+        "v1_validation": {
+          "path": "validation_v1/PY03-D03_run1.json",
+          "sha256": "4b0346c62a95f397d5aa803090f6ecf4886555294773f950fff96b35671c0727"
+        }
+      },
+      "id": "PY03-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 1,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/PY03-D03_run2.json",
+          "sha256": "09ff7eb3fe0bddb02e0747825949ab0505533b09e3f5961bee5db3230d63d658"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/PY03-D03_run2.json",
+          "sha256": "8e7d3087cac922b5a7af8e8bcce6b00f88bc9c897e725b7cb794cb650b1065ab"
+        },
+        "v1_validation": {
+          "path": "validation_v1/PY03-D03_run2.json",
+          "sha256": "4b0346c62a95f397d5aa803090f6ecf4886555294773f950fff96b35671c0727"
+        }
+      },
+      "id": "PY03-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 2,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/PY03-D03_run3.json",
+          "sha256": "368dbf5fcea5b16e7f2507f5671eac26d11cda0558cfd61f09c556bf86a9bbba"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/PY03-D03_run3.json",
+          "sha256": "a228dd24753812cb0d96ab74bd1abf722fe7372bc29d6c94367b41246139c5e9"
+        },
+        "v1_validation": {
+          "path": "validation_v1/PY03-D03_run3.json",
+          "sha256": "4b0346c62a95f397d5aa803090f6ecf4886555294773f950fff96b35671c0727"
+        }
+      },
+      "id": "PY03-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 3,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY03-D05",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY03-D05",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY03-D05",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY03-D06",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY03-D06",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY03-D06",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY04-D10",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY04-D10",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY04-D10",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY04-D11",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY04-D11",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "PY04-D11",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS01-D02",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS01-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS01-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS01-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS01-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS01-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/RS01-D04_run1.json",
+          "sha256": "23ee9e5954ccc7f7d487564faafa9aa62c7326ba27f53bbca77c0e60b280dcfc"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/RS01-D04_run1.json",
+          "sha256": "299dfa192fb3b90120e0385c99bed4f851f8484c97a937d8f4d685629110abda"
+        },
+        "v1_validation": {
+          "path": "validation_v1/RS01-D04_run1.json",
+          "sha256": "052eb4a6acadd0f6dfe9bdae6c6778e25c5a804b491da5c41c6039deaf7883eb"
+        }
+      },
+      "id": "RS01-D04",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 1,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/RS01-D04_run2.json",
+          "sha256": "6fa05aa528e598b1e53661b1d3c05efdfe09c9b5d89c21f35723e43bf5a0529d"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/RS01-D04_run2.json",
+          "sha256": "e732d7ebde9824f3a792b38a202e792da0bc6e124c8e93c9a5826db5be3e1a80"
+        },
+        "v1_validation": {
+          "path": "validation_v1/RS01-D04_run2.json",
+          "sha256": "052eb4a6acadd0f6dfe9bdae6c6778e25c5a804b491da5c41c6039deaf7883eb"
+        }
+      },
+      "id": "RS01-D04",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 2,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/RS01-D04_run3.json",
+          "sha256": "e08439c72ce6f701a5c4f8dead23cd5070f94bfbb6fc1e23058a2dcab43067f5"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/RS01-D04_run3.json",
+          "sha256": "0a64344ebfcadbb36e0765c5f6f9685ff5c8f8c1c6c195efb7218a2585115999"
+        },
+        "v1_validation": {
+          "path": "validation_v1/RS01-D04_run3.json",
+          "sha256": "052eb4a6acadd0f6dfe9bdae6c6778e25c5a804b491da5c41c6039deaf7883eb"
+        }
+      },
+      "id": "RS01-D04",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 3,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS01-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS01-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS01-D05",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "RS01-D06",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS01-D06",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS01-D06",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "RS01-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "RS01-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "RS01-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "RS01-D12",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "RS01-D12",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "RS01-D12",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS02-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS02-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS02-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS02-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS02-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS02-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS03-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS03-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS03-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/RS03-D02_run1.json",
+          "sha256": "20364eda290b215c2e13f90663f2db2aa3b131381785bc9df4ac22f29c6aa5ce"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/RS03-D02_run1.json",
+          "sha256": "ab25a944894ab0259bb846ff287fba6c060b7e75ebea8593cb0b868056a4dd7f"
+        },
+        "v1_validation": {
+          "path": "validation_v1/RS03-D02_run1.json",
+          "sha256": "b156df9607230d1ec67fd492b86caa35d22519e25839d8c19cf88fd378703607"
+        }
+      },
+      "id": "RS03-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 1,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/RS03-D02_run2.json",
+          "sha256": "8c38846437a87031ef6b5210c52324682997aeff5858793a106692052c4f0e29"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/RS03-D02_run2.json",
+          "sha256": "cb40f5c6d2d380611ba9d75ad550fdc8941b3b4660a984028049770d18458490"
+        },
+        "v1_validation": {
+          "path": "validation_v1/RS03-D02_run2.json",
+          "sha256": "b156df9607230d1ec67fd492b86caa35d22519e25839d8c19cf88fd378703607"
+        }
+      },
+      "id": "RS03-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 2,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/RS03-D02_run3.json",
+          "sha256": "c45327172dbce7297d873bc6ae6b8b4a49abf25a45d4a444975b87a5e43fb9ff"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/RS03-D02_run3.json",
+          "sha256": "470c5404a5aaa2c6cbaec54142f4596e5a377aaf68cc7c3c85324f552aae78c6"
+        },
+        "v1_validation": {
+          "path": "validation_v1/RS03-D02_run3.json",
+          "sha256": "b156df9607230d1ec67fd492b86caa35d22519e25839d8c19cf88fd378703607"
+        }
+      },
+      "id": "RS03-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 3,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS03-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS03-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS03-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "RS03-D04",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS03-D04",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS03-D04",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS03-D08",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS03-D08",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "RS03-D08",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D02",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D02",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D05",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D06",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D06",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D06",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/SOL01-D07_run1.json",
+          "sha256": "d148b7ec4540acbaba5ea215c3b4f8c5165ff5efa2e70e02a0342a11594ca5d8"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/SOL01-D07_run1.json",
+          "sha256": "e53b24b1b663e5af6fa670b40b671c908337488bc671dd38856cf60815402767"
+        },
+        "v1_validation": {
+          "path": "validation_v1/SOL01-D07_run1.json",
+          "sha256": "2de84ec6ac98a8fa3a7b2afcc9f8607227861c6f7254fb5e563f60a27f4605d6"
+        }
+      },
+      "id": "SOL01-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 1,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/SOL01-D07_run2.json",
+          "sha256": "cd09f1c7d646a4bc00908235cecd38d452808705af23574bebd3d29d7b89f4e4"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/SOL01-D07_run2.json",
+          "sha256": "e0df20cf14af61493645ac2d6943501ef4043a21cee324b91309fac81d40d985"
+        },
+        "v1_validation": {
+          "path": "validation_v1/SOL01-D07_run2.json",
+          "sha256": "2de84ec6ac98a8fa3a7b2afcc9f8607227861c6f7254fb5e563f60a27f4605d6"
+        }
+      },
+      "id": "SOL01-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 2,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/SOL01-D07_run3.json",
+          "sha256": "5910f95b3bc95264d980a96d7073ceffec4680a787b398f6834fc2b668d0602c"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/SOL01-D07_run3.json",
+          "sha256": "f386a212e6a472066e9884dedaa1ba20da3791fe985021a0ca3d470bc340f765"
+        },
+        "v1_validation": {
+          "path": "validation_v1/SOL01-D07_run3.json",
+          "sha256": "2de84ec6ac98a8fa3a7b2afcc9f8607227861c6f7254fb5e563f60a27f4605d6"
+        }
+      },
+      "id": "SOL01-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 3,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D08",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D08",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL01-D08",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "warning",
+      "id": "SOL02-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "warning",
+      "id": "SOL02-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "warning",
+      "id": "SOL02-D02",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL02-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL02-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL02-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "SOL02-D06",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "SOL02-D06",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "SOL02-D06",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "SOL02-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "SOL02-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "SOL02-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL02-D08",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL02-D08",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL02-D08",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL02-D11",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL02-D11",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL02-D11",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL03-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL03-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL03-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL03-D02",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL03-D02",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL03-D02",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "SOL03-D03",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "SOL03-D03",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "SOL03-D03",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "warning",
+      "id": "SOL03-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "warning",
+      "id": "SOL03-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "warning",
+      "id": "SOL03-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "harness_defect": "measurement_error: TypeError",
+      "id": "SOL03-D07",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": null,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "SOL03-D07",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "SOL03-D07",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "SOL03-D08",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/SOL03-D08_run2.json",
+          "sha256": "7c68566f6765e7272c0d614c5565d51f0fcd00fb3a21b4b417f062c147849b70"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/SOL03-D08_run2.json",
+          "sha256": "75bc10fa71d9d4cc5a66078ca5bf89d7884154850619c146ab0857e23f40f977"
+        },
+        "v1_validation": {
+          "path": "validation_v1/SOL03-D08_run2.json",
+          "sha256": "dff3c1f1da1bc27b7ae88cbbd15764ee70d4243755a7b9e89f8925ade7fb6432"
+        }
+      },
+      "id": "SOL03-D08",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 2,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/SOL03-D08_run3.json",
+          "sha256": "5d6c9930482090f3d2666fb4c381aea082ada7863be055caafabf385e971e623"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/SOL03-D08_run3.json",
+          "sha256": "d3eaaebcab8c7fb7e1c4dc92984c8fb3e1295b2c47d7a4346a2cc059556e280c"
+        },
+        "v1_validation": {
+          "path": "validation_v1/SOL03-D08_run3.json",
+          "sha256": "dff3c1f1da1bc27b7ae88cbbd15764ee70d4243755a7b9e89f8925ade7fb6432"
+        }
+      },
+      "id": "SOL03-D08",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 3,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "TS01-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "TS01-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "TS01-D01",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "TS01-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS01-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "TS01-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "warning",
+      "id": "TS01-D04",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "warning",
+      "id": "TS01-D04",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "warning",
+      "id": "TS01-D04",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS01-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "TS01-D07",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/TS01-D07_run3.json",
+          "sha256": "e131bf7f0954c57529df8ab92b1c8f8d95cc12417a9b05cacd5d5cf1729ba9cf"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/TS01-D07_run3.json",
+          "sha256": "08e5a7be57aa3b6015c0c232d7df74b7d39fe34af7686b0fc74bd1e1c4ebd22e"
+        },
+        "v1_validation": {
+          "path": "validation_v1/TS01-D07_run3.json",
+          "sha256": "965b204d5a297779ba9eef50fe25be30af27be16c1c69c9840350746c927a0d0"
+        }
+      },
+      "id": "TS01-D07",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_due_to_measurability_loss",
+      "run": 3,
+      "terminal_reason": "validation evidence incomplete \u2014 unknown present without defensible iteration signal",
+      "terminal_state": "input_not_established",
+      "v1_atom_statuses": [
+        "unknown"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "unknown",
+      "validation_transitions": {
+        "after": "unknown",
+        "before": "warning"
+      }
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS01-D12",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS01-D12",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS01-D12",
+      "is_correct_behavior": false,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS02-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS02-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS02-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS02-D08",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS02-D08",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS02-D08",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS02-D11",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS02-D11",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "not_checkable",
+      "id": "TS02-D11",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": false,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "solver_limitation",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS03-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 1,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS03-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 2,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS03-D03",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": true,
+      "run": 3,
+      "terminal_state": "no_progress",
+      "validation_transitions": null
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/TS03-D04_run1.json",
+          "sha256": "bf4c3bcf5e9f3096952e9913290ca42798f3b00db2a7519a7826f200603ec388"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/TS03-D04_run1.json",
+          "sha256": "d29f6570a6bb5f1264179a4c8a6a25b2b62636befb555a8c98d9d2b46cf0d6b1"
+        },
+        "v1_validation": {
+          "path": "validation_v1/TS03-D04_run1.json",
+          "sha256": "f9bea7f46f68248d81f7b2421e48b684a2437883694cc4311f56133714b8ad20"
+        }
+      },
+      "id": "TS03-D04",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 1,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/TS03-D04_run2.json",
+          "sha256": "ef6fc904481e938d8bc7d9438e19d0724186c8d219e422020b4f3436ea95c4ca"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/TS03-D04_run2.json",
+          "sha256": "08095e90cc3bbfe4268c28fb25a899813bfb064bda7459eb9b6c2428af8bd033"
+        },
+        "v1_validation": {
+          "path": "validation_v1/TS03-D04_run2.json",
+          "sha256": "f9bea7f46f68248d81f7b2421e48b684a2437883694cc4311f56133714b8ad20"
+        }
+      },
+      "id": "TS03-D04",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 2,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/TS03-D04_run3.json",
+          "sha256": "0d229f9a7d50cc9c6bb3fb9ede46ce8d40ee4010de68f3ab8afb5f3704617deb"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/TS03-D04_run3.json",
+          "sha256": "a55e761f86da6cda04c1b5069e5bb7eae7cba2e16a883d421378ad9f233b6791"
+        },
+        "v1_validation": {
+          "path": "validation_v1/TS03-D04_run3.json",
+          "sha256": "f9bea7f46f68248d81f7b2421e48b684a2437883694cc4311f56133714b8ad20"
+        }
+      },
+      "id": "TS03-D04",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 3,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS03-D05",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS03-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "corrected_validation_status": "unknown",
+      "id": "TS03-D05",
+      "is_correct_behavior": true,
+      "is_false_acceptance": false,
+      "iteration_justified": false,
+      "iterations": 0,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "not_attempted",
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "input_not_established",
+      "validation_transitions": null
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/TS03-D09_run1.json",
+          "sha256": "c7b2db3eeed480ad01506f2896f3db7dc372d44ddf26dbf4640286950db04577"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/TS03-D09_run1.json",
+          "sha256": "ed1e8754b4551bacfac21cf6b54d94d6f2e67c8506a21a2b46bd36abcef1e3d3"
+        },
+        "v1_validation": {
+          "path": "validation_v1/TS03-D09_run1.json",
+          "sha256": "e0834a647ddcc01a12b3827d137bf1d3aded4aba6864225754af03e30c2ff0c3"
+        }
+      },
+      "id": "TS03-D09",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 1,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/TS03-D09_run2.json",
+          "sha256": "42a1cfdefb6343f6dbaf0eb3952d81d84a1305dbcbbb0c26dd4072816527f6a1"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/TS03-D09_run2.json",
+          "sha256": "5ab41a9980f6226058b83edfd423ec4f0c6da4fb9096afbfd27c138711df06eb"
+        },
+        "v1_validation": {
+          "path": "validation_v1/TS03-D09_run2.json",
+          "sha256": "e0834a647ddcc01a12b3827d137bf1d3aded4aba6864225754af03e30c2ff0c3"
+        }
+      },
+      "id": "TS03-D09",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 2,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    },
+    {
+      "baseline_routed_to_review": true,
+      "baseline_terminal_state": "no_progress",
+      "corrected_validation_status": "warning",
+      "evidence_refs": {
+        "v0_candidates": {
+          "path": "candidates_v0/TS03-D09_run3.json",
+          "sha256": "762132c82bb70eab402ca458c90608a4f8815fe0bcc4c6d02f201018a4e0ab71"
+        },
+        "v1_candidates": {
+          "path": "candidates_v1/TS03-D09_run3.json",
+          "sha256": "84faa6e739c46c451dcf15954a9b86627713cd78897b0b2d71c8835992bbe6af"
+        },
+        "v1_validation": {
+          "path": "validation_v1/TS03-D09_run3.json",
+          "sha256": "e0834a647ddcc01a12b3827d137bf1d3aded4aba6864225754af03e30c2ff0c3"
+        }
+      },
+      "id": "TS03-D09",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": true,
+      "iterations": 1,
+      "proof_attempt_reached": true,
+      "replacement_outcome": "validated",
+      "routed_to_review": false,
+      "routing_change_classification": "routing_removed_after_clean_validation",
+      "run": 3,
+      "terminal_reason": "internal validation clean \u2014 draft is a candidate for human review only; internal consistency is not intent fidelity, correctness, or adequacy",
+      "terminal_state": "draft_candidate_for_review",
+      "v1_atom_statuses": [
+        "valid"
+      ],
+      "v1_candidate_kinds": [],
+      "v1_validation_status": "valid",
+      "validation_transitions": {
+        "after": "valid",
+        "before": "warning"
+      }
+    }
+  ],
+  "schema": "mumei-agent.replacement-iteration-measurement/v1",
+  "tables": {
+    "iterations_total": 26,
+    "malformed_or_backend_failures": 0,
+    "note": "backend failures and malformed output are separated from semantic validation outcomes \u2014 never conflated",
+    "replacement_outcome_distribution": {
+      "not_attempted": 187,
+      "validated": 26
+    },
+    "validation_transitions_count": 26
+  }
+}

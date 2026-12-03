@@ -1,0 +1,14 @@
+{
+  "boundary": "refinement candidates are reviewable proposals only \u2014 never automatic rewrites, never approval, never evidence of implementation correctness or business adequacy. A counterexample does not by itself distinguish an implementation defect from a specification defect, so counterexamples never produce spec edits here",
+  "candidates": [],
+  "created_at": "2026-12-04",
+  "generation_note": "candidates derived deterministically from evidence \u2014 review before any use",
+  "generation_status": "complete",
+  "inputs": {
+    "validation": {
+      "path": "validation_v1/SOL03-D08_run2.json",
+      "sha256": "dff3c1f1da1bc27b7ae88cbbd15764ee70d4243755a7b9e89f8925ade7fb6432"
+    }
+  },
+  "schema": "mumei-agent.spec-refinement-candidates/v1"
+}

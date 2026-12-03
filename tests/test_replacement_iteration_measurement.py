@@ -39,7 +39,7 @@ def _rows_bytes(rows) -> bytes:
 
 
 def _fixture_bytes() -> bytes:
-    return b'{"replacements": {}}'
+    return b'{"replacements": []}'
 
 
 def _pinned_config(**overrides):
@@ -130,11 +130,14 @@ class TestPreRegistration:
 
 class TestFixtureBackend:
     def test_deterministic_bytes(self) -> None:
-        backend = FixtureBackend({"c1": [{"name": "t", "requires": "x", "ensures": "y", "effects": []}]})
-        first = backend.replacement_for("c1")
-        assert first == backend.replacement_for("c1")  # reproducible
+        backend = FixtureBackend({("c1", 1): [{"name": "t", "requires": "x", "ensures": "y", "effects": []}]})
+        first = backend.replacement_for("c1", 1)
+        assert first == backend.replacement_for("c1", 1)  # reproducible
         assert json.loads(first)["atoms"][0]["name"] == "t"
-        assert backend.replacement_for("absent") is None
+        assert backend.replacement_for("absent", 1) is None
+        # no case-id fallback: a different run of the same case never widens
+        assert backend.replacement_for("c1", 2) is None
+        assert backend.replacement_for("c1") is None
 
     def test_fixture_load_fail_closed(self, tmp_path: Path) -> None:
         bad = tmp_path / "bad.json"
@@ -142,9 +145,27 @@ class TestFixtureBackend:
         replacements, error = load_replacement_fixture(bad)
         assert replacements is None and error is not None
         good = tmp_path / "good.json"
-        good.write_text(json.dumps({"replacements": {"c1": [{"name": "t"}]}}))
+        good.write_text(json.dumps({"replacements": [{"id": "c1", "run": 1, "atoms": [{"name": "t"}]}]}))
         replacements, error = load_replacement_fixture(good)
         assert replacements is not None and error is None
+        # legacy bare-case-id mapping schema is refused — keys are row identities
+        legacy = tmp_path / "legacy.json"
+        legacy.write_text(json.dumps({"replacements": {"c1": [{"name": "t"}]}}))
+        replacements, error = load_replacement_fixture(legacy)
+        assert replacements is None and error is not None
+        # duplicate (id, run) keys fail closed
+        dup = tmp_path / "dup.json"
+        dup.write_text(json.dumps({"replacements": [
+            {"id": "c1", "run": 1, "atoms": []},
+            {"id": "c1", "run": 1, "atoms": []},
+        ]}))
+        replacements, error = load_replacement_fixture(dup)
+        assert replacements is None and error is not None
+        # missing run fails closed — never widened to a case-level default
+        norun = tmp_path / "norun.json"
+        norun.write_text(json.dumps({"replacements": [{"id": "c1", "atoms": []}]}))
+        replacements, error = load_replacement_fixture(norun)
+        assert replacements is None and error is not None
 
 
 def _measure_pinned(rows, *, backend, validate_fn, kind="fixture"):
@@ -181,7 +202,7 @@ class TestMeasurementExecution:
 
     def test_fixture_iterations_measured(self) -> None:
         backend = FixtureBackend({
-            "fa": [{"name": "transfer", "requires": "amount > 0", "ensures": "result >= 0", "effects": []}],
+            ("fa", 1): [{"name": "transfer", "requires": "amount > 0", "ensures": "result >= 0", "effects": []}],
         })
         report = _measure_pinned(self._rows(), backend=backend, validate_fn=self._validate_fn)
         rows = {r["id"]: r for r in report["rows"]}
@@ -196,7 +217,7 @@ class TestMeasurementExecution:
 
     def test_malformed_output_separated(self) -> None:
         class GarbageBackend(FixtureBackend):
-            def replacement_for(self, case_id):
+            def replacement_for(self, case_id, run=None):
                 if case_id == "fa":
                     return b"this is not json at all"
                 return None

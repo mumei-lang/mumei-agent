@@ -760,18 +760,30 @@ def render_atom_to_mm(atom: dict) -> tuple[str | None, str | None]:
     if result_error is not None:
         return None, result_error
     params_text = ", ".join(typed_params)
+    witness_body = atom.get("witness_body")
+    if witness_body is not None and not isinstance(witness_body, str):
+        return None, f"witness_body of atom {name} must be a string expression"
+    if isinstance(witness_body, str) and not witness_body.strip():
+        return None, f"witness_body of atom {name} must be non-empty when present"
+    # A witness body replaces the stub so the vacuity mutation analysis can
+    # execute at all: a trivially-unsatisfying stub aborts verification before
+    # the analysis runs. Solver evidence extraction still covers only the
+    # specification (requires-satisfiability, vacuity) — body correctness
+    # evidence is never extracted, witness or stub alike.
     if result_struct is None:
+        body = witness_body if witness_body is not None else "0"
         source = (
             f"atom {name}({params_text}) -> i64\n"
             f"{requires}{ensures}"
-            "    body: 0;\n"
+            f"    body: {body};\n"
         )
     else:
+        body = witness_body if witness_body is not None else _struct_stub_body(result_struct)
         source = (
             _render_struct_def(result_struct)
             + f"atom {name}({params_text}) -> {result_struct['name']}\n"
             + f"{requires}{ensures}"
-            + f"    body: {_struct_stub_body(result_struct)};\n"
+            + f"    body: {body};\n"
         )
     return source, None
 
@@ -856,12 +868,14 @@ def validate_extracted_atoms(
         if not isinstance(name, str) or not name.strip():
             shape_findings.append("atom name must be a non-empty string")
             name = "unknown"
+        witness_body = atom.get("witness_body")
         normalized_atoms.append({
             "name": name,
             "params": params,
             "requires": requires,
             "ensures": ensures,
             "struct_defs": struct_defs,
+            "witness_body": witness_body,
             "_shape_findings": shape_findings,
         })
 

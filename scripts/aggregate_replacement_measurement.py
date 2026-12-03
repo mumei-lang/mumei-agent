@@ -242,15 +242,38 @@ def resolve_reviewer_burden(rows: list, evidence_root: Path | None) -> dict:
     # validation transitions review: only rows whose outcome evidences an
     # actual semantic validation run contribute — backend failure/malformed/
     # not_attempted rows never manufacture transition burden
-    transitions = sum(
-        1 for row in rows
-        if row.get("validation_transitions") is not None and row.get("replacement_outcome") == "validated"
-    )
-    components["validation_transitions_review"] = {
-        "status": "established",
-        "transitions_to_review": transitions,
-        "scope_note": "only validated rows contribute — backend failure/malformed/not_attempted rows are excluded, consistent with the separation boundary",
-    }
+    validated_rows = sum(1 for row in rows if row.get("replacement_outcome") == "validated")
+    meaningful = [
+        row for row in rows
+        if row.get("replacement_outcome") == "validated"
+        and isinstance(row.get("validation_transitions"), dict)
+        and row["validation_transitions"].get("before") is not None
+        and row["validation_transitions"].get("after") is not None
+    ]
+    rows_without = validated_rows - len(meaningful)
+    if validated_rows == 0:
+        # zero validated rows is absence of evidence, never zero burden —
+        # reporting established-with-zero here would let consumers misread
+        # missing measurement as a clean reviewer load
+        components["validation_transitions_review"] = {
+            "status": "not_established",
+            "reason": "no validated rows in this measurement — transition review burden cannot be established; zero rows is absence of evidence, never zero burden",
+            "validated_rows": 0,
+        }
+    else:
+        components["validation_transitions_review"] = {
+            "status": "established",
+            "transitions_to_review": len(meaningful),
+            "validated_rows": validated_rows,
+            "rows_with_transitions": len(meaningful),
+            "rows_without_transitions": rows_without,
+            "scope_note": (
+                "only validated rows contribute — backend failure/malformed/not_attempted rows are excluded, "
+                "consistent with the separation boundary; only transitions with both before and after non-null "
+                "are counted as meaningful; rows_without_transitions makes partial evidence visible instead of "
+                "silently rounding down"
+            ),
+        }
 
     established = [n for n, c in components.items() if c["status"] == "established"]
     unestablished = [n for n, c in components.items() if c["status"] != "established"]

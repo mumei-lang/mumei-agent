@@ -1,0 +1,81 @@
+{
+  "adequacy": {
+    "extraction_provenance": "llm-written contract benchmark fixture (verbatim committed labels)",
+    "llm_promotion": "not applicable \u2014 no LLM extraction involved",
+    "reason": "host-domain adequacy requires human/domain evidence; mathematical verification cannot establish that a specification says the right thing, only that it is internally coherent",
+    "status": "not_checkable"
+  },
+  "atoms": [
+    {
+      "atom": "_payFee",
+      "checks": {
+        "clause_informativeness": {
+          "basis": "deterministic",
+          "findings": [
+            "requires: true is non-informative \u2014 every input is admitted"
+          ],
+          "status": "warning"
+        },
+        "disconnected_clauses": {
+          "basis": "deterministic",
+          "findings": [],
+          "status": "valid"
+        },
+        "duplicate_clauses": {
+          "basis": "deterministic",
+          "findings": [],
+          "status": "valid"
+        },
+        "postcondition_vacuity": {
+          "basis": "solver",
+          "findings": [
+            "vacuous or near-vacuous specification: Verification Error: Specification is vacuous: surviving mutants [constant:0->1@0]; tested 1, killed 0, unanalyzable 0."
+          ],
+          "status": "warning"
+        },
+        "precondition_satisfiability": {
+          "basis": "solver",
+          "findings": [],
+          "status": "valid"
+        }
+      },
+      "status": "warning",
+      "traceability": {
+        "reason": "no requirement-traceability links were provided with this input",
+        "status": "not_linked"
+      }
+    }
+  ],
+  "extraction_limitations": [
+    {
+      "detail": "solver evidence comes from a rendered .mm file whose bodies are stubs: it covers requires-satisfiability and vacuity of the specification as written, never implementation behavior. Atoms that cannot be rendered (unsafe or unclear param types) keep not_checkable solver checks with an explicit reason",
+      "kind": "unsupported_assumption"
+    },
+    {
+      "detail": "clauses are treated as text for deterministic checks; their meaning in the host language semantics is not modeled, so a clause that is vacuous in host semantics but not textually literal-true is not detected",
+      "kind": "unsupported_assumption"
+    },
+    {
+      "detail": "clause duplicates and disconnectedness are judged on normalized text; semantically equivalent but textually different clauses are not detected",
+      "kind": "unsupported_assumption"
+    },
+    {
+      "detail": "no requirement-traceability links were provided with this input; findings report per atom only",
+      "kind": "missing_traceability"
+    }
+  ],
+  "schema": "mumei-agent.spec-validation/v1",
+  "spec_source": {
+    "extraction_provenance": "llm-written contract benchmark fixture (verbatim committed labels)",
+    "kind": "extraction",
+    "path": "SOL01-D07 run 3"
+  },
+  "summary": {
+    "atoms": 1,
+    "invalid": 0,
+    "not_checkable": 0,
+    "unknown": 0,
+    "valid": 0,
+    "warning": 1
+  }
+}

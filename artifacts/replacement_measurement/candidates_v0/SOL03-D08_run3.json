@@ -1,0 +1,33 @@
+{
+  "boundary": "refinement candidates are reviewable proposals only \u2014 never automatic rewrites, never approval, never evidence of implementation correctness or business adequacy. A counterexample does not by itself distinguish an implementation defect from a specification defect, so counterexamples never produce spec edits here",
+  "candidates": [
+    {
+      "approval": {
+        "state": "unreviewed"
+      },
+      "atom": "getReward",
+      "clause": "ensures",
+      "evidence_refs": [
+        {
+          "kind": "spec_validation_evidence",
+          "path": "artifacts/replacement_measurement/validation_v0/SOL03-D08_run3.json",
+          "sha256": "44b4be23187cef3da8bc644ee810f3afe71993004a0b5c9a34f7a1e0096db82b"
+        }
+      ],
+      "expected_impact": "strengthens ensures toward intended behavior \u2014 never weakening",
+      "kind": "resolve_vacuity",
+      "proposed_clause_text": null,
+      "rationale": "solver-backed validation found postcondition vacuity evidence \u2014 in the measured dimensions the ensures clauses as written under-constrain the output (near-vacuous mutants survive), so they may not pin intended behavior. This is weak discrimination in measured dimensions, not logical trivial satisfiability and not proof of wrong intent. The correct strengthening is a human decision; no text is guessed"
+    }
+  ],
+  "created_at": "2026-12-04",
+  "generation_note": "candidates derived deterministically from evidence \u2014 review before any use",
+  "generation_status": "complete",
+  "inputs": {
+    "validation": {
+      "path": "artifacts/replacement_measurement/validation_v0/SOL03-D08_run3.json",
+      "sha256": "44b4be23187cef3da8bc644ee810f3afe71993004a0b5c9a34f7a1e0096db82b"
+    }
+  },
+  "schema": "mumei-agent.spec-refinement-candidates/v1"
+}
