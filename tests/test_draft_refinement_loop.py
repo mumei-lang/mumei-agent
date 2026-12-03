@@ -107,7 +107,7 @@ def test_admission_refused_when_traceability_missing(tmp_path: Path) -> None:
 def test_contradiction_terminates_no_progress(tmp_path: Path) -> None:
     report, _ = _build(tmp_path, kinds=["resolve_contradiction"])
     assert report["terminal_state"] == "no_progress"
-    assert "no replacement-draft machinery" in report["terminal_reason"]
+    assert "no replacement input is available" in report["terminal_reason"]
 
 
 def test_counterexample_terminates_human_decision(tmp_path: Path) -> None:

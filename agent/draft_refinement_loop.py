@@ -26,6 +26,16 @@ TERMINAL_STATES = frozenset({
     "loop_bound_exhausted",
 })
 
+REPLACEMENT_GENERATION_OUTCOMES = frozenset({
+    "not_justified",
+    "pending",
+    "bytes_obtained",
+    "backend_not_configured",
+    "backend_failure",
+    "malformed_or_schema_invalid_output",
+    "admission_refused_no_call",
+})
+
 BOUNDARY = (
     "the draft refinement loop produces reviewable draft packages only — never adoption, "
     "never approval, never evidence of implementation correctness, business adequacy, or "
@@ -102,9 +112,9 @@ def determine_terminal_state(
     classification: dict | None,
     candidates: dict | None,
 ) -> tuple[str, str]:
-    """Terminal state from machine evidence only. Slice 1 has no replacement
-    machinery, so defect signals that would trigger iteration terminate as
-    explicit no_progress rather than churning or guessing."""
+    """Terminal state from machine evidence only. Defect signals that would
+    trigger iteration terminate as explicit no_progress when no replacement
+    input is available — never churning or guessing."""
     atoms = validation.get("atoms") if isinstance(validation, dict) else None
     if not isinstance(atoms, list) or not atoms:
         return "input_not_established", "validation artifact covers no atoms — honest iteration impossible"
@@ -119,8 +129,8 @@ def determine_terminal_state(
         return "human_decision_required", "evidence requires a domain/specification decision the loop cannot make"
     if any(k in ("resolve_contradiction", "resolve_vacuity") for k in candidate_kinds):
         return "no_progress", (
-            "contradiction/vacuity evidence present but this slice has no replacement-draft machinery — "
-            "explicit stop rather than churn; human review required to progress"
+            "contradiction/vacuity evidence present but no replacement input is available — "
+            "iteration cannot honestly progress; explicit stop rather than churn, human review required"
         )
 
     statuses = [a.get("status") for a in atoms if isinstance(a, dict)]
@@ -148,6 +158,9 @@ def build_loop_report(
     validation_transitions: dict | None = None,
     replacement_candidates: list[dict] | None = None,
     replacement_candidates_path: Path | None = None,
+    replacement_input_path: Path | None = None,
+    replacement_source: str = "operator-supplied replacement draft",
+    replacement_generation: dict | None = None,
 ) -> tuple[dict, str | None]:
     """Build the terminal loop report. Returns (report, refusal_reason).
     When admission is refused the report is still emitted with
@@ -193,7 +206,7 @@ def build_loop_report(
     replacement_validation = None
     if replacement_draft_bytes is not None:
         # same hard-failure collision semantics for the replacement version
-        versions.append(store_draft_version(replacement_draft_bytes, staging / "drafts") | {"version": 1, "source": "operator-supplied replacement draft"})
+        versions.append(store_draft_version(replacement_draft_bytes, staging / "drafts") | {"version": 1, "source": replacement_source})
         iterations = 1
     if replacement_validation_path is not None:
         replacement_validation, _rv_raw = load_json(replacement_validation_path)
@@ -205,14 +218,37 @@ def build_loop_report(
         bound = bind(replacement_candidates_path, replacement_candidates_doc, "spec-refinement-candidates-v1.json") if replacement_candidates_doc is not None else None
         if bound:
             inputs["replacement_candidates"] = bound
+    if replacement_input_path is not None:
+        replacement_input_doc, _ri_raw = load_json(replacement_input_path)
+        bound = bind(replacement_input_path, replacement_input_doc, "replacement-input.json") if replacement_input_doc is not None else None
+        if bound:
+            inputs["replacement_input"] = bound
 
     missing_inputs = draft_raw is None or validation is None or traceability is None
+    generation_failed = (
+        replacement_generation is not None
+        and replacement_generation.get("opted_in") is True
+        and replacement_generation.get("iteration_justified") is True
+        and replacement_generation.get("outcome") != "bytes_obtained"
+    )
     if not admitted:
+        # admission refusal dominates everything — including generation
+        # outcome — because a refused input must never be iterated on at all
         terminal, terminal_reason = "input_not_established", ADMISSION_REFUSAL + f" ({admission_reason})"
+    elif generation_failed:
+        outcome = replacement_generation.get("outcome")
+        terminal, terminal_reason = "input_not_established", (
+            f"explicit LLM replacement opt-in produced no usable replacement bytes (outcome: {outcome}) — "
+            "the requested iteration input was never established; this is not a validation result, "
+            "not approval, and not evidence about any draft"
+        )
     elif missing_inputs:
         terminal, terminal_reason = "input_not_established", "draft, validation, or traceability input missing or malformed — iteration impossible"
     elif replacement_draft_bytes is not None and replacement_validation is None:
-        terminal, terminal_reason = "input_not_established", "operator-supplied replacement draft validation missing or malformed — the step cannot be evidenced honestly"
+        if replacement_source == "operator-supplied replacement draft":
+            terminal, terminal_reason = "input_not_established", "operator-supplied replacement draft validation missing or malformed — the step cannot be evidenced honestly"
+        else:
+            terminal, terminal_reason = "input_not_established", f"replacement draft validation missing or malformed (source: {replacement_source}) — the step cannot be evidenced honestly"
     else:
         if replacement_validation is not None:
             # v0 candidates/classification are version-scoped evidence about the
@@ -228,12 +264,20 @@ def build_loop_report(
                 candidates=terminal_candidates_input,
             )
             if terminal == "no_progress":
-                terminal_reason = (
-                    "v1 evidence still carries contradiction/vacuity signals and the single "
-                    "operator-supplied replacement step is already consumed — no further "
-                    "replacement input exists, so iteration cannot honestly progress; "
-                    "human review or another operator-supplied draft is required"
-                )
+                if replacement_source == "operator-supplied replacement draft":
+                    terminal_reason = (
+                        "v1 evidence still carries contradiction/vacuity signals and the single "
+                        "operator-supplied replacement step is already consumed — no further "
+                        "replacement input exists, so iteration cannot honestly progress; "
+                        "human review or another operator-supplied draft is required"
+                    )
+                else:
+                    terminal_reason = (
+                        "v1 evidence still carries contradiction/vacuity signals and the single "
+                        f"replacement step is already consumed (source: {replacement_source}) — no further "
+                        "replacement input exists, so iteration cannot honestly progress; "
+                        "human review is required"
+                    )
         else:
             terminal, terminal_reason = determine_terminal_state(
                 validation=validation,
@@ -241,11 +285,18 @@ def build_loop_report(
                 candidates=candidates,
             )
         if replacement_validation is not None and terminal == "draft_candidate_for_review":
-            terminal_reason = (
-                "operator-supplied replacement draft validated internally clean — candidate for human "
-                "review only; the replacement is an unapproved draft of exactly the same class as the "
-                "original, never adoption, correctness, or intent fidelity"
-            )
+            if replacement_source == "operator-supplied replacement draft":
+                terminal_reason = (
+                    "operator-supplied replacement draft validated internally clean — candidate for human "
+                    "review only; the replacement is an unapproved draft of exactly the same class as the "
+                    "original, never adoption, correctness, or intent fidelity"
+                )
+            else:
+                terminal_reason = (
+                    f"replacement draft validated internally clean (source: {replacement_source}) — candidate for human "
+                    "review only; the replacement is an unapproved draft of exactly the same class as the "
+                    "original, never adoption, correctness, or intent fidelity"
+                )
 
     report = {
         "schema": SCHEMA,
@@ -257,6 +308,7 @@ def build_loop_report(
         "iteration_bound": 3,
         "terminal_state": terminal,
         "terminal_reason": terminal_reason,
+        **({"replacement_generation": replacement_generation} if replacement_generation is not None else {}),
         "approval": {"state": "unreviewed"},
         "boundary": BOUNDARY,
     }
@@ -348,4 +400,25 @@ def validate_loop_report(report: object) -> list[str]:
             sha = version.get("sha256")
             if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
                 problems.append(f"draft_versions[{index}] requires a 64-hex sha256 pin")
+    generation = report.get("replacement_generation")
+    if generation is not None:
+        if not isinstance(generation, dict):
+            problems.append("replacement_generation must be an object")
+        else:
+            if not isinstance(generation.get("opted_in"), bool):
+                problems.append("replacement_generation.opted_in must be a boolean")
+            justified = generation.get("iteration_justified")
+            if justified is not None and not isinstance(justified, bool):
+                problems.append("replacement_generation.iteration_justified must be a boolean or null")
+            outcome = generation.get("outcome")
+            if outcome not in REPLACEMENT_GENERATION_OUTCOMES:
+                problems.append(f"replacement_generation.outcome {outcome!r} outside pinned vocabulary — outcomes are machine-readable evidence, never freeform")
+            allowed_keys = {"opted_in", "iteration_justified", "outcome", "detail"}
+            extra = set(generation) - allowed_keys
+            if extra:
+                problems.append(f"replacement_generation carries unexpected keys {sorted(extra)} — freeform fields can launder secrets or unverifiable claims")
+            detail = generation.get("detail")
+            if detail is not None:
+                if not isinstance(detail, str) or len(detail) > 64 or not detail.replace("_", "").replace("-", "").replace(":", "").isalnum():
+                    problems.append("replacement_generation.detail must be a short machine-ish token (e.g. exception type name), never freeform text")
     return problems

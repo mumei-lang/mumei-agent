@@ -160,6 +160,16 @@ def build_parser(parser):
         help="Operator-supplied replacement draft spec JSON for one deterministic draft-loop step (requires --draft-loop); never synthesized, never adopted",
     )
     parser.add_argument(
+        "--generate-replacement-input",
+        action="store_true",
+        help="Emit report-only replacement-input artifact when machine evidence justifies iteration (requires --draft-loop); no network, no LLM call",
+    )
+    parser.add_argument(
+        "--llm-replacement",
+        action="store_true",
+        help="Explicit opt-in: call the configured LLM backend for one replacement draft (implies --generate-replacement-input, requires --draft-loop); output is untrusted draft bytes only, validated like an operator replacement",
+    )
+    parser.add_argument(
         "--verification-input",
         default=None,
         help="Optional mumei verify --json output feeding counterexample evidence into --classify-failures",
@@ -187,6 +197,12 @@ def main(args) -> None:
         sys.exit(1)
     if not args.validation_solver and not args.validate_spec:
         print("Error: --no-solver requires --validate-spec.", file=sys.stderr)
+        sys.exit(1)
+    if (args.generate_replacement_input or args.llm_replacement) and not args.draft_loop:
+        print("Error: --generate-replacement-input/--llm-replacement require --draft-loop.", file=sys.stderr)
+        sys.exit(1)
+    if args.replacement_draft and (args.generate_replacement_input or args.llm_replacement):
+        print("Error: --replacement-draft and --generate-replacement-input/--llm-replacement are alternative replacement sources — use one.", file=sys.stderr)
         sys.exit(1)
     if args.replacement_draft and not args.draft_loop:
         print("Error: --replacement-draft requires --draft-loop.", file=sys.stderr)
@@ -418,6 +434,87 @@ def main(args) -> None:
             replacement_bytes = None
             replacement_validation_path = None
             transitions = None
+            replacement_input_path = None
+            replacement_source = "operator-supplied replacement draft"
+            replacement_generation = None
+            llm_admission_ok = True
+            if args.generate_replacement_input or args.llm_replacement:
+                # refuse-to-run boundary: check traceability admission before
+                # any generation or network call — a refused input never
+                # reaches the backend
+                from agent.draft_refinement_loop import check_admission
+
+                traceability_doc_pre = json.loads(traceability_path.read_text(encoding="utf-8")) if traceability_path.exists() else None
+                pre_admitted, _pre_reason = check_admission(traceability_doc_pre) if isinstance(traceability_doc_pre, dict) else (False, "traceability input missing or malformed")
+                llm_admission_ok = pre_admitted
+            if (args.generate_replacement_input or args.llm_replacement) and llm_admission_ok:
+                from agent.draft_replacement_input import (
+                    build_replacement_input,
+                    validate_replacement_input_artifact,
+                )
+
+                v0_validation_doc = json.loads(validation_path.read_text(encoding="utf-8"))
+                v0_candidates_doc = json.loads(candidates_path.read_text(encoding="utf-8")) if candidates_path and candidates_path.exists() else None
+                v0_classification_doc = json.loads(classification_path.read_text(encoding="utf-8")) if classification_path and classification_path.exists() else None
+                draft_source = Path(args.spec_file) if args.spec_file else spec_path
+                draft_bytes_v0 = draft_source.read_bytes()
+                replacement_input = build_replacement_input(
+                    draft_bytes=draft_bytes_v0,
+                    validation=v0_validation_doc,
+                    candidates=v0_candidates_doc,
+                    classification=v0_classification_doc,
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                    validation_path=validation_path,
+                    candidates_path=candidates_path if candidates_path and candidates_path.exists() else None,
+                    classification_path=classification_path if classification_path and classification_path.exists() else None,
+                )
+                ri_problems = validate_replacement_input_artifact(replacement_input)
+                if ri_problems:
+                    for problem in ri_problems:
+                        print(f"Error: replacement-input artifact invalid: {problem}", file=sys.stderr)
+                    sys.exit(1)
+                replacement_input_path = staging / "replacement-input.json"
+                replacement_input_path.write_text(
+                    json.dumps(replacement_input, indent=2, ensure_ascii=False, sort_keys=True) + chr(10),
+                    encoding="utf-8",
+                )
+                if args.llm_replacement:
+                    replacement_generation = {"opted_in": True, "iteration_justified": bool(replacement_input["iteration_justified"]), "outcome": "not_justified" if not replacement_input["iteration_justified"] else "pending"}
+                if args.llm_replacement and replacement_input["iteration_justified"]:
+                    from agent.draft_replacement_input import request_replacement
+
+                    try:
+                        from agent.config import AgentConfig
+                        from agent.llm_provider import OpenAILLMProvider
+
+                        config = AgentConfig()
+                        if not config.api_key:
+                            replacement_generation["outcome"] = "backend_not_configured"
+                            print("Note: --llm-replacement requested but no LLM backend configured — no replacement generated; iteration fails closed as not established", file=sys.stderr)
+                        else:
+                            provider = OpenAILLMProvider(config)
+                            result = request_replacement(provider, replacement_input, model=config.model)
+                            replacement_generation["outcome"] = result["status"]
+                            if result.get("detail"):
+                                replacement_generation["detail"] = result["detail"]
+                            if result["status"] == "bytes_obtained":
+                                replacement_bytes = result["bytes"]
+                                # provenance is recorded from the call path, never
+                                # inferred from byte content — even byte-identical
+                                # output stays untrusted LLM output
+                                replacement_source = "untrusted LLM output"
+                            elif result["status"] == "backend_failure":
+                                print("Note: LLM backend failure — fails closed, no replacement bytes used", file=sys.stderr)
+                            else:
+                                print("Note: LLM replacement output missing/malformed/schema-invalid — fails closed, no replacement bytes used", file=sys.stderr)
+                    except Exception as exc:
+                        replacement_generation["outcome"] = "backend_failure"
+                        replacement_generation["detail"] = type(exc).__name__
+                        print(f"Note: LLM backend unavailable ({type(exc).__name__}) — fails closed, no replacement bytes used", file=sys.stderr)
+            elif args.llm_replacement and not llm_admission_ok:
+                # admission refused — no artifact generation, no network call;
+                # outcome recorded without secret values
+                replacement_generation = {"opted_in": True, "iteration_justified": None, "outcome": "admission_refused_no_call"}
             if args.replacement_draft:
                 rpath = Path(args.replacement_draft)
                 try:
@@ -429,10 +526,19 @@ def main(args) -> None:
                 if not isinstance(atoms, list):
                     print("Error: --replacement-draft is missing, malformed, or has no atoms list — failing closed", file=sys.stderr)
                     sys.exit(1)
+            if replacement_bytes is not None:
+                try:
+                    replacement_spec_doc = json.loads(replacement_bytes)
+                except ValueError:
+                    replacement_spec_doc = None
+                atoms = replacement_spec_doc.get("atoms") if isinstance(replacement_spec_doc, dict) else None
+                if not isinstance(atoms, list):
+                    print("Error: replacement bytes are malformed or have no atoms list — failing closed", file=sys.stderr)
+                    sys.exit(1)
                 replacement_validation = validate_extracted_atoms(
                     atoms,
                     extraction_provenance="none",
-                    source_description=str(rpath),
+                    source_description="replacement draft bytes (operator-supplied or untrusted LLM output — same untrusted class)",
                     mumei_bin=os.environ.get("MUMEI_BIN"),
                     solver=args.validation_solver,
                 )
@@ -492,8 +598,11 @@ def main(args) -> None:
                 replacement_draft_bytes=replacement_bytes,
                 replacement_validation_path=replacement_validation_path,
                 validation_transitions=transitions,
-                replacement_candidates=v1_candidates if args.replacement_draft else None,
-                replacement_candidates_path=(staging / "spec-refinement-candidates-v1.json") if args.replacement_draft else None,
+                replacement_candidates=v1_candidates if replacement_bytes is not None else None,
+                replacement_candidates_path=(staging / "spec-refinement-candidates-v1.json") if replacement_bytes is not None else None,
+                replacement_input_path=replacement_input_path,
+                replacement_source=replacement_source,
+                replacement_generation=replacement_generation,
             )
             problems = validate_loop_report(report)
             if problems:
@@ -574,6 +683,8 @@ def main(args) -> None:
                 names.append("spec-validation-v1.json")
             if (staging / "spec-refinement-candidates-v1.json").exists():
                 names.append("spec-refinement-candidates-v1.json")
+            if replacement_input_path is not None:
+                names.append("replacement-input.json")
         if refinement_path is not None:
             names.append("refinement-review.json")
         if loop_path is not None and (staging / "drafts").exists():

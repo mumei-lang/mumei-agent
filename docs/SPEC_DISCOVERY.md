@@ -112,3 +112,34 @@ With `--validate-spec` the pipeline also emits `spec-refinement-candidates.json`
 ## Deterministic single-step harness (`--replacement-draft`)
 
 With `--draft-loop --replacement-draft <spec.json>` the loop performs one deterministic step: the operator-supplied replacement draft is validated independently with the same validation machinery (solver/deterministic/unknown/not_checkable semantics preserved), both versions are stored content-addressed, before/after validation transitions are composed with the existing refinement-review comparison logic, and `spec-validation-v1.json` is published atomically with stable output-relative binding. The replacement is an unapproved draft of exactly the same class as the original — never synthesized, never adopted, no LLM is involved. `--replacement-draft` is deliberately distinct from `--refine-against` (reviewed traceability refinement); missing or malformed replacement input fails closed before publication.
+
+## Bounded LLM-assisted replacement input (`--generate-replacement-input` / `--llm-replacement`)
+
+Explicit opt-in slice (#1551). `--generate-replacement-input` emits a
+machine-readable `replacement-input.json` artifact (schema
+`mumei-agent.replacement-input/v1`) quoting digest-bound machine evidence
+verbatim — validation findings, refinement candidates — plus the pinned
+prohibitions (no weakening-to-pass, no approval/adoption/correctness or
+semantic-equivalence claims, no benchmark tuning, per-clause rationale,
+unresolved questions stay explicit). Generation is deterministic and never
+touches the network. Iteration is justified only by contradiction/vacuity
+machine evidence; clean drafts are never rewritten speculatively.
+
+`--llm-replacement` additionally calls the configured LLM backend — only
+when iteration is justified. The prompt is exactly the full
+replacement-input artifact: no environment variables or credentials are
+intentionally included, but the draft text itself is transmitted to the
+configured endpoint — never use this flow on secret-bearing drafts. The
+generation outcome (configured / backend failure / malformed output / not
+justified, never secret values) is recorded machine-readably in the loop
+report, and an opted-in-but-failed generation terminates as
+`input_not_established`, never as silent v0 fallback. LLM
+output is untrusted draft bytes only: parsed and schema-checked as JSON,
+never executed, never adopted, never merged into the original spec. Valid
+bytes flow through exactly the same deterministic harness path as an
+operator-supplied replacement (independent validation, v1 candidates
+packaging, transitions, content-addressed versions, terminal report).
+Absent configuration, backend failure, malformed output, or schema-invalid
+atoms all fail closed — no replacement bytes are used, never fabricated.
+Both flags require `--draft-loop` and are mutually exclusive with
+`--replacement-draft` (alternative replacement sources).
