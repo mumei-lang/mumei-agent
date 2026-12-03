@@ -65,10 +65,14 @@ def validate_measurement_config(config: object) -> list[str]:
         if not (isinstance(fixture_sha, str) and len(fixture_sha) == 64 and all(c in "0123456789abcdef" for c in fixture_sha)):
             problems.append("fixture backend requires the fixture sha256 pin")
     bound = config.get("iteration_bound")
-    if not isinstance(bound, int) or bound < 1 or bound > 3:
-        problems.append("iteration_bound must be an integer within the loop's fixed bound (1-3)")
-    if config.get("stop_policy") not in STOP_POLICIES:
-        problems.append(f"stop_policy outside pinned vocabulary {sorted(STOP_POLICIES)}")
+    # This slice executes exactly one single-pass replacement step per case.
+    # Accepting larger bounds or fixed_bound would declare a knob the harness
+    # cannot execute — config theater. Iteration beyond single-step is a
+    # separate slice and must fail closed here rather than be silently ignored.
+    if bound != 1:
+        problems.append("iteration_bound must be exactly 1 in this slice — larger bounds declare unimplemented iteration (config theater)")
+    if config.get("stop_policy") != "single_step":
+        problems.append("stop_policy must be single_step in this slice — fixed_bound declares unimplemented iteration (config theater)")
     digests = config.get("input_digests")
     if not isinstance(digests, dict) or not digests.get("benchmark_fixture"):
         problems.append("input_digests.benchmark_fixture pin missing — inputs must be digest-pinned before interpretation")
@@ -116,7 +120,7 @@ def build_config(
         "backend": backend,
         "iteration_bound": iteration_bound,
         "stop_policy": stop_policy,
-        "input_digests": {"benchmark_fixture": benchmark_fixture_sha256, "rows": rows_sha256 or "" * 64},
+        "input_digests": {"benchmark_fixture": benchmark_fixture_sha256, "rows": rows_sha256 or ""},
         "redaction_statement": REDACTION_STATEMENT,
         "honesty_boundary": HONESTY_BOUNDARY,
     }
@@ -186,6 +190,21 @@ def measure_iterations(
             "overall": "not_established",
             "reason": "unsupported_backend: llm measurement requires the separate live-backend follow-up — the deterministic harness never executes llm pre-registrations",
         }
+    kind = config["backend"]["kind"]
+    # Backend/config consistency is a structural requirement: the executed
+    # backend must be the registered backend — never a swapped object.
+    if kind == "none" and backend is not None:
+        return {
+            "schema": REPORT_SCHEMA,
+            "overall": "not_established",
+            "reason": "backend/config inconsistency: registered none backend but a backend object was executed — provenance falsification",
+        }
+    if kind == "fixture" and backend is None:
+        return {
+            "schema": REPORT_SCHEMA,
+            "overall": "not_established",
+            "reason": "backend/config inconsistency: registered fixture backend but none was supplied — provenance falsification",
+        }
     actual_rows = hashlib.sha256(rows_bytes).hexdigest()
     if actual_rows != config["input_digests"]["rows"]:
         return {
@@ -247,12 +266,16 @@ def measure_iterations(
                     v1 = validate_fn(atoms, row)
                     entry["iterations"] = 1
                     entry["replacement_outcome"] = "validated"
-                    entry["v1_validation_status"] = v1["atoms"][0].get("status") if v1.get("atoms") else "unknown"
+                    statuses = [a.get("status", "unknown") for a in v1.get("atoms") or []]
+                    entry["v1_validation_status"] = statuses[0] if len(statuses) == 1 else ("multi_atom" if statuses else "unknown")
+                    entry["v1_atom_statuses"] = statuses
                     entry["validation_transitions"] = {"before": row.get("corrected_validation_status"), "after": entry["v1_validation_status"]}
         rows.append(entry)
 
     return {
         "schema": REPORT_SCHEMA,
+        "overall": "established",
+        "overall_note": "established means the measurement executed as pre-registered — it says nothing about whether replacement iteration helps; that judgment belongs to the analysis document, never to this field",
         "config": config,
         "rows": rows,
         "honesty_boundary": config["honesty_boundary"],

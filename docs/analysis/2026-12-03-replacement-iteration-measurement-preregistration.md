@@ -64,3 +64,15 @@ results, when the measurement runs, will be reported at full prominence.
 - Measurement rows are digest-pinned (`input_digests.rows`) in addition to
   the benchmark fixture pin: the measured input is exactly the registered
   input, or nothing is reported.
+
+## Iteration scope honesty (round-3 pinning)
+
+- `iteration_bound` is pinned to exactly 1 and `stop_policy` to
+  `single_step`: this slice executes one single-pass replacement step per
+  case. Larger bounds or `fixed_bound` declare iteration the harness cannot
+  execute — configuration theater — and are structural validation failures.
+  Iteration beyond single-step is a separate slice.
+- Backend/config consistency is structural: a `none` registration never
+  executes a backend object, and a `fixture` registration never executes
+  without one. Either direction is provenance falsification and fails the
+  entire measurement closed.

@@ -91,6 +91,8 @@ class TestPreRegistration:
         config = _valid_config()
         config["stop_policy"] = "until_it_passes"  # acceptance-rate chasing vocabulary
         assert any("stop_policy" in p for p in validate_measurement_config(config))
+        config["stop_policy"] = "fixed_bound"  # unimplemented in this slice — config theater
+        assert any("config theater" in p for p in validate_measurement_config(config))
 
     def test_llm_backend_requires_identity_and_honest_network(self) -> None:
         config = build_config(backend_kind="llm", benchmark_fixture_sha256=SHA, rows_sha256="d" * 64, created_at="now")
@@ -108,10 +110,15 @@ class TestPreRegistration:
         config["backend"]["network_used"] = True
         assert any("network" in p for p in validate_measurement_config(config))
 
-    def test_iteration_bound_capped(self) -> None:
+    def test_iteration_bound_pinned_to_one(self) -> None:
+        """Round-3 blocking 1: unimplemented iteration is config theater."""
         config = _valid_config()
-        config["iteration_bound"] = 99
-        assert any("iteration_bound" in p for p in validate_measurement_config(config))
+        config["iteration_bound"] = 2
+        assert any("config theater" in p for p in validate_measurement_config(config))
+        config["iteration_bound"] = 3
+        assert any("config theater" in p for p in validate_measurement_config(config))
+        config["iteration_bound"] = 1
+        assert validate_measurement_config(config) == []
 
     def test_no_secret_surface(self) -> None:
         source = Path("scripts/measure_replacement_iteration.py").read_text()
@@ -394,10 +401,52 @@ class TestUnsupportedBackend:
         rows_bytes = _rows_bytes(rows)
         config = _pinned_config(rows_sha256=hashlib.sha256(rows_bytes).hexdigest())
         report = measure_iterations(
-            config=config, rows_source=rows, backend=None, validate_fn=lambda a, r: {"atoms": []},
+            config=config, rows_source=rows, backend=FixtureBackend({}), validate_fn=lambda a, r: {"atoms": []},
             benchmark_fixture_bytes=_bench_bytes(),
             rows_bytes=b"completely different rows",
             replacement_fixture_bytes=_fixture_bytes(),
         )
         assert report["overall"] == "not_established"
         assert "rows" in report["reason"]
+
+
+class TestBackendConfigConsistency:
+    def test_none_config_with_backend_object_fails_closed(self) -> None:
+        """Round-3 blocking 2: executed backend must be the registered backend."""
+        rows = [{"id": "c1", "run": 1, "iteration_justified": False}]
+        rows_bytes = _rows_bytes(rows)
+        config = build_config(
+            backend_kind="none",
+            benchmark_fixture_sha256=hashlib.sha256(_bench_bytes()).hexdigest(),
+            rows_sha256=hashlib.sha256(rows_bytes).hexdigest(),
+            created_at="now",
+        )
+        report = measure_iterations(
+            config=config, rows_source=rows, backend=FixtureBackend({}),
+            validate_fn=lambda a, r: {"atoms": []},
+            benchmark_fixture_bytes=_bench_bytes(), rows_bytes=rows_bytes,
+        )
+        assert report["overall"] == "not_established"
+        assert "provenance falsification" in report["reason"]
+        assert "rows" not in report
+
+    def test_fixture_config_without_backend_fails_closed(self) -> None:
+        rows = [{"id": "c1", "run": 1, "iteration_justified": True}]
+        rows_bytes = _rows_bytes(rows)
+        config = _pinned_config(rows_sha256=hashlib.sha256(rows_bytes).hexdigest())
+        report = measure_iterations(
+            config=config, rows_source=rows, backend=None,
+            validate_fn=lambda a, r: {"atoms": []},
+            benchmark_fixture_bytes=_bench_bytes(), rows_bytes=rows_bytes,
+            replacement_fixture_bytes=_fixture_bytes(),
+        )
+        assert report["overall"] == "not_established"
+        assert "provenance falsification" in report["reason"]
+
+    def test_success_report_has_overall_with_honest_note(self) -> None:
+        report = _measure_pinned(
+            [{"id": "c1", "run": 1, "iteration_justified": False}],
+            backend=None, validate_fn=lambda a, r: {"atoms": []}, kind="none",
+        )
+        assert report["overall"] == "established"
+        assert "says nothing about whether replacement iteration helps" in report["overall_note"]
