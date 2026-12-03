@@ -41,12 +41,13 @@ import json
 from pathlib import Path
 from typing import Any
 
+from agent.failure_classification import validate_classification_artifact
 from agent.requirement_traceability import validate_artifact
 from agent.spec_refinement_review import validate_refinement_artifact
 
 SCHEMA_VERSION = "mumei-agent.spec-quality-evidence/v1"
 
-LAYERS = ("requirement_traceability", "spec_refinement_review", "spec_validation", "contract_fidelity")
+LAYERS = ("requirement_traceability", "spec_refinement_review", "spec_validation", "contract_fidelity", "failure_classification")
 
 
 def _load(path: Path) -> tuple[dict[str, Any] | None, str | None]:
@@ -169,6 +170,117 @@ def assess_contract_fidelity(path: Path | None) -> dict[str, Any]:
     return {"status": "established", "reason": "contracts supported — sensitivity evidence, not semantic equivalence", **detail}
 
 
+def assess_failure_classification(path: Path | None) -> dict[str, Any]:
+    """Consume a ``mumei-agent.failure-classification/v1`` artifact.
+
+    Report-only: surfaces the classification taxonomy exactly as emitted —
+    categories are never reinterpreted, merged, or invented here. The audit
+    layer binds itself to the exact artifact bytes (``artifact_sha256``) and
+    re-verifies embedded input digests against the referenced input files:
+    a digest mismatch proves the binding stale, and an unresolvable input
+    means the evidence cannot be independently re-verified at all — both
+    degrade the layer to ``not_established``. Producer self-report is never
+    trusted: internal validity alone never reads as established evidence.
+
+    Tier semantics:
+    - ``not_established``: artifact missing, malformed, invalid, covering
+      no atoms, provably stale input binding, or input bytes that cannot
+      be re-verified (unresolvable)
+    - ``unsupported``: every atom is ``inconclusive``/``not_established`` —
+      no machine-checkable classification evidence exists at all
+    - ``weak``: evidence-backed categories exist for some atoms but others
+      are inconclusive/not established — partial evidence never reads as
+      established
+    - ``established``: every atom carries an evidence-backed category —
+      meaning classification evidence is established, never that the
+      implementation is correct; candidates remain bounded by the
+      specification-as-oracle assumption
+    """
+    import hashlib
+
+    if path is None or not path.exists():
+        return {"status": "not_established", "reason": "artifact not supplied"}
+    data, error = _load(path)
+    if error:
+        return {"status": "not_established", "reason": error}
+    problems = validate_classification_artifact(data)
+    if problems:
+        return {"status": "not_established", "reason": f"artifact invalid: {problems[0]}"}
+    classifications = data.get("classifications", [])
+    if not classifications:
+        return {"status": "not_established", "reason": "artifact covers no atoms"}
+
+    try:
+        artifact_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return {"status": "not_established", "reason": "artifact unreadable for digest binding"}
+
+    detail: dict[str, Any] = {"artifact_sha256": artifact_sha256, "atoms": len(classifications)}
+    counts: dict[str, int] = {}
+    per_atom: dict[str, str] = {}
+    for entry in classifications:
+        category = entry.get("category", "not_established")
+        counts[category] = counts.get(category, 0) + 1
+        if isinstance(entry.get("atom"), str):
+            per_atom[entry["atom"]] = category
+    detail["category_counts"] = counts
+    detail["per_atom"] = per_atom
+
+    # input binding re-verification: mismatch is provable staleness
+    inputs = data.get("inputs", {})
+    binding_notes = []
+    stale = False
+    unverifiable = False
+    if isinstance(inputs, dict):
+        for kind in ("validation", "verification"):
+            ref = inputs.get(kind)
+            if not isinstance(ref, dict):
+                continue
+            ref_path = ref.get("path")
+            recorded = ref.get("sha256")
+            if not isinstance(ref_path, str) or not isinstance(recorded, str):
+                unverifiable = True
+                binding_notes.append(f"{kind} input reference lacks path/digest — evidence cannot be independently re-verified")
+                continue
+            candidate = Path(ref_path)
+            if not candidate.is_absolute():
+                candidate = path.parent / candidate
+            try:
+                actual = hashlib.sha256(candidate.read_bytes()).hexdigest()
+            except OSError:
+                unverifiable = True
+                binding_notes.append(f"{kind} input not resolvable — evidence cannot be independently re-verified")
+                continue
+            if actual != recorded:
+                stale = True
+                binding_notes.append(f"{kind} input digest mismatch — artifact binding is stale")
+    if binding_notes:
+        detail["binding_notes"] = binding_notes
+    if stale:
+        return {"status": "not_established", "reason": "input digest mismatch — classification evidence is stale", **detail}
+    if unverifiable:
+        return {"status": "not_established", "reason": "input bytes unresolvable — classification evidence cannot be independently re-verified, producer self-report never trusted", **detail}
+
+    evidence_backed = {
+        "implementation_defect_candidate",
+        "specification_defect_candidate",
+        "missing_assumption_candidate",
+        "weak_or_vacuous_specification",
+        "solver_limitation",
+    }
+    backed = sum(counts.get(c, 0) for c in evidence_backed)
+    total = len(classifications)
+    if backed == 0:
+        return {"status": "unsupported", "reason": "no machine-checkable classification evidence — atoms inconclusive or not established", **detail}
+    if backed < total:
+        return {"status": "weak", "reason": "classification evidence partial — some atoms inconclusive or not established", **detail}
+    return {
+        "status": "established",
+        "reason": "classification evidence established for all atoms — evidence of failure taxonomy, never implementation correctness or approval",
+        **detail,
+    }
+
+
 def assess_spec_quality(evidence_dir: str | Path) -> dict[str, Any]:
     """Assess all layers from a directory of evidence artifacts.
 
@@ -182,6 +294,7 @@ def assess_spec_quality(evidence_dir: str | Path) -> dict[str, Any]:
     }
     layers["spec_validation"] = assess_spec_validation(base / "spec-validation.json")
     layers["contract_fidelity"] = assess_contract_fidelity(base / "contract-fidelity.json")
+    layers["failure_classification"] = assess_failure_classification(base / "failure-classification.json")
     worst_order = ("contradicted", "not_established", "unsupported", "weak", "established")
     statuses = [layer["status"] for layer in layers.values()]
     overall = "established"

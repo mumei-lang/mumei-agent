@@ -37,3 +37,7 @@ Verification input parsing supports the verifier's real multi-atom `mumei verify
 - duplicate diagnostics for the same atom with conflicting failure types are ambiguous and fail closed (no counterexample evidence)
 - `spec_lowering_failed` diagnostics mean no proof attempt was reached → `not_established`, never counterexample evidence
 - malformed/non-dict input degrades to absence, never crashes, never guesses
+
+## Audit-output integration (#1532)
+
+`assess_spec_quality` consumes `failure-classification.json` as an additive report-only layer: categories surface verbatim (never reinterpreted or invented), the layer binds exact artifact bytes (`artifact_sha256`), and embedded input digests are re-verified against the referenced input files — a mismatch is provable staleness and unresolvable input bytes mean the evidence cannot be independently re-verified; both degrade the layer to `not_established` because producer self-report is never trusted. Tier semantics: missing/malformed/invalid/stale → `not_established`; all inconclusive → `unsupported`; partial evidence → `weak`; all atoms evidence-backed → `established` (meaning classification evidence is established — never implementation correctness or approval). No verdict, exit-code, baseline, or gate change.
