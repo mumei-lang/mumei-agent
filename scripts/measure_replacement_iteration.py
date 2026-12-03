@@ -616,7 +616,6 @@ def main() -> None:
                 )
             except ValueError:
                 continue  # never ship invalid artifacts
-            ev["verifier_provenance"] = resolve_witness_provenance(resolved_bin_w)
             witness_artifacts.append((row["id"], row.get("run"), ev))
     if witness_artifacts:
         witness_dir = args.output.parent / "witness-evidence"
@@ -624,7 +623,11 @@ def main() -> None:
         refs = []
         for case_id, run, artifact in witness_artifacts:
             data = json.dumps(artifact, indent=2, sort_keys=True).encode()
-            fname = f"witness-evidence-{case_id}-run{run}.json" if run is not None else f"witness-evidence-{case_id}.json"
+            if run is not None:
+                fname = f"witness-evidence-{case_id}-run{run}.json"
+            else:
+                # run-less rows must never overwrite each other — digest-uniqueness suffix
+                fname = f"witness-evidence-{case_id}-{hashlib.sha256(data).hexdigest()[:12]}.json"
             (witness_dir / fname).write_bytes(data)
             refs.append({
                 "case_id": case_id,

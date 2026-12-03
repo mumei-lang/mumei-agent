@@ -276,3 +276,27 @@ class TestLiveVerifierIntegration:
         )
         assert artifact["atoms"][0]["state"] in STATES
         assert validate_witness_evidence_artifact(artifact) == []
+
+
+class TestProvenanceFailClosed:
+    def test_provenance_present_and_valid(self) -> None:
+        artifact = _valid()
+        prov = artifact["verifier_provenance"]
+        for key in ("mumei_bin_present", "mumei_bin_sha256", "mumei_bin_resolved_path", "mumei_source_commit"):
+            assert key in prov
+
+    def test_provenance_deletion_fails_closed(self) -> None:
+        artifact = _valid()
+        del artifact["verifier_provenance"]
+        assert validate_witness_evidence_artifact(artifact)
+
+    def test_provenance_missing_keys_fail_closed(self) -> None:
+        for key in ("mumei_bin_present", "mumei_bin_sha256", "mumei_bin_resolved_path", "mumei_source_commit"):
+            artifact = _valid()
+            del artifact["verifier_provenance"][key]
+            assert validate_witness_evidence_artifact(artifact), f"missing {key} must fail closed"
+
+    def test_provenance_bool_strictness(self) -> None:
+        artifact = _valid()
+        artifact["verifier_provenance"]["mumei_bin_present"] = "true"
+        assert validate_witness_evidence_artifact(artifact)

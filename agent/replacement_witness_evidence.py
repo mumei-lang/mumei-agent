@@ -65,6 +65,16 @@ def validate_witness_evidence_artifact(artifact: object) -> list[str]:
                 problems.append(f"atoms[{index}] state outside pinned vocabulary {sorted(STATES)}")
     if artifact.get("heuristic_quality") != HEURISTIC_QUALITY_LABEL:
         problems.append("heuristic_quality label must be the exact pinned text — an upgraded label is structural failure")
+    prov = artifact.get("verifier_provenance")
+    if not isinstance(prov, dict):
+        problems.append("verifier_provenance missing or not an object — reproduction impossible")
+    else:
+        required = {"mumei_bin_present", "mumei_bin_sha256", "mumei_bin_resolved_path", "mumei_source_commit"}
+        missing = required - prov.keys()
+        if missing:
+            problems.append(f"verifier_provenance missing keys: {sorted(missing)}")
+        if not isinstance(prov.get("mumei_bin_present"), bool):
+            problems.append("mumei_bin_present not a strict bool")
     return problems
 
 
@@ -92,6 +102,7 @@ def build_witness_evidence(
             "draft_sha256": hashlib.sha256(draft_bytes).hexdigest(),
             "draft_bytes_length": len(draft_bytes),
         },
+        "verifier_provenance": resolve_witness_provenance(solver_bin),
     }
 
     try:
