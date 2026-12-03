@@ -1506,3 +1506,124 @@ def test_type_fidelity_bytes_param_is_unrepresentable():
     fidelity = _python_definition_type_fidelity(source, (1, 2))
     assert fidelity is not None
     assert fidelity["unrepresentable_params"] == ["data"]
+
+
+# --- producer-declared edge classification metadata (mumei-agent#1510) ------
+
+from agent.migration_execution import (
+    EDGE_CLASS_VOCABULARY,
+    _edge_classification_block,
+    validate_edge_classification_metadata,
+)
+
+
+def _build_report(tmp_path: Path, hints: list[dict]) -> dict:
+    source = tmp_path / "ledger.py"
+    source.write_text("def divide(total: int, count: int) -> int:\n    return total // count\n", encoding="utf-8")
+    result = _result(source, hints)
+    output = tmp_path / "out.json"
+    build_migration_execution(result, output_path=output)
+    return json.loads(output.read_text(encoding="utf-8"))
+
+
+def test_edge_classification_emitted_and_structurally_valid(tmp_path: Path) -> None:
+    report = _build_report(tmp_path, [_hint("divide")])
+    block = report["edge_classification"]
+    assert block["metadata_provenance"] == "producer_declared"
+    assert validate_edge_classification_metadata(block) == []
+    classes = {edge["class"] for edge in block["edges"]}
+    assert classes <= EDGE_CLASS_VOCABULARY
+    # honest classes only: nothing claims proof-level or TV strength
+    assert "semantic_equality" not in classes
+    assert "translation_validation" not in classes
+    assert "finite_observation" not in classes
+    # the extraction/migration linkage is honest about name-joins
+    extraction = next(e for e in block["edges"] if e["edge"] == "extraction_linkage")
+    assert extraction["class"] == "assumed_correspondence"
+
+
+def test_edge_classification_covers_only_described_edges(tmp_path: Path) -> None:
+    report = _build_report(tmp_path, [_hint("divide")])
+    names = {edge["edge"] for edge in report["edge_classification"]["edges"]}
+    assert names == {
+        "source_digest_binding",
+        "extraction_linkage",
+        "migration_output_linkage",
+        "skeleton_verification_verdict",
+    }
+
+
+def test_edge_classification_schema_validates_with_and_without_block(tmp_path: Path) -> None:
+    report = _build_report(tmp_path, [_hint("divide")])
+    schema = json.loads((Path(__file__).parents[1] / "schema" / "migration-execution.schema.json").read_text(encoding="utf-8"))
+    jsonschema.validate(report, schema)
+    # absence remains valid — additive optional field, backward compatible
+    del report["edge_classification"]
+    jsonschema.validate(report, schema)
+
+
+def test_schema_version_not_bumped(tmp_path: Path) -> None:
+    report = _build_report(tmp_path, [_hint("divide")])
+    assert report["schema"] == "mumei.migration-execution/v1"
+
+
+def test_edge_classification_identical_for_triage_and_defect_candidates(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    defect = _build_report(tmp_path / "a", [_hint("divide")])
+    triage_hint = _hint("divide")
+    triage_hint["priority"] = "triage"
+    triage_hint["reason"] = "suitability-based discovery (recall-oriented migration triage)"
+    triage = _build_report(tmp_path / "b", [triage_hint])
+    # suitability triage must not weaken or strengthen edge metadata
+    assert defect["edge_classification"] == triage["edge_classification"]
+
+
+def test_edge_classification_unaffected_by_weak_true_true(tmp_path: Path) -> None:
+    weak_skeleton = "atom divide(x: i64) -> i64 {\n    requires: true;\n    ensures: true;\n    body: {\n        0\n    }\n}"
+    (tmp_path / "s").mkdir()
+    (tmp_path / "w").mkdir()
+    strong = _build_report(tmp_path / "s", [_hint("divide")])
+    weak = _build_report(tmp_path / "w", [_hint("divide", skeleton=weak_skeleton)])
+    # weak true/true provenance is never promoted or reclassified by metadata
+    assert strong["edge_classification"] == weak["edge_classification"]
+
+
+def test_validate_rejects_unknown_vocabulary() -> None:
+    block = _edge_classification_block()
+    block["edges"][0]["class"] = "host_semantic_equivalence"
+    problems = validate_edge_classification_metadata(block)
+    assert any("outside consumer-pinned vocabulary" in p for p in problems)
+
+
+def test_validate_rejects_terminal_absence_class_as_positive_claim() -> None:
+    block = _edge_classification_block()
+    block["edges"][0]["class"] = "not_established"
+    problems = validate_edge_classification_metadata(block)
+    assert any("terminal absence class" in p for p in problems)
+
+
+def test_validate_rejects_malformed_metadata() -> None:
+    assert validate_edge_classification_metadata("not a dict") != []
+    assert validate_edge_classification_metadata({"edges": "notalist"}) != []
+    block = _edge_classification_block()
+    del block["metadata_provenance"]
+    assert validate_edge_classification_metadata(block) != []
+    block2 = _edge_classification_block()
+    del block2["edges"][0]["basis"]
+    assert validate_edge_classification_metadata(block2) != []
+
+
+def test_vocabulary_matches_consumer_taxonomy_strings() -> None:
+    # pinned to mumei-demo/scripts/evidence_edges.py EDGE_CLASSES — drift here
+    # means the consumer taxonomy changed and this dependency must be re-tracked
+    assert EDGE_CLASS_VOCABULARY == {
+        "content_identity",
+        "semantic_equality",
+        "translation_validation",
+        "finite_observation",
+        "producer_declared",
+        "assumed_correspondence",
+        "unsupported",
+        "not_established",
+    }
