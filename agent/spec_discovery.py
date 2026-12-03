@@ -451,6 +451,35 @@ def main(args) -> None:
                     validation=replacement_validation,
                     validation_ref={"path": "spec-validation-v1.json"},
                 )
+                from agent.spec_refinement_candidates import (
+                    build_candidates_artifact,
+                    validate_candidates_artifact,
+                )
+
+                v1_candidates_artifact = build_candidates_artifact(
+                    validation_path=replacement_validation_path,
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                )
+                v1_problems = validate_candidates_artifact(v1_candidates_artifact)
+                if v1_problems:
+                    for problem in v1_problems:
+                        print(f"Error: replacement candidates artifact invalid: {problem}", file=sys.stderr)
+                    sys.exit(1)
+                # Repin input/evidence-reference paths to stable output-relative
+                # names (#1536 semantics — staging paths die at cleanup).
+                for _ref in (v1_candidates_artifact.get("inputs") or {}).values():
+                    if isinstance(_ref, dict) and str(_ref.get("path", "")).endswith("spec-validation-v1.json"):
+                        _ref["path"] = "spec-validation-v1.json"
+                for _candidate in v1_candidates_artifact.get("candidates") or []:
+                    if isinstance(_candidate, dict):
+                        for _ref in _candidate.get("evidence_refs") or []:
+                            if isinstance(_ref, dict) and str(_ref.get("path", "")).endswith("spec-validation-v1.json"):
+                                _ref["path"] = "spec-validation-v1.json"
+                v1_candidates_path = staging / "spec-refinement-candidates-v1.json"
+                v1_candidates_path.write_text(
+                    json.dumps(v1_candidates_artifact, indent=2, ensure_ascii=False, sort_keys=True) + chr(10),
+                    encoding="utf-8",
+                )
 
             report, _refusal = build_loop_report(
                 traceability_path=traceability_path,
@@ -464,6 +493,7 @@ def main(args) -> None:
                 replacement_validation_path=replacement_validation_path,
                 validation_transitions=transitions,
                 replacement_candidates=v1_candidates if args.replacement_draft else None,
+                replacement_candidates_path=(staging / "spec-refinement-candidates-v1.json") if args.replacement_draft else None,
             )
             problems = validate_loop_report(report)
             if problems:
@@ -542,6 +572,8 @@ def main(args) -> None:
             names.append("loop-report.json")
             if (staging / "spec-validation-v1.json").exists():
                 names.append("spec-validation-v1.json")
+            if (staging / "spec-refinement-candidates-v1.json").exists():
+                names.append("spec-refinement-candidates-v1.json")
         if refinement_path is not None:
             names.append("refinement-review.json")
         if loop_path is not None and (staging / "drafts").exists():

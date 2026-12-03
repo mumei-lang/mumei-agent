@@ -506,3 +506,58 @@ def test_v1_candidates_honestly_regenerated(tmp_path: Path) -> None:
     report = json.loads((out / "loop-report.json").read_text())
     # v1 has the contradiction — terminal must not claim draft_candidate_for_review
     assert report["terminal_state"] != "draft_candidate_for_review"
+
+
+def test_v1_candidates_artifact_packaged_and_bound(tmp_path: Path) -> None:
+    """#1547 review: v1 candidates are evidence-packaged, digest-bound with
+    stable output-relative paths, atomically published."""
+    import argparse
+    from agent.spec_discovery import build_parser, main
+    md = tmp_path / "in.md"
+    md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0", "ensures": "result >= 0", "effects": []}]}))
+    replacement = tmp_path / "replacement.json"
+    replacement.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0", "ensures": "result == 0", "effects": []}]}))
+    out = tmp_path / "out"
+    parser = argparse.ArgumentParser()
+    build_parser(parser)
+    main(parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec),
+                            "--validate-spec", "--no-solver", "--draft-loop", "--replacement-draft", str(replacement)]))
+    v1c_file = out / "spec-refinement-candidates-v1.json"
+    assert v1c_file.exists()
+    from agent.spec_refinement_candidates import validate_candidates_artifact
+    v1c = json.loads(v1c_file.read_text())
+    assert validate_candidates_artifact(v1c) == []
+    assert "discover-spec-" not in v1c_file.read_text()
+    # input digest binding resolves after cleanup
+    ref = v1c["inputs"]["validation"]
+    assert ref["path"] == "spec-validation-v1.json"
+    assert hashlib.sha256((out / ref["path"]).read_bytes()).hexdigest() == ref["sha256"]
+    # loop report binds the v1 candidates artifact too
+    report = json.loads((out / "loop-report.json").read_text())
+    rc = report["inputs"]["replacement_candidates"]
+    assert rc["path"] == "spec-refinement-candidates-v1.json"
+    assert hashlib.sha256(v1c_file.read_bytes()).hexdigest() == rc["sha256"]
+
+
+def test_no_progress_reason_honest_in_replacement_context(tmp_path: Path) -> None:
+    import argparse
+    from agent.spec_discovery import build_parser, main
+    md = tmp_path / "in.md"
+    md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0", "ensures": "result >= 0", "effects": []}]}))
+    # replacement still contradictory — but solver off means not_checkable dominates;
+    # use vacuity-honest check: contradiction present in v1 with solver evidence absent
+    # means terminal is solver_limitation/no_progress — reason must not claim
+    # missing machinery that exists
+    replacement = tmp_path / "replacement.json"
+    replacement.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0 && amount < 0", "ensures": "result >= 0", "effects": []}]}))
+    out = tmp_path / "out"
+    parser = argparse.ArgumentParser()
+    build_parser(parser)
+    main(parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec),
+                            "--validate-spec", "--no-solver", "--draft-loop", "--replacement-draft", str(replacement)]))
+    report = json.loads((out / "loop-report.json").read_text())
+    assert "no replacement-draft machinery" not in report["terminal_reason"]
