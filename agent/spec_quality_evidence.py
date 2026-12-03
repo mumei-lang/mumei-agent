@@ -176,14 +176,16 @@ def assess_failure_classification(path: Path | None) -> dict[str, Any]:
     Report-only: surfaces the classification taxonomy exactly as emitted —
     categories are never reinterpreted, merged, or invented here. The audit
     layer binds itself to the exact artifact bytes (``artifact_sha256``) and
-    re-verifies embedded input digests when the input files are resolvable
-    next to the artifact: a mismatch proves the binding stale and degrades
-    the layer to ``not_established``, while an unresolvable input is only
-    noted (the artifact remains internally valid evidence of its own bytes).
+    re-verifies embedded input digests against the referenced input files:
+    a digest mismatch proves the binding stale, and an unresolvable input
+    means the evidence cannot be independently re-verified at all — both
+    degrade the layer to ``not_established``. Producer self-report is never
+    trusted: internal validity alone never reads as established evidence.
 
     Tier semantics:
     - ``not_established``: artifact missing, malformed, invalid, covering
-      no atoms, or provably stale input binding
+      no atoms, provably stale input binding, or input bytes that cannot
+      be re-verified (unresolvable)
     - ``unsupported``: every atom is ``inconclusive``/``not_established`` —
       no machine-checkable classification evidence exists at all
     - ``weak``: evidence-backed categories exist for some atoms but others
@@ -228,6 +230,7 @@ def assess_failure_classification(path: Path | None) -> dict[str, Any]:
     inputs = data.get("inputs", {})
     binding_notes = []
     stale = False
+    unverifiable = False
     if isinstance(inputs, dict):
         for kind in ("validation", "verification"):
             ref = inputs.get(kind)
@@ -236,6 +239,8 @@ def assess_failure_classification(path: Path | None) -> dict[str, Any]:
             ref_path = ref.get("path")
             recorded = ref.get("sha256")
             if not isinstance(ref_path, str) or not isinstance(recorded, str):
+                unverifiable = True
+                binding_notes.append(f"{kind} input reference lacks path/digest — evidence cannot be independently re-verified")
                 continue
             candidate = Path(ref_path)
             if not candidate.is_absolute():
@@ -243,7 +248,8 @@ def assess_failure_classification(path: Path | None) -> dict[str, Any]:
             try:
                 actual = hashlib.sha256(candidate.read_bytes()).hexdigest()
             except OSError:
-                binding_notes.append(f"{kind} input not resolvable — digest binding unverified")
+                unverifiable = True
+                binding_notes.append(f"{kind} input not resolvable — evidence cannot be independently re-verified")
                 continue
             if actual != recorded:
                 stale = True
@@ -252,6 +258,8 @@ def assess_failure_classification(path: Path | None) -> dict[str, Any]:
         detail["binding_notes"] = binding_notes
     if stale:
         return {"status": "not_established", "reason": "input digest mismatch — classification evidence is stale", **detail}
+    if unverifiable:
+        return {"status": "not_established", "reason": "input bytes unresolvable — classification evidence cannot be independently re-verified, producer self-report never trusted", **detail}
 
     evidence_backed = {
         "implementation_defect_candidate",

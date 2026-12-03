@@ -109,13 +109,19 @@ def test_input_digest_mismatch_is_stale_not_established(tmp_path: Path) -> None:
     assert "stale" in out["reason"]
 
 
-def test_unresolvable_input_noted_not_degraded(tmp_path: Path) -> None:
+def test_unresolvable_input_fails_closed_not_established(tmp_path: Path) -> None:
+    """Producer self-report is never trusted: input bytes that cannot be
+    re-verified degrade the layer to not_established (#1532 review)."""
     d = _evidence_dir(tmp_path)
     (d / "spec-validation.json").unlink()
     (d / "verify.json").unlink()
     out = assess_failure_classification(d / "failure-classification.json")
-    assert out["status"] == "established"
+    assert out["status"] == "not_established"
+    assert "re-verified" in out["reason"]
     assert any("not resolvable" in n for n in out["binding_notes"])
+    # degradation is layer-local: other layers unaffected
+    quality = assess_spec_quality(d)
+    assert quality["layers"]["failure_classification"]["status"] == "not_established"
 
 
 def test_contradiction_candidate_path(tmp_path: Path) -> None:
@@ -179,3 +185,12 @@ def test_layer_never_changes_other_layers_or_verdict(tmp_path: Path) -> None:
     without_fc = assess_spec_quality(d)
     for layer in ("requirement_traceability", "spec_refinement_review", "spec_validation", "contract_fidelity"):
         assert with_fc["layers"][layer] == without_fc["layers"][layer]
+
+
+def test_input_ref_without_digest_fails_closed(tmp_path: Path) -> None:
+    d = _evidence_dir(tmp_path)
+    artifact = json.loads((d / "failure-classification.json").read_text())
+    artifact["inputs"]["validation"] = {"note": "no path or digest"}
+    (d / "failure-classification.json").write_text(json.dumps(artifact))
+    out = assess_failure_classification(d / "failure-classification.json")
+    assert out["status"] == "not_established"
