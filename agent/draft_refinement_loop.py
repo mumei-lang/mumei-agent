@@ -218,17 +218,20 @@ def build_loop_report(
     generation_failed = (
         replacement_generation is not None
         and replacement_generation.get("opted_in") is True
+        and replacement_generation.get("iteration_justified") is True
         and replacement_generation.get("outcome") != "bytes_obtained"
     )
-    if generation_failed:
+    if not admitted:
+        # admission refusal dominates everything — including generation
+        # outcome — because a refused input must never be iterated on at all
+        terminal, terminal_reason = "input_not_established", ADMISSION_REFUSAL + f" ({admission_reason})"
+    elif generation_failed:
         outcome = replacement_generation.get("outcome")
         terminal, terminal_reason = "input_not_established", (
             f"explicit LLM replacement opt-in produced no usable replacement bytes (outcome: {outcome}) — "
             "the requested iteration input was never established; this is not a validation result, "
             "not approval, and not evidence about any draft"
         )
-    elif not admitted:
-        terminal, terminal_reason = "input_not_established", ADMISSION_REFUSAL + f" ({admission_reason})"
     elif missing_inputs:
         terminal, terminal_reason = "input_not_established", "draft, validation, or traceability input missing or malformed — iteration impossible"
     elif replacement_draft_bytes is not None and replacement_validation is None:

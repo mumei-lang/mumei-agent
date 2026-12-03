@@ -112,12 +112,19 @@ class TestExtraction:
         out = extract_draft_bytes(evil)
         assert out is not None  # shape-valid data, carried inertly
 
-    def test_request_replacement_fail_closed(self) -> None:
+    def test_request_replacement_structured_outcomes(self) -> None:
+        """#1554 review 3: backend failure and malformed output are distinct
+        machine-readable outcomes — never conflated."""
         artifact = build_replacement_input(draft_bytes=b"{}", validation={}, candidates=_candidates(), classification=None, created_at="now")
-        assert request_replacement(FakeProvider("garbage"), artifact, model="m") is None
-        assert request_replacement(FakeProvider("", fail=True), artifact, model="m") is None
+        malformed = request_replacement(FakeProvider("garbage"), artifact, model="m")
+        assert malformed["status"] == "malformed_or_schema_invalid_output" and malformed["bytes"] is None
+        failure = request_replacement(FakeProvider("", fail=True), artifact, model="m")
+        assert failure["status"] == "backend_failure" and failure["bytes"] is None
+        empty = request_replacement(FakeProvider(""), artifact, model="m")
+        assert empty["status"] == "backend_failure"
         good = json.dumps({"atoms": [{"name": "t", "requires": "x", "ensures": "y", "effects": []}]})
-        assert request_replacement(FakeProvider(good), artifact, model="m") is not None
+        obtained = request_replacement(FakeProvider(good), artifact, model="m")
+        assert obtained["status"] == "bytes_obtained" and obtained["bytes"] is not None
 
 
 class TestPromptSafety:
@@ -220,7 +227,7 @@ class TestCliWiring:
         from agent import draft_replacement_input as dri
 
         def fake_request(provider, artifact, *, model):
-            return extract_draft_bytes(good_output)
+            return {"status": "bytes_obtained", "bytes": extract_draft_bytes(good_output)}
 
         monkeypatch.setattr(dri, "request_replacement", fake_request)
         monkeypatch.setattr("agent.llm_provider.OpenAILLMProvider", lambda config: object())
@@ -321,7 +328,7 @@ class TestReviewFixes1554:
         good_output = json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0", "ensures": "result >= 0", "effects": []}]})
         from agent import draft_replacement_input as dri
 
-        monkeypatch.setattr(dri, "request_replacement", lambda provider, artifact, *, model: extract_draft_bytes(good_output))
+        monkeypatch.setattr(dri, "request_replacement", lambda provider, artifact, *, model: {"status": "bytes_obtained", "bytes": extract_draft_bytes(good_output)})
         monkeypatch.setattr("agent.llm_provider.OpenAILLMProvider", lambda config: object())
         md = tmp_path / "in.md"
         md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
@@ -374,7 +381,7 @@ class TestGenerationOutcomeReview:
         monkeypatch.setenv("MUMEI_BIN", binary)
         monkeypatch.setenv("LLM_API_KEY", SECRET_SENTINEL)
         from agent import draft_replacement_input as dri
-        monkeypatch.setattr(dri, "request_replacement", lambda provider, artifact, *, model: None)
+        monkeypatch.setattr(dri, "request_replacement", lambda provider, artifact, *, model: {"status": "malformed_or_schema_invalid_output", "bytes": None})
         monkeypatch.setattr("agent.llm_provider.OpenAILLMProvider", lambda config: object())
         md = tmp_path / "in.md"
         md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
@@ -407,3 +414,112 @@ class TestGenerationOutcomeReview:
         assert payload["prohibitions"] == artifact["prohibitions"]
         assert payload["schema"] == artifact["schema"]
         assert "never use this flow on secret-bearing drafts" in payload["boundary"]
+
+
+class TestReview1554Round2:
+    def test_not_justified_clean_draft_not_input_not_established(self, tmp_path: Path, monkeypatch) -> None:
+        """#1554 review 1: clean draft + not justified → normal v0 terminal,
+        never false input_not_established evidence."""
+        monkeypatch.delenv("LLM_API_KEY", raising=False)
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        md = tmp_path / "in.md"
+        md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
+        spec = tmp_path / "spec.json"
+        # clean draft — no contradiction, no vacuity
+        spec.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0", "ensures": "result >= 0", "effects": []}]}))
+        out = tmp_path / "out"
+        parser = argparse.ArgumentParser()
+        build_parser(parser)
+        main(parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec),
+                                "--validate-spec", "--no-solver", "--draft-loop", "--llm-replacement"]))
+        report = json.loads((out / "loop-report.json").read_text())
+        assert report["replacement_generation"]["outcome"] == "not_justified"
+        assert report["terminal_state"] != "input_not_established"
+
+    def test_refused_traceability_never_calls_provider(self, tmp_path: Path, monkeypatch) -> None:
+        """#1554 review 2: admission refusal happens before any network call —
+        reviewed/approved/malformed traceability never reaches the backend."""
+        monkeypatch.setenv("LLM_API_KEY", SECRET_SENTINEL)
+        calls = []
+
+        class SnoopingProvider:
+            def __init__(self, config) -> None:
+                pass
+
+            def complete(self, messages, model):
+                calls.append(messages)
+                return "{}"
+
+        monkeypatch.setattr("agent.llm_provider.OpenAILLMProvider", SnoopingProvider)
+        # requirements lacking modal markers produce no traceability entries;
+        # craft a pipeline whose traceability carries reviewed approval instead —
+        # simplest honest reproduction: directly test the pre-check gate
+        from agent.draft_refinement_loop import check_admission
+        admitted_reviewed, _ = check_admission({"schema": "mumei-agent.requirement-traceability/v1", "entries": [{"requirement_id": "r", "approval": {"state": "reviewed"}}]})
+        admitted_approved, _ = check_admission({"schema": "mumei-agent.requirement-traceability/v1", "entries": [{"requirement_id": "r", "approval": {"state": "approved"}}]})
+        admitted_malformed, _ = check_admission({"entries": []})
+        assert admitted_reviewed is False and admitted_approved is False and admitted_malformed is False
+        # end-to-end: force admission refusal in the pre-check and prove the
+        # provider is never invoked and no artifact is generated
+        import agent.draft_refinement_loop as drl
+        monkeypatch.setattr(drl, "check_admission", lambda traceability: (False, "forced refusal for boundary test"))
+        md = tmp_path / "in.md"
+        md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
+        spec = tmp_path / "spec.json"
+        spec.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "false", "ensures": "result >= 0", "effects": []}]}))
+        out = tmp_path / "out"
+        parser = argparse.ArgumentParser()
+        build_parser(parser)
+        main(parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec),
+                                "--validate-spec", "--no-solver", "--draft-loop", "--llm-replacement"]))
+        assert calls == []
+        assert not (out / "replacement-input.json").exists()
+        report = json.loads((out / "loop-report.json").read_text())
+        assert report["replacement_generation"]["outcome"] == "admission_refused_no_call"
+        # admission refusal dominates the terminal ordering
+        assert report["terminal_state"] == "input_not_established"
+        assert "unreviewed" in report["terminal_reason"] or "refus" in report["terminal_reason"].lower()
+
+    def test_artifact_ref_shape_validation(self) -> None:
+        """#1554 review 4: artifact_ref shape structurally validated."""
+        base = build_replacement_input(draft_bytes=b"{}", validation={}, candidates=_candidates(), classification=None, created_at="now")
+        assert validate_replacement_input_artifact(base) == []
+        # tampered path variants
+        for bad_path in ("/abs/path.json", "../escape.json", "discover-spec-abc123/spec-validation.json"):
+            tampered = json.loads(json.dumps(base))
+            tampered["machine_evidence"]["validation"] = {"artifact_ref": {"path": bad_path, "sha256": "a" * 64}}
+            assert any("artifact_ref" in p for p in validate_replacement_input_artifact(tampered)), bad_path
+        # bad digest variants
+        for bad_sha in ("A" * 64, "xyz", "a" * 63):
+            tampered = json.loads(json.dumps(base))
+            tampered["machine_evidence"]["validation"] = {"artifact_ref": {"path": "spec-validation.json", "sha256": bad_sha}}
+            assert any("artifact_ref" in p for p in validate_replacement_input_artifact(tampered)), bad_sha
+        # tampered draft_sha256
+        tampered = json.loads(json.dumps(base))
+        tampered["draft_sha256"] = "ZZ" * 32
+        assert any("draft_sha256" in p for p in validate_replacement_input_artifact(tampered))
+
+    def test_backend_failure_vs_malformed_distinguished_end_to_end(self, tmp_path: Path, monkeypatch) -> None:
+        """#1554 review 3: provider raising is backend_failure, garbage is malformed."""
+        import pytest
+        from tests.test_spec_discovery import _solver_binary
+        binary = _solver_binary()
+        if binary is None:
+            pytest.skip("solver binary unavailable")
+        monkeypatch.setenv("MUMEI_BIN", binary)
+        monkeypatch.setenv("LLM_API_KEY", SECRET_SENTINEL)
+        from agent import draft_replacement_input as dri
+        monkeypatch.setattr(dri, "request_replacement", lambda provider, artifact, *, model: {"status": "backend_failure", "detail": "RuntimeError", "bytes": None})
+        monkeypatch.setattr("agent.llm_provider.OpenAILLMProvider", lambda config: object())
+        md = tmp_path / "in.md"
+        md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
+        spec = tmp_path / "spec.json"
+        spec.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "false", "ensures": "result >= 0", "effects": []}]}))
+        out = tmp_path / "out"
+        parser = argparse.ArgumentParser()
+        build_parser(parser)
+        main(parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec),
+                                "--validate-spec", "--draft-loop", "--llm-replacement"]))
+        report = json.loads((out / "loop-report.json").read_text())
+        assert report["replacement_generation"]["outcome"] == "backend_failure"
+        assert report["terminal_state"] == "input_not_established"

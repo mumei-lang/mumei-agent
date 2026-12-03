@@ -179,17 +179,26 @@ def extract_draft_bytes(llm_output: str) -> bytes | None:
     return json.dumps({"atoms": atoms}, indent=2, ensure_ascii=False, sort_keys=True).encode("utf-8")
 
 
-def request_replacement(provider: Any, artifact: dict, *, model: str) -> bytes | None:
+def request_replacement(provider: Any, artifact: dict, *, model: str) -> dict:
     """Call the configured backend and extract untrusted draft bytes.
-    Any failure — backend error, malformed output, schema-invalid atoms —
-    fails closed to None, never to fabricated or partial content."""
+
+    Returns a structured result — ``{"status": ..., "bytes": ...}`` — so the
+    caller can record an honest machine-readable outcome instead of guessing:
+    - ``bytes_obtained``: output parsed and shape-valid (still untrusted)
+    - ``backend_failure``: the provider call itself raised or returned no text
+    - ``malformed_or_schema_invalid_output``: text returned but unusable
+
+    Failures never produce fabricated or partial bytes."""
     try:
         output = provider.complete(build_messages(artifact), model)
-    except Exception:
-        return None
+    except Exception as exc:
+        return {"status": "backend_failure", "detail": type(exc).__name__, "bytes": None}
     if not isinstance(output, str) or not output.strip():
-        return None
-    return extract_draft_bytes(output)
+        return {"status": "backend_failure", "detail": "empty_response", "bytes": None}
+    draft = extract_draft_bytes(output)
+    if draft is None:
+        return {"status": "malformed_or_schema_invalid_output", "bytes": None}
+    return {"status": "bytes_obtained", "bytes": draft}
 
 
 def validate_replacement_input_artifact(artifact: object) -> list[str]:
@@ -205,4 +214,27 @@ def validate_replacement_input_artifact(artifact: object) -> list[str]:
         problems.append("prohibitions must be the exact pinned list — weakening prohibitions is structural failure")
     if not isinstance(artifact.get("iteration_justified"), bool):
         problems.append("iteration_justified must be a boolean")
+    draft_sha = artifact.get("draft_sha256")
+    if not (isinstance(draft_sha, str) and len(draft_sha) == 64 and draft_sha == draft_sha.lower() and all(c in "0123456789abcdef" for c in draft_sha)):
+        problems.append("draft_sha256 must be a lowercase 64-hex digest")
+    evidence = artifact.get("machine_evidence")
+    if isinstance(evidence, dict):
+        for name, entry in evidence.items():
+            if not isinstance(entry, dict):
+                problems.append(f"machine_evidence.{name} must be an object")
+                continue
+            ref = entry.get("artifact_ref")
+            if ref is None:
+                continue  # absence is honest — never fabricated
+            if not isinstance(ref, dict):
+                problems.append(f"machine_evidence.{name}.artifact_ref must be an object")
+                continue
+            path = ref.get("path")
+            if not isinstance(path, str) or not path:
+                problems.append(f"machine_evidence.{name}.artifact_ref.path missing")
+            elif path.startswith("/") or ".." in path.split("/") or "discover-spec-" in path or path.startswith("staging"):
+                problems.append(f"machine_evidence.{name}.artifact_ref.path must be a stable relative output path — no absolute, staging, or traversal")
+            sha = ref.get("sha256")
+            if not (isinstance(sha, str) and len(sha) == 64 and sha == sha.lower() and all(c in "0123456789abcdef" for c in sha)):
+                problems.append(f"machine_evidence.{name}.artifact_ref.sha256 must be a lowercase 64-hex digest")
     return problems

@@ -437,7 +437,17 @@ def main(args) -> None:
             replacement_input_path = None
             replacement_source = "operator-supplied replacement draft"
             replacement_generation = None
+            llm_admission_ok = True
             if args.generate_replacement_input or args.llm_replacement:
+                # refuse-to-run boundary: check traceability admission before
+                # any generation or network call — a refused input never
+                # reaches the backend
+                from agent.draft_refinement_loop import check_admission
+
+                traceability_doc_pre = json.loads(traceability_path.read_text(encoding="utf-8")) if traceability_path.exists() else None
+                pre_admitted, _pre_reason = check_admission(traceability_doc_pre) if isinstance(traceability_doc_pre, dict) else (False, "traceability input missing or malformed")
+                llm_admission_ok = pre_admitted
+            if (args.generate_replacement_input or args.llm_replacement) and llm_admission_ok:
                 from agent.draft_replacement_input import (
                     build_replacement_input,
                     validate_replacement_input_artifact,
@@ -483,20 +493,25 @@ def main(args) -> None:
                             print("Note: --llm-replacement requested but no LLM backend configured — no replacement generated; iteration fails closed as not established", file=sys.stderr)
                         else:
                             provider = OpenAILLMProvider(config)
-                            llm_bytes = request_replacement(provider, replacement_input, model=config.model)
-                            if llm_bytes is not None:
-                                replacement_bytes = llm_bytes
+                            result = request_replacement(provider, replacement_input, model=config.model)
+                            replacement_generation["outcome"] = result["status"]
+                            if result["status"] == "bytes_obtained":
+                                replacement_bytes = result["bytes"]
                                 # provenance is recorded from the call path, never
                                 # inferred from byte content — even byte-identical
-                                output_is = "untrusted LLM output"
-                                replacement_source = output_is
-                                replacement_generation["outcome"] = "bytes_obtained"
+                                # output stays untrusted LLM output
+                                replacement_source = "untrusted LLM output"
+                            elif result["status"] == "backend_failure":
+                                print("Note: LLM backend failure — fails closed, no replacement bytes used", file=sys.stderr)
                             else:
-                                replacement_generation["outcome"] = "malformed_or_schema_invalid_output"
                                 print("Note: LLM replacement output missing/malformed/schema-invalid — fails closed, no replacement bytes used", file=sys.stderr)
                     except Exception as exc:
                         replacement_generation["outcome"] = f"backend_failure:{type(exc).__name__}"
                         print(f"Note: LLM backend unavailable ({type(exc).__name__}) — fails closed, no replacement bytes used", file=sys.stderr)
+            elif args.llm_replacement and not llm_admission_ok:
+                # admission refused — no artifact generation, no network call;
+                # outcome recorded without secret values
+                replacement_generation = {"opted_in": True, "iteration_justified": None, "outcome": "admission_refused_no_call"}
             if args.replacement_draft:
                 rpath = Path(args.replacement_draft)
                 try:
