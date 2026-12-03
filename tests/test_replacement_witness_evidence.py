@@ -283,8 +283,8 @@ class TestProvenanceFailClosed:
     def test_provenance_present_and_valid(self) -> None:
         artifact = _valid()
         prov = artifact["verifier_provenance"]
-        for key in ("mumei_bin_present", "mumei_bin_sha256", "mumei_bin_resolved_path", "mumei_source_commit"):
-            assert key in prov
+        for key in ("mumei_bin_present", "mumei_bin_sha256", "mumei_bin_resolved_path"):
+            assert key in prov["established"]
 
     def test_provenance_deletion_fails_closed(self) -> None:
         artifact = _valid()
@@ -292,14 +292,14 @@ class TestProvenanceFailClosed:
         assert validate_witness_evidence_artifact(artifact)
 
     def test_provenance_missing_keys_fail_closed(self) -> None:
-        for key in ("mumei_bin_present", "mumei_bin_sha256", "mumei_bin_resolved_path", "mumei_source_commit"):
+        for key in ("mumei_bin_present", "mumei_bin_sha256", "mumei_bin_resolved_path"):
             artifact = _valid()
-            del artifact["verifier_provenance"][key]
+            del artifact["verifier_provenance"]["established"][key]
             assert validate_witness_evidence_artifact(artifact), f"missing {key} must fail closed"
 
     def test_provenance_bool_strictness(self) -> None:
         artifact = _valid()
-        artifact["verifier_provenance"]["mumei_bin_present"] = "true"
+        artifact["verifier_provenance"]["established"]["mumei_bin_present"] = "true"
         assert validate_witness_evidence_artifact(artifact)
 
 

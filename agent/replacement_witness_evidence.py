@@ -13,7 +13,7 @@ import json
 import re
 from pathlib import Path
 
-SCHEMA = "mumei-agent.replacement-witness-evidence/v1"
+SCHEMA = "mumei-agent.replacement-witness-evidence/v2"
 
 STATES = frozenset({"witness_absent", "provenance_rejected", "analysis_aborted", "completed"})
 
@@ -65,16 +65,8 @@ def validate_witness_evidence_artifact(artifact: object) -> list[str]:
                 problems.append(f"atoms[{index}] state outside pinned vocabulary {sorted(STATES)}")
     if artifact.get("heuristic_quality") != HEURISTIC_QUALITY_LABEL:
         problems.append("heuristic_quality label must be the exact pinned text — an upgraded label is structural failure")
-    prov = artifact.get("verifier_provenance")
-    if not isinstance(prov, dict):
-        problems.append("verifier_provenance missing or not an object — reproduction impossible")
-    else:
-        required = {"mumei_bin_present", "mumei_bin_sha256", "mumei_bin_resolved_path", "mumei_source_commit"}
-        missing = required - prov.keys()
-        if missing:
-            problems.append(f"verifier_provenance missing keys: {sorted(missing)}")
-        if not isinstance(prov.get("mumei_bin_present"), bool):
-            problems.append("mumei_bin_present not a strict bool")
+    from agent.verifier_provenance import validate_verifier_provenance
+    problems.extend(validate_verifier_provenance(artifact.get("verifier_provenance")))
     return problems
 
 
@@ -236,42 +228,9 @@ def bind_witnesses_to_atoms(atoms: list, witnesses: list) -> tuple[list, list[st
 
 
 def resolve_witness_provenance(solver_bin: str | None) -> dict:
-    """Machine-readable verifier provenance — binary digest + resolved path +
-    source commit or honest not_established. Self-contained copy of the
-    escape-evidence resolution shape (that integration is a separate concern)."""
-    import subprocess
-    prov: dict = {
-        "mumei_bin_present": False,
-        "mumei_bin_sha256": "not_established — no verifier binary",
-        "mumei_bin_resolved_path": "not_established — no verifier binary",
-        "mumei_source_commit": "not_established — no verifier binary",
-    }
-    if not solver_bin:
-        return prov
-    try:
-        binary = Path(solver_bin)
-        data = binary.read_bytes()
-    except (OSError, PermissionError):
-        prov["mumei_bin_sha256"] = "not_established — binary unreadable"
-        prov["mumei_bin_resolved_path"] = "not_established — binary unreadable"
-        prov["mumei_source_commit"] = "not_established — binary unreadable"
-        return prov
-    prov["mumei_bin_present"] = True
-    prov["mumei_bin_sha256"] = hashlib.sha256(data).hexdigest()
-    try:
-        prov["mumei_bin_resolved_path"] = str(binary.resolve())
-    except OSError:
-        prov["mumei_bin_resolved_path"] = str(binary)
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(binary.parent.parent.parent), "rev-parse", "HEAD"],
-            capture_output=True, text=True, timeout=10,
-        )
-        commit = result.stdout.strip()
-        if result.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", commit):
-            prov["mumei_source_commit"] = commit
-        else:
-            prov["mumei_source_commit"] = "not_established — source repo not resolvable from binary path"
-    except (OSError, subprocess.TimeoutExpired):
-        prov["mumei_source_commit"] = "not_established — source repo not resolvable from binary path"
-    return prov
+    """Epistemically typed verifier provenance (#1598) — delegates to the shared
+    resolver in agent/verifier_provenance.py so witness and escape evidence can
+    never diverge. Binary facts are established; path-layout source metadata is
+    inferred, never a trust root."""
+    from agent.verifier_provenance import resolve_verifier_provenance as _resolve
+    return _resolve(solver_bin)

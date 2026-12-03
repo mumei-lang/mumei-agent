@@ -130,6 +130,7 @@ REVIEWED_ALLOWLIST = {
     'verified|"mumei.proliferate.verified": bool(spec_result.get("verified")),': 'operational_verifier_verdict',
     'verified|"status": report.get("status") or ("verified" if result.get("success") is True else "failed"),': 'operational_verifier_verdict',
     'verified|"verification": {"success": True, "report": {"status": "verified"}},': 'operational_verifier_verdict',
+    'verified|UPGRADED_LABEL_TOKENS = ("verified", "trust_root", "trusted", "attested", "verified_source", "build_provenance")': 'prohibition_scan_token',
     'verified|"verified",': 'operational_verifier_verdict',
     'verified|"verified": False,': 'operational_verifier_verdict',
     'verified|"verified": True,': 'operational_verifier_verdict',

@@ -303,17 +303,18 @@ class TestRunIdentityAndProvenance:
         artifact = build_escape_evidence(
             draft_bytes=b"x", atoms=[ATOM], solver=False, created_at="2026-01-01T00:00:00Z",
         )
-        for key in ("mumei_bin_present", "mumei_bin_sha256", "mumei_bin_resolved_path", "mumei_source_commit"):
-            assert key in artifact["verifier_provenance"]
+        for key in ("mumei_bin_present", "mumei_bin_sha256", "mumei_bin_resolved_path"):
+            assert key in artifact["verifier_provenance"]["established"]
+        assert artifact["verifier_provenance"]["epistemic_typing"] == "mumei-agent.verifier-provenance/v2"
         assert validate_escape_evidence_artifact(artifact) == []
 
     def test_provenance_deletion_fails_closed(self) -> None:
         artifact = build_escape_evidence(
             draft_bytes=b"x", atoms=[ATOM], solver=False, created_at="2026-01-01T00:00:00Z",
         )
-        for key in ("mumei_bin_present", "mumei_bin_sha256", "mumei_bin_resolved_path", "mumei_source_commit"):
+        for key in ("mumei_bin_present", "mumei_bin_sha256", "mumei_bin_resolved_path"):
             broken = json.loads(json.dumps(artifact))
-            del broken["verifier_provenance"][key]
+            del broken["verifier_provenance"]["established"][key]
             assert validate_escape_evidence_artifact(broken), f"missing {key} must fail closed"
         broken = json.loads(json.dumps(artifact))
         del broken["verifier_provenance"]
@@ -322,11 +323,11 @@ class TestRunIdentityAndProvenance:
     def test_real_binary_provenance_digest(self) -> None:
         prov = resolve_verifier_provenance("/home/ubuntu/repos/mumei/target/debug/mumei")
         if Path("/home/ubuntu/repos/mumei/target/debug/mumei").is_file():
-            assert prov["mumei_bin_present"] is True
-            assert len(prov["mumei_bin_sha256"]) == 64
-            assert "not_established" not in prov["mumei_bin_resolved_path"]
+            assert prov["established"]["mumei_bin_present"] is True
+            assert len(prov["established"]["mumei_bin_sha256"]) == 64
+            assert "not_established" not in prov["established"]["mumei_bin_resolved_path"]
         else:
-            assert prov["mumei_bin_present"] is False
+            assert prov["established"]["mumei_bin_present"] is False
 
 
 class TestProvenanceAnalysisConsistency:
@@ -345,8 +346,8 @@ class TestProvenanceAnalysisConsistency:
             draft_bytes=b"x", atoms=[ATOM], solver=False, created_at="2026-01-01T00:00:00Z",
         )
         prov = artifact["verifier_provenance"]
-        assert prov["mumei_bin_present"] is True
-        assert prov["mumei_bin_sha256"] == hashlib.sha256(b"fake-binary-bytes").hexdigest()
+        assert prov["established"]["mumei_bin_present"] is True
+        assert prov["established"]["mumei_bin_sha256"] == hashlib.sha256(b"fake-binary-bytes").hexdigest()
 
     def test_env_set_explicit_binary(self, monkeypatch, tmp_path: Path) -> None:
         fake_bin = tmp_path / "solver"
@@ -355,7 +356,7 @@ class TestProvenanceAnalysisConsistency:
         artifact = build_escape_evidence(
             draft_bytes=b"x", atoms=[ATOM], solver=False, created_at="2026-01-01T00:00:00Z",
         )
-        assert artifact["verifier_provenance"]["mumei_bin_sha256"] == hashlib.sha256(b"env-binary").hexdigest()
+        assert artifact["verifier_provenance"]["established"]["mumei_bin_sha256"] == hashlib.sha256(b"env-binary").hexdigest()
 
     def test_binary_absent_honest(self, monkeypatch, tmp_path: Path) -> None:
         monkeypatch.delenv("MUMEI_BIN", raising=False)
@@ -364,8 +365,8 @@ class TestProvenanceAnalysisConsistency:
             draft_bytes=b"x", atoms=[ATOM], solver=False, created_at="2026-01-01T00:00:00Z",
         )
         prov = artifact["verifier_provenance"]
-        assert prov["mumei_bin_present"] is False
-        assert "not_established" in prov["mumei_bin_sha256"]
+        assert prov["established"]["mumei_bin_present"] is False
+        assert "not_established" in prov["established"]["mumei_bin_sha256"]
 
 
 def _write_fixture_inputs(tmp_path: Path) -> Path:
@@ -434,15 +435,15 @@ class TestMeasurementCliProvenanceConsistency:
         artifact = _cli_artifact(report, tmp_path)
         prov = artifact["verifier_provenance"]
         # provenance digests exactly the PATH binary the analysis would use
-        assert prov["mumei_bin_present"] is True
-        assert prov["mumei_bin_sha256"] == hashlib.sha256(b"path-binary-bytes").hexdigest()
+        assert prov["established"]["mumei_bin_present"] is True
+        assert prov["established"]["mumei_bin_sha256"] == hashlib.sha256(b"path-binary-bytes").hexdigest()
 
     def test_cli_env_explicit(self, tmp_path: Path) -> None:
         fake = tmp_path / "solver"
         fake.write_bytes(b"env-binary")
         report = _run_cli(tmp_path, {"MUMEI_BIN": str(fake)})
         artifact = _cli_artifact(report, tmp_path)
-        assert artifact["verifier_provenance"]["mumei_bin_sha256"] == hashlib.sha256(b"env-binary").hexdigest()
+        assert artifact["verifier_provenance"]["established"]["mumei_bin_sha256"] == hashlib.sha256(b"env-binary").hexdigest()
 
     def test_cli_binary_absent_honest(self, tmp_path: Path) -> None:
         empty = tmp_path / "empty"
@@ -450,8 +451,8 @@ class TestMeasurementCliProvenanceConsistency:
         report = _run_cli(tmp_path, {"PATH": str(empty)})
         artifact = _cli_artifact(report, tmp_path)
         prov = artifact["verifier_provenance"]
-        assert prov["mumei_bin_present"] is False
-        assert "not_established" in prov["mumei_bin_sha256"]
+        assert prov["established"]["mumei_bin_present"] is False
+        assert "not_established" in prov["established"]["mumei_bin_sha256"]
         # absent binary must never produce semantic verdicts
         for entry in artifact["atoms"]:
             assert entry["failure_class"] != "verifier_reached_semantic_verdict"
