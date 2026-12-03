@@ -1,0 +1,14 @@
+[
+  {
+    "name": "add_bonus",
+    "params": ["balance", "bonus"],
+    "requires": ["true"],
+    "ensures": ["true"]
+  },
+  {
+    "name": "clamp_value",
+    "params": ["value", "cap"],
+    "requires": ["cap > 0"],
+    "ensures": ["result <= cap", "result <= cap", "42 == 42"]
+  }
+]

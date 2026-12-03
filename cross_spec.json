@@ -11,7 +11,7 @@
       "source_files": [
         "/home/ubuntu/repos/mumei/std/prelude.mm"
       ],
-      "confidence": 0.23076923076923078
+      "confidence": 0.75
     },
     {
       "invariant": "result >= 0",
@@ -23,7 +23,7 @@
       "source_files": [
         "/home/ubuntu/repos/mumei/std/prelude.mm"
       ],
-      "confidence": 0.23076923076923078
+      "confidence": 0.75
     }
   ],
   "global_invariant_conflicts": [],
@@ -32,42 +32,7 @@
   "session_analysis_skips": [],
   "dependency_graph": [
     {
-      "atom_name": "applyDiscount",
-      "dependencies": [],
-      "dependents": []
-    },
-    {
-      "atom_name": "computeTotals",
-      "dependencies": [],
-      "dependents": []
-    },
-    {
-      "atom_name": "effectiveTaxRate",
-      "dependencies": [],
-      "dependents": []
-    },
-    {
-      "atom_name": "lineTotal",
-      "dependencies": [],
-      "dependents": []
-    },
-    {
-      "atom_name": "money",
-      "dependencies": [],
-      "dependents": []
-    },
-    {
-      "atom_name": "pageFooters",
-      "dependencies": [],
-      "dependents": []
-    },
-    {
-      "atom_name": "parseItem",
-      "dependencies": [],
-      "dependents": []
-    },
-    {
-      "atom_name": "parseItems",
+      "atom_name": "impossible_requires",
       "dependencies": [],
       "dependents": []
     },
@@ -83,16 +48,6 @@
     },
     {
       "atom_name": "prelude_is_some",
-      "dependencies": [],
-      "dependents": []
-    },
-    {
-      "atom_name": "subtotal",
-      "dependencies": [],
-      "dependents": []
-    },
-    {
-      "atom_name": "taxAmount",
       "dependencies": [],
       "dependents": []
     }
@@ -124,7 +79,7 @@
     }
   ],
   "summary": {
-    "total_atoms": 13,
+    "total_atoms": 4,
     "consistent_calls": 0,
     "inconsistent_calls": 0,
     "circular_dependency_count": 0,
