@@ -485,6 +485,73 @@ class TestExtractionAtomRendering:
         assert "stub" in details
         assert "never implementation behavior" in details or "specification as written" in details
 
+
+
+class TestSolverEvidenceFailClosed:
+    def test_spec_lowering_failure_is_not_checkable_not_valid(self, monkeypatch):
+        import agent.spec_validation as spec_validation
+
+        def fake_verify(path, mumei_bin, timeout_s=120, vacuity_check=True):
+            return {
+                "status": "input_error",
+                "failure_type": "spec_lowering_failed",
+                "diagnostics": [{"atom": "f", "message": "Expected bool for &&"}],
+            }, None
+
+        monkeypatch.setattr(spec_validation, "_run_mumei_verify", fake_verify)
+        out = validate_extracted_atoms(
+            [{"name": "f", "params": ["x"], "requires": ["x > 0"], "ensures": ["result >= 0"]}],
+            extraction_provenance="deterministic", source_description="test", mumei_bin="unused",
+        )
+        checks = out["atoms"][0]["checks"]
+        assert checks["precondition_satisfiability"]["status"] == "not_checkable"
+        assert checks["postcondition_vacuity"]["status"] == "not_checkable"
+        assert "failed lowering" in checks["precondition_satisfiability"]["findings"][0]
+
+    def test_type_diagnostic_alone_is_not_positive_solver_evidence(self, monkeypatch):
+        import agent.spec_validation as spec_validation
+
+        def fake_verify(path, mumei_bin, timeout_s=120, vacuity_check=True):
+            return {
+                "status": "failed",
+                "diagnostics": [{"atom": "f", "message": "type error near result.ok"}],
+            }, None
+
+        monkeypatch.setattr(spec_validation, "_run_mumei_verify", fake_verify)
+        out = validate_extracted_atoms(
+            [{"name": "f", "params": ["x"], "requires": ["x > 0"], "ensures": ["result >= 0"]}],
+            extraction_provenance="deterministic", source_description="test", mumei_bin="unused",
+        )
+        status = out["atoms"][0]["checks"]["precondition_satisfiability"]["status"]
+        assert status == "unknown"
+        assert status != "valid"
+
+    def test_passed_output_without_diagnostics_is_positive_solver_evidence(self, monkeypatch):
+        import agent.spec_validation as spec_validation
+
+        monkeypatch.setattr(
+            spec_validation, "_run_mumei_verify",
+            lambda path, mumei_bin, timeout_s=120, vacuity_check=True: ({"status": "passed", "diagnostics": []}, None),
+        )
+        out = validate_extracted_atoms(
+            [{"name": "f", "params": ["x"], "requires": ["x > 0"], "ensures": ["result >= 0"]}],
+            extraction_provenance="deterministic", source_description="test", mumei_bin="unused",
+        )
+        assert out["atoms"][0]["checks"]["precondition_satisfiability"]["status"] == "valid"
+
+    def test_malformed_verify_output_fails_closed(self, monkeypatch):
+        import agent.spec_validation as spec_validation
+
+        monkeypatch.setattr(
+            spec_validation, "_run_mumei_verify",
+            lambda path, mumei_bin, timeout_s=120, vacuity_check=True: ([], None),
+        )
+        out = validate_extracted_atoms(
+            [{"name": "f", "params": ["x"], "requires": ["x > 0"], "ensures": ["result >= 0"]}],
+            extraction_provenance="deterministic", source_description="test", mumei_bin="unused",
+        )
+        assert out["atoms"][0]["checks"]["precondition_satisfiability"]["status"] == "not_checkable"
+
     def test_solver_error_never_valid(self):
         out = validate_extracted_atoms(
             [{"name": "f", "params": ["x"], "requires": ["x > 0"], "ensures": ["result >= 0"]}],
@@ -569,8 +636,8 @@ def test_rollup_valid_with_solver_evidence() -> None:
     # #1488: rendered extraction atoms now earn real solver evidence — clean
     # strong specs reach valid and the roll-up propagates it.
     atoms = [
-        {"name": "a", "params": ["x"], "requires": ["x > 0"], "ensures": ["result == x"]},
-        {"name": "b", "params": ["x"], "requires": ["x > 0"], "ensures": ["result == x"]},
+        {"name": "a", "params": ["x"], "requires": ["x > 0"], "ensures": ["result == 0"]},
+        {"name": "b", "params": ["x"], "requires": ["x > 0"], "ensures": ["result == 0"]},
     ]
     out = validate_extracted_atoms(
         atoms,

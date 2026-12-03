@@ -179,6 +179,8 @@ def _solver_evidence_by_atom(verify_output: dict) -> dict[str, dict]:
     Only evidence about the *specification* is extracted: requires-un sat
     contradictions and vacuity mutations. A failing body is not a spec
     defect and never feeds these checks."""
+    if not isinstance(verify_output, dict):
+        return {}
     by_atom: dict[str, dict] = {}
     for diag in verify_output.get("diagnostics") or []:
         if not isinstance(diag, dict):
@@ -186,13 +188,34 @@ def _solver_evidence_by_atom(verify_output: dict) -> dict[str, dict]:
         atom = str(diag.get("atom") or "")
         if not atom:
             continue
+        message = str(diag.get("message") or "")
+        is_requires_evidence = diag.get("failure_type") == "requires_unsat"
+        is_vacuity_evidence = any(marker in message.lower() for marker in _VACUITY_MESSAGE_MARKERS)
+        # Type/lowering diagnostics may carry an atom name even though no proof
+        # obligation was evaluated. They are operational evidence absence, never
+        # positive solver evidence for that atom.
+        if not (is_requires_evidence or is_vacuity_evidence):
+            continue
         entry = by_atom.setdefault(atom, {"requires_unsat": False, "vacuity": []})
-        if diag.get("failure_type") == "requires_unsat":
+        if is_requires_evidence:
             entry["requires_unsat"] = True
-        message = str(diag.get("message") or "").lower()
-        if any(marker in message for marker in _VACUITY_MESSAGE_MARKERS):
-            entry["vacuity"].append(str(diag.get("message") or ""))
+        if is_vacuity_evidence:
+            entry["vacuity"].append(message)
     return by_atom
+
+
+def _proof_attempt_block_reason(verify_output: dict | None) -> str | None:
+    if not isinstance(verify_output, dict):
+        return "verifier output missing or malformed"
+    failure_type = verify_output.get("failure_type")
+    if failure_type == "spec_lowering_failed":
+        return "rendered specification failed lowering before proof attempts"
+    status = verify_output.get("status")
+    if status in {"input_error", "internal_error"}:
+        return f"verifier could not evaluate the rendered specification (status {status})"
+    if status == "unverifiable":
+        return "verifier capability limitation before proof attempts"
+    return None
 
 
 def _run_mumei_verify(
@@ -504,8 +527,10 @@ def validate_mm_spec(
     if solver and atoms:
         verify_output, solver_error = _run_mumei_verify(str(path), mumei_bin, timeout_s)
         if verify_output is not None:
-            solver_evidence = _solver_evidence_by_atom(verify_output)
-            overall_success = verify_output.get("status") == "success"
+            if isinstance(verify_output, dict):
+                solver_evidence = _solver_evidence_by_atom(verify_output)
+                overall_success = verify_output.get("status") in {"success", "passed"}
+            solver_error = _proof_attempt_block_reason(verify_output)
     elif not solver:
         solver_error = "solver checks disabled"
 
@@ -745,8 +770,10 @@ def validate_extracted_atoms(
         if render_path is not None:
             verify_output, solver_error = _run_mumei_verify(render_path, mumei_bin, timeout_s)
             if verify_output is not None:
-                solver_evidence = _solver_evidence_by_atom(verify_output)
-                overall_success = verify_output.get("status") == "success"
+                if isinstance(verify_output, dict):
+                    solver_evidence = _solver_evidence_by_atom(verify_output)
+                    overall_success = verify_output.get("status") in {"success", "passed"}
+                solver_error = _proof_attempt_block_reason(verify_output)
             try:
                 Path(render_path).unlink()
             except OSError:
