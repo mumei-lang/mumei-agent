@@ -1,0 +1,17 @@
+# Lane registration exemptions for tests/test_lane_registration.py.
+#
+# Every test item under tests/ must execute in at least one GitHub Actions
+# lane. Entries here are the ONLY sanctioned way to keep a test item outside
+# all lanes — each is a documented decision, never silence. Required fields:
+#
+#   - nodeid: file or nodeid prefix the exemption applies to
+#   - reason: why no CI lane can execute this test
+#   - owner: who is accountable for the decision
+#   - review_date: when the exemption must be revisited (YYYY-MM-DD)
+#
+# The gate fails on entries missing fields, entries matching no test item
+# (stale documentation) and entries whose items are lane-covered after all
+# (unnecessary exemptions must be removed, or they silently re-hide gaps).
+#
+# Currently empty: every test item in the suite is lane-registered.
+[]

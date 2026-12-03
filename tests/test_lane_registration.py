@@ -117,6 +117,14 @@ class TestMarkerExpression:
     def test_unknown_tokens_fail_closed(self):
         assert gate.marker_expr_selects("@@@", {"integration"}) is False
 
+    def test_dangling_operator_fails_closed(self):
+        """A truncated expression like a bare 'not' must never select anything —
+        regression test for a quoting bug that once produced exactly this token
+        stream and vacuously counted every item as covered."""
+        assert gate.marker_expr_selects("not", set()) is False
+        assert gate.marker_expr_selects("not", {"integration"}) is False
+        assert gate.marker_expr_selects("integration or", {"integration"}) is False
+
 
 class TestLaneParsing:
     def test_dir_invocation_covers_all_files(self, tmp_path):
@@ -149,6 +157,32 @@ class TestLaneParsing:
         assert lanes[0].run_integration is True
         assert lanes[0].markexpr == "integration"
         assert lanes[0].covers_file("tests/test_b.py")
+
+    def test_quoted_markexpr_parsed_as_unit(self, tmp_path):
+        """Shell quoting must survive tokenization: -m \"not integration\" is
+        one shell word, and splitting naively on whitespace once corrupted it
+        into a dangling 'not'."""
+        (tmp_path / ".github" / "workflows").mkdir(parents=True)
+        (tmp_path / ".github" / "workflows" / "ci.yml").write_text(
+            'jobs:\n  t:\n    steps:\n      - run: uv run pytest tests/ -m "not integration"\n'
+        )
+        lanes = gate.parse_lanes(tmp_path / ".github" / "workflows")
+        assert lanes[0].markexpr == "not integration"
+        integration_item = gate.TestItem(nodeid="tests/test_x.py::test_y", file="tests/test_x.py", markers={"integration"})
+        assert not gate.item_executes_in_lane(integration_item, lanes[0])
+        plain_item = gate.TestItem(nodeid="tests/test_x.py::test_y", file="tests/test_x.py")
+        assert gate.item_executes_in_lane(plain_item, lanes[0])
+
+    def test_comment_mentioning_pytest_is_not_a_lane(self, tmp_path):
+        """Comments merely mentioning an invocation carry no execution evidence."""
+        (tmp_path / ".github" / "workflows").mkdir(parents=True)
+        (tmp_path / ".github" / "workflows" / "ci.yml").write_text(
+            "jobs:\n  t:\n    steps:\n"
+            "      # run integration tests locally with: uv run pytest tests/test_x.py --run-integration\n"
+            "      - run: echo hello\n"
+        )
+        lanes = gate.parse_lanes(tmp_path / ".github" / "workflows")
+        assert lanes == []
 
     def test_k_filter_lane_ignored_for_coverage(self, tmp_path):
         (tmp_path / ".github" / "workflows").mkdir(parents=True)

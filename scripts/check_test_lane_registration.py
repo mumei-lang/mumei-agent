@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import ast
 import re
+import shlex
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,22 +80,50 @@ class TestItem:
     markers: set[str] = field(default_factory=set)
 
 
-def _extract_pytest_invocations(workflow_text: str) -> list[list[str]]:
-    """Flatten each workflow run block into shell words of pytest invocations."""
+def _extract_pytest_invocations(run_text: str) -> list[list[str]]:
+    """Flatten the pytest invocations of one shell run block into shell words."""
     invocations: list[list[str]] = []
-    # join line continuations inside run blocks
-    text = workflow_text.replace("\\\n", " ")
+    text = run_text.replace("\\\n", " ")
     for match in re.finditer(r"(?:uv run pytest|python(?:3)? -m pytest)\s+([^\n&|;]+)", text):
-        words = match.group(1).split()
+        try:
+            words = shlex.split(match.group(1))
+        except ValueError:
+            continue
         invocations.append(words)
     return invocations
+
+
+def _iter_run_blocks(node) -> list[str]:
+    """Collect every ``run:`` shell block in a parsed workflow document.
+
+    Extraction goes through the YAML structure rather than raw text so that
+    comments merely *mentioning* a pytest invocation can never fabricate a
+    phantom lane — a comment is not execution evidence.
+    """
+    blocks: list[str] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "run" and isinstance(value, str):
+                blocks.append(value)
+            else:
+                blocks.extend(_iter_run_blocks(value))
+    elif isinstance(node, list):
+        for value in node:
+            blocks.extend(_iter_run_blocks(value))
+    return blocks
 
 
 def parse_lanes(workflows_dir: Path) -> list[Lane]:
     lanes: list[Lane] = []
     for workflow in sorted(workflows_dir.glob("*.yml")):
-        text = workflow.read_text(encoding="utf-8")
-        for words in _extract_pytest_invocations(text):
+        try:
+            document = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+        except yaml.YAMLError:
+            continue
+        words_per_invocation: list[list[str]] = []
+        for block in _iter_run_blocks(document):
+            words_per_invocation.extend(_extract_pytest_invocations(block))
+        for words in words_per_invocation:
             paths: list[str] = []
             markexpr = ""
             run_integration = False
@@ -103,11 +132,11 @@ def parse_lanes(workflows_dir: Path) -> list[Lane]:
             while i < len(words):
                 word = words[i]
                 if word in ("-m", "--markexpr") and i + 1 < len(words):
-                    markexpr = words[i + 1].strip("\"'")
+                    markexpr = words[i + 1]
                     i += 2
                     continue
                 if word.startswith("-m") and len(word) > 2:
-                    markexpr = word[2:].strip("\"'")
+                    markexpr = word[2:]
                     i += 1
                     continue
                 if word == "--run-integration":
@@ -179,7 +208,7 @@ def marker_expr_selects(markexpr: str, markers: set[str]) -> bool:
     def parse_atom() -> bool:
         nonlocal pos
         if pos >= len(tokens):
-            return False
+            raise ValueError("dangling operator")
         token = tokens[pos]
         if token == "(":
             pos += 1
@@ -192,7 +221,9 @@ def marker_expr_selects(markexpr: str, markers: set[str]) -> bool:
 
     try:
         result = parse_or()
-    except (IndexError, RecursionError):
+    except (IndexError, RecursionError, ValueError):
+        return False
+    if pos != len(tokens):
         return False
     return result
 
@@ -248,7 +279,7 @@ def scan_test_file(path: Path, repo_root: Path) -> list[TestItem]:
             module_marks.update(_names_of_pytestmark(node))
     items: list[TestItem] = []
     for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name.startswith("test"):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
             marks = module_marks | _marks_from_decorators(node.decorator_list)
             items.append(TestItem(nodeid=f"{relpath}::{node.name}", file=relpath, markers=marks))
         elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
@@ -259,7 +290,7 @@ def scan_test_file(path: Path, repo_root: Path) -> list[TestItem]:
                 ):
                     class_marks.update(_names_of_pytestmark(sub))
             for sub in node.body:
-                if isinstance(sub, ast.FunctionDef) and sub.name.startswith("test"):
+                if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)) and sub.name.startswith("test"):
                     marks = class_marks | _marks_from_decorators(sub.decorator_list)
                     items.append(
                         TestItem(nodeid=f"{relpath}::{node.name}::{sub.name}", file=relpath, markers=marks)
