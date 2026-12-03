@@ -91,7 +91,7 @@ def suggest_migration_for_file(
     methods = _qualified_methods(source_code, language, specs)
     issues = _issue_dicts(validation_result.get("issues", []))
     function_names = _function_names_with_issues(specs, issues, methods)
-    return [
+    hints = [
         _build_hint(
             name,
             specs,
@@ -101,6 +101,40 @@ def suggest_migration_for_file(
         )
         for name in function_names
     ]
+    covered = {_safe_name(hint.function_name) for hint in hints} | {
+        _safe_name(name) for name in function_names
+    }
+    for name, verdict in suitability_verdicts(source_code, language).items():
+        if not verdict["suitable"] or _safe_name(name) in covered:
+            continue
+        try:
+            hint = _build_hint(
+                name,
+                specs,
+                methods,
+                issues,
+                clause_labels=clause_labels,
+            )
+        except (ValueError, IndexError):
+            continue
+        hints.append(_retriage_hint(hint, verdict))
+    return hints
+
+
+def _retriage_hint(hint: MigrationHint, verdict: dict) -> MigrationHint:
+    """Re-label a suitability-discovered hint so it can never read as defect
+    or approval evidence: distinct ``triage`` priority plus an explicit
+    recall-oriented reason carrying the classifier's evidence."""
+    boundary = ""
+    if verdict["boundary_notes"]:
+        boundary = " Boundary: " + "; ".join(verdict["boundary_notes"]) + "."
+    reason = (
+        "suitability-based discovery (recall-oriented migration triage — not defect "
+        "evidence, not approval evidence): function body is dominated by integer "
+        f"arithmetic ({verdict['arithmetic_op_count']} arithmetic operations, no "
+        f"string/regex/object-mutation features).{boundary}"
+    )
+    return replace(hint, priority="triage", reason=reason)
 
 
 def hints_to_dicts(hints: Iterable[MigrationHint]) -> list[dict[str, str]]:
@@ -237,3 +271,149 @@ def _safe_name(name: str) -> str:
     if safe and safe[0].isdigit():
         return f"fn_{safe}"
     return safe
+
+
+# --- suitability-based discovery (mumei-agent#1508) -------------------------
+#
+# Migration discovery was historically defect-triggered: only functions with
+# verification violations or cross-validation gaps became candidates. Correct
+# pure arithmetic code produces no defect signal, so strong real migration
+# candidates (e.g. the dateutil easter method-3 arithmetic core) were never
+# surfaced. The classifier below is the narrowest general improvement: it
+# promotes functions whose bodies are dominated by integer arithmetic and
+# simple control flow, and it never fabricates a defect — the emitted hint
+# states explicitly that this is recall-oriented triage, not defect evidence
+# and not approval evidence.
+
+import ast
+
+_ARITHMETIC_OPS = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow)
+_MIN_ARITHMETIC_OPS = 3
+
+_STRING_METHODS = {
+    "split", "strip", "lstrip", "rstrip", "replace", "format", "join", "encode",
+    "decode", "startswith", "endswith", "upper", "lower", "title", "capitalize",
+    "splitlines", "partition", "rpartition", "zfill", "center", "ljust", "rjust",
+    "find", "index", "count", "casefold", "removeprefix", "removesuffix",
+}
+_REGEX_METHODS = {"match", "search", "findall", "finditer", "sub", "subn", "compile", "fullmatch"}
+_IO_NAMES = {"open", "print", "input"}
+_IO_MODULES = {"os", "sys", "io", "socket", "requests", "urllib", "httpx", "subprocess", "shutil", "pathlib"}
+_CONTAINER_MUTATORS = {"append", "extend", "insert", "pop", "remove", "clear", "update", "add", "discard", "sort"}
+
+
+def _dotted_root(node: ast.AST) -> str:
+    """Root name of a (possibly dotted) attribute chain, else empty string."""
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else ""
+
+
+def _constructor_call(node: ast.Call) -> str | None:
+    """Class-like constructor call name (capitalized) for boundary notes."""
+    func = node.func
+    if isinstance(func, ast.Name) and func.id[:1].isupper():
+        return func.id
+    if isinstance(func, ast.Attribute) and func.attr[:1].isupper():
+        return f"{_dotted_root(func)}.{func.attr}"
+    return None
+
+
+def classify_function_suitability(node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict:
+    """Classify one python function for verification-suitability discovery.
+
+    Returns a dict with ``suitable`` plus explainable evidence:
+    ``arithmetic_op_count``, ``disqualifying_features`` (each a string naming
+    the feature and why it blocks promotion) and ``boundary_notes`` (terminal
+    object construction that a migration must treat as deliberate refinement,
+    never host fidelity)."""
+    if isinstance(node, ast.AsyncFunctionDef):
+        return {
+            "suitable": False,
+            "arithmetic_op_count": 0,
+            "disqualifying_features": ["async function: effectful control flow is outside the arithmetic slice"],
+            "boundary_notes": [],
+        }
+    arithmetic_ops = 0
+    disqualifying: list[str] = []
+    boundary_notes: list[str] = []
+    has_return_value = False
+    for child in ast.walk(node):
+        if isinstance(child, ast.BinOp) and isinstance(child.op, _ARITHMETIC_OPS):
+            arithmetic_ops += 1
+        elif isinstance(child, ast.AugAssign) and isinstance(child.op, _ARITHMETIC_OPS):
+            arithmetic_ops += 1
+        elif isinstance(child, ast.Return) and child.value is not None:
+            has_return_value = True
+        elif isinstance(child, ast.Assign):
+            for target in child.targets:
+                if isinstance(target, ast.Attribute):
+                    disqualifying.append(
+                        "object attribute mutation: state lives outside local arithmetic variables"
+                    )
+                elif isinstance(target, ast.Subscript):
+                    disqualifying.append(
+                        "container mutation by subscript: data-structure manipulation is outside the arithmetic slice"
+                    )
+        elif isinstance(child, (ast.Yield, ast.YieldFrom)):
+            disqualifying.append("generator: streaming control flow is outside the arithmetic slice")
+        elif isinstance(child, ast.Await):
+            disqualifying.append("await: effectful control flow is outside the arithmetic slice")
+        elif isinstance(child, ast.Call):
+            func = child.func
+            constructor = _constructor_call(child)
+            if constructor:
+                note = (
+                    f"terminal constructor call {constructor}(...): the host object type is not "
+                    "representable in .mm — migration requires deliberate refinement, not host fidelity"
+                )
+                if note not in boundary_notes:
+                    boundary_notes.append(note)
+            if isinstance(func, ast.Name):
+                if func.id in _IO_NAMES:
+                    disqualifying.append(f"I/O call {func.id}(...): external effects are outside the arithmetic slice")
+            elif isinstance(func, ast.Attribute):
+                root = _dotted_root(func)
+                if root in _IO_MODULES:
+                    disqualifying.append(f"module {root}.* call: external effects are outside the arithmetic slice")
+                elif root == "re" or func.attr in _REGEX_METHODS and root == "re":
+                    disqualifying.append("regex use: string matching is outside the arithmetic slice")
+                elif func.attr in _STRING_METHODS:
+                    disqualifying.append(
+                        f"string method .{func.attr}(...): string manipulation is outside the arithmetic slice"
+                    )
+                elif func.attr in _CONTAINER_MUTATORS and root not in {"math"}:
+                    disqualifying.append(
+                        f"container mutator .{func.attr}(...): data-structure manipulation is outside the arithmetic slice"
+                    )
+    # dedupe preserving order
+    disqualifying = list(dict.fromkeys(disqualifying))
+    suitable = (
+        arithmetic_ops >= _MIN_ARITHMETIC_OPS
+        and not disqualifying
+        and has_return_value
+    )
+    return {
+        "suitable": suitable,
+        "arithmetic_op_count": arithmetic_ops,
+        "disqualifying_features": disqualifying,
+        "boundary_notes": boundary_notes,
+    }
+
+
+def suitability_verdicts(source_code: str, language: str) -> dict[str, dict]:
+    """Classify every python function in *source_code* by simple name.
+
+    Non-python languages return an empty mapping in this slice — the
+    classifier is deliberately narrow rather than guessed across languages."""
+    if language.strip().lower() != "python":
+        return {}
+    try:
+        tree = ast.parse(source_code)
+    except SyntaxError:
+        return {}
+    verdicts: dict[str, dict] = {}
+    for child in ast.walk(tree):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            verdicts.setdefault(child.name, classify_function_suitability(child))
+    return verdicts

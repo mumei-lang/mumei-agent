@@ -737,7 +737,12 @@ class AuditPipeline:
             scheduled_verification=scheduled_document,
             scheduled_verification_check=scheduled_check,
         )
-        if (auto_migrate or auto_heal) and (verification_violations or cross_validation_gaps):
+        if auto_migrate or auto_heal:
+            # #1508: discovery is no longer defect-triggered only. Defect-driven
+            # hints (violations/gaps) are unchanged; the advisor additionally
+            # surfaces suitability-discovered pure arithmetic/state-transition
+            # functions as explicit triage candidates — recall-oriented, never
+            # defect or approval evidence.
             from agent.mm_migration_advisor import suggest_migration_for_file
 
             migration_issues = _migration_issue_dicts(
@@ -753,7 +758,7 @@ class AuditPipeline:
             if show_step_logs:
                 print(
                     "[Step 2/3] Generating .mm migration skeletons for "
-                    f"{len(hints)} functions with issues...",
+                    f"{len(hints)} candidate functions...",
                     file=sys.stderr,
                 )
             result.migration_hints = [asdict(hint) for hint in hints]

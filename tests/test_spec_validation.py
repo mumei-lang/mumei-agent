@@ -509,14 +509,17 @@ def test_rollup_worst_status_aggregation() -> None:
     assert out["requirements_summary"]["total"] == 1
 
 
-def test_rollup_valid_when_all_atoms_clean() -> None:
-    # deterministic clauses with valid content — but solver checks are
-    # not_checkable for extraction inputs, which caps atoms at unknown,
-    # so the roll-up must be unknown, never valid
+def test_rollup_unknown_without_solver_evidence() -> None:
+    # deterministic clauses with valid content — but with the solver disabled
+    # the solver checks are not_checkable, which caps atoms at unknown,
+    # so the roll-up must be unknown, never valid: absence of solver evidence
+    # must not collapse to valid. (With the solver enabled, rendered atoms can
+    # now genuinely reach valid — see test_rollup_valid_with_solver_evidence.)
     out = validate_extracted_atoms(
         [GOOD_ATOMS[0]],
         extraction_provenance="deterministic",
         source_description="test",
+        solver=False,
         traceability=_traceability([_req("REQ-1", ["increment"])]),
     )
     assert out["requirements"][0]["validation_rollup"] == "unknown"
@@ -531,9 +534,29 @@ def test_rollup_unknown_never_collapses_to_valid() -> None:
         atoms,
         extraction_provenance="deterministic",
         source_description="test",
+        solver=False,
         traceability=_traceability([_req("REQ-1", ["a", "b"])]),
     )
     assert out["requirements"][0]["validation_rollup"] == "unknown"
+
+
+@solver_required
+def test_rollup_valid_with_solver_evidence() -> None:
+    # #1488: rendered extraction atoms now earn real solver evidence — clean
+    # strong specs reach valid and the roll-up propagates it.
+    atoms = [
+        {"name": "a", "params": ["x"], "requires": ["x > 0"], "ensures": ["result == x"]},
+        {"name": "b", "params": ["x"], "requires": ["x > 0"], "ensures": ["result == x"]},
+    ]
+    out = validate_extracted_atoms(
+        atoms,
+        extraction_provenance="deterministic",
+        source_description="test",
+        mumei_bin=MUMEI_BIN,
+        traceability=_traceability([_req("REQ-1", ["a", "b"])]),
+    )
+    assert all(atom["status"] == "valid" for atom in out["atoms"])
+    assert out["requirements"][0]["validation_rollup"] == "valid"
 
 
 def test_negative_control_unlinked_requirement_not_established() -> None:
