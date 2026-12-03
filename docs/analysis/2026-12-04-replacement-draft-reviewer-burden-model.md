@@ -24,7 +24,7 @@ of the draft that a human reviewer must read and judge against domain intent:
 | `rationale_review` | 1 when a rationale is present | a rationale is a claim to *verify*, never to trust — its presence is load; its absence is genuinely zero for this component but visible |
 | `unresolved_domain_questions` | one per question | questions the draft itself flags as requiring domain judgment are non-delegable |
 | `validation_transitions_review` | 1 per draft with meaningful transition evidence (before/after both non-null) — same semantics as the #1564 aggregation | the reviewer must understand what the replacement changed in validation outcomes |
-| `terminal_state_review` | 1 when terminal state is decision-forcing (`no_progress`, `human_decision_required`) | these states cannot close without a human decision |
+| `terminal_state_review` | 1 for every state in the closed canonical loop vocabulary (`draft_refinement_loop.py`), classified `semantic_review` vs `operational_followup` — see below | unknown strings are `not_established` — a producer cannot erase load with an unrecognized state |
 
 Textually unchanged clauses contribute zero diff load by construction — a
 modified clause appears as a removed+added pair. Semantic renegotiation
@@ -74,6 +74,24 @@ evidence, never zero burden.**
   `schema: mumei-agent.replacement-draft/v1` — arbitrary JSON objects are
   not replacement-draft evidence; mismatch or absence fails closed at
   resolution.
+
+## Terminal-state load mapping (closed, canonical)
+
+Vocabulary mirrors `agent/draft_refinement_loop.py` exactly. Every state is
+positive load — the question is only which *kind*:
+
+- **semantic_review** — a human must judge spec content against intent:
+  `draft_candidate_for_review` (the terminal state IS the review burden this
+  model exists to measure), `human_decision_required`, `no_progress` (why no
+  progress was possible must be investigated against intent)
+- **operational_followup** — no spec-content judgment, but a human must act
+  on process evidence: `solver_limitation`, `input_not_established`,
+  `loop_bound_exhausted`. Design decision: counted as load but classified
+  separately so operational states never impersonate semantic review load
+
+Unknown strings are `not_established`, never zero. References deduplicate
+order-independently: grouped by digest, any one resolvable reference per
+digest counts the draft as resolved — order cannot manufacture failures.
 
 ## What burden never means
 

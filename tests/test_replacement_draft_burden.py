@@ -144,8 +144,35 @@ class TestComponentExtraction:
 
     def test_terminal_decision_states_load(self) -> None:
         assert assess_draft_components(FULL_DRAFT)["terminal_state_review"]["load"] == 1
-        closed = dict(FULL_DRAFT, terminal_state="closed_verified")
-        assert assess_draft_components(closed)["terminal_state_review"]["load"] == 0
+
+    def test_draft_candidate_for_review_is_core_positive_load(self) -> None:
+        """The canonical state that IS a draft awaiting review — zero here
+        would structurally miss the central burden."""
+        draft = dict(FULL_DRAFT, terminal_state="draft_candidate_for_review")
+        comp = assess_draft_components(draft)["terminal_state_review"]
+        assert comp["status"] == "established" and comp["load"] == 1
+        assert comp["load_kind"] == "semantic_review"
+
+    def test_canonical_terminal_mapping_pinned(self) -> None:
+        expected = {
+            "draft_candidate_for_review": "semantic_review",
+            "human_decision_required": "semantic_review",
+            "no_progress": "semantic_review",
+            "solver_limitation": "operational_followup",
+            "input_not_established": "operational_followup",
+            "loop_bound_exhausted": "operational_followup",
+        }
+        for state, kind in expected.items():
+            comp = assess_draft_components(dict(FULL_DRAFT, terminal_state=state))["terminal_state_review"]
+            assert comp["status"] == "established", state
+            assert comp["load"] == 1, state
+            assert comp["load_kind"] == kind, state
+
+    def test_unknown_terminal_string_not_established(self) -> None:
+        """Producer cannot erase load with an unrecognized terminal string."""
+        for bad in ("closed_verified", "done", "approved", ""):
+            comp = assess_draft_components(dict(FULL_DRAFT, terminal_state=bad))["terminal_state_review"]
+            assert comp["status"] == "not_established", bad
 
     def test_partial_transition_not_meaningful(self) -> None:
         partial = dict(FULL_DRAFT, validation_transitions={"before": None, "after": {"status": "valid"}})
@@ -260,3 +287,24 @@ class TestRecordedEmptyVsAbsentFields:
         ref = write_draft(root, "full.json", FULL_DRAFT)
         artifact = assess_burden([ref], evidence_root=root)
         assert artifact["status"] == "established"
+
+
+class TestDedupOrderIndependence:
+    def test_bad_path_first_good_path_second_still_resolves(self, root) -> None:
+        """Same digest, bad path first — resolution must prefer any
+        resolvable reference rather than skipping the good one as a
+        duplicate."""
+        ref_good = write_draft(root, "good.json", FULL_DRAFT)
+        ref_bad = {"path": "absent.json", "sha256": ref_good["sha256"]}
+        artifact = assess_burden([ref_bad, ref_good], evidence_root=root)
+        assert artifact["denominator"]["drafts_resolved"] == 1
+        assert artifact["denominator"]["duplicates_collapsed"] == 1
+        assert artifact["status"] == "established"
+
+    def test_both_paths_bad_is_single_failure(self, root) -> None:
+        ref_good = write_draft(root, "good.json", FULL_DRAFT)
+        bad1 = {"path": "absent1.json", "sha256": ref_good["sha256"]}
+        bad2 = {"path": "absent2.json", "sha256": ref_good["sha256"]}
+        artifact = assess_burden([bad1, bad2], evidence_root=root)
+        assert artifact["denominator"]["drafts_resolved"] == 0
+        assert len(artifact["resolution_failures"]) == 1  # one per digest, not per reference

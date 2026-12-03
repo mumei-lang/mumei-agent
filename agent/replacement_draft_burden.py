@@ -55,7 +55,21 @@ CEILING = (
     "semantic equivalence, and a low burden never licenses skipping review"
 )
 
-DECISION_TERMINAL_STATES = ("no_progress", "human_decision_required")
+# Terminal-state vocabulary is closed and mirrors the canonical loop
+# terminal vocabulary of agent/draft_refinement_loop.py. Each state maps to
+# an explicit load class — never implicit zero:
+# - semantic_review: a human must read and judge draft content against intent
+# - operational_followup: no spec-content judgment, but a human must act on
+#   process evidence — separated so operational states never inflate or
+#   impersonate semantic review load
+TERMINAL_STATE_LOAD = {
+    "draft_candidate_for_review": ("semantic_review", "the terminal state IS a draft awaiting human review — the core burden this model exists to measure"),
+    "human_decision_required": ("semantic_review", "evidence requires a domain/specification decision the loop cannot make"),
+    "no_progress": ("semantic_review", "why no progress was possible must be investigated against intent — not closable without a human"),
+    "solver_limitation": ("operational_followup", "solver checks cannot be performed — operational/infra follow-up, not spec-content judgment"),
+    "input_not_established": ("operational_followup", "input evidence insufficient — measurement-completion follow-up, not spec-content judgment"),
+    "loop_bound_exhausted": ("operational_followup", "iteration budget exhausted — process follow-up, not spec-content judgment"),
+}
 
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -171,12 +185,23 @@ def assess_draft_components(draft: dict) -> dict:
         components["validation_transitions_review"] = {"status": "not_established", "reason": "partial transition — before/after must both be non-null to be reviewable evidence"}
 
     terminal = draft.get("terminal_state")
-    if terminal in DECISION_TERMINAL_STATES:
-        components["terminal_state_review"] = {"status": "established", "load": 1, "note": f"terminal state {terminal} cannot close without human decision"}
-    elif isinstance(terminal, str):
-        components["terminal_state_review"] = {"status": "established", "load": 0, "note": f"terminal state {terminal} is not decision-forcing"}
-    else:
+    if terminal in TERMINAL_STATE_LOAD:
+        kind, why = TERMINAL_STATE_LOAD[terminal]
+        components["terminal_state_review"] = {
+            "status": "established",
+            "load": 1,
+            "load_kind": kind,
+            "note": f"{terminal}: {why}",
+        }
+    elif terminal is None or "terminal_state" not in draft:
         components["terminal_state_review"] = {"status": "not_established", "reason": "no terminal state recorded"}
+    else:
+        # unknown strings are never established-zero: a producer must not be
+        # able to erase load by writing an unrecognized terminal state
+        components["terminal_state_review"] = {
+            "status": "not_established",
+            "reason": f"terminal state {terminal!r} outside the closed canonical vocabulary — unknown states never read as zero load",
+        }
 
     return components
 
@@ -202,22 +227,36 @@ def assess_burden(refs: list, *, evidence_root: Path | None = None) -> dict:
         artifact["denominator"] = {"drafts_total": 0, "drafts_resolved": 0, "duplicates_collapsed": 0}
         return artifact
 
-    seen_digests: dict[str, int] = {}
-    resolved: list[tuple[dict, str]] = []
-    resolution_failures: list[dict] = []
-    duplicates = 0
+    # group by digest first: the same draft bytes are one unit of load, and
+    # resolution must not depend on reference order — if ANY reference for a
+    # digest resolves, the digest counts as resolved
+    by_digest: dict[str, list[int]] = {}
+    orderless: list[int] = []
     for index, ref in enumerate(refs):
         sha = ref.get("sha256") if isinstance(ref, dict) else None
-        if _valid_sha(sha) and sha in seen_digests:
-            duplicates += 1
-            continue
         if _valid_sha(sha):
-            seen_digests[sha] = index
-        draft, error = resolve_draft_ref(ref, evidence_root)
+            by_digest.setdefault(sha, []).append(index)
+        else:
+            orderless.append(index)
+    resolved: list[tuple[dict, str]] = []
+    resolution_failures: list[dict] = []
+    duplicates = sum(len(indices) - 1 for indices in by_digest.values())
+    for sha, indices in by_digest.items():
+        draft = None
+        last_error = None
+        for index in indices:
+            draft, last_error = resolve_draft_ref(refs[index], evidence_root)
+            if draft is not None:
+                resolved.append((draft, sha))
+                break
+        if draft is None:
+            resolution_failures.append({"indices": indices, "reason": last_error})
+    for index in orderless:
+        draft, error = resolve_draft_ref(refs[index], evidence_root)
         if draft is None:
             resolution_failures.append({"index": index, "reason": error})
         else:
-            resolved.append((draft, sha))
+            resolved.append((draft, refs[index].get("sha256") if isinstance(refs[index], dict) else None))
 
     totals: dict[str, int] = {}
     per_component: dict[str, dict] = {}
