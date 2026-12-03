@@ -91,7 +91,7 @@ jobs:
       # from this job; the real-Core native subset runs in native-real-core.yml.
       # Run other integration tests locally with: uv run pytest -m integration
       - name: Run tests with coverage
-        run: uv run pytest tests/ -v --tb=short -m "not integration" --cov=agent --cov-report=term-missing --cov-report=xml:coverage.xml
+        run: uv run pytest tests/ -v --tb=short -m "not integration and not llm" --cov=agent --cov-report=term-missing --cov-report=xml:coverage.xml
 
       - name: Upload coverage report
         if: always()

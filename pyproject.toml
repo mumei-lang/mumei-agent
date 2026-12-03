@@ -79,6 +79,7 @@ testpaths = ["tests"]
 markers = [
     "integration: marks tests requiring mumei binary (deselect with '-m \"not integration\"')",
     "benchmark: marks LLM model-quality benchmarks (opt-in with '-m benchmark'; skipped by default because they call real LLM APIs)",
+    "llm: marks tests requiring LLM API credentials (excluded from CI lanes; no CI lane carries credentials)",
 ]
 
 [tool.ruff]
