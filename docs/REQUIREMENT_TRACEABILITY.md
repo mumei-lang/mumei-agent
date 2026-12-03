@@ -1,0 +1,68 @@
+# Requirement traceability artifact
+
+`mumei-agent.requirement-traceability/v1` is the evidence artifact for
+Verified Specification Engineering's Discovery → Validation → Refinement
+loop: for every atomic requirement it records where that requirement
+stands — which contract clause it landed in, or that it is still
+unformalized, or that a human or policy rejected it.
+
+This is evidence, not a coverage dashboard: consumers distinguish the
+status per requirement and can audit the linked clauses, evidence paths
+and approval state behind each one.
+
+## Statuses
+
+| status | meaning |
+|---|---|
+| `formalized` | the requirement corresponds to at least one linked requires/ensures/effect/invariant clause |
+| `unformalized` | the requirement is recognized but not formalized — the default for anything without links |
+| `rejected` | a human or policy decided not to adopt it; a rationale is mandatory |
+| `assumed` | treated as a premise but not verified |
+| `needs_review` | an LLM/agent interpretation needs human confirmation |
+
+## Fail-closed rules
+
+- every input requirement appears exactly once; nothing is silently dropped
+- a requirement without linked clauses is `unformalized`, never omitted
+- `formalized` requires every linked clause to exist in the supplied
+  spec — a dangling link is an input error, because the artifact must
+  never encode a claim the evidence does not support
+- `rejected` requires a rationale; `approved`/`rejected` approval states
+  require an actor
+- consumers re-validate with `validate_artifact` instead of trusting
+  producer self-report
+
+## Artifact shape
+
+```json
+{
+  "schema": "mumei-agent.requirement-traceability/v1",
+  "revision": {"number": 1, "created_at": "...", "generator": "..."},
+  "spec_evidence_path": "forge_tasks/payment.json",
+  "requirements": [
+    {
+      "requirement_id": "REQ-001",
+      "source": "requirements/payment.md#transfer-rules",
+      "extracted_text": "The transfer amount must be positive.",
+      "status": "formalized",
+      "linked_clauses": [
+        {"atom": "transfer", "clause_type": "requires", "clause_text": "amount > 0 && amount <= balance"}
+      ],
+      "evidence_paths": ["evidence/payment-verify.json"],
+      "approval": {"state": "approved", "actor": "alice@example.com"}
+    }
+  ],
+  "coverage": {"total": 1, "by_status": {"formalized": 1, "unformalized": 0, "rejected": 0, "assumed": 0, "needs_review": 0}, "formalized_ratio": 1.0}
+}
+```
+
+Revision metadata (`number`, optional `parent_revision`, mandatory
+`change_reason` past the first revision) represents specification change
+history; the full refinement workflow is a follow-up.
+
+## Scope of this slice
+
+The emitter consumes atomic requirements and a forge task spec as given
+inputs and validates/links them deterministically. Requirement mining,
+LLM-assisted clause linking, the approval workflow and CLI/audit/migration
+wiring are deliberately follow-ups.

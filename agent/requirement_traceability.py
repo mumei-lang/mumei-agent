@@ -1,0 +1,309 @@
+"""Requirement traceability artifact (``mumei-agent.requirement-traceability/v1``).
+
+Verified Specification Engineering treats specification as a continuous
+Discovery -> Validation -> Refinement loop, not a complete upfront input.
+That loop needs evidence of where every atomic requirement stands: which
+contract clause it landed in, or that it is still unformalized, or that a
+human or policy rejected it. This module defines the versioned artifact
+carrying that evidence and the deterministic emitter producing it.
+
+Design rules that shape the schema:
+
+- fail-closed coverage: every input requirement appears in the artifact
+  exactly once. A requirement with no linked clause is ``unformalized`` —
+  never silently dropped, never silently upgraded.
+- no unsupported claims: a ``formalized`` entry must reference clauses that
+  actually exist in the linked spec artifact. Inconsistent input is
+  rejected as an error, not repaired.
+- status is consumer-visible evidence, not a dashboard aggregate: the
+  artifact distinguishes ``formalized`` / ``unformalized`` / ``rejected`` /
+  ``assumed`` / ``needs_review`` per requirement.
+- interpretation is never self-promoted: LLM- or agent-derived links start
+  at ``needs_review`` unless a human approval state says otherwise; the
+  artifact records approval as data, it does not grant it.
+
+The first slice is deliberately narrow: the emitter consumes atomic
+requirements and a forge task spec as *given* inputs and validates/links
+them deterministically. Requirement mining, LLM-assisted linking and the
+human-in-the-loop approval workflow are follow-ups.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+SCHEMA_VERSION = "mumei-agent.requirement-traceability/v1"
+
+REQUIREMENT_STATUSES = ("formalized", "unformalized", "rejected", "assumed", "needs_review")
+CLAUSE_TYPES = ("requires", "ensures", "effect", "invariant")
+APPROVAL_STATES = ("unreviewed", "approved", "rejected")
+
+REQUIREMENT_ID_PATTERN = re.compile(r"^REQ-[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+class TraceabilityError(ValueError):
+    """Input or artifact violates the traceability contract (fail-closed)."""
+
+
+@dataclass
+class ClauseLink:
+    atom: str
+    clause_type: str
+    clause_text: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"atom": self.atom, "clause_type": self.clause_type, "clause_text": self.clause_text}
+
+
+@dataclass
+class RequirementInput:
+    """One atomic requirement as given to the emitter."""
+
+    requirement_id: str
+    source: str
+    extracted_text: str
+    status: str | None = None  # None means: derive from links (formalized iff linked, else unformalized)
+    linked_clauses: list[ClauseLink] = field(default_factory=list)
+    evidence_paths: list[str] = field(default_factory=list)
+    approval_state: str = "unreviewed"
+    approval_actor: str | None = None
+    rationale: str | None = None
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise TraceabilityError(message)
+
+
+def _validate_clause_link(link: ClauseLink, where: str) -> None:
+    _require(isinstance(link.atom, str) and bool(link.atom), f"{where}: clause link atom must be a non-empty string")
+    _require(link.clause_type in CLAUSE_TYPES, f"{where}: clause_type must be one of {CLAUSE_TYPES}, got {link.clause_type!r}")
+    _require(isinstance(link.clause_text, str) and bool(link.clause_text), f"{where}: clause_text must be a non-empty string")
+
+
+def spec_clause_index(spec: dict[str, Any]) -> dict[tuple[str, str], set[str]]:
+    """Index a forge task spec's clauses as ``(atom, clause_type) -> {clause texts}``.
+
+    Only requires/ensures map to direct spec fields in this slice; effect
+    clauses index the effect_pre/effect_post/state declarations and
+    invariant clauses the invariant fields when present. Unknown atoms or
+    clause text mismatches make a claimed link invalid — the emitter never
+    passes them silently.
+    """
+    index: dict[tuple[str, str], set[str]] = {}
+    for atom in spec.get("atoms", []):
+        name = atom.get("name")
+        if not name:
+            continue
+        for clause_type, key in (("requires", "requires"), ("ensures", "ensures"), ("invariant", "invariant")):
+            text = atom.get(key)
+            if isinstance(text, str) and text:
+                index.setdefault((name, clause_type), set()).add(text)
+        for key in ("effect_pre", "effect_post"):
+            mapping = atom.get(key)
+            if isinstance(mapping, dict):
+                for effect, state in mapping.items():
+                    index.setdefault((name, "effect"), set()).add(f"{key}:{effect}={state}")
+        for effect in atom.get("effects", []) or []:
+            if isinstance(effect, str):
+                index.setdefault((name, "effect"), set()).add(f"effects:{effect}")
+    return index
+
+
+def validate_requirement_input(req: RequirementInput) -> None:
+    where = req.requirement_id or "<missing id>"
+    _require(bool(REQUIREMENT_ID_PATTERN.match(req.requirement_id or "")), f"{where}: requirement_id must match {REQUIREMENT_ID_PATTERN.pattern}")
+    _require(isinstance(req.source, str) and bool(req.source), f"{where}: source reference is required")
+    _require(isinstance(req.extracted_text, str) and bool(req.extracted_text.strip()), f"{where}: extracted_text must be non-empty")
+    if req.status is not None:
+        _require(req.status in REQUIREMENT_STATUSES, f"{where}: status must be one of {REQUIREMENT_STATUSES}, got {req.status!r}")
+    _require(req.approval_state in APPROVAL_STATES, f"{where}: approval_state must be one of {APPROVAL_STATES}")
+    if req.approval_state in ("approved", "rejected"):
+        _require(bool(req.approval_actor), f"{where}: approval_actor is required when approval_state is {req.approval_state}")
+    for index, link in enumerate(req.linked_clauses):
+        _validate_clause_link(link, f"{where} link {index}")
+    if req.status == "rejected":
+        _require(bool(req.rationale), f"{where}: rejected requirements must carry a rationale")
+
+
+def emit_traceability_artifact(
+    requirements: list[RequirementInput],
+    *,
+    spec: dict[str, Any] | None = None,
+    spec_evidence_path: str | None = None,
+    revision: int = 1,
+    parent_revision: int | None = None,
+    change_reason: str | None = None,
+    created_at: str,
+    generator: str = "mumei-agent requirement-traceability emitter",
+) -> dict[str, Any]:
+    """Emit the versioned traceability artifact for the given requirements.
+
+    Fail-closed rules enforced here:
+
+    - every input requirement appears exactly once; duplicate ids are an error
+    - a requirement with no links is ``unformalized`` unless its explicit
+      status says otherwise — never omitted
+    - ``formalized`` (explicit or derived) requires every linked clause to
+      exist in the supplied spec; a dangling link is an input error, because
+      the artifact must never encode a claim the evidence does not support
+    - ``rejected`` requires a rationale; approvals require an actor
+    - revision numbers are positive integers and parent_revision < revision
+    """
+    _require(isinstance(revision, int) and revision >= 1, "revision must be a positive integer")
+    if parent_revision is not None:
+        _require(isinstance(parent_revision, int) and 0 < parent_revision < revision, "parent_revision must be a positive integer below revision")
+    _require(bool(created_at), "created_at is required (ISO 8601)")
+    if revision > 1:
+        _require(bool(change_reason), "revisions beyond the first must carry a change_reason")
+
+    clause_index = spec_clause_index(spec) if spec is not None else {}
+    seen: set[str] = set()
+    entries: list[dict[str, Any]] = []
+    counts = {status: 0 for status in REQUIREMENT_STATUSES}
+    for req in requirements:
+        validate_requirement_input(req)
+        if spec is None:
+            _require(
+                not req.linked_clauses,
+                f"{req.requirement_id}: clause links cannot be validated without a spec — "
+                "refusing to encode an unverifiable formalized claim",
+            )
+        _require(req.requirement_id not in seen, f"duplicate requirement id: {req.requirement_id}")
+        seen.add(req.requirement_id)
+
+        for link in req.linked_clauses:
+            if spec is not None:
+                texts = clause_index.get((link.atom, link.clause_type), set())
+                _require(
+                    link.clause_text in texts,
+                    f"{req.requirement_id}: linked {link.clause_type} clause on atom {link.atom!r} "
+                    "does not exist in the supplied spec — refusing to encode an unsupported claim",
+                )
+
+        if req.status is not None:
+            status = req.status
+        else:
+            status = "formalized" if req.linked_clauses else "unformalized"
+        if status == "formalized":
+            _require(bool(req.linked_clauses), f"{req.requirement_id}: formalized requires at least one linked clause")
+        if status == "unformalized":
+            _require(not req.linked_clauses, f"{req.requirement_id}: unformalized requirements must not carry linked clauses")
+
+        counts[status] += 1
+        entry: dict[str, Any] = {
+            "requirement_id": req.requirement_id,
+            "source": req.source,
+            "extracted_text": req.extracted_text,
+            "status": status,
+            "linked_clauses": [link.to_dict() for link in req.linked_clauses],
+            "evidence_paths": list(req.evidence_paths),
+            "approval": {"state": req.approval_state},
+        }
+        if req.approval_actor:
+            entry["approval"]["actor"] = req.approval_actor
+        if req.rationale:
+            entry["rationale"] = req.rationale
+        entries.append(entry)
+
+    artifact: dict[str, Any] = {
+        "schema": SCHEMA_VERSION,
+        "revision": {
+            "number": revision,
+            "created_at": created_at,
+            "generator": generator,
+        },
+        "requirements": entries,
+        "coverage": {
+            "total": len(entries),
+            "by_status": counts,
+            "formalized_ratio": (counts["formalized"] / len(entries)) if entries else 0.0,
+        },
+    }
+    if parent_revision is not None:
+        artifact["revision"]["parent_revision"] = parent_revision
+    if change_reason:
+        artifact["revision"]["change_reason"] = change_reason
+    if spec_evidence_path:
+        artifact["spec_evidence_path"] = spec_evidence_path
+    return artifact
+
+
+def artifact_digest(artifact: dict[str, Any]) -> str:
+    """Content digest over the canonical JSON — identity for diffing revisions."""
+    canonical = json.dumps(artifact, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def validate_artifact(artifact: dict[str, Any]) -> list[str]:
+    """Validate an emitted artifact against the v1 contract. Returns problems.
+
+    Consumers use this to fail closed on foreign or corrupted artifacts
+    rather than trusting producer self-report.
+    """
+    problems: list[str] = []
+    if not isinstance(artifact, dict):
+        return ["artifact must be a JSON object"]
+    if artifact.get("schema") != SCHEMA_VERSION:
+        problems.append(f"schema must be {SCHEMA_VERSION}")
+    revision = artifact.get("revision")
+    if not isinstance(revision, dict) or not isinstance(revision.get("number"), int) or revision["number"] < 1:
+        problems.append("revision.number must be a positive integer")
+    elif not revision.get("created_at"):
+        problems.append("revision.created_at is required")
+    requirements = artifact.get("requirements")
+    if not isinstance(requirements, list):
+        problems.append("requirements must be a list")
+        return problems
+    seen: set[str] = set()
+    counts = {status: 0 for status in REQUIREMENT_STATUSES}
+    for index, entry in enumerate(requirements):
+        where = f"requirement {index}"
+        if not isinstance(entry, dict):
+            problems.append(f"{where} must be an object")
+            continue
+        rid = entry.get("requirement_id", where)
+        if not isinstance(rid, str) or not REQUIREMENT_ID_PATTERN.match(rid):
+            problems.append(f"{where}: requirement_id missing or malformed")
+        elif rid in seen:
+            problems.append(f"{where}: duplicate requirement id {rid}")
+        else:
+            seen.add(rid)
+        status = entry.get("status")
+        if status not in REQUIREMENT_STATUSES:
+            problems.append(f"{where}: status must be one of {REQUIREMENT_STATUSES}")
+        else:
+            counts[status] += 1
+        links = entry.get("linked_clauses")
+        if not isinstance(links, list):
+            problems.append(f"{where}: linked_clauses must be a list")
+        else:
+            if status == "formalized" and not links:
+                problems.append(f"{where}: formalized without linked clauses")
+            if status == "unformalized" and links:
+                problems.append(f"{where}: unformalized carrying linked clauses")
+            for link in links:
+                if not isinstance(link, dict) or link.get("clause_type") not in CLAUSE_TYPES or not link.get("atom") or not link.get("clause_text"):
+                    problems.append(f"{where}: malformed clause link")
+        if status == "rejected" and not entry.get("rationale"):
+            problems.append(f"{where}: rejected without rationale")
+        approval = entry.get("approval")
+        if not isinstance(approval, dict) or approval.get("state") not in APPROVAL_STATES:
+            problems.append(f"{where}: approval.state missing or invalid")
+        elif approval["state"] in ("approved", "rejected") and not approval.get("actor"):
+            problems.append(f"{where}: {approval['state']} approval without actor")
+        for key in ("source", "extracted_text"):
+            if not entry.get(key):
+                problems.append(f"{where}: {key} is required")
+        if not isinstance(entry.get("evidence_paths", []), list):
+            problems.append(f"{where}: evidence_paths must be a list")
+    coverage = artifact.get("coverage")
+    if not isinstance(coverage, dict) or coverage.get("total") != len(requirements):
+        problems.append("coverage.total missing or does not match requirements length")
+    elif coverage.get("by_status") != counts:
+        problems.append("coverage.by_status does not match the requirement entries")
+    return problems
