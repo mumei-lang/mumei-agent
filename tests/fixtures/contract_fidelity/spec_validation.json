@@ -1,0 +1,9 @@
+{
+  "schema": "mumei-agent.spec-validation/v1",
+  "atoms": [
+    {"atom": "increment", "status": "valid"},
+    {"atom": "weak_spec", "status": "warning"},
+    {"atom": "impossible_requires", "status": "invalid"},
+    {"atom": "blind_atom", "status": "valid"}
+  ]
+}
