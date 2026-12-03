@@ -580,12 +580,17 @@ def main() -> None:
     # caller-supplied witnesses with verified provenance only — no synthesis.
     witness_section = {"status": "not_produced", "reason": "no validated replacement atoms in this run"}
     witness_artifacts = []
+    binding_rejections: list = []
     if report.get("rows") and not args.no_solver:
         import os as _os2
         import shutil as _shutil2
         from datetime import datetime, timezone
 
-        from agent.replacement_witness_evidence import build_witness_evidence, resolve_witness_provenance
+        from agent.replacement_witness_evidence import (
+            bind_witnesses_to_atoms,
+            build_witness_evidence,
+            resolve_witness_provenance,
+        )
         # single resolution shared by provenance and analysis — never diverges
         resolved_bin_w = _os2.environ.get("MUMEI_BIN") or _shutil2.which("mumei")
         witnesses_index: dict = {}
@@ -611,10 +616,18 @@ def main() -> None:
             except (ValueError, AttributeError):
                 continue  # malformed drafts surface in their own failure class upstream; witness analysis needs parseable atoms
             witnesses = witnesses_index.get((row["id"], row.get("run"))) or []
-            pairs = []
-            for index, atom in enumerate(atoms):
-                witness = witnesses[index] if index < len(witnesses) and isinstance(witnesses[index], dict) else None
-                pairs.append((atom, witness))
+            # witness-to-atom binding is by explicit atom identity, never position
+            # (#1596) — ambiguous input fails closed as a machine-visible binding
+            # rejection, never silently produces misattached evidence
+            pairs, binding_problems = bind_witnesses_to_atoms(atoms, witnesses)
+            if binding_problems:
+                binding_rejections.append({
+                    "case_id": row["id"],
+                    "run": row.get("run"),
+                    "problems": binding_problems,
+                    "note": "witness input ambiguous or contradictory — no evidence produced, never misattached; row outcomes unchanged",
+                })
+                continue
             if not pairs:
                 continue
             try:
@@ -654,6 +667,10 @@ def main() -> None:
             "artifacts": refs,
             "note": "additive heuristic report-only evidence — never routing input, adoption evidence, approval, correctness, defect detection, semantic equivalence, or vacuity evidence; no witness synthesis",
         }
+    if binding_rejections:
+        witness_section["binding_rejections"] = binding_rejections
+        if witness_section.get("status") == "not_produced":
+            witness_section["reason"] = "witness input binding rejected fail-closed — see binding_rejections"
     report["witness_evidence"] = witness_section
 
     # additive replacement-draft persistence (#1585): validated replacement

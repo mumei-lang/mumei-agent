@@ -27,8 +27,9 @@ ATOM = {
 }
 
 
-def _witness(body: str, source_class: str = "caller_supplied") -> dict:
+def _witness(body: str, source_class: str = "caller_supplied", atom: str | None = None) -> dict:
     return {
+        **({"atom": atom} if atom is not None else {}),
         "body": body,
         "provenance": {
             "source_class": source_class,
@@ -40,7 +41,7 @@ def _witness(body: str, source_class: str = "caller_supplied") -> dict:
 def _valid() -> dict:
     return build_witness_evidence(
         draft_bytes=b"draft",
-        atom_witness_pairs=[(ATOM, _witness("amount"))],
+        atom_witness_pairs=[(ATOM, _witness("amount", atom="transfer"))],
         solver_bin=None,
         created_at="2026-01-01T00:00:00Z",
     )
@@ -99,7 +100,7 @@ class TestStatePropagation:
         assert artifact["atoms"][0]["state"] == "provenance_rejected"
 
     def test_digest_mismatch_rejected(self) -> None:
-        witness = _witness("amount")
+        witness = _witness("amount", atom="transfer")
         witness["provenance"]["bytes_sha256"] = "0" * 64
         artifact = build_witness_evidence(
             draft_bytes=b"x", atom_witness_pairs=[(ATOM, witness)],
@@ -110,7 +111,7 @@ class TestStatePropagation:
     def test_binary_absent_aborted_never_completed(self, monkeypatch) -> None:
         monkeypatch.delenv("MUMEI_BIN", raising=False)
         artifact = build_witness_evidence(
-            draft_bytes=b"x", atom_witness_pairs=[(ATOM, _witness("amount"))],
+            draft_bytes=b"x", atom_witness_pairs=[(ATOM, _witness("amount", atom="transfer"))],
             solver_bin="/nonexistent/binary", created_at="2026-01-01T00:00:00Z",
         )
         state = artifact["atoms"][0]["state"]
@@ -133,7 +134,7 @@ class TestStatePropagation:
             return {"ceiling": "x", "atoms": [{"atom": "a", "state": "mysterious_new_state"}], "summary": {}}
         monkeypatch.setattr("agent.witness_sensitivity.analyze_batch_sensitivity", fake_batch)
         artifact = build_witness_evidence(
-            draft_bytes=b"x", atom_witness_pairs=[(ATOM, _witness("amount"))],
+            draft_bytes=b"x", atom_witness_pairs=[(ATOM, _witness("amount", atom="transfer"))],
             solver_bin=None, created_at="2026-01-01T00:00:00Z",
         )
         assert artifact["atoms"][0]["state"] == "analysis_aborted"
@@ -192,7 +193,7 @@ def _run_cli(tmp_path: Path, env_extra: dict) -> dict:
 
 class TestCliIntegration:
     def test_validated_replacement_gets_witness_evidence(self, tmp_path: Path) -> None:
-        witness = json.dumps([_witness("amount")])
+        witness = json.dumps([_witness("amount", atom="transfer")])
         _write_inputs(tmp_path, witness)
         report = _run_cli(tmp_path, {})
         section = report["witness_evidence"]
@@ -210,13 +211,13 @@ class TestCliIntegration:
         assert ref["atom_states"][0]["state"] in STATES
 
     def test_row_outcomes_never_mutated(self, tmp_path: Path) -> None:
-        witness = json.dumps([_witness("amount")])
+        witness = json.dumps([_witness("amount", atom="transfer")])
         _write_inputs(tmp_path, witness)
         report = _run_cli(tmp_path, {})
         assert report["rows"][0]["replacement_outcome"] == "validated"
 
     def test_multi_run_distinct_artifacts(self, tmp_path: Path) -> None:
-        witness = json.dumps([_witness("amount")])
+        witness = json.dumps([_witness("amount", atom="transfer")])
         _write_inputs(tmp_path, witness)
         rows = json.loads((tmp_path / "rows.json").read_text())
         rows.append(dict(rows[0], run=2))
@@ -270,7 +271,7 @@ class TestLiveVerifierIntegration:
     def test_real_witness_probe_states(self) -> None:
         artifact = build_witness_evidence(
             draft_bytes=b"draft",
-            atom_witness_pairs=[(ATOM, _witness("amount"))],
+            atom_witness_pairs=[(ATOM, _witness("amount", atom="transfer"))],
             solver_bin=SOLVER,
             created_at="2026-01-01T00:00:00Z",
         )
@@ -300,3 +301,134 @@ class TestProvenanceFailClosed:
         artifact = _valid()
         artifact["verifier_provenance"]["mumei_bin_present"] = "true"
         assert validate_witness_evidence_artifact(artifact)
+
+
+def _w(atom, body="x", provenance=True):
+    w = {"atom": atom, "body": body}
+    if provenance:
+        w["provenance"] = {"source_class": "caller_supplied", "bytes_sha256": hashlib.sha256(body.encode()).hexdigest()}
+    return w
+
+
+ATOMS2 = [{"name": "alpha", "params": [], "requires": [], "ensures": []},
+          {"name": "beta", "params": [], "requires": [], "ensures": []}]
+
+
+class TestAtomIdentityBinding:
+    def test_aligned_binding_clean(self):
+        from agent.replacement_witness_evidence import bind_witnesses_to_atoms
+        pairs, problems = bind_witnesses_to_atoms(ATOMS2, [_w("alpha"), _w("beta")])
+        assert problems == []
+        assert all(w is not None for _, w in pairs)
+
+    def test_negative_reordering_rejected(self):
+        from agent.replacement_witness_evidence import bind_witnesses_to_atoms
+        pairs, problems = bind_witnesses_to_atoms(ATOMS2, [_w("beta"), _w("alpha")])
+        assert any("out of atom order" in p or "positional order disagrees" in p for p in problems)
+        # and crucially: no misattachment silently happened — binding never completed
+        assert problems
+
+    def test_negative_duplicate_atom_names(self):
+        from agent.replacement_witness_evidence import bind_witnesses_to_atoms
+        _, problems = bind_witnesses_to_atoms(ATOMS2, [_w("alpha"), _w("alpha")])
+        assert any("duplicate" in p for p in problems)
+
+    def test_negative_missing_atom_name_legacy_positional(self):
+        from agent.replacement_witness_evidence import bind_witnesses_to_atoms
+        legacy = {"body": "x", "provenance": {"source_class": "caller_supplied", "bytes_sha256": "0" * 64}}
+        _, problems = bind_witnesses_to_atoms(ATOMS2, [legacy])
+        assert any("positional" in p and "never semantic identity" in p for p in problems)
+        _, problems2 = bind_witnesses_to_atoms(ATOMS2, [{"atom": "", "body": "x"}])
+        assert problems2
+        _, problems3 = bind_witnesses_to_atoms(ATOMS2, [{"atom": 42, "body": "x"}])
+        assert problems3
+
+    def test_negative_extra_witness_atom(self):
+        from agent.replacement_witness_evidence import bind_witnesses_to_atoms
+        _, problems = bind_witnesses_to_atoms(ATOMS2, [_w("alpha"), _w("gamma")])
+        assert any("not in the measured atom set" in p for p in problems)
+
+    def test_negative_count_mismatch_extra_witnesses(self):
+        from agent.replacement_witness_evidence import bind_witnesses_to_atoms
+        _, problems = bind_witnesses_to_atoms(ATOMS2, [_w("alpha"), _w("beta"), _w("gamma")])
+        assert problems
+
+    def test_missing_witness_atoms_are_absent_never_completed(self):
+        from agent.replacement_witness_evidence import bind_witnesses_to_atoms
+        pairs, problems = bind_witnesses_to_atoms(ATOMS2, [_w("alpha")])
+        assert problems == []
+        assert pairs[0][1] is not None
+        assert pairs[1][1] is None  # beta honestly witness_absent — never fabricated
+
+    def test_negative_duplicate_measured_atom_identities(self):
+        from agent.replacement_witness_evidence import bind_witnesses_to_atoms
+        dup = [{"name": "alpha", "params": [], "requires": [], "ensures": []},
+               {"name": "alpha", "params": [], "requires": [], "ensures": []}]
+        pairs, problems = bind_witnesses_to_atoms(dup, [_w("alpha")])
+        assert any("duplicate measured atom identity" in p for p in problems)
+
+    def test_negative_missing_measured_atom_identity(self):
+        from agent.replacement_witness_evidence import bind_witnesses_to_atoms
+        no_name = [{"params": [], "requires": [], "ensures": []}]
+        _, problems = bind_witnesses_to_atoms(ATOMS2 + no_name, [_w("alpha")])
+        assert any("no usable identity" in p for p in problems)
+        empty_name = [{"name": "", "params": [], "requires": [], "ensures": []}]
+        _, problems2 = bind_witnesses_to_atoms(ATOMS2 + empty_name, [_w("alpha")])
+        assert any("no usable identity" in p for p in problems2)
+
+    def test_unique_measured_identities_required_even_without_witnesses(self):
+        from agent.replacement_witness_evidence import bind_witnesses_to_atoms
+        dup = [{"name": "alpha"}, {"name": "alpha"}]
+        _, problems = bind_witnesses_to_atoms(dup, [])
+        assert any("duplicate measured atom identity" in p for p in problems)
+
+    def test_non_object_witness_rejected(self):
+        from agent.replacement_witness_evidence import bind_witnesses_to_atoms
+        _, problems = bind_witnesses_to_atoms(ATOMS2, ["not-a-dict"])
+        assert problems
+
+
+class TestCliBindingEnforcement:
+    def test_cli_single_aligned_witness_control_produced(self, tmp_path: Path) -> None:
+        # control: one correctly-named witness for the single-atom row binds cleanly
+        witness = json.dumps([_w("transfer")])
+        _write_inputs(tmp_path, witness)
+        report = _run_cli(tmp_path, {})
+        assert report["witness_evidence"]["status"] == "produced"
+
+    def test_cli_legacy_positional_witness_rejected_fail_closed(self, tmp_path: Path) -> None:
+        # witness without explicit atom identity: no artifact, machine-visible rejection
+        legacy = json.dumps([{"body": "amount", "provenance": {"source_class": "caller_supplied", "bytes_sha256": hashlib.sha256(b"amount").hexdigest()}}])
+        _write_inputs(tmp_path, legacy)
+        report = _run_cli(tmp_path, {})
+        section = report["witness_evidence"]
+        assert section["status"] == "not_produced"
+        rejections = section.get("binding_rejections") or []
+        assert rejections, "binding rejection must be machine-visible"
+        assert any("positional" in prob or "explicit atom identity" in prob for prob in rejections[0]["problems"])
+        # row outcomes unchanged — additive/report-only integration preserved
+        assert report["rows"][0]["replacement_outcome"] == "validated"
+
+    def test_cli_extra_witness_atom_rejected(self, tmp_path: Path) -> None:
+        witness = json.dumps([_w("no_such_atom")])
+        _write_inputs(tmp_path, witness)
+        report = _run_cli(tmp_path, {})
+        section = report["witness_evidence"]
+        assert section["status"] == "not_produced"
+        assert any("not in the measured atom set" in prob for prob in section["binding_rejections"][0]["problems"])
+
+    def test_cli_duplicate_witness_atom_rejected(self, tmp_path: Path) -> None:
+        witness = json.dumps([_w("transfer"), _w("transfer")])
+        _write_inputs(tmp_path, witness)
+        report = _run_cli(tmp_path, {})
+        section = report["witness_evidence"]
+        # single-atom rows: the second duplicate is a fail-closed duplicate identity
+        assert section["status"] == "not_produced"
+        assert any("duplicate" in prob for prob in section["binding_rejections"][0]["problems"])
+
+    def test_cli_valid_binding_still_produces_evidence(self, tmp_path: Path) -> None:
+        witness = json.dumps([_witness("amount", atom="transfer")])
+        _write_inputs(tmp_path, witness)
+        report = _run_cli(tmp_path, {})
+        assert report["witness_evidence"]["status"] == "produced"
+        assert "binding_rejections" not in report["witness_evidence"]
