@@ -27,7 +27,7 @@ A bare `python -m agent <file>` invocation uses `heal` mode. The `mumei-heal`,
 | `audit` | 42 | Audit existing code by extracting specs, verifying contracts, emitting cross_validation_gaps, and optionally producing migration_hints. |
 | `extract-spec` | 22 | Extract Mumei specifications from natural language text. Optionally generate and verify code in one step. |
 | `mine-requirements` | 2 | Mine atomic requirement candidates from Markdown/plain text. Output is discovery input for human review, not approved specification. |
-| `discover-spec` | 4 | Run the Specification Discovery pipeline: mine requirement candidates, acquire a spec, emit the traceability artifact. Output is discovery evidence requiring human review, not approved specification. |
+| `discover-spec` | 7 | Run the Specification Discovery pipeline: mine requirement candidates, acquire a spec, emit the traceability artifact. Output is discovery evidence requiring human review, not approved specification. |
 | `refine-review` | 5 | Diff two requirement traceability revisions into a specification refinement review artifact. Report-only: review evidence, not approval. |
 | `validate-spec` | 6 | Validate natural-language specifications for logical health. |
 | `validate-spec-artifact` | 7 | Emit the additive mumei-agent.spec-validation/v1 artifact: consistency, vacuity and adequacy-boundary checks for a .mm specification or an extraction fixture. |
@@ -385,6 +385,9 @@ Run the Specification Discovery pipeline: mine requirement candidates, acquire a
 | `--output-dir` | `<OUTPUT_DIR>` | yes | — | Directory receiving requirements.json, spec.json and traceability.json |
 | `--spec-file` | `<SPEC_FILE>` | no | — | Deterministic path: use this existing forge task spec instead of LLM extraction |
 | `--reviewed-requirements` | `<REVIEWED_REQUIREMENTS>` | no | — | Reviewer-controlled JSON overlay supplying clause links for mined candidates |
+| `--refine-against` | `<REFINE_AGAINST>` | no | — | Previous traceability artifact to diff against, emitting refinement-review.json |
+| `--refine-rationales` | `<REFINE_RATIONALES>` | no | — | Reviewer-controlled JSON object mapping requirement ids to refinement rationales |
+| `--refine-approvals` | `<REFINE_APPROVALS>` | no | — | Reviewer-controlled JSON object mapping requirement ids to approval objects (never inferred) |
 
 
 ## `mumei-agent refine-review`
