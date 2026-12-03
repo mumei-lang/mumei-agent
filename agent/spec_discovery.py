@@ -155,6 +155,11 @@ def build_parser(parser):
         help="Emit report-only bounded draft-refinement loop report (requires --validate-spec); never adopts, never rewrites",
     )
     parser.add_argument(
+        "--replacement-draft",
+        default=None,
+        help="Operator-supplied replacement draft spec JSON for one deterministic draft-loop step (requires --draft-loop); never synthesized, never adopted",
+    )
+    parser.add_argument(
         "--verification-input",
         default=None,
         help="Optional mumei verify --json output feeding counterexample evidence into --classify-failures",
@@ -182,6 +187,9 @@ def main(args) -> None:
         sys.exit(1)
     if not args.validation_solver and not args.validate_spec:
         print("Error: --no-solver requires --validate-spec.", file=sys.stderr)
+        sys.exit(1)
+    if args.replacement_draft and not args.draft_loop:
+        print("Error: --replacement-draft requires --draft-loop.", file=sys.stderr)
         sys.exit(1)
     if args.classify_failures and not args.validate_spec:
         print("Error: --classify-failures requires --validate-spec — classification binds validation evidence by digest.", file=sys.stderr)
@@ -407,6 +415,72 @@ def main(args) -> None:
                 sys.exit(1)
             from agent.draft_refinement_loop import build_loop_report, validate_loop_report
 
+            replacement_bytes = None
+            replacement_validation_path = None
+            transitions = None
+            if args.replacement_draft:
+                rpath = Path(args.replacement_draft)
+                try:
+                    replacement_bytes = rpath.read_bytes()
+                    replacement_spec = json.loads(replacement_bytes)
+                except (OSError, ValueError):
+                    replacement_spec = None
+                atoms = replacement_spec.get("atoms") if isinstance(replacement_spec, dict) else None
+                if not isinstance(atoms, list):
+                    print("Error: --replacement-draft is missing, malformed, or has no atoms list — failing closed", file=sys.stderr)
+                    sys.exit(1)
+                replacement_validation = validate_extracted_atoms(
+                    atoms,
+                    extraction_provenance="none",
+                    source_description=str(rpath),
+                    mumei_bin=os.environ.get("MUMEI_BIN"),
+                    solver=args.validation_solver,
+                )
+                replacement_validation_path = staging / "spec-validation-v1.json"
+                replacement_validation_path.write_text(
+                    json.dumps(replacement_validation, indent=2, ensure_ascii=False, sort_keys=True) + chr(10),
+                    encoding="utf-8",
+                )
+                from agent.spec_refinement_review import compare_validation_revisions
+
+                before_validation = json.loads(validation_path.read_text(encoding="utf-8"))
+                transitions = compare_validation_revisions(before_validation, replacement_validation)
+                from agent.spec_refinement_candidates import generate_candidates
+
+                v1_candidates = generate_candidates(
+                    validation=replacement_validation,
+                    validation_ref={"path": "spec-validation-v1.json"},
+                )
+                from agent.spec_refinement_candidates import (
+                    build_candidates_artifact,
+                    validate_candidates_artifact,
+                )
+
+                v1_candidates_artifact = build_candidates_artifact(
+                    validation_path=replacement_validation_path,
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                )
+                v1_problems = validate_candidates_artifact(v1_candidates_artifact)
+                if v1_problems:
+                    for problem in v1_problems:
+                        print(f"Error: replacement candidates artifact invalid: {problem}", file=sys.stderr)
+                    sys.exit(1)
+                # Repin input/evidence-reference paths to stable output-relative
+                # names (#1536 semantics — staging paths die at cleanup).
+                for _ref in (v1_candidates_artifact.get("inputs") or {}).values():
+                    if isinstance(_ref, dict) and str(_ref.get("path", "")).endswith("spec-validation-v1.json"):
+                        _ref["path"] = "spec-validation-v1.json"
+                for _candidate in v1_candidates_artifact.get("candidates") or []:
+                    if isinstance(_candidate, dict):
+                        for _ref in _candidate.get("evidence_refs") or []:
+                            if isinstance(_ref, dict) and str(_ref.get("path", "")).endswith("spec-validation-v1.json"):
+                                _ref["path"] = "spec-validation-v1.json"
+                v1_candidates_path = staging / "spec-refinement-candidates-v1.json"
+                v1_candidates_path.write_text(
+                    json.dumps(v1_candidates_artifact, indent=2, ensure_ascii=False, sort_keys=True) + chr(10),
+                    encoding="utf-8",
+                )
+
             report, _refusal = build_loop_report(
                 traceability_path=traceability_path,
                 validation_path=validation_path,
@@ -415,6 +489,11 @@ def main(args) -> None:
                 candidates_path=candidates_path,
                 staging=staging,
                 created_at=datetime.now(timezone.utc).isoformat(),
+                replacement_draft_bytes=replacement_bytes,
+                replacement_validation_path=replacement_validation_path,
+                validation_transitions=transitions,
+                replacement_candidates=v1_candidates if args.replacement_draft else None,
+                replacement_candidates_path=(staging / "spec-refinement-candidates-v1.json") if args.replacement_draft else None,
             )
             problems = validate_loop_report(report)
             if problems:
@@ -491,6 +570,10 @@ def main(args) -> None:
             names.append("spec-refinement-candidates.json")
         if loop_path is not None:
             names.append("loop-report.json")
+            if (staging / "spec-validation-v1.json").exists():
+                names.append("spec-validation-v1.json")
+            if (staging / "spec-refinement-candidates-v1.json").exists():
+                names.append("spec-refinement-candidates-v1.json")
         if refinement_path is not None:
             names.append("refinement-review.json")
         if loop_path is not None and (staging / "drafts").exists():

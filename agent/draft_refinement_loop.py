@@ -143,6 +143,11 @@ def build_loop_report(
     candidates_path: Path | None = None,
     staging: Path,
     created_at: str,
+    replacement_draft_bytes: bytes | None = None,
+    replacement_validation_path: Path | None = None,
+    validation_transitions: dict | None = None,
+    replacement_candidates: list[dict] | None = None,
+    replacement_candidates_path: Path | None = None,
 ) -> tuple[dict, str | None]:
     """Build the terminal loop report. Returns (report, refusal_reason).
     When admission is refused the report is still emitted with
@@ -182,18 +187,65 @@ def build_loop_report(
     if draft_raw is not None:
         drafts_dir = staging / "drafts"
         # collision/corruption is a hard failure (propagates) — never silent
-        # version dropping in a publishable report
+        # version dropping in a publishable report (#1545)
         versions.append(store_draft_version(draft_raw, drafts_dir) | {"version": 0, "source": str(draft_path)})
+    iterations = 0
+    replacement_validation = None
+    if replacement_draft_bytes is not None:
+        # same hard-failure collision semantics for the replacement version
+        versions.append(store_draft_version(replacement_draft_bytes, staging / "drafts") | {"version": 1, "source": "operator-supplied replacement draft"})
+        iterations = 1
+    if replacement_validation_path is not None:
+        replacement_validation, _rv_raw = load_json(replacement_validation_path)
+        bound = bind(replacement_validation_path, replacement_validation, "spec-validation-v1.json") if replacement_validation is not None else None
+        if bound:
+            inputs["replacement_validation"] = bound
+    if replacement_candidates_path is not None:
+        replacement_candidates_doc, _rc_raw = load_json(replacement_candidates_path)
+        bound = bind(replacement_candidates_path, replacement_candidates_doc, "spec-refinement-candidates-v1.json") if replacement_candidates_doc is not None else None
+        if bound:
+            inputs["replacement_candidates"] = bound
 
     missing_inputs = draft_raw is None or validation is None or traceability is None
     if not admitted:
         terminal, terminal_reason = "input_not_established", ADMISSION_REFUSAL + f" ({admission_reason})"
     elif missing_inputs:
         terminal, terminal_reason = "input_not_established", "draft, validation, or traceability input missing or malformed — iteration impossible"
+    elif replacement_draft_bytes is not None and replacement_validation is None:
+        terminal, terminal_reason = "input_not_established", "operator-supplied replacement draft validation missing or malformed — the step cannot be evidenced honestly"
     else:
-        terminal, terminal_reason = determine_terminal_state(
-            validation=validation, classification=classification, candidates=candidates
-        )
+        if replacement_validation is not None:
+            # v0 candidates/classification are version-scoped evidence about the
+            # original draft only — they never drive terminal control flow for the
+            # replacement step. Terminal judgment uses v1 validation with candidates
+            # honestly regenerated from v1 evidence (or none).
+            terminal_candidates_input = (
+                {"candidates": replacement_candidates or []} if replacement_candidates is not None else None
+            )
+            terminal, terminal_reason = determine_terminal_state(
+                validation=replacement_validation,
+                classification=None,
+                candidates=terminal_candidates_input,
+            )
+            if terminal == "no_progress":
+                terminal_reason = (
+                    "v1 evidence still carries contradiction/vacuity signals and the single "
+                    "operator-supplied replacement step is already consumed — no further "
+                    "replacement input exists, so iteration cannot honestly progress; "
+                    "human review or another operator-supplied draft is required"
+                )
+        else:
+            terminal, terminal_reason = determine_terminal_state(
+                validation=validation,
+                classification=classification,
+                candidates=candidates,
+            )
+        if replacement_validation is not None and terminal == "draft_candidate_for_review":
+            terminal_reason = (
+                "operator-supplied replacement draft validated internally clean — candidate for human "
+                "review only; the replacement is an unapproved draft of exactly the same class as the "
+                "original, never adoption, correctness, or intent fidelity"
+            )
 
     report = {
         "schema": SCHEMA,
@@ -201,13 +253,21 @@ def build_loop_report(
         "admission": {"admitted": admitted, "reason": admission_reason},
         "inputs": inputs,
         "draft_versions": versions,
-        "iterations": 0,
+        "iterations": iterations,
         "iteration_bound": 3,
         "terminal_state": terminal,
         "terminal_reason": terminal_reason,
         "approval": {"state": "unreviewed"},
         "boundary": BOUNDARY,
     }
+    if validation_transitions is not None:
+        report["validation_transitions"] = validation_transitions
+    if replacement_draft_bytes is not None:
+        report["version_scope"] = (
+            "validation/failure-classification/refinement-candidates inputs are version-scoped evidence "
+            "about draft v0 only; replacement step terminal judgment uses spec-validation-v1 evidence "
+            "with candidates regenerated from v1 — v0 and v1 evidence are never mixed in control flow"
+        )
     return report, (None if admitted else admission_reason)
 
 
