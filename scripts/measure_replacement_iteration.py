@@ -128,32 +128,55 @@ def build_config(
 
 class FixtureBackend:
     """Deterministic fixture replacement provider: digest-pinned mapping of
-    case id -> replacement atom bytes. No network, no model — the fixture is
-    pre-committed input, and its bytes are untrusted draft bytes of exactly
-    the same class as LLM output (validated through the same harness path)."""
+    measurement row identity ``(id, run)`` -> replacement atom bytes. No
+    network, no model — the fixture is pre-committed input, and its bytes are
+    untrusted draft bytes of exactly the same class as LLM output (validated
+    through the same harness path).
 
-    def __init__(self, replacements: dict[str, list[dict]]) -> None:
+    Keys are row identities, never bare case ids: the benchmark measures
+    independent runs, and collapsing run variants into one replacement would
+    silently ignore per-run measurement structure. There is no case-id
+    fallback — a missing row key is a missing replacement, never widened."""
+
+    def __init__(self, replacements: dict[tuple[str, int], list[dict]]) -> None:
         self.replacements = replacements
 
-    def replacement_for(self, case_id: str) -> bytes | None:
-        atoms = self.replacements.get(case_id)
+    def replacement_for(self, case_id: str, run: int | None = None) -> bytes | None:
+        atoms = self.replacements.get((case_id, run))
         if atoms is None:
             return None
         return json.dumps({"atoms": atoms}, indent=2, sort_keys=True).encode()
 
 
-def load_replacement_fixture(path: Path) -> tuple[dict[str, list[dict]] | None, str | None]:
-    """Fail-closed fixture load. Returns (replacements, error)."""
+def load_replacement_fixture(path: Path) -> tuple[dict[tuple[str, int], list[dict]] | None, str | None]:
+    """Fail-closed fixture load. Returns (replacements keyed by (id, run), error).
+
+    The fixture schema carries ``replacements`` as a list of entry objects
+    with explicit ``id``/``run``/``atoms`` fields — duplicate, malformed, or
+    missing keys are structural failures, never partially accepted."""
     try:
         data = json.loads(path.read_bytes())
     except (OSError, ValueError) as exc:
         return None, f"replacement fixture unreadable or malformed: {exc}"
-    if not isinstance(data, dict) or not isinstance(data.get("replacements"), dict):
-        return None, "replacement fixture missing replacements mapping"
-    for case_id, atoms in data["replacements"].items():
+    if not isinstance(data, dict) or not isinstance(data.get("replacements"), list):
+        return None, "replacement fixture missing replacements entry list"
+    replacements: dict[tuple[str, int], list[dict]] = {}
+    for index, entry in enumerate(data["replacements"]):
+        if not isinstance(entry, dict):
+            return None, f"replacement fixture entry {index} is not an object"
+        case_id = entry.get("id")
+        run = entry.get("run")
+        atoms = entry.get("atoms")
+        if not isinstance(case_id, str) or not case_id:
+            return None, f"replacement fixture entry {index} missing case id"
+        if not isinstance(run, int) or isinstance(run, bool):
+            return None, f"replacement fixture entry {index} missing integer run — keys are (id, run) row identities, never bare case ids"
         if not isinstance(atoms, list):
-            return None, f"replacement fixture entry {case_id} malformed"
-    return data["replacements"], None
+            return None, f"replacement fixture entry {case_id} run {run} atoms malformed"
+        if (case_id, run) in replacements:
+            return None, f"replacement fixture duplicate key ({case_id}, {run}) — ambiguous input fails closed"
+        replacements[(case_id, run)] = atoms
+    return replacements, None
 
 
 def measure_iterations(
@@ -164,13 +187,10 @@ def measure_iterations(
     benchmark_fixture_bytes: bytes,
     rows_bytes: bytes,
     replacement_fixture_bytes: bytes | None = None,
+    artifact_sink=None,
 ) -> dict:
     # rows_source is derived from rows_bytes — the pinned bytes are the
     # canonical input, so a caller cannot pin one file and measure another.
-    try:
-        rows_source = json.loads(rows_bytes)
-    except ValueError:
-        return {"schema": REPORT_SCHEMA, "overall": "not_established", "reason": "rows bytes are not valid JSON — measurement input unreadable"}
     """Run replacement-iteration measurement over case rows.
 
     ``validate_fn(atom_dicts, case)`` must return the validation artifact for
@@ -179,6 +199,10 @@ def measure_iterations(
 
     Backend failure/malformed output is classified separately from semantic
     validation outcomes, per issue requirement."""
+    try:
+        rows_source = json.loads(rows_bytes)
+    except ValueError:
+        return {"schema": REPORT_SCHEMA, "overall": "not_established", "reason": "rows bytes are not valid JSON — measurement input unreadable"}
     problems = validate_measurement_config(config)
     if problems:
         return {"schema": REPORT_SCHEMA, "overall": "not_established", "reason": f"pre-registration invalid: {problems[0]}"}
@@ -254,7 +278,7 @@ def measure_iterations(
         entry["replacement_outcome"] = "not_attempted"
         entry["validation_transitions"] = None
         if backend is not None and row.get("iteration_justified"):
-            raw = backend.replacement_for(case_id)
+            raw = backend.replacement_for(case_id, row.get("run"))
             if raw is None:
                 entry["replacement_outcome"] = "backend_no_output"
             else:
@@ -275,6 +299,59 @@ def measure_iterations(
                     entry["v1_validation_status"] = statuses[0] if len(statuses) == 1 else ("multi_atom" if statuses else "unknown")
                     entry["v1_atom_statuses"] = statuses
                     entry["validation_transitions"] = {"before": row.get("corrected_validation_status"), "after": entry["v1_validation_status"]}
+                    # v1 semantic update: post-replacement terminal state and
+                    # routing are recomputed from the v1 validation artifact
+                    # through the canonical candidates machinery — never
+                    # carried over from v0. v0 values are preserved as
+                    # baseline fields; the final semantic fields are the v1
+                    # results. The routing predicate is the shipped semantics
+                    # of measure_draft_refinement_loop.tabulate, verbatim.
+                    from agent.spec_refinement_candidates import generate_candidates
+                    from agent.draft_refinement_loop import determine_terminal_state
+
+                    v1_candidates = generate_candidates(
+                        validation=v1,
+                        validation_ref={"path": "measurement-inline-v1"},
+                    )
+                    v1_kinds = [c.get("kind") for c in v1_candidates if isinstance(c, dict)]
+                    v1_terminal, v1_terminal_reason = determine_terminal_state(
+                        validation=v1,
+                        classification=None,
+                        candidates={"candidates": v1_candidates},
+                    )
+                    entry["baseline_terminal_state"] = row.get("terminal_state")
+                    entry["baseline_routed_to_review"] = row.get("routed_to_review")
+                    entry["v1_candidate_kinds"] = v1_kinds
+                    entry["terminal_state"] = v1_terminal
+                    entry["terminal_reason"] = v1_terminal_reason[:200]
+                    entry["routed_to_review"] = bool(
+                        sum(1 for k in v1_kinds if k in ("resolve_contradiction", "resolve_vacuity"))
+                    ) or v1_terminal in ("no_progress", "human_decision_required")
+                    if artifact_sink is not None:
+                        v1_val_ref = artifact_sink(row.get("id"), row.get("run"), "validation_v1", v1)
+                        v1_cand_ref = artifact_sink(
+                            row.get("id"), row.get("run"), "candidates_v1",
+                            {"schema": "mumei-agent.spec-refinement-candidates/v1", "created_at": config.get("created_at"), "candidates": v1_candidates, "boundary": "measurement-inline generation — review before any use"},
+                        )
+                        refs = dict(entry.get("evidence_refs") or {})
+                        if v1_cand_ref is not None:
+                            refs["v1_candidates"] = v1_cand_ref
+                        if v1_val_ref is not None:
+                            refs["v1_validation"] = v1_val_ref
+                        entry["evidence_refs"] = refs
+        # Justified-but-failed rows (backend no output / malformed replacement):
+        # no honest post-replacement semantic measurement exists. The strict
+        # discriminatory metric must never mix unmeasurable rows into semantic
+        # counting, so these rows carry no final routing/terminal fields at
+        # all — aggregation treats missing required row fields as malformed
+        # input and the strict discriminatory count degrades to
+        # not_established rather than measuring fiction. Pre-registered rule:
+        # fixture measurement semantics are established only when every
+        # justified row produces a validated replacement.
+        if row.get("iteration_justified") and entry.get("replacement_outcome") in ("backend_no_output", "malformed_replacement_output"):
+            entry.pop("routed_to_review", None)
+            entry["terminal_state"] = "not_measurable"
+            entry["semantic_measurement"] = "not_measurable — justified iteration produced no validated replacement; strict discriminatory aggregation degrades fail-closed"
         rows.append(entry)
 
     return {
@@ -320,6 +397,8 @@ def main() -> None:
     parser.add_argument("--replacement-fixture", type=Path, default=None, help="replacement fixture JSON (required for fixture backend)")
     parser.add_argument("--output", type=Path, required=True, help="measurement report output path")
     parser.add_argument("--no-solver", action="store_true", help="validate replacement bytes without the solver (not_checkable, never valid)")
+    parser.add_argument("--evidence-root", type=Path, default=None, help="evidence root for reviewer-burden resolution of digest-bound candidates references in measurement rows")
+    parser.add_argument("--evidence-dir", type=Path, default=None, help="directory where v1 validation/candidates artifacts are persisted with digest-bound references (required for reviewer-burden resolution)")
     args = parser.parse_args()
 
     try:
@@ -355,6 +434,23 @@ def main() -> None:
             solver=not args.no_solver,
         )
 
+    artifact_sink = None
+    if args.evidence_dir is not None:
+        args.evidence_dir.mkdir(parents=True, exist_ok=True)
+
+        def artifact_sink(case_id, run, kind, artifact):
+            if not isinstance(case_id, str) or not case_id:
+                return None
+            subdir = args.evidence_dir / kind
+            subdir.mkdir(parents=True, exist_ok=True)
+            path = subdir / f"{case_id}_run{run}.json"
+            path.write_text(json.dumps(artifact, indent=2, sort_keys=True) + chr(10), encoding="utf-8")
+            try:
+                rel = path.relative_to(args.evidence_root) if args.evidence_root else path.relative_to(args.evidence_dir)
+            except ValueError:
+                return None
+            return {"path": str(rel), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
     report = measure_iterations(
         config=config,
         backend=backend,
@@ -362,6 +458,7 @@ def main() -> None:
         benchmark_fixture_bytes=args.benchmark_fixture.read_bytes(),
         rows_bytes=rows_bytes,
         replacement_fixture_bytes=replacement_fixture_bytes,
+        artifact_sink=artifact_sink,
     )
     tables = iteration_tables(report)
     report["tables"] = tables
@@ -370,7 +467,7 @@ def main() -> None:
 
         # aggregation consumes exactly the pin-verified rows — the input
         # binding was established before any row was produced
-        report["aggregation"] = aggregate_rows(report["rows"])
+        report["aggregation"] = aggregate_rows(report["rows"], evidence_root=args.evidence_root)
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + chr(10))
     if report.get("overall") == "not_established":
         print(f"measurement not established: {report['reason']}", file=sys.stderr)

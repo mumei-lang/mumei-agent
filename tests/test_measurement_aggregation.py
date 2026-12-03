@@ -147,8 +147,43 @@ class TestReviewerBurden:
         assert burden["components"]["candidates_v0"]["status"] == "not_established"
         assert burden["components"]["candidates_v1"]["status"] == "not_established"
         assert "candidate_count" not in burden["components"]["candidates_v0"]  # never invented as zero
-        assert burden["partially_established"] is True
         assert "component-level" in burden["note"]
+
+    def test_transitions_review_not_established_without_validated_rows(self) -> None:
+        """Zero validated rows is absence of evidence, never zero burden."""
+        agg = aggregate_rows([_row("a")])
+        comp = agg["reviewer_burden"]["components"]["validation_transitions_review"]
+        assert comp["status"] == "not_established"
+        assert "transitions_to_review" not in comp  # never invented as zero
+        assert comp["validated_rows"] == 0
+
+    def test_transitions_review_denominators_visible(self) -> None:
+        """Validated rows expose with/without-transition denominators; only
+        both-non-null transitions count as meaningful."""
+        rows = [
+            _row("a", replacement_outcome="validated", validation_transitions={"before": "warning", "after": "valid"}),
+            _row("b", replacement_outcome="validated", validation_transitions={"before": None, "after": "valid"}),
+            _row("c", replacement_outcome="validated", validation_transitions=None),
+            _row("d", replacement_outcome="backend_no_output", validation_transitions={"before": "warning", "after": "valid"}),
+        ]
+        comp = aggregate_rows(rows)["reviewer_burden"]["components"]["validation_transitions_review"]
+        assert comp["status"] == "established"
+        assert comp["validated_rows"] == 3
+        assert comp["rows_with_transitions"] == 1
+        assert comp["transitions_to_review"] == 1
+        assert comp["rows_without_transitions"] == 2
+        # backend-failure row contributes to no count despite carrying transitions
+        assert comp["validated_rows"] + 1 == 4
+
+    def test_transitions_review_nonvacuous_zero_meaningful(self) -> None:
+        """Validated rows whose transitions are all partial still report
+        established with zero meaningful transitions — partial evidence is
+        visible, never silent."""
+        rows = [_row("a", replacement_outcome="validated", validation_transitions={"before": None, "after": None})]
+        comp = aggregate_rows(rows)["reviewer_burden"]["components"]["validation_transitions_review"]
+        assert comp["status"] == "established"
+        assert comp["transitions_to_review"] == 0
+        assert comp["rows_without_transitions"] == 1
 
     def test_all_components_enumerated(self) -> None:
         agg = aggregate_rows([_row("a")])

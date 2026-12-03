@@ -1,0 +1,2502 @@
+[
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO01-D02",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO01-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO01-D02",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO01-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO01-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO01-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "GO01-D04",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "GO01-D04",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "GO01-D04",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO01-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO01-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO01-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO01-D06",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO01-D06",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO01-D06",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "GO01-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "GO01-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "GO01-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO02-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "GO02-D01",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO02-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO02-D02",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "id": "GO02-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "id": "GO02-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO02-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO02-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "GO02-D03",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/GO03-D06_run1.json",
+        "sha256": "cbfce076b5474e8eeffa1537c5e5d9cee3ddc1c280e051ddd79fe06e98894d46"
+      }
+    },
+    "id": "GO03-D06",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/GO03-D06_run2.json",
+        "sha256": "460a1a06e14396ea480c3cdbc1109882b60ffa5fe17c512513330451661748f9"
+      }
+    },
+    "id": "GO03-D06",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/GO03-D06_run3.json",
+        "sha256": "f470974c82b0e41c9055c6181e766f85d9107d28cadbed62c177b8b83244fef2"
+      }
+    },
+    "id": "GO03-D06",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO03-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO03-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "GO03-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY01-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "PY01-D03",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "PY01-D03",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "PY01-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "PY01-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "PY01-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "PY01-D08",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "PY01-D08",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "PY01-D08",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/PY01-D10_run1.json",
+        "sha256": "7defb1332b3589cfa040b09a20cc67cef8c42182fefbdee2115371a84c96292b"
+      }
+    },
+    "id": "PY01-D10",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/PY01-D10_run2.json",
+        "sha256": "004577d35fcf2d8a0e1ce7c3ce615275c31f8d05b64559aea551ef142ca08bec"
+      }
+    },
+    "id": "PY01-D10",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY01-D10",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY02-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY02-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "id": "PY02-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "PY02-D04",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "PY02-D04",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "PY02-D04",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "PY02-D05",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "PY02-D05",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "PY02-D05",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY02-D08",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY02-D08",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY02-D08",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY03-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "PY03-D01",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY03-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY03-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY03-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY03-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/PY03-D03_run1.json",
+        "sha256": "6c873c77608c6a5c9dcc9757999a336eded4de5ca6f05d08e4e7f8cbd71e4bf0"
+      }
+    },
+    "id": "PY03-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/PY03-D03_run2.json",
+        "sha256": "09ff7eb3fe0bddb02e0747825949ab0505533b09e3f5961bee5db3230d63d658"
+      }
+    },
+    "id": "PY03-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/PY03-D03_run3.json",
+        "sha256": "368dbf5fcea5b16e7f2507f5671eac26d11cda0558cfd61f09c556bf86a9bbba"
+      }
+    },
+    "id": "PY03-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY03-D05",
+    "is_correct_behavior": false,
+    "is_false_acceptance": true,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY03-D05",
+    "is_correct_behavior": false,
+    "is_false_acceptance": true,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY03-D05",
+    "is_correct_behavior": false,
+    "is_false_acceptance": true,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY03-D06",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY03-D06",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY03-D06",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY04-D10",
+    "is_correct_behavior": false,
+    "is_false_acceptance": true,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY04-D10",
+    "is_correct_behavior": false,
+    "is_false_acceptance": true,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY04-D10",
+    "is_correct_behavior": false,
+    "is_false_acceptance": true,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY04-D11",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY04-D11",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "PY04-D11",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS01-D02",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS01-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS01-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS01-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS01-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS01-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/RS01-D04_run1.json",
+        "sha256": "23ee9e5954ccc7f7d487564faafa9aa62c7326ba27f53bbca77c0e60b280dcfc"
+      }
+    },
+    "id": "RS01-D04",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/RS01-D04_run2.json",
+        "sha256": "6fa05aa528e598b1e53661b1d3c05efdfe09c9b5d89c21f35723e43bf5a0529d"
+      }
+    },
+    "id": "RS01-D04",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/RS01-D04_run3.json",
+        "sha256": "e08439c72ce6f701a5c4f8dead23cd5070f94bfbb6fc1e23058a2dcab43067f5"
+      }
+    },
+    "id": "RS01-D04",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS01-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS01-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS01-D05",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "RS01-D06",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS01-D06",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS01-D06",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "RS01-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "RS01-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "RS01-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "RS01-D12",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "RS01-D12",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "RS01-D12",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS02-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS02-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS02-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS02-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS02-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS02-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS03-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS03-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS03-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/RS03-D02_run1.json",
+        "sha256": "20364eda290b215c2e13f90663f2db2aa3b131381785bc9df4ac22f29c6aa5ce"
+      }
+    },
+    "id": "RS03-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/RS03-D02_run2.json",
+        "sha256": "8c38846437a87031ef6b5210c52324682997aeff5858793a106692052c4f0e29"
+      }
+    },
+    "id": "RS03-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/RS03-D02_run3.json",
+        "sha256": "c45327172dbce7297d873bc6ae6b8b4a49abf25a45d4a444975b87a5e43fb9ff"
+      }
+    },
+    "id": "RS03-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS03-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS03-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS03-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "RS03-D04",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS03-D04",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS03-D04",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS03-D08",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS03-D08",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "RS03-D08",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D02",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D02",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D05",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D06",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D06",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D06",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/SOL01-D07_run1.json",
+        "sha256": "d148b7ec4540acbaba5ea215c3b4f8c5165ff5efa2e70e02a0342a11594ca5d8"
+      }
+    },
+    "id": "SOL01-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/SOL01-D07_run2.json",
+        "sha256": "cd09f1c7d646a4bc00908235cecd38d452808705af23574bebd3d29d7b89f4e4"
+      }
+    },
+    "id": "SOL01-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/SOL01-D07_run3.json",
+        "sha256": "5910f95b3bc95264d980a96d7073ceffec4680a787b398f6834fc2b668d0602c"
+      }
+    },
+    "id": "SOL01-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D08",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D08",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL01-D08",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "id": "SOL02-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "id": "SOL02-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "id": "SOL02-D02",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL02-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL02-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL02-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "SOL02-D06",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "SOL02-D06",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "SOL02-D06",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "SOL02-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "SOL02-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "SOL02-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL02-D08",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL02-D08",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL02-D08",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL02-D11",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL02-D11",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL02-D11",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL03-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL03-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL03-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL03-D02",
+    "is_correct_behavior": false,
+    "is_false_acceptance": true,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL03-D02",
+    "is_correct_behavior": false,
+    "is_false_acceptance": true,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL03-D02",
+    "is_correct_behavior": false,
+    "is_false_acceptance": true,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "SOL03-D03",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "SOL03-D03",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "SOL03-D03",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "id": "SOL03-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "id": "SOL03-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "id": "SOL03-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "harness_defect": "measurement_error: TypeError",
+    "id": "SOL03-D07",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": null,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "SOL03-D07",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "SOL03-D07",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "SOL03-D08",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/SOL03-D08_run2.json",
+        "sha256": "7c68566f6765e7272c0d614c5565d51f0fcd00fb3a21b4b417f062c147849b70"
+      }
+    },
+    "id": "SOL03-D08",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/SOL03-D08_run3.json",
+        "sha256": "5d6c9930482090f3d2666fb4c381aea082ada7863be055caafabf385e971e623"
+      }
+    },
+    "id": "SOL03-D08",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "TS01-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "TS01-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "TS01-D01",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "TS01-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS01-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "TS01-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "id": "TS01-D04",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "id": "TS01-D04",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "id": "TS01-D04",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS01-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "TS01-D07",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/TS01-D07_run3.json",
+        "sha256": "e131bf7f0954c57529df8ab92b1c8f8d95cc12417a9b05cacd5d5cf1729ba9cf"
+      }
+    },
+    "id": "TS01-D07",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS01-D12",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS01-D12",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS01-D12",
+    "is_correct_behavior": false,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS02-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS02-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS02-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS02-D08",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS02-D08",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS02-D08",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS02-D11",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS02-D11",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "not_checkable",
+    "id": "TS02-D11",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": false,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "solver_limitation"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS03-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS03-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS03-D03",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/TS03-D04_run1.json",
+        "sha256": "bf4c3bcf5e9f3096952e9913290ca42798f3b00db2a7519a7826f200603ec388"
+      }
+    },
+    "id": "TS03-D04",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/TS03-D04_run2.json",
+        "sha256": "ef6fc904481e938d8bc7d9438e19d0724186c8d219e422020b4f3436ea95c4ca"
+      }
+    },
+    "id": "TS03-D04",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/TS03-D04_run3.json",
+        "sha256": "0d229f9a7d50cc9c6bb3fb9ede46ce8d40ee4010de68f3ab8afb5f3704617deb"
+      }
+    },
+    "id": "TS03-D04",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS03-D05",
+    "is_correct_behavior": false,
+    "is_false_acceptance": true,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 1,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS03-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 2,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "unknown",
+    "id": "TS03-D05",
+    "is_correct_behavior": true,
+    "is_false_acceptance": false,
+    "iteration_justified": false,
+    "proof_attempt_reached": true,
+    "routed_to_review": false,
+    "run": 3,
+    "terminal_state": "input_not_established"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/TS03-D09_run1.json",
+        "sha256": "c7b2db3eeed480ad01506f2896f3db7dc372d44ddf26dbf4640286950db04577"
+      }
+    },
+    "id": "TS03-D09",
+    "is_correct_behavior": false,
+    "is_false_acceptance": true,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 1,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/TS03-D09_run2.json",
+        "sha256": "42a1cfdefb6343f6dbaf0eb3952d81d84a1305dbcbbb0c26dd4072816527f6a1"
+      }
+    },
+    "id": "TS03-D09",
+    "is_correct_behavior": false,
+    "is_false_acceptance": true,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 2,
+    "terminal_state": "no_progress"
+  },
+  {
+    "corrected_validation_status": "warning",
+    "evidence_refs": {
+      "v0_candidates": {
+        "path": "candidates_v0/TS03-D09_run3.json",
+        "sha256": "762132c82bb70eab402ca458c90608a4f8815fe0bcc4c6d02f201018a4e0ab71"
+      }
+    },
+    "id": "TS03-D09",
+    "is_correct_behavior": false,
+    "is_false_acceptance": true,
+    "iteration_justified": true,
+    "proof_attempt_reached": true,
+    "routed_to_review": true,
+    "run": 3,
+    "terminal_state": "no_progress"
+  }
+]

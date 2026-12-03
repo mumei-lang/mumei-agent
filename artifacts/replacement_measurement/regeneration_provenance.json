@@ -1,0 +1,12 @@
+{
+  "correction_rule": "solver-basis checks on non-reaching renders overwritten to not_checkable \u2014 identical to the loop measurement correction",
+  "created_at": "2026-12-04",
+  "honesty": "these validation artifacts are REGENERATED deterministic validation evidence, not the original loop-measurement bytes \u2014 the committed report carries row summaries only, so validation was re-executed through the same validate_case pipeline with the same solver-evidence correction. Regeneration is not a reproduction claim about the original measurement run",
+  "mumei_bin": {
+    "path": "/home/ubuntu/repos/mumei/target/debug/mumei",
+    "sha256": "ca123255a47a96b68a48c224ac47aa9db199ecd67d19eaf3610720d9266ae083",
+    "version_output": "mumei 0.7.3"
+  },
+  "schema": "mumei-agent.replacement-measurement-regeneration-provenance/v1",
+  "solver": true
+}

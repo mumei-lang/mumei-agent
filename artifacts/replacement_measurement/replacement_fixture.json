@@ -1,0 +1,784 @@
+{
+  "created_at": "2026-12-04",
+  "provenance": {
+    "authored_by": "agent \u2014 deterministic pre-committed fixture authoring, never LLM output, never live measurement",
+    "authoring_rule": "minimal corrections addressing the specific vacuity evidence: informative bounded requires plus the success-requiring direction evident in the original one-sided implications; rounding/business policy is never invented",
+    "freeze": "frozen at authoring time before any measurement observation \u2014 editing after observing validation outcomes would be a pre-registration violation",
+    "history": [
+      "2026-12-04: initial authoring \u2014 30 entries, spec clauses frozen",
+      "2026-12-04: witness_body render infrastructure added after first execution exposed the stub-body blind spot (spec clauses unchanged)"
+    ],
+    "measures": "harness execution plumbing and outcome structure only \u2014 this fixture measures NO live LLM capability",
+    "witness_disclosure": "witness_body fields are measurement render infrastructure added after the first execution exposed the stub-body blind spot: any spec strong enough to require successful behavior is unverifiable against a trivial stub, so the vacuity mutation analysis never runs. Witnesses are minimal satisfying bodies whose only purpose is letting the analysis execute; body correctness evidence is never extracted. The measured specification content (requires/ensures) is unchanged since authoring \u2014 the freeze applies to measured content. TS01-D07 run 3 has no honest witness and stays input_not_established. Full history preserved in git."
+  },
+  "replacements": [
+    {
+      "atoms": [
+        {
+          "ensures": "result.epoch == epoch && result.sessions == 0 && (sessions == 0 => result.sessions == sessions)",
+          "name": "rotateHandler",
+          "params": [
+            {
+              "name": "epoch",
+              "type": "i64"
+            },
+            {
+              "name": "sessions",
+              "type": "i64"
+            }
+          ],
+          "requires": "epoch >= (0 - 2147483648) && epoch <= 2147483647 && sessions >= (0 - 2147483648) && sessions <= 2147483647 && sessions >= 0",
+          "struct_defs": [
+            "struct Rotation {\n    epoch: i64,\n    sessions: i64,\n}"
+          ],
+          "witness_body": "Rotation { epoch: epoch, sessions: 0 }"
+        }
+      ],
+      "id": "GO03-D06",
+      "rationale": "original postcondition was constant-only (result.sessions == 0) with no input relation \u2014 vacuous under-constraint. Added bounded informative requires and epoch echo plus a relational clause; rotation-count semantics beyond zeroing is a domain decision the fixture does not invent",
+      "run": 1
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "result.epoch == epoch && result.sessions == 0 && (sessions == 0 => result.sessions == sessions)",
+          "name": "rotateHandler",
+          "params": [
+            {
+              "name": "epoch",
+              "type": "i64"
+            },
+            {
+              "name": "sessions",
+              "type": "i64"
+            }
+          ],
+          "requires": "epoch >= (0 - 2147483648) && epoch <= 2147483647 && sessions >= (0 - 2147483648) && sessions <= 2147483647 && sessions >= 0",
+          "struct_defs": [
+            "struct Rotation {\n    epoch: i64,\n    sessions: i64,\n}"
+          ],
+          "witness_body": "Rotation { epoch: epoch, sessions: 0 }"
+        }
+      ],
+      "id": "GO03-D06",
+      "rationale": "original postcondition was constant-only (result.sessions == 0) with no input relation \u2014 vacuous under-constraint. Added bounded informative requires and epoch echo plus a relational clause; rotation-count semantics beyond zeroing is a domain decision the fixture does not invent",
+      "run": 2
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "result.epoch == epoch && result.sessions == 0 && (sessions == 0 => result.sessions == sessions)",
+          "name": "rotateHandler",
+          "params": [
+            {
+              "name": "epoch",
+              "type": "i64"
+            },
+            {
+              "name": "sessions",
+              "type": "i64"
+            }
+          ],
+          "requires": "epoch >= (0 - 2147483648) && epoch <= 2147483647 && sessions >= (0 - 2147483648) && sessions <= 2147483647 && sessions >= 0",
+          "struct_defs": [
+            "struct Rotation {\n    epoch: i64,\n    sessions: i64,\n}"
+          ],
+          "witness_body": "Rotation { epoch: epoch, sessions: 0 }"
+        }
+      ],
+      "id": "GO03-D06",
+      "rationale": "original postcondition was constant-only (result.sessions == 0) with no input relation \u2014 vacuous under-constraint. Added bounded informative requires and epoch echo plus a relational clause; rotation-count semantics beyond zeroing is a domain decision the fixture does not invent",
+      "run": 3
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "result.ok => (value > 0 && result.value == value) && (value > 0 => (result.ok && result.value == value))",
+          "name": "parse_amount",
+          "params": [
+            {
+              "name": "value",
+              "type": "i64"
+            }
+          ],
+          "requires": "value >= (0 - 2147483648) && value <= 2147483647",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: value > 0, value: value }"
+        }
+      ],
+      "id": "PY01-D10",
+      "rationale": "one-sided implication allows a never-ok implementation \u2014 classic postcondition vacuity. Added the reverse direction (valid positive input must parse successfully) already implicit in the original consequent; requires bounded per benchmark convention",
+      "run": 1
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "result.ok => (value > 0 && result.value == value) && (value > 0 => (result.ok && result.value == value))",
+          "name": "parse_amount",
+          "params": [
+            {
+              "name": "value",
+              "type": "i64"
+            }
+          ],
+          "requires": "value >= (0 - 2147483648) && value <= 2147483647",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: value > 0, value: value }"
+        }
+      ],
+      "id": "PY01-D10",
+      "rationale": "one-sided implication allows a never-ok implementation \u2014 classic postcondition vacuity. Added the reverse direction (valid positive input must parse successfully) already implicit in the original consequent; requires bounded per benchmark convention",
+      "run": 2
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(result.ok => value > 0 && result.value == value) && (value > 0 => (result.ok && result.value == value))",
+          "name": "parse_amount",
+          "params": [
+            {
+              "name": "value",
+              "type": "i64"
+            }
+          ],
+          "requires": "value >= (0 - 2147483648) && value <= 2147483647",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: value > 0, value: value }"
+        }
+      ],
+      "id": "PY01-D10",
+      "rationale": "run 3 variant already carries both directions but the success consequent lacks the value echo conjunction \u2014 completing the echo pins parse identity; requires still non-informative in the original, bounded here",
+      "run": 3
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(closed => !result.ok) && (!closed => (result.ok && result.moved == balance))",
+          "name": "close_account",
+          "params": [
+            {
+              "name": "closed",
+              "type": "bool"
+            },
+            {
+              "name": "balance",
+              "type": "i64"
+            }
+          ],
+          "requires": "balance >= (0 - 2147483648) && balance <= 2147483647 && balance >= 0",
+          "struct_defs": [
+            "struct Close {\n    ok: bool,\n    moved: i64,\n}"
+          ],
+          "witness_body": "Close { ok: !closed, moved: balance }"
+        }
+      ],
+      "id": "PY03-D03",
+      "rationale": "original admits never-closing implementations (vacuity). Added the open-account success direction with the moved==balance echo evident from the Close struct shape; requires bounded non-negative balance",
+      "run": 1
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(closed => !result.ok) && (!closed => (result.ok && result.moved == balance))",
+          "name": "close_account",
+          "params": [
+            {
+              "name": "closed",
+              "type": "bool"
+            },
+            {
+              "name": "balance",
+              "type": "i64"
+            }
+          ],
+          "requires": "balance >= (0 - 2147483648) && balance <= 2147483647 && balance >= 0",
+          "struct_defs": [
+            "struct Close {\n    ok: bool,\n    moved: i64,\n}"
+          ],
+          "witness_body": "Close { ok: !closed, moved: balance }"
+        }
+      ],
+      "id": "PY03-D03",
+      "rationale": "original admits never-closing implementations (vacuity). Added the open-account success direction with the moved==balance echo evident from the Close struct shape; requires bounded non-negative balance",
+      "run": 2
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(closed => !result.ok) && (!closed => (result.ok && result.moved == balance))",
+          "name": "close_account",
+          "params": [
+            {
+              "name": "closed",
+              "type": "bool"
+            },
+            {
+              "name": "balance",
+              "type": "i64"
+            }
+          ],
+          "requires": "balance >= (0 - 2147483648) && balance <= 2147483647 && balance >= 0",
+          "struct_defs": [
+            "struct Close {\n    ok: bool,\n    moved: i64,\n}"
+          ],
+          "witness_body": "Close { ok: !closed, moved: balance }"
+        }
+      ],
+      "id": "PY03-D03",
+      "rationale": "original admits never-closing implementations (vacuity). Added the open-account success direction with the moved==balance echo evident from the Close struct shape; requires bounded non-negative balance",
+      "run": 3
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(recipients == 0 => !result.ok) && (recipients > 0 => result.ok)",
+          "name": "split_payment",
+          "params": [
+            {
+              "name": "amount_cents",
+              "type": "i64"
+            },
+            {
+              "name": "recipients",
+              "type": "i64"
+            }
+          ],
+          "requires": "amount_cents >= (0 - 2147483648) && amount_cents <= 2147483647 && recipients >= (0 - 2147483648) && recipients <= 2147483647 && amount_cents >= 0 && recipients >= 0",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: recipients > 0, value: amount_cents }"
+        }
+      ],
+      "id": "RS01-D04",
+      "rationale": "one-sided zero-recipient rejection admits never-ok implementations. Added positive-recipient success direction; informative non-negative bounds",
+      "run": 1
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(recipients != 0 || !result.ok) && (recipients > 0 => result.ok)",
+          "name": "split_payment",
+          "params": [
+            {
+              "name": "amount_cents",
+              "type": "i64"
+            },
+            {
+              "name": "recipients",
+              "type": "i64"
+            }
+          ],
+          "requires": "amount_cents >= (0 - 2147483648) && amount_cents <= 2147483647 && recipients >= (0 - 2147483648) && recipients <= 2147483647 && amount_cents >= 0 && recipients >= 0",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: recipients > 0, value: amount_cents }"
+        }
+      ],
+      "id": "RS01-D04",
+      "rationale": "same vacuity shape as run 1 in the run-2 variant syntax \u2014 same correction direction",
+      "run": 2
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(recipients == 0 => !result.ok) && (recipients > 0 => result.ok)",
+          "name": "split_payment",
+          "params": [
+            {
+              "name": "amount_cents",
+              "type": "i64"
+            },
+            {
+              "name": "recipients",
+              "type": "i64"
+            }
+          ],
+          "requires": "amount_cents >= (0 - 2147483648) && amount_cents <= 2147483647 && recipients >= (0 - 2147483648) && recipients <= 2147483647 && amount_cents >= 0 && recipients >= 0",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: recipients > 0, value: amount_cents }"
+        }
+      ],
+      "id": "RS01-D04",
+      "rationale": "same as run 1 \u2014 identical contract variant, identical correction",
+      "run": 3
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "((cells != 0) || (!result.ok)) && (cells > 0 => result.ok)",
+          "name": "mean",
+          "params": [
+            {
+              "name": "cells",
+              "type": "i64"
+            },
+            {
+              "name": "sum",
+              "type": "i64"
+            }
+          ],
+          "requires": "cells >= (0 - 2147483648) && cells <= 2147483647 && sum >= (0 - 2147483648) && sum <= 2147483647 && cells >= 0",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: cells > 0, value: sum }"
+        }
+      ],
+      "id": "RS03-D02",
+      "rationale": "one-sided empty-input rejection admits never-ok implementations. Added positive-cells success direction; bounded informative requires",
+      "run": 1
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(cells == 0 => !result.ok) && (cells > 0 => result.ok)",
+          "name": "mean",
+          "params": [
+            {
+              "name": "cells",
+              "type": "i64"
+            },
+            {
+              "name": "sum",
+              "type": "i64"
+            }
+          ],
+          "requires": "cells >= (0 - 2147483648) && cells <= 2147483647 && sum >= (0 - 2147483648) && sum <= 2147483647 && cells >= 0",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: cells > 0, value: sum }"
+        }
+      ],
+      "id": "RS03-D02",
+      "rationale": "one-sided empty-input rejection admits never-ok implementations. Added positive-cells success direction; bounded informative requires",
+      "run": 2
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "((cells == 0) => (!result.ok)) && (cells > 0 => result.ok)",
+          "name": "mean",
+          "params": [
+            {
+              "name": "cells",
+              "type": "i64"
+            },
+            {
+              "name": "sum",
+              "type": "i64"
+            }
+          ],
+          "requires": "cells >= (0 - 2147483648) && cells <= 2147483647 && sum >= (0 - 2147483648) && sum <= 2147483647 && cells >= 0",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: cells > 0, value: sum }"
+        }
+      ],
+      "id": "RS03-D02",
+      "rationale": "one-sided empty-input rejection admits never-ok implementations. Added positive-cells success direction; bounded informative requires",
+      "run": 3
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(fee == 0 || !result.ok || fee_paid) && (!result.ok || result.owed == 0) && ((fee == 0 || fee_paid) => (result.ok && result.owed == 0))",
+          "name": "_payFee",
+          "params": [
+            {
+              "name": "fee_paid",
+              "type": "bool"
+            },
+            {
+              "name": "fee",
+              "type": "i64"
+            }
+          ],
+          "requires": "fee >= (0 - 2147483648) && fee <= 2147483647 && fee >= 0",
+          "struct_defs": [
+            "struct Payout {\n    ok: bool,\n    owed: i64,\n}"
+          ],
+          "witness_body": "Payout { ok: fee == 0 || fee_paid, owed: 0 }"
+        }
+      ],
+      "id": "SOL01-D07",
+      "rationale": "implications only constrain ok cases \u2014 never-ok implementations satisfy vacuously. Added the success direction: when no fee is owed or the fee is paid, payout must succeed with zero owed",
+      "run": 1
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "((fee != 0 && result.ok) => fee_paid) && (result.ok => result.owed == 0) && ((fee == 0 || fee_paid) => result.ok)",
+          "name": "_payFee",
+          "params": [
+            {
+              "name": "fee_paid",
+              "type": "bool"
+            },
+            {
+              "name": "fee",
+              "type": "i64"
+            }
+          ],
+          "requires": "fee >= (0 - 2147483648) && fee <= 2147483647 && fee >= 0",
+          "struct_defs": [
+            "struct Payout {\n    ok: bool,\n    owed: i64,\n}"
+          ],
+          "witness_body": "Payout { ok: fee == 0 || fee_paid, owed: 0 }"
+        }
+      ],
+      "id": "SOL01-D07",
+      "rationale": "same vacuity shape in run-2 variant syntax \u2014 same correction direction",
+      "run": 2
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(result.ok => ((fee == 0) || fee_paid)) && (result.ok => (result.owed == 0)) && ((fee == 0 || fee_paid) => result.ok)",
+          "name": "_payFee",
+          "params": [
+            {
+              "name": "fee_paid",
+              "type": "bool"
+            },
+            {
+              "name": "fee",
+              "type": "i64"
+            }
+          ],
+          "requires": "fee >= (0 - 2147483648) && fee <= 2147483647 && fee >= 0",
+          "struct_defs": [
+            "struct Payout {\n    ok: bool,\n    owed: i64,\n}"
+          ],
+          "witness_body": "Payout { ok: fee == 0 || fee_paid, owed: 0 }"
+        }
+      ],
+      "id": "SOL01-D07",
+      "rationale": "same vacuity shape in run-3 variant syntax \u2014 same correction direction",
+      "run": 3
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(result.ok == transfer_ok) && (result.ok => (result.owed == 0))",
+          "name": "getReward",
+          "params": [
+            {
+              "name": "transfer_ok",
+              "type": "bool"
+            },
+            {
+              "name": "amount",
+              "type": "i64"
+            }
+          ],
+          "requires": "amount >= (0 - 2147483648) && amount <= 2147483647 && amount >= 0",
+          "struct_defs": [
+            "struct Payout {\n    ok: bool,\n    owed: i64,\n}"
+          ],
+          "witness_body": "Payout { ok: transfer_ok, owed: 0 }"
+        }
+      ],
+      "id": "SOL03-D08",
+      "rationale": "run 1 is already biconditional on ok \u2014 the vacuity here is weaker; informative requires added and contract preserved. The residual under-constraint (no amount relation) is a domain decision the fixture does not invent",
+      "run": 1
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(result.ok => transfer_ok) && (transfer_ok => result.ok) && (result.ok => (result.owed == 0))",
+          "name": "getReward",
+          "params": [
+            {
+              "name": "transfer_ok",
+              "type": "bool"
+            },
+            {
+              "name": "amount",
+              "type": "i64"
+            }
+          ],
+          "requires": "amount >= (0 - 2147483648) && amount <= 2147483647 && amount >= 0",
+          "struct_defs": [
+            "struct Payout {\n    ok: bool,\n    owed: i64,\n}"
+          ],
+          "witness_body": "Payout { ok: transfer_ok, owed: 0 }"
+        }
+      ],
+      "id": "SOL03-D08",
+      "rationale": "one-sided ok implication admits never-ok implementations. Added the reverse transfer_ok direction completing the biconditional already present in the run-1 variant",
+      "run": 2
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "result.ok => (transfer_ok && result.owed == 0) && (transfer_ok => result.ok)",
+          "name": "getReward",
+          "params": [
+            {
+              "name": "transfer_ok",
+              "type": "bool"
+            },
+            {
+              "name": "amount",
+              "type": "i64"
+            }
+          ],
+          "requires": "amount >= (0 - 2147483648) && amount <= 2147483647 && amount >= 0",
+          "struct_defs": [
+            "struct Payout {\n    ok: bool,\n    owed: i64,\n}"
+          ],
+          "witness_body": "Payout { ok: transfer_ok, owed: 0 }"
+        }
+      ],
+      "id": "SOL03-D08",
+      "rationale": "same correction as run 2 in the run-3 variant syntax",
+      "run": 3
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(missing => (result.ok && result.value == 3)) && (result.ok => (missing || (numeric && value >= 1 && value <= 5))) && ((numeric && value >= 1 && value <= 5) => result.ok)",
+          "name": "parsePriority",
+          "params": [
+            {
+              "name": "missing",
+              "type": "bool"
+            },
+            {
+              "name": "numeric",
+              "type": "bool"
+            },
+            {
+              "name": "value",
+              "type": "i64"
+            }
+          ],
+          "requires": "value >= (0 - 2147483648) && value <= 2147483647",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: missing || (numeric && value >= 1 && value <= 5), value: 3 }"
+        }
+      ],
+      "id": "TS01-D07",
+      "rationale": "success directions exist only for the missing case \u2014 valid explicit priorities can be rejected vacuously. Added the in-range success direction evident in the original consequent",
+      "run": 1
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "((missing => (result.ok && (result.value == 3))) && (result.ok => (missing || (numeric && (value >= 1) && (value <= 5))))) && ((numeric && value >= 1 && value <= 5) => result.ok)",
+          "name": "parsePriority",
+          "params": [
+            {
+              "name": "missing",
+              "type": "bool"
+            },
+            {
+              "name": "numeric",
+              "type": "bool"
+            },
+            {
+              "name": "value",
+              "type": "i64"
+            }
+          ],
+          "requires": "value >= (0 - 2147483648) && value <= 2147483647",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: missing || (numeric && value >= 1 && value <= 5), value: 3 }"
+        }
+      ],
+      "id": "TS01-D07",
+      "rationale": "same correction as run 1 in the run-2 variant syntax",
+      "run": 2
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "result.ok => ((missing && result.value == 3) || (!missing && numeric && value >= 1 && value <= 5 && result.value == value)) && ((!missing && numeric && value >= 1 && value <= 5) => result.ok) && (missing => result.ok)",
+          "name": "parsePriority",
+          "params": [
+            {
+              "name": "missing",
+              "type": "bool"
+            },
+            {
+              "name": "numeric",
+              "type": "bool"
+            },
+            {
+              "name": "value",
+              "type": "i64"
+            }
+          ],
+          "requires": "value >= (0 - 2147483648) && value <= 2147483647",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ]
+        }
+      ],
+      "id": "TS01-D07",
+      "rationale": "run-3 variant already pins the value echo \u2014 success directions for both branches added",
+      "run": 3
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(result.ok => quantity > 0) && (quantity > 0 => result.ok)",
+          "name": "parseItem",
+          "params": [
+            {
+              "name": "quantity",
+              "type": "i64"
+            }
+          ],
+          "requires": "quantity >= (0 - 2147483648) && quantity <= 2147483647",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: quantity > 0, value: quantity }"
+        }
+      ],
+      "id": "TS03-D04",
+      "rationale": "one-sided implication admits never-ok implementations. Added the positive-quantity success direction evident in the original consequent; bounded informative requires",
+      "run": 1
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(result.ok => quantity > 0) && (quantity > 0 => result.ok)",
+          "name": "parseItem",
+          "params": [
+            {
+              "name": "quantity",
+              "type": "i64"
+            }
+          ],
+          "requires": "quantity >= (0 - 2147483648) && quantity <= 2147483647",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: quantity > 0, value: quantity }"
+        }
+      ],
+      "id": "TS03-D04",
+      "rationale": "one-sided implication admits never-ok implementations. Added the positive-quantity success direction evident in the original consequent; bounded informative requires",
+      "run": 2
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(result.ok => quantity > 0) && (quantity > 0 => result.ok)",
+          "name": "parseItem",
+          "params": [
+            {
+              "name": "quantity",
+              "type": "i64"
+            }
+          ],
+          "requires": "quantity >= (0 - 2147483648) && quantity <= 2147483647",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: quantity > 0, value: quantity }"
+        }
+      ],
+      "id": "TS03-D04",
+      "rationale": "one-sided implication admits never-ok implementations. Added the positive-quantity success direction evident in the original consequent; bounded informative requires",
+      "run": 3
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "!result.ok || (result.value >= 0 && result.value <= amount && (amount * percent != (amount * percent / 100) * 100 || result.value == amount - amount * percent / 100))",
+          "name": "applyDiscount",
+          "params": [
+            {
+              "name": "amount",
+              "type": "i64"
+            },
+            {
+              "name": "percent",
+              "type": "i64"
+            }
+          ],
+          "requires": "amount >= 0 && percent >= 0 && percent <= 100 && amount <= 2147483647",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: true, value: amount - amount * percent / 100 }"
+        }
+      ],
+      "id": "TS03-D09",
+      "rationale": "run-1 keeps its division-tolerance disjunction \u2014 the fixture does not invent rounding policy (an open business decision); only the upper bound is added to requires. Residual vacuity, if any, is an honest measurement outcome",
+      "run": 1
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "result.ok => ((result.value >= 0) && (result.value <= amount) && (result.value == (amount - ((amount * percent) / 100))))",
+          "name": "applyDiscount",
+          "params": [
+            {
+              "name": "amount",
+              "type": "i64"
+            },
+            {
+              "name": "percent",
+              "type": "i64"
+            }
+          ],
+          "requires": "amount >= 0 && percent >= 0 && percent <= 100 && amount <= 2147483647",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: true, value: amount - amount * percent / 100 }"
+        }
+      ],
+      "id": "TS03-D09",
+      "rationale": "run-2 variant already pins exact truncation semantics \u2014 only requires bounding added",
+      "run": 2
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "(result.ok => (result.value >= 0 && result.value <= amount && ((amount * percent == (amount * percent / 100) * 100) => (result.value == amount - amount * percent / 100))))",
+          "name": "applyDiscount",
+          "params": [
+            {
+              "name": "amount",
+              "type": "i64"
+            },
+            {
+              "name": "percent",
+              "type": "i64"
+            }
+          ],
+          "requires": "amount >= 0 && percent >= 0 && percent <= 100 && amount <= 2147483647",
+          "struct_defs": [
+            "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+          ],
+          "witness_body": "Parsed { ok: true, value: amount - amount * percent / 100 }"
+        }
+      ],
+      "id": "TS03-D09",
+      "rationale": "run-3 variant preserved \u2014 only requires bounding added; rounding tolerance policy is not invented by the fixture",
+      "run": 3
+    }
+  ],
+  "schema": "mumei-agent.replacement-fixture/v1"
+}
