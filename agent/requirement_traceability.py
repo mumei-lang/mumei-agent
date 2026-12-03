@@ -87,6 +87,9 @@ def _is_inspectable_url(value: str) -> bool:
         return False
     if not parsed.netloc:
         return False
+    # userinfo can carry credentials — a reference must never embed them
+    if "@" in parsed.netloc:
+        return False
     # a bare scheme+host cannot locate a review event; the path (or a query)
     # must carry the event locator
     if len(parsed.path) <= 1 and not parsed.query:

@@ -162,6 +162,12 @@ def test_malformed_urls_rejected():
         assert problems, f"{value!r} must not pass as an inspectable review reference"
 
 
+def test_userinfo_url_rejected():
+    # credentials must never ride inside a committed evidence reference
+    problems = validate_provenance_block({"provenance": {"kind": "human_reviewed", "review_reference": "https://user:pw@example.com/review/1"}})
+    assert problems, "userinfo URLs can carry credentials and must be rejected"
+
+
 def test_nonstring_scalars_rejected():
     for value in (123, True, ["https://x.com/a"], None):
         problems = validate_provenance_block({"provenance": {"kind": "human_reviewed", "review_reference": value}})
