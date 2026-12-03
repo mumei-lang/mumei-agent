@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from agent.spec_validation import INTERPRETATION_CEILING
 from agent.spec_refinement_review import (
     SCHEMA_VERSION,
     RefinementError,
@@ -202,7 +203,28 @@ def validation_artifact(atom_rows, provenance="deterministic"):
         "adequacy": {"status": "not_checkable"},
         "extraction_limitations": [],
         "summary": {"atoms": len(atoms)},
+        "interpretation_ceiling": INTERPRETATION_CEILING,
     }
+
+
+class TestLegacyValidationArtifactCompat:
+    def test_missing_ceiling_transitions_not_established_traceability_unaffected(self, before_after):
+        before, after = before_after
+        legacy = validation_artifact([("transfer", "valid")])
+        del legacy["interpretation_ceiling"]
+        art = diff(
+            before, after,
+            rationales={"REQ-001": "x", "REQ-002": "y"},
+            before_validation=legacy,
+            after_validation=validation_artifact([("transfer", "valid")]),
+        )
+        vt = art["validation_transitions"]
+        assert vt["status"] == "not_established"
+        assert vt["atom_transitions"] == []
+        assert "interpretation_ceiling" in vt["reason"]
+        # traceability refinement evidence is unaffected by the legacy validation artifact
+        assert len(art["refinements"]) >= 3
+        assert validate_refinement_artifact(art) == []
 
 
 class TestValidationTransitions:
