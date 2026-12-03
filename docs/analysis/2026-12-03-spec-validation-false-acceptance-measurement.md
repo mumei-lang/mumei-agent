@@ -2,6 +2,9 @@
 
 Measurement date: 2026-12-03. Report-only slice: no exit codes, audit keys, gates, generator heuristics or benchmark acceptance criteria were changed. Regenerate with `python3 scripts/measure_spec_validation_false_acceptance.py <output.json>`; inputs are the digest-pinned fixture `tests/fixtures/spec_validation_benchmark/llm_contract_benchmark.json` (verbatim copies of the committed mumei-demo `proofs/results/llm-contract-openai__gpt-6-luna.json` outcome labels, sha256-bound, plus param/struct context parsed verbatim from the digest-pinned committed reference `fixed.mm` headers).
 
+
+> Update after mumei-agent#1524: the committed JSON report is now the post-struct-aware-rendering re-measurement. Sections 1–5 preserve the original baseline measurement and its conclusions; section 6 records what changed when struct context was carried into extraction rendering.
+
 ## 1. What was measured
 
 The committed contract benchmark's `mumei + LLM contract` arm: an LLM writes one contract per specimen defect (3 runs × 71 cases = 213 case-runs); reference buggy/fixed ports are checked against it. False acceptance = buggy body proven under the LLM-written contract (13 case-runs across 5 distinct cases: PY03-D05, PY04-D10, SOL03-D02, TS03-D05, TS03-D09). Each contract was rendered through `agent.spec_validation`'s solver-backed validation path exactly as extraction output would be, and validation status/check-level findings were tabulated against the verbatim benchmark outcome labels. Outcome labels were never recomputed or re-judged.
@@ -45,3 +48,31 @@ When the rendered artifact fails spec lowering (`failure_type: spec_lowering_fai
 3. **Contract-sensitivity mutation evidence for LLM-written contracts** (the evidence class that can actually separate false acceptances): parameterize the existing mutation harness by contract source, measure survival separation between false-acceptance and both-right contracts, then re-evaluate any gate proposal.
 
 None of this measurement bears on business adequacy, host semantic equivalence, or approval; validation status is internal-consistency evidence about the specification as written, nothing more.
+
+## 6. Post-struct-aware-rendering re-measurement (mumei-agent#1524)
+
+After carrying the fixture's digest-pinned scalar struct definitions into extraction rendering, the same digest-pinned 213 case-runs were re-measured without changing benchmark outcome labels, verdicts, gates, or acceptance criteria.
+
+| measurement | original baseline | post-#1524 |
+|---|---:|---:|
+| proof-attempt reachable case-runs | 87/213 | **163/213** |
+| `spec_lowering_failed` | 91 | 26 |
+| capability-limited (`unverifiable`) | 11 | 0 as a separate lowering class |
+| digest-pinned struct-context lowering failures converted to proof attempts | — | **65/69** |
+
+The remaining non-reached cases are 26 `spec_lowering_failed` (4 still have struct context but fail for other clause/render reasons; 22 never had struct context), 12 render failures, 11 syntactically unparseable/unknown-output cases, and 1 measurement error. This is a measurability improvement only: it does not make internal-consistency validation a correctness oracle.
+
+Corrected post-#1524 outcome tables:
+
+| outcome bucket | n | proof-attempt reachable | solver-warning/invalid | deterministic-warning/invalid |
+|---|---:|---:|---:|---:|
+| false acceptance | 13 | 13 | 3 | 4 |
+| both right | 150 | 126 | 23 | 102 |
+| false positive | 34 | 22 | 0 | 28 |
+
+Interpretation stays conservative:
+
+- Solver evidence now exists for all 13 false-acceptance case-runs, but the solver warning/invalid signal is not a clean false-acceptance discriminator: it fires on 3/13 false acceptances and also on 23/126 proof-reached accepted-good contracts.
+- Deterministic heuristic adoption noise remains anti-correlated: deterministic warnings fire on 4/13 false acceptances but 102/150 accepted-good contracts.
+- The dominant structural conclusion from the original measurement is unchanged: internal consistency cannot reliably detect weakness-by-omission. Requirement traceability and contract-sensitivity mutation evidence remain the missing evidence classes needed before any gate proposal is meaningful.
+- The improvement is in evidence reachability, not approval, business adequacy, extraction fidelity, host semantic equivalence, or benchmark acceptance.

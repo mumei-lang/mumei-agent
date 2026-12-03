@@ -433,6 +433,168 @@ class TestExtractionAtomRendering:
         # solver disabled path still applies here; rendering tested with solver on below
         assert out["schema"] == "mumei-agent.spec-validation/v1"
 
+
+    STOCK_STRUCT = """struct Stock {
+    ok: bool,
+    stock: i64,
+    reserved: i64,
+}"""
+
+    def test_scalar_rendering_unchanged_exactly(self):
+        from agent.spec_validation import render_atom_to_mm
+        source, reason = render_atom_to_mm({
+            "name": "f", "params": [{"name": "x", "type": "i64"}],
+            "requires": ["x > 0"], "ensures": ["result == 0"],
+        })
+        assert reason is None
+        assert source == "atom f(x: i64) -> i64\n    requires: x > 0;\n    ensures: result == 0;\n    body: 0;\n"
+
+    def test_struct_result_renders_struct_definition_and_stub(self):
+        from agent.spec_validation import render_atom_to_mm
+        source, reason = render_atom_to_mm({
+            "name": "restock", "params": [{"name": "stock", "type": "i64"}],
+            "requires": ["stock >= 0"],
+            "ensures": ["result.ok && result.stock == stock"],
+            "struct_defs": [self.STOCK_STRUCT],
+        })
+        assert reason is None
+        assert "struct Stock {" in source
+        assert "atom restock(stock: i64) -> Stock" in source
+        assert "body: Stock { ok: false, stock: 0, reserved: 0 };" in source
+
+    def test_result_fields_without_struct_context_fail_closed(self):
+        from agent.spec_validation import render_atom_to_mm
+        source, reason = render_atom_to_mm({
+            "name": "f", "params": [{"name": "x", "type": "i64"}],
+            "requires": ["x >= 0"], "ensures": ["result.ok"],
+        })
+        assert source is None
+        assert "no struct result context" in reason
+
+    def test_missing_result_field_fails_closed(self):
+        from agent.spec_validation import render_atom_to_mm
+        source, reason = render_atom_to_mm({
+            "name": "f", "params": [{"name": "x", "type": "i64"}],
+            "requires": ["x >= 0"], "ensures": ["result.missing"],
+            "struct_defs": [self.STOCK_STRUCT],
+        })
+        assert source is None
+        assert "0 candidates" in reason
+
+    def test_ambiguous_struct_context_fails_closed(self):
+        from agent.spec_validation import render_atom_to_mm
+        duplicate = self.STOCK_STRUCT.replace("struct Stock", "struct Stock2")
+        source, reason = render_atom_to_mm({
+            "name": "f", "params": [{"name": "x", "type": "i64"}],
+            "requires": ["x >= 0"], "ensures": ["result.ok"],
+            "struct_defs": [self.STOCK_STRUCT, duplicate],
+        })
+        assert source is None
+        assert "2 candidates" in reason
+
+    def test_nested_result_field_fails_closed(self):
+        from agent.spec_validation import render_atom_to_mm
+        source, reason = render_atom_to_mm({
+            "name": "f", "params": [{"name": "x", "type": "i64"}],
+            "requires": ["x >= 0"], "ensures": ["result.inner.ok"],
+            "struct_defs": [self.STOCK_STRUCT],
+        })
+        assert source is None
+        assert "nested result fields" in reason
+
+    def test_malformed_struct_definition_fails_closed(self):
+        from agent.spec_validation import render_atom_to_mm
+        source, reason = render_atom_to_mm({
+            "name": "f", "params": [{"name": "x", "type": "i64"}],
+            "requires": ["x >= 0"], "ensures": ["result.ok"],
+            "struct_defs": ["struct Broken { ok bool }"],
+        })
+        assert source is None
+        assert "struct result context unavailable" in reason
+
+    def test_non_scalar_struct_field_fails_closed(self):
+        from agent.spec_validation import render_atom_to_mm
+        source, reason = render_atom_to_mm({
+            "name": "f", "params": [{"name": "x", "type": "i64"}],
+            "requires": ["x >= 0"], "ensures": ["result.ok"],
+            "struct_defs": ["struct R { ok: string }"],
+        })
+        assert source is None
+        assert "no safe scalar .mm mapping" in reason
+
+    def test_duplicate_struct_names_fail_closed(self):
+        from agent.spec_validation import render_atom_to_mm
+        source, reason = render_atom_to_mm({
+            "name": "f", "params": [{"name": "x", "type": "i64"}],
+            "requires": ["x >= 0"], "ensures": ["result.ok"],
+            "struct_defs": [self.STOCK_STRUCT, self.STOCK_STRUCT],
+        })
+        assert source is None
+        assert "duplicate struct name" in reason
+
+    def test_identical_shared_struct_deduplicates_in_combined_render(self):
+        from agent.spec_validation import _combine_rendered_sources, render_atom_to_mm
+        atom = {
+            "name": "f", "params": [{"name": "x", "type": "i64"}],
+            "requires": ["x >= 0"], "ensures": ["result.ok"],
+            "struct_defs": [self.STOCK_STRUCT],
+        }
+        first, _ = render_atom_to_mm(atom)
+        second, _ = render_atom_to_mm({**atom, "name": "g"})
+        combined, error = _combine_rendered_sources({"f": first, "g": second})
+        assert error is None
+        assert combined.count("struct Stock {") == 1
+        assert "atom f" in combined and "atom g" in combined
+
+    def test_conflicting_shared_struct_fails_closed_in_combined_render(self):
+        from agent.spec_validation import _combine_rendered_sources, render_atom_to_mm
+        base = {
+            "name": "f", "params": [{"name": "x", "type": "i64"}],
+            "requires": ["x >= 0"], "ensures": ["result.ok"],
+            "struct_defs": [self.STOCK_STRUCT],
+        }
+        conflicting = {
+            **base, "name": "g",
+            "struct_defs": [self.STOCK_STRUCT.replace("reserved: i64", "reserved: bool")],
+        }
+        first, _ = render_atom_to_mm(base)
+        second, _ = render_atom_to_mm(conflicting)
+        combined, error = _combine_rendered_sources({"f": first, "g": second})
+        assert combined is None
+        assert "conflicting struct definitions" in error
+
+    def test_malformed_struct_defs_shape_is_invalid_input_shape(self):
+        out = validate_extracted_atoms(
+            [{
+                "name": "f", "params": [{"name": "x", "type": "i64"}],
+                "requires": ["x >= 0"], "ensures": ["result.ok"],
+                "struct_defs": {"bad": "shape"},
+            }],
+            extraction_provenance="deterministic", source_description="test", solver=False,
+        )
+        entry = out["atoms"][0]
+        assert entry["checks"]["input_shape"]["status"] == "invalid"
+        assert any("struct_defs" in finding for finding in entry["checks"]["input_shape"]["findings"])
+
+
+    def test_conflicting_structs_make_combined_solver_checks_not_checkable(self):
+        base = {
+            "params": [{"name": "x", "type": "i64"}],
+            "requires": ["x >= 0"], "ensures": ["result.ok"],
+        }
+        conflicting_struct = self.STOCK_STRUCT.replace("reserved: i64", "reserved: bool")
+        out = validate_extracted_atoms(
+            [
+                {**base, "name": "f", "struct_defs": [self.STOCK_STRUCT]},
+                {**base, "name": "g", "struct_defs": [conflicting_struct]},
+            ],
+            extraction_provenance="deterministic", source_description="test", solver=True,
+        )
+        for entry in out["atoms"]:
+            assert entry["checks"]["precondition_satisfiability"]["status"] == "not_checkable"
+            assert "conflicting struct definitions" in entry["checks"]["precondition_satisfiability"]["findings"][0]
+            assert entry["checks"]["postcondition_vacuity"]["status"] == "not_checkable"
+
     def test_solver_disabled_still_not_checkable(self):
         out = validate_extracted_atoms(
             [{"name": "f", "params": ["x"], "requires": ["x > 0"], "ensures": ["result >= 0"]}],

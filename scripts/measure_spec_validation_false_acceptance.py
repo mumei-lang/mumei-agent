@@ -51,6 +51,7 @@ def validate_case(case: dict, *, solver: bool = True, mumei_bin: str | None = MU
         "params": case.get("params") or [],
         "requires": [case["requires"]],
         "ensures": [case["ensures"]],
+        "struct_defs": case.get("struct_defs") or [],
     }
     artifact = validate_extracted_atoms(
         [atom],
