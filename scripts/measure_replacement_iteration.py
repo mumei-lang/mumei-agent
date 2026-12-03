@@ -646,6 +646,60 @@ def main() -> None:
             "note": "additive heuristic report-only evidence — never routing input, adoption evidence, approval, correctness, defect detection, semantic equivalence, or vacuity evidence; no witness synthesis",
         }
     report["witness_evidence"] = witness_section
+
+    # additive replacement-draft persistence (#1585): validated replacement
+    # bytes become digest-bound replacement-draft/v1 artifacts; refs thread
+    # through rows for reviewer-burden resolution downstream — never summed
+    # with process burden, never approval/correctness evidence.
+    draft_refs_by_row: dict = {}
+    if report.get("rows") and backend is not None:
+        draft_dir = args.output.parent / "replacement-drafts"
+        wrote_any = False
+        for row in report["rows"]:
+            if row.get("replacement_outcome") != "validated":
+                continue
+            raw = backend.replacement_for(row["id"], row.get("run"))
+            if raw is None:
+                continue
+            try:
+                payload = json.loads(raw)
+                atoms = payload.get("atoms") or []
+            except (ValueError, AttributeError):
+                continue
+            requires: list = []
+            ensures: list = []
+            for atom in atoms:
+                if isinstance(atom, dict):
+                    requires.extend(str(c) for c in (atom.get("requires") or []))
+                    ensures.extend(str(c) for c in (atom.get("ensures") or []))
+            transitions = row.get("validation_transitions")
+            draft = {
+                "schema": "mumei-agent.replacement-draft/v1",
+                "case_id": row["id"],
+                "run": row.get("run"),
+                # base clauses are not knowable inside the measurement
+                # harness — absent fields are honest not_established for
+                # clause_diff_review, never fabricated zero
+                "requires": requires,
+                "ensures": ensures,
+                "rationale": payload.get("rationale"),
+                "unresolved_domain_questions": payload.get("unresolved_domain_questions"),
+                "validation_transitions": transitions if isinstance(transitions, dict) else None,
+            }
+            data = json.dumps(draft, indent=2, sort_keys=True).encode()
+            run_key = row.get("run")
+            fname = f"replacement-draft-{row['id']}-run{run_key}.json" if run_key is not None else f"replacement-draft-{row['id']}.json"
+            draft_dir.mkdir(exist_ok=True)
+            (draft_dir / fname).write_bytes(data)
+            ref = {"path": f"replacement-drafts/{fname}", "sha256": hashlib.sha256(data).hexdigest()}
+            row["replacement_draft_ref"] = ref  # additive key — existing consumers unaffected
+            draft_refs_by_row[(row["id"], run_key)] = ref
+            wrote_any = True
+        if wrote_any:
+            report["replacement_draft_artifacts"] = {
+                "note": "digest-bound replacement-draft/v1 artifacts — reviewer-burden input, never approval/correctness/defect evidence",
+                "count": len(draft_refs_by_row),
+            }
     if report.get("rows") is not None:
         from scripts.aggregate_replacement_measurement import aggregate_rows
 
