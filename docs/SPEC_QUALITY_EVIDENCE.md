@@ -25,9 +25,18 @@ looks like success.
 - `spec_refinement_review`: `weak` while any weakening/dropped entry is
   unreviewed or nothing is human-reviewed; `established` requires
   human-reviewed entries with actors
-- `spec_validation` / `contract_fidelity`: not yet produced by the
-  pipeline — always `not_established` with the reason recorded, so the
-  gap is visible to consumers instead of silent
+- `spec_validation` (consumes `spec-validation.json`,
+  `mumei-agent.spec-validation/v1`): solver-invalid atoms are positive
+  contradiction evidence (`contradicted`); warning/unknown atoms cap at
+  `weak`; all-valid is `established` — internal consistency only, never
+  business/domain adequacy, per the artifact's own trust boundary
+- `contract_fidelity` (consumes `contract-fidelity.json`,
+  `mumei-agent.contract-fidelity/v1`): the artifact's own vocabulary maps
+  onto the layer tiers, and its internal LLM cap is preserved —
+  `supported` already requires deterministic extraction plus solver
+  validation plus complete mutation evidence, so an LLM-produced contract
+  alone (`needs_review`) never reads as established. `contradicted` in
+  either layer outranks `not_established` in the overall rollup
 
 Point `--spec-quality-evidence-dir` at a `discover-spec --output-dir`
 directory: the assessment picks up `traceability.json` and

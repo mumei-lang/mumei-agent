@@ -169,3 +169,86 @@ class TestAuditIntegration:
         assert args.spec_quality_evidence_dir == "ev/"
         args2 = parser.parse_args(["--code-file", "x.py"])
         assert args2.spec_quality_evidence_dir is None
+
+
+class TestRealArtifactConsumption:
+    """Follow-up slice: spec-validation/contract-fidelity layers consume real artifacts."""
+
+    def _write(self, tmp_path, name, payload):
+        path = tmp_path / name
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    def test_spec_validation_all_valid_is_established(self, tmp_path):
+        self._write(tmp_path, "spec-validation.json", {
+            "schema": "mumei-agent.spec-validation/v1",
+            "atoms": [{"atom": "transfer", "status": "valid"}],
+        })
+        result = assess_spec_quality(tmp_path)
+        assert result["layers"]["spec_validation"]["status"] == "established"
+        assert "not business/domain adequacy" in result["layers"]["spec_validation"]["reason"]
+
+    def test_spec_validation_invalid_is_contradicted(self, tmp_path):
+        self._write(tmp_path, "spec-validation.json", {
+            "schema": "mumei-agent.spec-validation/v1",
+            "atoms": [{"atom": "a", "status": "valid"}, {"atom": "b", "status": "invalid"}],
+        })
+        result = assess_spec_quality(tmp_path)
+        assert result["layers"]["spec_validation"]["status"] == "contradicted"
+
+    def test_spec_validation_warning_is_weak(self, tmp_path):
+        self._write(tmp_path, "spec-validation.json", {
+            "schema": "mumei-agent.spec-validation/v1",
+            "atoms": [{"atom": "a", "status": "warning"}],
+        })
+        assert assess_spec_quality(tmp_path)["layers"]["spec_validation"]["status"] == "weak"
+
+    def test_spec_validation_wrong_schema_not_established(self, tmp_path):
+        self._write(tmp_path, "spec-validation.json", {"schema": "wrong", "atoms": []})
+        assert assess_spec_quality(tmp_path)["layers"]["spec_validation"]["status"] == "not_established"
+
+    def test_contract_fidelity_supported_is_established(self, tmp_path):
+        self._write(tmp_path, "contract-fidelity.json", {
+            "schema": "mumei-agent.contract-fidelity/v1",
+            "summary": {"contracts": 2, "supported": 2, "weak": 0, "unsupported": 0, "contradicted": 0, "needs_review": 0},
+        })
+        result = assess_spec_quality(tmp_path)
+        assert result["layers"]["contract_fidelity"]["status"] == "established"
+        assert "not semantic equivalence" in result["layers"]["contract_fidelity"]["reason"]
+
+    def test_contract_fidelity_needs_review_caps_weak(self, tmp_path):
+        """LLM-produced contracts (needs_review in the artifact's own cap) never read established."""
+        self._write(tmp_path, "contract-fidelity.json", {
+            "schema": "mumei-agent.contract-fidelity/v1",
+            "summary": {"contracts": 1, "supported": 0, "weak": 0, "unsupported": 0, "contradicted": 0, "needs_review": 1},
+        })
+        assert assess_spec_quality(tmp_path)["layers"]["contract_fidelity"]["status"] == "weak"
+
+    def test_contract_fidelity_contradicted(self, tmp_path):
+        self._write(tmp_path, "contract-fidelity.json", {
+            "schema": "mumei-agent.contract-fidelity/v1",
+            "summary": {"contracts": 1, "supported": 0, "weak": 0, "unsupported": 0, "contradicted": 1, "needs_review": 0},
+        })
+        result = assess_spec_quality(tmp_path)
+        assert result["layers"]["contract_fidelity"]["status"] == "contradicted"
+        assert result["overall"] == "contradicted"
+
+    def test_contract_fidelity_unsupported(self, tmp_path):
+        self._write(tmp_path, "contract-fidelity.json", {
+            "schema": "mumei-agent.contract-fidelity/v1",
+            "summary": {"contracts": 1, "supported": 0, "weak": 0, "unsupported": 1, "contradicted": 0, "needs_review": 0},
+        })
+        assert assess_spec_quality(tmp_path)["layers"]["contract_fidelity"]["status"] == "unsupported"
+
+    def test_missing_files_still_not_established(self, tmp_path):
+        result = assess_spec_quality(tmp_path)
+        assert result["layers"]["spec_validation"]["status"] == "not_established"
+        assert result["layers"]["contract_fidelity"]["status"] == "not_established"
+
+    def test_contradicted_outranks_not_established_in_overall(self, tmp_path):
+        self._write(tmp_path, "spec-validation.json", {
+            "schema": "mumei-agent.spec-validation/v1",
+            "atoms": [{"atom": "a", "status": "invalid"}],
+        })
+        result = assess_spec_quality(tmp_path)
+        assert result["overall"] == "contradicted"
