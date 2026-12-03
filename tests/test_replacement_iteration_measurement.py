@@ -29,6 +29,26 @@ def _valid_config(**overrides) -> dict:
     return config
 
 
+def _bench_bytes() -> bytes:
+    return b'{"benchmark": "test fixture bytes"}'
+
+
+def _fixture_bytes() -> bytes:
+    return b'{"replacements": {}}'
+
+
+def _pinned_config(**overrides):
+    """Config pinned to the actual test bytes — digest binding is real."""
+    config = build_config(
+        backend_kind="fixture",
+        benchmark_fixture_sha256=hashlib.sha256(_bench_bytes()).hexdigest(),
+        fixture_sha256=hashlib.sha256(_fixture_bytes()).hexdigest(),
+        created_at="now",
+    )
+    config.update(overrides)
+    return config
+
+
 class TestPreRegistration:
     def test_valid_config_passes(self) -> None:
         assert validate_measurement_config(_valid_config()) == []
@@ -126,7 +146,7 @@ class TestMeasurementExecution:
         backend = FixtureBackend({
             "fa": [{"name": "transfer", "requires": "amount > 0", "ensures": "result >= 0", "effects": []}],
         })
-        report = measure_iterations(config=_valid_config(), rows_source=self._rows(), backend=backend, validate_fn=self._validate_fn)
+        report = measure_iterations(config=_pinned_config(), rows_source=self._rows(), backend=backend, validate_fn=self._validate_fn, benchmark_fixture_bytes=_bench_bytes(), replacement_fixture_bytes=_fixture_bytes())
         rows = {r["id"]: r for r in report["rows"]}
         assert rows["fa"]["iterations"] == 1
         assert rows["fa"]["replacement_outcome"] == "validated"
@@ -144,7 +164,7 @@ class TestMeasurementExecution:
                     return b"this is not json at all"
                 return None
 
-        report = measure_iterations(config=_valid_config(), rows_source=self._rows(), backend=GarbageBackend({}), validate_fn=self._validate_fn)
+        report = measure_iterations(config=_pinned_config(), rows_source=self._rows(), backend=GarbageBackend({}), validate_fn=self._validate_fn, benchmark_fixture_bytes=_bench_bytes(), replacement_fixture_bytes=_fixture_bytes())
         rows = {r["id"]: r for r in report["rows"]}
         assert rows["fa"]["replacement_outcome"] == "malformed_replacement_output"
         assert rows["fa"]["iterations"] == 0  # malformed never becomes an iteration
@@ -153,24 +173,77 @@ class TestMeasurementExecution:
         assert "separated" in tables["note"]
 
     def test_none_backend_control(self) -> None:
-        report = measure_iterations(config=build_config(backend_kind="none", benchmark_fixture_sha256=SHA, created_at="now"), rows_source=self._rows(), backend=None, validate_fn=self._validate_fn)
+        report = measure_iterations(config=build_config(backend_kind="none", benchmark_fixture_sha256=hashlib.sha256(_bench_bytes()).hexdigest(), created_at="now"), rows_source=self._rows(), backend=None, validate_fn=self._validate_fn, benchmark_fixture_bytes=_bench_bytes())
         assert all(r["iterations"] == 0 for r in report["rows"])
         assert all(r["replacement_outcome"] == "not_attempted" for r in report["rows"])
 
     def test_invalid_config_fail_closed(self) -> None:
         config = _valid_config()
         del config["input_digests"]
-        report = measure_iterations(config=config, rows_source=self._rows(), backend=None, validate_fn=self._validate_fn)
+        report = measure_iterations(config=config, rows_source=self._rows(), backend=None, validate_fn=self._validate_fn, benchmark_fixture_bytes=_bench_bytes())
         assert report["overall"] == "not_established"
         assert "pre-registration invalid" in report["reason"]
 
     def test_honesty_boundary_verbatim(self) -> None:
-        report = measure_iterations(config=_valid_config(), rows_source=self._rows(), backend=None, validate_fn=self._validate_fn)
+        report = measure_iterations(
+            config=build_config(backend_kind="none", benchmark_fixture_sha256=hashlib.sha256(_bench_bytes()).hexdigest(), created_at="now"),
+            rows_source=self._rows(), backend=None, validate_fn=self._validate_fn, benchmark_fixture_bytes=_bench_bytes(),
+        )
         assert "routing to review is not detection" in report["honesty_boundary"]
         assert "untrusted draft bytes" in report["honesty_boundary"]
-        blob = json.dumps(report).lower()
-        for forbidden in ("acceptance rate target", "\"approved\"", "semantic equivalence proof"):
-            assert forbidden not in blob or "never" in blob or "not detection" in blob
+        # per-field unconditional scan: row-level fields must never carry
+        # acceptance/adoption vocabulary — the only legitimate occurrence is
+        # inside the pinned honesty_boundary text itself
+        boundary_text = report["honesty_boundary"]
+        blob = json.dumps(report).replace(json.dumps(boundary_text), "").replace(boundary_text, "").lower()
+        for forbidden in ('"approved"', '"adopted"', "acceptance_rate"):
+            assert forbidden not in blob, forbidden
+
+    def test_config_missing_honesty_boundary_fail_closed(self) -> None:
+        config = _pinned_config()
+        del config["honesty_boundary"]
+        assert any("honesty_boundary" in p for p in validate_measurement_config(config))
+        config2 = _pinned_config()
+        config2["honesty_boundary"] = "weakened"
+        assert any("honesty_boundary" in p for p in validate_measurement_config(config2))
+
+    def test_benchmark_digest_hex_checked(self) -> None:
+        config = _valid_config()
+        config["input_digests"]["benchmark_fixture"] = "Z" * 64
+        assert any("hex" in p for p in validate_measurement_config(config))
+        config["input_digests"]["benchmark_fixture"] = "A" * 64  # uppercase
+        assert any("hex" in p for p in validate_measurement_config(config))
+
+    def test_digest_binding_enforced(self) -> None:
+        """Blocking 1: pins bind actual bytes — mismatched bytes fail closed."""
+        backend = FixtureBackend({})
+        report = measure_iterations(
+            config=_pinned_config(), rows_source=self._rows(), backend=backend,
+            validate_fn=self._validate_fn,
+            benchmark_fixture_bytes=b"tampered bytes not matching pin",
+            replacement_fixture_bytes=_fixture_bytes(),
+        )
+        assert report["overall"] == "not_established"
+        assert "not the registered measurement" in report["reason"]
+        # fixture bytes pin enforced too
+        report = measure_iterations(
+            config=_pinned_config(), rows_source=self._rows(), backend=backend,
+            validate_fn=self._validate_fn,
+            benchmark_fixture_bytes=_bench_bytes(),
+            replacement_fixture_bytes=b"wrong fixture bytes",
+        )
+        assert report["overall"] == "not_established"
+
+    def test_malformed_rows_input_not_established(self) -> None:
+        rows = [{"no_id_field": True}, "not-a-dict", {"id": "ok", "run": 1, "iteration_justified": False}]
+        report = measure_iterations(
+            config=build_config(backend_kind="none", benchmark_fixture_sha256=hashlib.sha256(_bench_bytes()).hexdigest(), created_at="now"),
+            rows_source=rows, backend=None, validate_fn=self._validate_fn,
+            benchmark_fixture_bytes=_bench_bytes(),
+        )
+        outcomes = [r["replacement_outcome"] for r in report["rows"]]
+        assert outcomes.count("input_not_established") == 2
+        assert outcomes.count("not_attempted") == 1
 
     def test_no_network_in_fixture_paths(self) -> None:
         """Structural: fixture and none backends have no network surface at all."""
@@ -179,6 +252,52 @@ class TestMeasurementExecution:
         socket.socket.connect = lambda *a, **k: (_ for _ in ()).throw(AssertionError("network attempted"))
         try:
             backend = FixtureBackend({"fa": [{"name": "t", "requires": "x", "ensures": "y", "effects": []}]})
-            measure_iterations(config=_valid_config(), rows_source=self._rows(), backend=backend, validate_fn=self._validate_fn)
+            measure_iterations(config=_pinned_config(), rows_source=self._rows(), backend=backend, validate_fn=self._validate_fn, benchmark_fixture_bytes=_bench_bytes(), replacement_fixture_bytes=_fixture_bytes())
         finally:
             socket.socket.connect = original
+
+
+class TestCli:
+    def test_cli_executes_deterministic_measurement(self, tmp_path: Path) -> None:
+        """Blocking 4: the script is a usable CLI, not a library masquerade."""
+        import subprocess
+        import sys
+
+        config = build_config(backend_kind="none", benchmark_fixture_sha256=hashlib.sha256(b"bench").hexdigest(), created_at="now")
+        config_path = tmp_path / "config.json"
+        config_path.write_text(json.dumps(config))
+        rows_path = tmp_path / "rows.json"
+        rows_path.write_text(json.dumps([{"id": "c1", "run": 1, "iteration_justified": False}]))
+        bench_path = tmp_path / "bench.json"
+        bench_path.write_bytes(b"bench")
+        out_path = tmp_path / "out.json"
+        result = subprocess.run(
+            [sys.executable, "scripts/measure_replacement_iteration.py",
+             "--config", str(config_path), "--rows", str(rows_path),
+             "--benchmark-fixture", str(bench_path), "--output", str(out_path)],
+            capture_output=True, text=True, cwd=Path(__file__).parent.parent,
+        )
+        assert result.returncode == 0, result.stderr
+        report = json.loads(out_path.read_text())
+        assert report["rows"][0]["replacement_outcome"] == "not_attempted"
+
+    def test_cli_fail_closed_on_digest_mismatch(self, tmp_path: Path) -> None:
+        import subprocess
+        import sys
+
+        config = build_config(backend_kind="none", benchmark_fixture_sha256="c" * 64, created_at="now")
+        config_path = tmp_path / "config.json"
+        config_path.write_text(json.dumps(config))
+        rows_path = tmp_path / "rows.json"
+        rows_path.write_text("[]")
+        bench_path = tmp_path / "bench.json"
+        bench_path.write_bytes(b"not the pinned bytes")
+        out_path = tmp_path / "out.json"
+        result = subprocess.run(
+            [sys.executable, "scripts/measure_replacement_iteration.py",
+             "--config", str(config_path), "--rows", str(rows_path),
+             "--benchmark-fixture", str(bench_path), "--output", str(out_path)],
+            capture_output=True, text=True, cwd=Path(__file__).parent.parent,
+        )
+        assert result.returncode == 1
+        assert "not the registered measurement" in result.stderr

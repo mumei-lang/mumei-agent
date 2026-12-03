@@ -72,11 +72,20 @@ def validate_measurement_config(config: object) -> list[str]:
     digests = config.get("input_digests")
     if not isinstance(digests, dict) or not digests.get("benchmark_fixture"):
         problems.append("input_digests.benchmark_fixture pin missing — inputs must be digest-pinned before interpretation")
-    elif not (isinstance(digests["benchmark_fixture"], str) and len(digests["benchmark_fixture"]) == 64):
-        problems.append("input_digests.benchmark_fixture must be a 64-hex sha256")
+    elif not (isinstance(digests["benchmark_fixture"], str) and len(digests["benchmark_fixture"]) == 64 and digests["benchmark_fixture"] == digests["benchmark_fixture"].lower() and all(c in "0123456789abcdef" for c in digests["benchmark_fixture"])):
+        problems.append("input_digests.benchmark_fixture must be a lowercase 64-hex sha256")
     if config.get("redaction_statement") != REDACTION_STATEMENT:
         problems.append("redaction_statement must be the exact pinned text — weakened redaction disclosure is structural failure")
+    if config.get("honesty_boundary") != HONESTY_BOUNDARY:
+        problems.append("honesty_boundary must be the exact pinned text — removed or weakened honesty boundary is structural failure")
     return problems
+
+
+HONESTY_BOUNDARY = (
+    "routing to review is not detection, rejection, defect proof, correctness, "
+    "adoption, or semantic equivalence; LLM output is untrusted draft bytes only; "
+    "no acceptance-rate target is a gate"
+)
 
 
 def build_config(
@@ -105,11 +114,7 @@ def build_config(
         "stop_policy": stop_policy,
         "input_digests": {"benchmark_fixture": benchmark_fixture_sha256},
         "redaction_statement": REDACTION_STATEMENT,
-        "honesty_boundary": (
-            "routing to review is not detection, rejection, defect proof, correctness, "
-            "adoption, or semantic equivalence; LLM output is untrusted draft bytes only; "
-            "no acceptance-rate target is a gate"
-        ),
+        "honesty_boundary": HONESTY_BOUNDARY,
     }
 
 
@@ -149,6 +154,8 @@ def measure_iterations(
     rows_source: list[dict],
     backend: FixtureBackend | None,
     validate_fn,
+    benchmark_fixture_bytes: bytes,
+    replacement_fixture_bytes: bytes | None = None,
 ) -> dict:
     """Run replacement-iteration measurement over case rows.
 
@@ -162,8 +169,40 @@ def measure_iterations(
     if problems:
         return {"schema": REPORT_SCHEMA, "overall": "not_established", "reason": f"pre-registration invalid: {problems[0]}"}
 
+    # Digest pins are bindings, not decoration: the measured bytes must hash
+    # to the pre-registered pins or the measurement is not the one that was
+    # registered — fail closed, never reinterpret.
+    actual_benchmark = hashlib.sha256(benchmark_fixture_bytes).hexdigest()
+    if actual_benchmark != config["input_digests"]["benchmark_fixture"]:
+        return {
+            "schema": REPORT_SCHEMA,
+            "overall": "not_established",
+            "reason": "benchmark fixture bytes do not match the pre-registered digest pin — this is not the registered measurement",
+        }
+    if config["backend"]["kind"] == "fixture":
+        if replacement_fixture_bytes is None:
+            return {"schema": REPORT_SCHEMA, "overall": "not_established", "reason": "fixture backend declared but no replacement fixture bytes supplied"}
+        actual_fixture = hashlib.sha256(replacement_fixture_bytes).hexdigest()
+        if actual_fixture != config["backend"]["fixture_sha256"]:
+            return {
+                "schema": REPORT_SCHEMA,
+                "overall": "not_established",
+                "reason": "replacement fixture bytes do not match the pre-registered digest pin — this is not the registered measurement",
+            }
+
+    if not isinstance(rows_source, list):
+        return {"schema": REPORT_SCHEMA, "overall": "not_established", "reason": "measurement input rows malformed — not a list"}
     rows = []
     for row in rows_source:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+            rows.append({
+                "id": "unknown",
+                "input_not_established": True,
+                "iterations": 0,
+                "replacement_outcome": "input_not_established",
+                "validation_transitions": None,
+            })
+            continue
         case_id = row["id"]
         entry = dict(row)
         entry["iterations"] = 0
@@ -220,8 +259,65 @@ def iteration_tables(report: dict) -> dict:
 
 
 def main() -> None:
-    print("measurement execution requires an explicit config path — see tests for the deterministic harness", file=sys.stderr)
-    sys.exit(2)
+    """Deterministic none/fixture measurement CLI. No network, ever."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Pre-registered replacement-iteration measurement (deterministic backends only)")
+    parser.add_argument("--config", type=Path, required=True, help="pre-registration config JSON")
+    parser.add_argument("--rows", type=Path, required=True, help="case rows JSON (list of row objects)")
+    parser.add_argument("--benchmark-fixture", type=Path, required=True, help="benchmark fixture bytes for digest verification")
+    parser.add_argument("--replacement-fixture", type=Path, default=None, help="replacement fixture JSON (required for fixture backend)")
+    parser.add_argument("--output", type=Path, required=True, help="measurement report output path")
+    parser.add_argument("--no-solver", action="store_true", help="validate replacement bytes without the solver (not_checkable, never valid)")
+    args = parser.parse_args()
+
+    try:
+        config = json.loads(args.config.read_bytes())
+        rows_source = json.loads(args.rows.read_bytes())
+    except (OSError, ValueError) as exc:
+        print(f"Error: measurement inputs unreadable or malformed: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    backend = None
+    replacement_fixture_bytes = None
+    if config.get("backend", {}).get("kind") == "fixture":
+        if args.replacement_fixture is None:
+            print("Error: fixture backend declared but --replacement-fixture not supplied", file=sys.stderr)
+            sys.exit(1)
+        replacement_fixture_bytes = args.replacement_fixture.read_bytes()
+        replacements, error = load_replacement_fixture(args.replacement_fixture)
+        if error is not None:
+            print(f"Error: {error}", file=sys.stderr)
+            sys.exit(1)
+        backend = FixtureBackend(replacements)
+
+    def validate_fn(atoms, row):
+        from agent.spec_validation import validate_extracted_atoms
+        import os
+
+        return validate_extracted_atoms(
+            atoms,
+            extraction_provenance="none",
+            source_description=f"measurement replacement for {row.get('id')}",
+            mumei_bin=os.environ.get("MUMEI_BIN"),
+            solver=not args.no_solver,
+        )
+
+    report = measure_iterations(
+        config=config,
+        rows_source=rows_source,
+        backend=backend,
+        validate_fn=validate_fn,
+        benchmark_fixture_bytes=args.benchmark_fixture.read_bytes(),
+        replacement_fixture_bytes=replacement_fixture_bytes,
+    )
+    tables = iteration_tables(report)
+    report["tables"] = tables
+    args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + chr(10))
+    if report.get("overall") == "not_established":
+        print(f"measurement not established: {report['reason']}", file=sys.stderr)
+        sys.exit(1)
+    print(f"measurement written to {args.output} — report-only, never tuning input")
 
 
 if __name__ == "__main__":
