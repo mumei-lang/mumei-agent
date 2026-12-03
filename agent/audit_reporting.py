@@ -1251,6 +1251,14 @@ def _build_directory_report(result: AuditDirectoryResult) -> str:
         f"{_pluralize('file', result.files_with_spec_diagnostics)} with spec diagnostics"
     )
     lines.append(f"finding_counts: {_finding_counts_text(result.finding_counts)}")
+    if result.finding_summary and result.finding_summary.get("by_tier"):
+        tiers = result.finding_summary["by_tier"]
+        lines.append(
+            "evidence_tiers: "
+            + " ".join(
+                f"{tier}={count}" for tier, count in sorted(tiers.items()) if count
+            )
+        )
     if result.triage:
         counts = result.triage.get("counts", {})
         lines.append(
@@ -1349,6 +1357,14 @@ def _build_report(result: AuditResult) -> str:
         f"cross_validation_gaps: {result.cross_validation_gaps}",
         f"finding_counts: {_finding_counts_text(result.finding_counts)}",
     ]
+    if result.finding_summary and result.finding_summary.get("by_tier"):
+        tiers = result.finding_summary["by_tier"]
+        lines.append(
+            "evidence_tiers: "
+            + " ".join(
+                f"{tier}={count}" for tier, count in sorted(tiers.items()) if count
+            )
+        )
     if result.body_ports:
         lines.append("body_ports:")
         lines.extend(

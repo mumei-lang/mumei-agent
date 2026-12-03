@@ -91,6 +91,15 @@ class AuditResult:
     # projection only — the ``findings`` rows and their fingerprints are
     # unchanged. ``None`` when no findings projection was built.
     finding_summary: dict | None = field(default=None, kw_only=True)
+    # Whether an LLM contributed to this file's spec extraction. Additive
+    # provenance used only by the evidence-tier projection: solver-backed
+    # violation rows are evidence about the extracted model, and when the
+    # extraction itself is LLM-influenced the model's fidelity is unverified,
+    # so those rows tier as ``llm_hypothesis`` rather than
+    # ``verified_defect_evidence``. Run-level approximation: extraction is
+    # uniform per audit run, except that a cache entry written by an earlier
+    # LLM run can be served in a no-key run (documented limitation).
+    spec_extraction_llm: bool = field(default=False, kw_only=True)
     proof_certificate: dict[str, object] | None = None
     lean_bridge: dict[str, object] | None = None
     report: str = ""

@@ -327,3 +327,272 @@ def test_insecure_randomness_confidence_rejects_wrapped_diagnostics() -> None:
     )
 
     assert result.findings[0]["confidence"] == "medium"
+
+
+# --- evidence tier projection ---------------------------------------------
+
+
+def _tier_rows(result, message_column="message"):
+    return {row[message_column]: row for row in result.findings}
+
+
+def test_every_finding_row_carries_a_valid_evidence_tier() -> None:
+    from agent.audit_findings import EVIDENCE_TIERS
+
+    result = _finalize(
+        success=False,
+        verification_status="refuted",
+        verification_violations=["counterexample {'x': 1}"],
+        spec_health_issues=["weak spec"],
+        cross_validation_gaps=["gap"],
+        errors=["timeout"],
+        trusted_atoms=[{"atom": "a", "line": 1}],
+    )
+
+    assert result.findings
+    assert all(row["evidence_tier"] in EVIDENCE_TIERS for row in result.findings)
+
+
+def test_solver_backed_violations_tier_verified_in_deterministic_lane() -> None:
+    result = _finalize(
+        success=False,
+        verification_status="refuted",
+        verification_violations=[
+            "counterexample {'x': 1}",
+            "body-port: withdraw — status=refuted counterexample {'x': 1}",
+            "status=failed for function f",
+        ],
+        spec_extraction_llm=False,
+    )
+
+    assert all(
+        row["evidence_tier"] == "verified_defect_evidence" for row in result.findings
+    )
+
+
+def test_solver_backed_violations_tier_llm_hypothesis_when_extraction_used_llm() -> None:
+    """The negative control that matters most: in the LLM lane a z3/body-port
+    refutation is solver-confirmed evidence about an unverified model of the
+    code — it must never surface as verified defect evidence."""
+    result = _finalize(
+        success=False,
+        verification_status="refuted",
+        verification_violations=[
+            "counterexample {'x': 1}",
+            "body-port: withdraw — status=refuted counterexample {'x': 1}",
+        ],
+        spec_extraction_llm=True,
+    )
+
+    tiers = {row["evidence_tier"] for row in result.findings}
+    assert tiers == {"llm_hypothesis"}
+    assert not any(
+        row["evidence_tier"] == "verified_defect_evidence" for row in result.findings
+    )
+
+
+def test_source_direct_evidence_stays_verified_even_in_llm_lane() -> None:
+    """Deterministic static analysis and native replay never pass through an
+    extracted model, so LLM extraction does not downgrade them."""
+    result = _finalize(
+        success=False,
+        verification_status="refuted",
+        verification_violations=[
+            "native-replay: transfer violates contract",
+            "Python hardcoded credential constant `ADMIN_TOKEN` is stored directly in source",
+        ],
+        spec_extraction_llm=True,
+    )
+
+    assert all(
+        row["evidence_tier"] == "verified_defect_evidence" for row in result.findings
+    )
+
+
+def test_tool_startup_failure_in_violations_channel_tiers_as_environment() -> None:
+    result = _finalize(
+        success=False,
+        verification_status="unverifiable",
+        verification_violations=[
+            "mumei verify failed to start: mumei executable 'mumei' not found",
+        ],
+    )
+
+    assert result.findings[0]["evidence_tier"] == "environment"
+
+
+def test_spec_channel_tier_mapping_is_exact() -> None:
+    result = _finalize(
+        verification_status="unverifiable",
+        spec_health_issues=[
+            "malformed-extraction: atom x missing ensures",
+            "encoding-gap: forall() requires exactly one binder",
+            "ensures clause is weaker than the docstring intent",
+        ],
+        cross_validation_gaps=["spec claims logging but the code shows no logging call"],
+    )
+
+    rows = result.findings
+    by_message = {row["message"]: row for row in rows}
+    assert (
+        by_message["malformed-extraction: atom x missing ensures"]["evidence_tier"]
+        == "environment"
+    )
+    assert (
+        by_message["encoding-gap: forall() requires exactly one binder"]["evidence_tier"]
+        == "unsupported_extraction"
+    )
+    assert (
+        by_message["ensures clause is weaker than the docstring intent"]["evidence_tier"]
+        == "spec_quality"
+    )
+    assert (
+        by_message["spec claims logging but the code shows no logging call"]["evidence_tier"]
+        == "spec_quality"
+    )
+
+
+def test_trusted_atom_advisory_tiers_as_spec_quality_not_coverage() -> None:
+    result = _finalize(
+        verification_status="verified",
+        trusted_atoms=[{"atom": "fastpow", "line": 12}],
+    )
+
+    row = result.findings[0]
+    assert row["evidence_tier"] == "spec_quality"
+    assert row["evidence_tier"] != "unsupported_extraction"
+
+
+def test_operational_errors_tier_as_environment() -> None:
+    result = _finalize(
+        success=False,
+        verification_status="unverifiable",
+        errors=["mumei executable 'mumei' not found: install mumei"],
+    )
+
+    assert result.findings[0]["evidence_tier"] == "environment"
+
+
+def test_finding_summary_aggregates_all_six_tiers_with_zeros() -> None:
+    result = _finalize(
+        success=False,
+        verification_status="refuted",
+        verification_violations=["counterexample {'x': 1}"],
+        spec_health_issues=["encoding-gap: unsupported clause"],
+        errors=["timeout"],
+    )
+
+    by_tier = result.finding_summary["by_tier"]
+    assert by_tier["verified_defect_evidence"] == 1
+    assert by_tier["unsupported_extraction"] == 1
+    assert by_tier["environment"] == 1
+    assert by_tier["llm_hypothesis"] == 0
+    assert by_tier["spec_quality"] == 0
+    assert by_tier["spec_refinement_candidate"] == 0
+    assert sum(by_tier.values()) == len(result.findings)
+
+
+def test_llm_lane_summary_counts_hypotheses_separately_from_verified() -> None:
+    result = _finalize(
+        success=False,
+        verification_status="refuted",
+        verification_violations=[
+            "counterexample {'x': 1}",
+            "native-replay: transfer violates contract",
+        ],
+        spec_extraction_llm=True,
+    )
+
+    by_tier = result.finding_summary["by_tier"]
+    assert by_tier["llm_hypothesis"] == 1
+    assert by_tier["verified_defect_evidence"] == 1
+
+
+def test_evidence_tier_does_not_change_fingerprints() -> None:
+    """Tier classification is additive metadata: reclassifying the same
+    finding (e.g. same message audited in either lane) must not disturb
+    baseline suppression, which keys on fingerprints."""
+    deterministic = _finalize(
+        success=False,
+        verification_status="refuted",
+        verification_violations=["counterexample {'x': 1}"],
+        spec_extraction_llm=False,
+    )
+    llm_lane = _finalize(
+        success=False,
+        verification_status="refuted",
+        verification_violations=["counterexample {'x': 1}"],
+        spec_extraction_llm=True,
+    )
+
+    assert (
+        deterministic.findings[0]["fingerprint"] == llm_lane.findings[0]["fingerprint"]
+    )
+    assert (
+        deterministic.findings[0]["evidence_tier"]
+        != llm_lane.findings[0]["evidence_tier"]
+    )
+
+
+def test_canonical_audit_keys_are_unchanged_by_tiering() -> None:
+    result = _finalize(
+        success=False,
+        verification_status="refuted",
+        verification_violations=["counterexample {'x': 1}"],
+    )
+    serialized = asdict(result)
+
+    for key in (
+        "spec_health_issues",
+        "verification_violations",
+        "verification_status",
+        "cross_validation_gaps",
+        "next_steps",
+        "migration_hints",
+        "healed_files",
+        "heal_errors",
+    ):
+        assert key in serialized
+
+
+def test_directory_findings_keep_file_level_llm_provenance() -> None:
+    """Directory aggregation refingerprints rows but must not reclassify
+    them: the tier decided at file finalize time survives."""
+    from agent.audit_findings import build_directory_findings
+
+    llm_file = _finalize(
+        success=False,
+        verification_status="refuted",
+        verification_violations=["counterexample {'x': 1}"],
+        spec_extraction_llm=True,
+    )
+    det_file = _finalize(
+        success=False,
+        source_file="src/other.py",
+        verification_status="refuted",
+        verification_violations=["counterexample {'y': 2}"],
+        spec_extraction_llm=False,
+    )
+    directory = AuditDirectoryResult(
+        success=False,
+        source_dir="src",
+        language="python",
+        file_results=[llm_file, det_file],
+    )
+
+    rows = build_directory_findings(directory)
+    tiers = sorted(row["evidence_tier"] for row in rows)
+    assert tiers == ["llm_hypothesis", "verified_defect_evidence"]
+
+
+def test_human_report_includes_evidence_tier_summary() -> None:
+    result = _finalize(
+        success=False,
+        verification_status="refuted",
+        verification_violations=["counterexample {'x': 1}"],
+        spec_health_issues=["encoding-gap: unsupported clause"],
+    )
+
+    assert "evidence_tiers:" in result.report
+    assert "verified_defect_evidence=1" in result.report
+    assert "unsupported_extraction=1" in result.report

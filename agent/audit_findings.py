@@ -15,6 +15,34 @@ from agent.audit_models import AuditDirectoryResult, AuditResult
 
 FINDINGS_SCHEMA = "mumei.audit-findings/v1"
 TRIAGE_SCHEMA = "mumei.audit-triage/v1"
+
+# Evidence tiers for the additive ``evidence_tier`` finding field. The tier
+# classifies the evidence machinery behind a finding, never its severity:
+#
+# - ``verified_defect_evidence``: deterministic source-direct analysis,
+#   native replay on the real code, or solver-backed evidence whose
+#   extraction chain is deterministic (no LLM in the loop).
+# - ``llm_hypothesis``: solver-backed evidence about an LLM-influenced
+#   extraction — the solver verified a model whose fidelity to the audited
+#   code is itself unverified, so the row is a strong but unverified
+#   hypothesis about the code. Reserved also for future pure-LLM findings.
+# - ``spec_quality``: weak-spec / intent-alignment signals — spec health,
+#   spec-vs-code cross-check gaps, trusted-atom assurance warnings.
+# - ``unsupported_extraction``: extraction/translation coverage limitations
+#   (encoding gaps) — the tooling could not represent the input.
+# - ``environment``: operational failures — malformed extraction, tool
+#   startup failures, timeouts. Nothing about the code was learned.
+# - ``spec_refinement_candidate``: reserved for the spec-refinement workflow
+#   (counterexample/vacuity-derived improvement candidates); no current
+#   emitter — the tier exists so consumers can handle it before it appears.
+EVIDENCE_TIERS = (
+    "verified_defect_evidence",
+    "llm_hypothesis",
+    "spec_quality",
+    "unsupported_extraction",
+    "environment",
+    "spec_refinement_candidate",
+)
 _TIMEOUT_MARKERS = ("timeout", "timed out", "deadline exceeded")
 _RATE_LIMIT_MARKERS = (
     "error code: 429",
@@ -27,6 +55,7 @@ _RATE_LIMIT_MARKERS = (
 
 
 def build_file_findings(result: AuditResult) -> list[dict]:
+    llm_extraction = getattr(result, "spec_extraction_llm", False)
     rows: list[dict] = []
     rows.extend(
         _finding(
@@ -35,6 +64,7 @@ def build_file_findings(result: AuditResult) -> list[dict]:
             severity="error",
             confidence=_violation_confidence(message),
             verification_basis=_violation_basis(message),
+            evidence_tier=_violation_tier(message, llm_extraction),
             message=message,
             triage_bucket="code_review",
         )
@@ -47,6 +77,11 @@ def build_file_findings(result: AuditResult) -> list[dict]:
             severity="error" if _is_malformed(message) else "warning",
             confidence="high",
             verification_basis=_spec_basis(message),
+            evidence_tier=(
+                "environment" if _is_malformed(message)
+                else "unsupported_extraction" if _is_encoding_gap(message)
+                else "spec_quality"
+            ),
             message=message,
             triage_bucket=(
                 "operational" if _is_malformed(message)
@@ -63,6 +98,11 @@ def build_file_findings(result: AuditResult) -> list[dict]:
             severity="warning",
             confidence="medium",
             verification_basis="cross-validation",
+            # A cross-check gap is a divergence signal between the extracted
+            # spec and the code — evidence about spec/intent alignment
+            # quality, never solver-backed defect evidence, whichever lane
+            # produced the extraction.
+            evidence_tier="spec_quality",
             message=message,
             triage_bucket="spec_review",
         )
@@ -77,6 +117,7 @@ def build_file_findings(result: AuditResult) -> list[dict]:
             severity="error",
             confidence="high",
             verification_basis="operational",
+            evidence_tier="environment",
             message=message,
             triage_bucket="operational",
         )
@@ -148,6 +189,7 @@ def build_directory_findings(result: AuditDirectoryResult) -> list[dict]:
             severity="error",
             confidence="high",
             verification_basis="operational",
+            evidence_tier="environment",
             message=message,
             triage_bucket="operational",
         )
@@ -175,12 +217,24 @@ def build_finding_summary(rows: list[dict]) -> dict:
         bucket = str(row.get("triage_bucket") or "other")
         by_bucket[bucket] = by_bucket.get(bucket, 0) + 1
     actionable = sum(by_bucket.get(bucket, 0) for bucket in _ACTIONABLE_BUCKETS)
+    by_tier: dict[str, int] = {}
+    for row in rows:
+        tier = str(row.get("evidence_tier") or "unknown")
+        by_tier[tier] = by_tier.get(tier, 0) + 1
     return {
         "schema": "mumei.audit-finding-summary/v1",
         "total": len(rows),
         "actionable": actionable,
         "non_actionable": len(rows) - actionable,
         "by_bucket": dict(sorted(by_bucket.items())),
+        # Tier counts let consumers separate verified defect evidence from
+        # hypotheses, spec-quality signals and operational noise without
+        # re-implementing the classification. Same derived-projection
+        # discipline as by_bucket: rows and fingerprints are unchanged.
+        "by_tier": {
+            tier: by_tier.get(tier, 0)
+            for tier in sorted(set(EVIDENCE_TIERS) | set(by_tier))
+        },
     }
 
 
@@ -219,6 +273,7 @@ def _finding(
     severity: str,
     confidence: str,
     verification_basis: str,
+    evidence_tier: str,
     message: str,
     triage_bucket: str,
     line: int | None = None,
@@ -229,6 +284,10 @@ def _finding(
         "severity": severity,
         "confidence": confidence,
         "verification_basis": verification_basis,
+        # Additive tier classification of the evidence machinery. Not part of
+        # the fingerprint: reclassifying a tier must never re-open triage or
+        # baseline state for the same underlying finding.
+        "evidence_tier": evidence_tier,
         "message": _redact_message(str(message), [source_file]),
         "source_file": source_file,
         "line": line,
@@ -256,11 +315,47 @@ def _trusted_atom_finding(source_file: str, atom: dict) -> dict:
         severity="warning",
         confidence="high",
         verification_basis="trusted-atom",
+        # A trusted atom is a spec-level decision that weakens assurance —
+        # the atom bypasses verification — so it tiers as a spec-quality
+        # signal, never as defect evidence and never as a coverage
+        # limitation of the extraction machinery.
+        evidence_tier="spec_quality",
         message=message,
         triage_bucket="advisory",
         line=line,
     )
     return row
+
+
+def _violation_tier(message: str, llm_extraction: bool) -> str:
+    """Classify a verification-violation row into an evidence tier.
+
+    Conservative rule: nothing whose evidence chain passed through an
+    unverified model escalates to ``verified_defect_evidence``.
+
+    - Native replay executes the real audited code, so it is verified
+      defect evidence in either lane.
+    - Deterministic static analysis reads the source directly — no model
+      fidelity question exists — so it is verified defect evidence in
+      either lane.
+    - Solver-backed evidence (z3, body-port) is evidence about the
+      extracted model. With a deterministic extraction chain that is what
+      the issue contract calls verified defect evidence; with an
+      LLM-influenced extraction the model's fidelity is itself unverified,
+      so the row is a solver-confirmed defect in an unverified model —
+      a strong ``llm_hypothesis`` about the code, no more.
+    - Tool-startup failures surfaced through the violations channel are
+      operational: nothing about the code was learned.
+    """
+    lowered = message.lower()
+    if lowered.startswith("mumei verify failed to start"):
+        return "environment"
+    basis = _violation_basis(message)
+    if basis in {"native-replay", "deterministic-static-analysis"}:
+        return "verified_defect_evidence"
+    if llm_extraction:
+        return "llm_hypothesis"
+    return "verified_defect_evidence"
 
 
 def _violation_basis(message: str) -> str:
