@@ -99,15 +99,32 @@ statistics. Round outcomes are disjoint by construction:
   into failure counts and never into iteration-quality statistics such as resolution
   rates.
 
-`classify_round_outcome` in the config module enforces this partition fail-closed in
-both directions: generation outcomes are a closed vocabulary pinned to the production
-`REPLACEMENT_GENERATION_OUTCOMES`, and a semantic outcome is returned only when the
-round's generation outcome is `bytes_obtained` **and** the round record carries
-`validation_outcome: validation_completed` — bytes existing is never evidence of
-validation, so round records must pin validation completion explicitly. `pending`,
-`admission_refused_no_call`, and every backend/infrastructure outcome yield no semantic
-outcome regardless of labels attached. Unknown generation or validation vocabulary
-raises rather than silently partitioning. The single-step precedent (#1565) already separates
+Round records carry **three disjoint vocabularies**, never to be conflated:
+
+| vocabulary | values | meaning |
+|---|---|---|
+| generation outcome | `not_justified`, `pending`, `bytes_obtained`, `backend_not_configured`, `backend_failure`, `malformed_or_schema_invalid_output`, `admission_refused_no_call` | what the replacement-generation step did (pinned to production `REPLACEMENT_GENERATION_OUTCOMES`) |
+| validation outcome | `validation_completed`, `validation_not_attempted`, `validation_infrastructure_failure` | whether the obtained bytes actually entered and completed the deterministic validation path |
+| terminal state | the production `TERMINAL_STATES` vocabulary | the loop-level state machine result — never a round generation outcome |
+
+`input_not_established` is a terminal state only. It is deliberately absent from the
+generation vocabulary: series-level accounting counts it in a separate admission-failure
+counter (`ADMISSION_FAILURE_COUNTERS`), disjoint from both semantic and infrastructure
+round statistics. Mixing it into generation outcomes would launder an admission failure
+into round statistics.
+
+`classify_round_outcome` enforces the partition fail-closed in all three dimensions:
+a semantic outcome is returned only when the round's generation outcome is
+`bytes_obtained` **and** the round record carries `validation_outcome:
+validation_completed` — bytes existing is never evidence of validation, so round
+records must pin validation completion explicitly. Unknown generation, validation, or
+semantic vocabulary **raises** rather than silently partitioning. Contradictory records
+— a semantic label attached to `pending`, `admission_refused_no_call`, any
+backend/infrastructure outcome, a `not_justified` round, or bytes without
+`validation_completed` — **raise** as malformed rather than dropping to None: silently
+erasing a contradictory record would make it indistinguishable from an honest
+infrastructure round, which is exactly the laundering channel this partition exists to
+close. The single-step precedent (#1565) already separates
 `not_measurable` rows from headline denominators; multi-round aggregation extends the
 same discipline per round.
 

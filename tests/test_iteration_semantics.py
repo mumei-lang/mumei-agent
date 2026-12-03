@@ -155,7 +155,15 @@ class TestBurdenUndercounting:
 class TestAggregationDiscipline:
     def test_infrastructure_rounds_have_no_semantic_outcome(self):
         for gen in ("backend_not_configured", "backend_failure", "malformed_or_schema_invalid_output"):
-            assert classify_round_outcome(gen, semantic_outcome="validated_replacement") is None
+            assert classify_round_outcome(gen) is None
+
+    def test_infrastructure_round_with_semantic_label_raises(self):
+        # a semantic label on a round that never entered the validation path is a
+        # contradictory, malformed record — never silently dropped
+        import pytest
+        for gen in ("backend_not_configured", "backend_failure", "malformed_or_schema_invalid_output"):
+            with pytest.raises(ValueError):
+                classify_round_outcome(gen, semantic_outcome="validated_replacement")
 
     def test_validated_rounds_keep_semantic_outcome(self):
         assert classify_round_outcome(
@@ -180,31 +188,44 @@ class TestAggregationDiscipline:
                                    semantic_outcome="validated_replacement")
 
     def test_pending_and_admission_refused_never_semantic(self):
-        # production-vocabulary pins: bytes existing without a validation path entry is nothing
+        import pytest
         for gen in ("pending", "admission_refused_no_call"):
-            assert classify_round_outcome(gen, validation_outcome="validation_completed",
-                                          semantic_outcome="validated_replacement") is None
+            assert classify_round_outcome(gen, validation_outcome="validation_completed") is None
+            # contradictory: semantic label on a round with no validation-path entry
+            with pytest.raises(ValueError):
+                classify_round_outcome(gen, validation_outcome="validation_completed",
+                                       semantic_outcome="validated_replacement")
 
     def test_unvalidated_bytes_get_no_semantic_label(self):
         # bytes_obtained alone never means validated — unvalidated bytes launder nothing
         for vo in (None, "validation_not_attempted", "validation_infrastructure_failure"):
-            assert classify_round_outcome("bytes_obtained", validation_outcome=vo,
-                                          semantic_outcome="validated_replacement") is None
+            assert classify_round_outcome("bytes_obtained", validation_outcome=vo) is None
+
+    def test_semantic_label_without_validation_completed_raises(self):
+        import pytest
+        for vo in (None, "validation_not_attempted", "validation_infrastructure_failure"):
+            with pytest.raises(ValueError):
+                classify_round_outcome("bytes_obtained", validation_outcome=vo,
+                                       semantic_outcome="validated_replacement")
 
     def test_every_production_generation_outcome_mapped(self):
-        # the full closed vocabulary is partitioned — none of them raise, none leak
+        # the full closed vocabulary is partitioned — none raise without labels, none leak
         for gen in ("not_justified", "pending", "bytes_obtained", "backend_not_configured",
                     "backend_failure", "malformed_or_schema_invalid_output", "admission_refused_no_call"):
-            result = classify_round_outcome(gen, validation_outcome="validation_completed",
-                                            semantic_outcome="validated_replacement")
+            result = classify_round_outcome(gen, validation_outcome="validation_completed")
             if gen == "bytes_obtained":
-                assert result == "validated_replacement"
+                assert result is None  # validated but unlabeled contributes nothing
+            elif gen == "not_justified":
+                assert result == "not_justified"
             else:
                 assert result is None, gen
 
-    def test_unknown_semantic_vocabulary_fail_closed(self):
-        assert classify_round_outcome("bytes_obtained", validation_outcome="validation_completed",
-                                      semantic_outcome="proven_correct") is None
+    def test_unknown_semantic_vocabulary_raises(self):
+        # unknown semantic vocabulary must surface as malformed, not vanish into None
+        import pytest
+        with pytest.raises(ValueError):
+            classify_round_outcome("bytes_obtained", validation_outcome="validation_completed",
+                                   semantic_outcome="proven_correct")
 
     def test_input_not_established_is_not_generation_vocabulary(self):
         import pytest
@@ -213,4 +234,9 @@ class TestAggregationDiscipline:
 
     def test_not_justified_is_semantic_by_itself(self):
         assert classify_round_outcome("not_justified", semantic_outcome="not_justified") == "not_justified"
-        assert classify_round_outcome("not_justified", semantic_outcome="validated_replacement") is None
+        assert classify_round_outcome("not_justified") == "not_justified"
+
+    def test_not_justified_with_validated_label_raises(self):
+        import pytest
+        with pytest.raises(ValueError):
+            classify_round_outcome("not_justified", semantic_outcome="validated_replacement")

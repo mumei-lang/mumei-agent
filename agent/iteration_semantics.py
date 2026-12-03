@@ -49,6 +49,12 @@ INFRASTRUCTURE_ROUND_OUTCOMES = frozenset({
     "backend_not_configured",
     "backend_failure",
     "malformed_or_schema_invalid_output",
+})
+
+# `input_not_established` is a terminal state (admission side), never a generation
+# outcome. Series-level accounting counts it in a separate admission-failure counter,
+# disjoint from both semantic and infrastructure round statistics.
+ADMISSION_FAILURE_COUNTERS = frozenset({
     "input_not_established",
 })
 
@@ -234,26 +240,42 @@ def classify_round_outcome(
     """Aggregation discipline, fail-closed in both vocabularies.
 
     Returns the semantic outcome only for rounds that provably entered and completed
-    the deterministic validation path; None for everything else (infrastructure and
-    non-semantic rounds aggregate only into their own counts, never into
-    iteration-quality statistics). Raises ValueError on unknown generation or
-    validation vocabulary — malformed round records are never silently partitioned.
+    the deterministic validation path; None for infrastructure/non-semantic rounds
+    carrying no semantic label. Raises ValueError on unknown vocabulary in any of the
+    three dimensions, and on contradictory records (semantic labels attached to rounds
+    that never entered the validation path) — malformed round records are never
+    silently partitioned or silently dropped.
     """
     if generation_outcome not in GENERATION_OUTCOMES:
         raise ValueError(f"unknown generation outcome {generation_outcome!r} — round record malformed")
     if validation_outcome is not None and validation_outcome not in VALIDATION_OUTCOMES:
         raise ValueError(f"unknown validation outcome {validation_outcome!r} — round record malformed")
+    if semantic_outcome is not None and semantic_outcome not in SEMANTIC_ROUND_OUTCOMES:
+        raise ValueError(f"unknown semantic outcome {semantic_outcome!r} — round record malformed")
 
     if generation_outcome == "not_justified":
         # a semantic determination by itself: machine evidence did not justify iteration
-        return "not_justified" if semantic_outcome == "not_justified" else None
-    if generation_outcome in ("pending", "admission_refused_no_call"):
-        return None
-    if generation_outcome in ("backend_not_configured", "backend_failure", "malformed_or_schema_invalid_output"):
+        if semantic_outcome == "not_justified":
+            return "not_justified"
+        if semantic_outcome is not None:
+            raise ValueError(
+                f"contradictory round record: not_justified generation cannot carry {semantic_outcome!r}"
+            )
+        return "not_justified"
+    if generation_outcome in ("pending", "admission_refused_no_call",
+                              "backend_not_configured", "backend_failure", "malformed_or_schema_invalid_output"):
+        if semantic_outcome is not None:
+            raise ValueError(
+                f"contradictory round record: {generation_outcome} cannot carry semantic outcome "
+                f"{semantic_outcome!r} — no validation-path entry exists"
+            )
         return None
     # bytes_obtained: semantic outcome only when validation actually completed
     if validation_outcome != "validation_completed":
+        if semantic_outcome is not None:
+            raise ValueError(
+                f"contradictory round record: semantic outcome {semantic_outcome!r} without "
+                "validation_completed — unvalidated bytes carry no semantic evidence"
+            )
         return None
-    if semantic_outcome in SEMANTIC_ROUND_OUTCOMES - {"not_justified"}:
-        return semantic_outcome
-    return None
+    return semantic_outcome
