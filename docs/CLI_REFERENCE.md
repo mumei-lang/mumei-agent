@@ -28,6 +28,7 @@ A bare `python -m agent <file>` invocation uses `heal` mode. The `mumei-heal`,
 | `extract-spec` | 22 | Extract Mumei specifications from natural language text. Optionally generate and verify code in one step. |
 | `mine-requirements` | 2 | Mine atomic requirement candidates from Markdown/plain text. Output is discovery input for human review, not approved specification. |
 | `discover-spec` | 4 | Run the Specification Discovery pipeline: mine requirement candidates, acquire a spec, emit the traceability artifact. Output is discovery evidence requiring human review, not approved specification. |
+| `refine-review` | 5 | Diff two requirement traceability revisions into a specification refinement review artifact. Report-only: review evidence, not approval. |
 | `validate-spec` | 6 | Validate natural-language specifications for logical health. |
 | `validate-spec-artifact` | 7 | Emit the additive mumei-agent.spec-validation/v1 artifact: consistency, vacuity and adequacy-boundary checks for a .mm specification or an extraction fixture. |
 | `validate-contract-fidelity` | 5 | Emit the additive mumei-agent.contract-fidelity/v1 artifact: report-only assessment of whether contracts are strong enough to represent intent. |
@@ -384,6 +385,21 @@ Run the Specification Discovery pipeline: mine requirement candidates, acquire a
 | `--output-dir` | `<OUTPUT_DIR>` | yes | — | Directory receiving requirements.json, spec.json and traceability.json |
 | `--spec-file` | `<SPEC_FILE>` | no | — | Deterministic path: use this existing forge task spec instead of LLM extraction |
 | `--reviewed-requirements` | `<REVIEWED_REQUIREMENTS>` | no | — | Reviewer-controlled JSON overlay supplying clause links for mined candidates |
+
+
+## `mumei-agent refine-review`
+
+Diff two requirement traceability revisions into a specification refinement review artifact. Report-only: review evidence, not approval.
+
+### Options
+
+| Option | Value | Required | Default | Description |
+|---|---|---|---|---|
+| `--before` | `<BEFORE>` | yes | — | Base traceability artifact (JSON) |
+| `--after` | `<AFTER>` | yes | — | Target traceability artifact (JSON) |
+| `--output` | `<OUTPUT>` | yes | — | Output path for the refinement review artifact (report-only) |
+| `--rationales` | `<RATIONALES>` | no | — | Optional JSON object mapping requirement ids to rationale strings |
+| `--approvals` | `<APPROVALS>` | no | — | Optional JSON object mapping requirement ids to approval objects |
 
 
 ## `mumei-agent validate-spec`

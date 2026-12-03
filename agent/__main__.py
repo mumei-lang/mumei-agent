@@ -16,6 +16,7 @@ _SUBCOMMANDS = {
     "extract-spec",
     "mine-requirements",
     "discover-spec",
+    "refine-review",
     "validate-spec",
     "validate-spec-artifact",
     "validate-contract-fidelity",
@@ -323,6 +324,20 @@ def main() -> None:
         discovery_build_parser(parser)
         args = parser.parse_args(argv[1:])
         discovery_main(args)
+    elif command == "refine-review":
+        import argparse
+        from agent.spec_refinement_review import build_parser as refine_build_parser, main as refine_main
+
+        parser = argparse.ArgumentParser(
+            prog="python -m agent refine-review",
+            description=(
+                "Diff two requirement traceability revisions into a specification "
+                "refinement review artifact. Report-only: review evidence, not approval."
+            ),
+        )
+        refine_build_parser(parser)
+        args = parser.parse_args(argv[1:])
+        refine_main(args)
     elif command == "validate-spec":
         import argparse
         from agent.cross_validation import (
