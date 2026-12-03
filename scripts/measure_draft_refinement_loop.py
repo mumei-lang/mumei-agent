@@ -205,15 +205,20 @@ def tabulate(report: dict) -> dict:
     def is_correct_behavior(row):
         return row.get("buggy_outcome") == "refuted" and row.get("fixed_outcome") == "proven"
 
-    def loop_flagged(row):
+    def routed_to_review(row):
+        """Honest semantics: contradiction/vacuity candidates are reviewable
+        proposals and no_progress/human_decision_required terminals mean the
+        loop cannot progress without a human — neither is a defect verdict.
+        What they measure is routing-to-review: the draft cannot be internally
+        certified clean by machine evidence, so a reviewer must look at it."""
         return bool(row.get("contradiction_or_vacuity_candidates")) or row.get("terminal_state") in ("no_progress", "human_decision_required")
 
     fa_rows = [r for r in rows if is_false_acceptance(r)]
     correct_rows = [r for r in rows if is_correct_behavior(r)]
 
-    fa_flagged = [r for r in fa_rows if loop_flagged(r)]
-    fp_rows = [r for r in correct_rows if loop_flagged(r)]
-    both_right_cases = {r["id"] for r in fa_flagged} - {r["id"] for r in fp_rows}
+    fa_routed = [r for r in fa_rows if routed_to_review(r)]
+    correct_routed = [r for r in correct_rows if routed_to_review(r)]
+    both_right_cases = {r["id"] for r in fa_routed} - {r["id"] for r in correct_routed}
 
     terminal_dist: dict[str, int] = {}
     warning_dist: dict[str, int] = {}
@@ -231,15 +236,21 @@ def tabulate(report: dict) -> dict:
         "harness_defect_count": len(harness_defects),
         "harness_defects": [{"id": r.get("id"), "run": r.get("run"), "defect": r.get("harness_defect")} for r in harness_defects],
         "false_acceptances_in_benchmark": len(fa_rows),
-        "false_acceptances_flagged_by_loop": len(fa_flagged),
-        "false_positive_count": len(fp_rows),
-        "false_positive_cases": sorted({r["id"] for r in fp_rows}),
+        "false_acceptances_routed_to_review": len(fa_routed),
+        "correct_behavior_routed_to_review_count": len(correct_routed),
+        "correct_behavior_routed_to_review_cases": sorted({r["id"] for r in correct_routed}),
+        "routing_is_not_detection": (
+            "routing-to-review is NOT defect detection or rejection: candidates are reviewable "
+            "proposals and terminals are iteration-honesty states — a routed draft is review work, "
+            "never a positive defect classification. Rejection-rate or detection-rate readings of "
+            "these numbers are category errors"
+        ),
         "both_right_case_count": len(both_right_cases),
         "proof_attempt_reachability": reachability,
         "terminal_state_distribution": terminal_dist,
         "warning_distribution": warning_dist,
         "iteration_counts": {"mean": 0.0, "max": 0, "note": "single-pass measurement — replacement iteration never fabricated"},
-        "draft_rejection_rate": (len([r for r in rows if loop_flagged(r)]) / len(rows)) if rows else None,
+        "routed_to_review_rate": (len([r for r in rows if routed_to_review(r)]) / len(rows)) if rows else None,
         "reviewer_burden": {
             "draft_versions_per_case": 1,
             "changed_clauses": 0,
@@ -260,8 +271,8 @@ def compare_baseline(current: dict, baseline: dict) -> dict:
     same schema. Never rewrites baseline expectations; deltas are evidence,
     not pass/fail gates."""
     keys = [
-        "false_acceptances_flagged_by_loop",
-        "false_positive_count",
+        "false_acceptances_routed_to_review",
+        "correct_behavior_routed_to_review_count",
         "both_right_case_count",
         "sample_size",
     ]

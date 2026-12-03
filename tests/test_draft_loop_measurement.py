@@ -66,15 +66,16 @@ class TestTabulateHonesty:
         ]
         tables = tabulate({"rows": rows})
         assert tables["false_acceptances_in_benchmark"] == 1
-        assert tables["false_acceptances_flagged_by_loop"] == 1
-        assert tables["false_positive_count"] == 0
+        assert tables["false_acceptances_routed_to_review"] == 1
+        assert tables["correct_behavior_routed_to_review_count"] == 0
+        assert "category errors" in tables["routing_is_not_detection"]
         assert tables["both_right_case_count"] == 1
 
-    def test_false_positive_counted_not_hidden(self) -> None:
+    def test_correct_behavior_routing_counted_not_hidden(self) -> None:
         rows = [self._row(id="fp", buggy="refuted", fixed="proven", terminal="no_progress", cvc=1)]
         tables = tabulate({"rows": rows})
-        assert tables["false_positive_count"] == 1
-        assert "fp" in tables["false_positive_cases"]
+        assert tables["correct_behavior_routed_to_review_count"] == 1
+        assert "fp" in tables["correct_behavior_routed_to_review_cases"]
         # negative results stay visible — honesty notes are pinned
         assert any("negative results" in n for n in tables["honesty_notes"])
 
@@ -93,11 +94,11 @@ class TestTabulateHonesty:
 
 class TestBaselineComparison:
     def test_deltas_evidence_not_gates(self) -> None:
-        current = {"false_acceptances_flagged_by_loop": 3, "false_positive_count": 2, "sample_size": 10}
-        baseline = {"schema": "x", "false_acceptances_flagged_by_loop": 1, "false_positive_count": 2, "sample_size": 10}
+        current = {"false_acceptances_routed_to_review": 3, "correct_behavior_routed_to_review_count": 2, "sample_size": 10}
+        baseline = {"schema": "x", "false_acceptances_routed_to_review": 1, "correct_behavior_routed_to_review_count": 2, "sample_size": 10}
         comparison = compare_baseline(current, baseline)
-        assert comparison["deltas"]["false_acceptances_flagged_by_loop"]["delta"] == 2
-        assert comparison["deltas"]["false_positive_count"]["delta"] == 0
+        assert comparison["deltas"]["false_acceptances_routed_to_review"]["delta"] == 2
+        assert comparison["deltas"]["correct_behavior_routed_to_review_count"]["delta"] == 0
 
 
 class TestPinningAndBoundaries:

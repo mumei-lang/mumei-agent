@@ -19583,10 +19583,7 @@
   "solver": true,
   "tables": {
     "both_right_case_count": 3,
-    "draft_rejection_rate": 0.5305164319248826,
-    "false_acceptances_flagged_by_loop": 7,
-    "false_acceptances_in_benchmark": 13,
-    "false_positive_cases": [
+    "correct_behavior_routed_to_review_cases": [
       "GO01-D06",
       "GO02-D02",
       "GO03-D06",
@@ -19623,7 +19620,9 @@
       "TS03-D03",
       "TS03-D04"
     ],
-    "false_positive_count": 88,
+    "correct_behavior_routed_to_review_count": 88,
+    "false_acceptances_in_benchmark": 13,
+    "false_acceptances_routed_to_review": 7,
     "harness_defect_count": 1,
     "harness_defects": [
       {
@@ -19656,6 +19655,8 @@
       "total_candidates": 75,
       "unresolved_proxy": 26
     },
+    "routed_to_review_rate": 0.5305164319248826,
+    "routing_is_not_detection": "routing-to-review is NOT defect detection or rejection: candidates are reviewable proposals and terminals are iteration-honesty states \u2014 a routed draft is review work, never a positive defect classification. Rejection-rate or detection-rate readings of these numbers are category errors",
     "sample_size": 213,
     "terminal_state_distribution": {
       "input_not_established": 51,

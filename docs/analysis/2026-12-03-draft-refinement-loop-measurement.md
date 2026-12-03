@@ -85,3 +85,24 @@ terminal/candidate flagging — definitions differ and are not interchangeable.
 - no LLM backend calls, no network access
 - no acceptance-rate chasing: the 88-row false-positive result is reported
   at full prominence, not buried
+
+## Correction (post-merge review verification)
+
+Independent verification requested by reviewer found a **category error in
+the original framing**: `loop_flagged`/`draft_rejection_rate` treated
+contradiction/vacuity candidates and `no_progress`/`human_decision_required`
+terminals as defect rejection. They are not: candidates are reviewable
+proposals and those terminals are iteration-honesty states. The loop never
+positively classifies any draft as defective. Corrected vocabulary:
+
+- `false_acceptances_flagged_by_loop` → `false_acceptances_routed_to_review`
+- `false_positive_count` → `correct_behavior_routed_to_review_count`
+- `draft_rejection_rate` → `routed_to_review_rate`
+
+The numbers are unchanged (same rows, same terminal evidence) — what changes
+is what they mean: **routing-to-review burden, not detection**. Read
+honestly, the measurement shows the loop routes 53% of drafts to human
+review including correct ones — reviewer burden is high and non-selective
+in single pass, which is the same substantive negative result without the
+category error. The committed JSON report has been regenerated with the
+corrected vocabulary; the numeric content is identical.
