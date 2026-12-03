@@ -30,6 +30,7 @@ A bare `python -m agent <file>` invocation uses `heal` mode. The `mumei-heal`,
 | `discover-spec` | 4 | Run the Specification Discovery pipeline: mine requirement candidates, acquire a spec, emit the traceability artifact. Output is discovery evidence requiring human review, not approved specification. |
 | `validate-spec` | 6 | Validate natural-language specifications for logical health. |
 | `validate-spec-artifact` | 7 | Emit the additive mumei-agent.spec-validation/v1 artifact: consistency, vacuity and adequacy-boundary checks for a .mm specification or an extraction fixture. |
+| `validate-contract-fidelity` | 5 | Emit the additive mumei-agent.contract-fidelity/v1 artifact: report-only assessment of whether contracts are strong enough to represent intent. |
 | `validate-code` | 7 | Infer and verify contracts from existing code (Python, Rust, TypeScript, Go, Solidity). |
 | `validate-spec-to-code` | 8 | Detect missing implementation constraints and report the spec constraint to code line relationship. |
 | `validate-code-to-spec` | 8 | Detect spec drift by comparing changed code to specs. |
@@ -416,6 +417,21 @@ Emit the additive mumei-agent.spec-validation/v1 artifact: consistency, vacuity 
 | `--solver` | — | no | True | — |
 | `--no-solver` | — | no | True | Skip solver-backed checks; they report not_checkable explicitly. |
 | `--output` | `<OUTPUT>` | no | — | Write the artifact JSON here instead of stdout. |
+
+
+## `mumei-agent validate-contract-fidelity`
+
+Emit the additive mumei-agent.contract-fidelity/v1 artifact: report-only assessment of whether contracts are strong enough to represent intent.
+
+### Options
+
+| Option | Value | Required | Default | Description |
+|---|---|---|---|---|
+| `--contracts-json` | `<CONTRACTS_JSON>` | yes | — | Contract fixture: list of {name, provenance, atoms}. |
+| `--spec-validation-json` | `<SPEC_VALIDATION_JSON>` | no | — | mumei-agent.spec-validation/v1 artifact (optional — absence is explicit not_established). |
+| `--traceability-json` | `<TRACEABILITY_JSON>` | no | — | mumei-agent.requirement-traceability/v1 artifact (optional). |
+| `--mutations-json` | `<MUTATIONS_JSON>` | no | — | Mutation evidence list (optional). |
+| `--output` | `<OUTPUT>` | no | — | Write artifact JSON here instead of stdout. |
 
 
 ## `mumei-agent validate-code`

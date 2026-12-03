@@ -1,0 +1,20 @@
+[
+  {
+    "mutation_id": "mut-off-by-one",
+    "description": "boundary shifted by one",
+    "should_reject": true,
+    "observed": "rejected",
+    "atoms": [
+      "increment"
+    ]
+  },
+  {
+    "mutation_id": "mut-sign-flip",
+    "description": "comparison inverted",
+    "should_reject": true,
+    "observed": "rejected",
+    "atoms": [
+      "increment"
+    ]
+  }
+]
