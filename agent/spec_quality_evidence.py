@@ -223,6 +223,13 @@ def assess_draft_refinement_loop(path: Path | None) -> dict[str, Any]:
             entry["verified"] = False
             draft_bindings.append(entry)
             continue
+        # consumption-side fail-closed: never read outside the evidence dir,
+        # even if a malformed or malicious report slipped past production
+        if vpath.startswith("/") or ".." in vpath.split("/") or "discover-spec-" in vpath:
+            unresolvable.append(f"draft_versions[{index}]: path {vpath!r} is not a stable output-relative path — refusing to read outside the evidence directory")
+            entry["verified"] = False
+            draft_bindings.append(entry)
+            continue
         try:
             actual = hashlib.sha256((base / vpath).read_bytes()).hexdigest()
         except OSError:
@@ -265,6 +272,19 @@ def assess_draft_refinement_loop(path: Path | None) -> dict[str, Any]:
             doc = json.loads(target.read_bytes())
         except (OSError, ValueError):
             return {"present": True, "resolvable": False, "path": ref["path"]}
+        # fail-closed malformed input handling: burden counts are evidence only
+        # from canonically valid candidates artifacts — never from wrong-schema
+        # or malformed-shape content
+        from agent.spec_refinement_candidates import validate_candidates_artifact
+
+        validation_problems = validate_candidates_artifact(doc)
+        if validation_problems:
+            return {
+                "present": True,
+                "resolvable": False,
+                "path": ref["path"],
+                "validation_failure": validation_problems[0],
+            }
         candidates = doc.get("candidates") or []
         kinds = [c.get("kind") for c in candidates if isinstance(c, dict)]
         return {
