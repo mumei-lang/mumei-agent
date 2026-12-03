@@ -61,7 +61,10 @@ class TestTabulateHonesty:
 
     def test_false_acceptance_detection(self) -> None:
         rows = [
-            self._row(id="fa-case", buggy="proven", terminal="no_progress", cvc=1),
+            self._row(id="fa-case", run=1, buggy="proven", terminal="no_progress", cvc=1),
+            # a correct-behavior row must exist for the same case — otherwise
+            # discrimination is unprovable and the case is honestly excluded
+            self._row(id="fa-case", run=2, buggy="refuted", fixed="proven"),
             self._row(id="good-case", buggy="refuted", fixed="proven"),
         ]
         tables = tabulate({"rows": rows})
@@ -69,7 +72,8 @@ class TestTabulateHonesty:
         assert tables["false_acceptances_routed_to_review"] == 1
         assert tables["correct_behavior_routed_to_review_count"] == 0
         assert "category errors" in tables["routing_is_not_detection"]
-        assert tables["both_right_case_count"] == 1
+        assert tables["discriminatory_routing_case_count"] == 1
+        assert "NOT the benchmark" in tables["discriminatory_routing_definition"]
 
     def test_correct_behavior_routing_counted_not_hidden(self) -> None:
         rows = [self._row(id="fp", buggy="refuted", fixed="proven", terminal="no_progress", cvc=1)]
@@ -144,3 +148,50 @@ class TestPinningAndBoundaries:
         tables = tabulate(report)
         assert tables["sample_size"] == 3
         assert "terminal_state_distribution" in tables
+
+
+class TestDiscriminatoryRoutingDefinition:
+    def _row(self, id, run, buggy, fixed, terminal, cvc):
+        return {
+            "id": id, "run": run, "buggy_outcome": buggy, "fixed_outcome": fixed,
+            "terminal_state": terminal, "contradiction_or_vacuity_candidates": cvc,
+            "candidate_count": cvc, "human_decision_items": 0, "lowering": "reached",
+            "weak_clause_checks": [], "iterations": 0, "draft_versions": 1, "changed_clauses": 0,
+        }
+
+    def test_cases_without_correct_rows_excluded(self) -> None:
+        """A case whose FA rows are routed but which has NO correct-behavior
+        rows at all is not discriminatory — routing nothing there proves nothing."""
+        rows = [
+            # fa-only case: buggy proven in all runs — no correct rows exist
+            self._row("fa-only", 1, "proven", "inconclusive", "no_progress", 1),
+            self._row("fa-only", 2, "proven", "inconclusive", "no_progress", 1),
+        ]
+        tables = tabulate({"rows": rows})
+        assert tables["discriminatory_routing_case_count"] == 0
+        assert "fa-only" not in tables["discriminatory_routing_cases"]
+
+    def test_correct_rows_routed_disqualifies(self) -> None:
+        rows = [
+            self._row("c", 1, "proven", "refuted", "no_progress", 1),   # FA row routed
+            self._row("c", 2, "refuted", "proven", "no_progress", 1),   # correct row ALSO routed
+        ]
+        tables = tabulate({"rows": rows})
+        assert tables["discriminatory_routing_case_count"] == 0
+
+    def test_clean_discrimination_counted(self) -> None:
+        rows = [
+            self._row("c", 1, "proven", "refuted", "no_progress", 1),       # FA row routed
+            self._row("c", 2, "refuted", "proven", "draft_candidate_for_review", 0),  # correct row not routed
+        ]
+        tables = tabulate({"rows": rows})
+        assert tables["discriminatory_routing_case_count"] == 1
+        assert "c" in tables["discriminatory_routing_cases"]
+
+    def test_not_benchmark_both_right(self) -> None:
+        """A case CAN be benchmark both-right-labeled per-row yet the metric
+        is case-level discriminatory routing — different concept, pinned in
+        the machine-readable definition."""
+        tables = tabulate({"rows": []})
+        assert "NOT the benchmark" in tables["discriminatory_routing_definition"]
+        assert "both-right" in tables["discriminatory_routing_definition"]

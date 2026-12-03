@@ -99,10 +99,18 @@ positively classifies any draft as defective. Corrected vocabulary:
 - `false_positive_count` → `correct_behavior_routed_to_review_count`
 - `draft_rejection_rate` → `routed_to_review_rate`
 
-The numbers are unchanged (same rows, same terminal evidence) — what changes
-is what they mean: **routing-to-review burden, not detection**. Read
-honestly, the measurement shows the loop routes 53% of drafts to human
-review including correct ones — reviewer burden is high and non-selective
-in single pass, which is the same substantive negative result without the
-category error. The committed JSON report has been regenerated with the
-corrected vocabulary; the numeric content is identical.
+The routing numbers are unchanged (7 FA rows routed, 88 correct-behavior
+rows routed, 0.531 routing rate) — what changes is what they mean:
+**routing-to-review burden, not detection**.
+
+A second correction followed on review: `both_right_cases` conflated the
+benchmark's both-right outcome label with a case-level discrimination
+claim. It is now `discriminatory_routing_cases`, machine-readably defined
+as: at least one false-acceptance row routed AND at least one
+correct-behavior row existing for the case AND no correct-behavior row
+routed (cases without correct-behavior rows are excluded — routing nothing
+there proves nothing). **This changes the number honestly: 3 → 0.** Under
+the strict definition no case in the benchmark demonstrates discriminatory
+routing in single pass — every case whose false acceptances are routed
+also has correct-behavior rows routed. The substantive negative result
+strengthens rather than weakens: single-pass routing is non-selective.

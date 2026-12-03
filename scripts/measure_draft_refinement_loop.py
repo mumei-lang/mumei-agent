@@ -218,7 +218,17 @@ def tabulate(report: dict) -> dict:
 
     fa_routed = [r for r in fa_rows if routed_to_review(r)]
     correct_routed = [r for r in correct_rows if routed_to_review(r)]
-    both_right_cases = {r["id"] for r in fa_routed} - {r["id"] for r in correct_routed}
+    # Discriminatory routing — honestly defined, NOT benchmark both-right:
+    # a case where (a) at least one false-acceptance row is routed to review,
+    # (b) at least one correct-behavior row EXISTS for the case (cases without
+    # any correct-behavior rows cannot demonstrate discrimination at all), and
+    # (c) no correct-behavior row is routed. Cases failing (b) are excluded —
+    # routing nothing there proves nothing.
+    cases_with_correct_rows = {r["id"] for r in correct_rows}
+    discriminatory_routing_cases = {
+        r["id"] for r in fa_routed
+        if r["id"] in cases_with_correct_rows
+    } - {r["id"] for r in correct_routed}
 
     terminal_dist: dict[str, int] = {}
     warning_dist: dict[str, int] = {}
@@ -245,7 +255,16 @@ def tabulate(report: dict) -> dict:
             "never a positive defect classification. Rejection-rate or detection-rate readings of "
             "these numbers are category errors"
         ),
-        "both_right_case_count": len(both_right_cases),
+        "discriminatory_routing_cases": sorted(discriminatory_routing_cases),
+        "discriminatory_routing_case_count": len(discriminatory_routing_cases),
+        "discriminatory_routing_definition": (
+            "cases where at least one false-acceptance row is routed to review AND at least one "
+            "correct-behavior row exists for the case AND no correct-behavior row is routed — "
+            "NOT the benchmark's both-right outcome label (buggy refuted + fixed proven); cases "
+            "without any correct-behavior rows are excluded because routing nothing there proves "
+            "nothing. This is a strict case-level criterion: row-level partial discrimination "
+            "within a case is not counted"
+        ),
         "proof_attempt_reachability": reachability,
         "terminal_state_distribution": terminal_dist,
         "warning_distribution": warning_dist,
@@ -273,7 +292,7 @@ def compare_baseline(current: dict, baseline: dict) -> dict:
     keys = [
         "false_acceptances_routed_to_review",
         "correct_behavior_routed_to_review_count",
-        "both_right_case_count",
+        "discriminatory_routing_case_count",
         "sample_size",
     ]
     deltas = {}

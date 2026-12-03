@@ -19582,7 +19582,6 @@
   "schema": "mumei-agent.draft-refinement-loop-measurement/v1",
   "solver": true,
   "tables": {
-    "both_right_case_count": 3,
     "correct_behavior_routed_to_review_cases": [
       "GO01-D06",
       "GO02-D02",
@@ -19621,6 +19620,9 @@
       "TS03-D04"
     ],
     "correct_behavior_routed_to_review_count": 88,
+    "discriminatory_routing_case_count": 0,
+    "discriminatory_routing_cases": [],
+    "discriminatory_routing_definition": "cases where at least one false-acceptance row is routed to review AND at least one correct-behavior row exists for the case AND no correct-behavior row is routed \u2014 NOT the benchmark's both-right outcome label (buggy refuted + fixed proven); cases without any correct-behavior rows are excluded because routing nothing there proves nothing. This is a strict case-level criterion: row-level partial discrimination within a case is not counted",
     "false_acceptances_in_benchmark": 13,
     "false_acceptances_routed_to_review": 7,
     "harness_defect_count": 1,
