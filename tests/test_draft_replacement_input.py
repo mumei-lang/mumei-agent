@@ -1,0 +1,279 @@
+"""#1551 bounded LLM-assisted replacement input — fake/mocked LLM, no network."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+from agent.draft_replacement_input import (
+    BOUNDARY,
+    PROHIBITIONS,
+    build_messages,
+    build_replacement_input,
+    extract_draft_bytes,
+    iteration_justified,
+    request_replacement,
+    validate_replacement_input_artifact,
+)
+from agent.spec_discovery import build_parser, main
+
+SECRET_SENTINEL = "sk-test-obviously-fake-sentinel-value-1551"
+
+
+def _validation_with_contradiction() -> dict:
+    return {
+        "schema": "mumei-agent.spec-validation/v1",
+        "atoms": [{"atom": "transfer", "checks": {"contradiction": {"status": "fail", "findings": ["requires clause is self-contradictory"]}}}],
+    }
+
+
+def _candidates() -> dict:
+    return {"schema": "mumei-agent.spec-refinement-candidates/v1",
+            "candidates": [{"atom": "transfer", "kind": "resolve_contradiction", "clause": "requires", "rationale": "contradiction evidence",
+                            "proposed_clause_text": None, "evidence_refs": []}]}
+
+
+class FakeProvider:
+    def __init__(self, output: str, fail: bool = False) -> None:
+        self.output = output
+        self.fail = fail
+        self.calls: list[list[dict]] = []
+
+    def complete(self, messages, model: str) -> str:
+        self.calls.append(messages)
+        if self.fail:
+            raise RuntimeError("backend exploded")
+        return self.output
+
+
+class TestArtifact:
+    def test_artifact_quotes_evidence_and_prohibitions(self) -> None:
+        artifact = build_replacement_input(
+            draft_bytes=b'{"atoms": []}', validation=_validation_with_contradiction(),
+            candidates=_candidates(), classification=None, created_at="now",
+        )
+        assert validate_replacement_input_artifact(artifact) == []
+        assert artifact["iteration_justified"] is True
+        assert artifact["prohibitions"] == list(PROHIBITIONS)
+        assert artifact["boundary"] == BOUNDARY
+        findings = artifact["machine_evidence"]["validation"]["quoted_findings"]
+        assert any("self-contradictory" in f["finding"] for f in findings)
+        assert artifact["machine_evidence"]["refinement_candidates"]["quoted_candidates"][0]["kind"] == "resolve_contradiction"
+
+    def test_clean_draft_not_justified(self) -> None:
+        justified, reason = iteration_justified({"candidates": []})
+        assert justified is False and "not justified" in reason
+        justified, _ = iteration_justified(None)
+        assert justified is False
+        # non-contradiction/vacuity kinds do not justify either
+        justified, _ = iteration_justified({"candidates": [{"kind": "human_decision_required"}]})
+        assert justified is False
+
+    def test_validator_rejects_weakened_prohibitions(self) -> None:
+        artifact = build_replacement_input(
+            draft_bytes=b"{}", validation=_validation_with_contradiction(),
+            candidates=_candidates(), classification=None, created_at="now",
+        )
+        artifact["prohibitions"] = artifact["prohibitions"][:-1]
+        assert any("prohibitions" in p for p in validate_replacement_input_artifact(artifact))
+        artifact2 = build_replacement_input(
+            draft_bytes=b"{}", validation=_validation_with_contradiction(),
+            candidates=_candidates(), classification=None, created_at="now",
+        )
+        artifact2["boundary"] = "weakened"
+        assert validate_replacement_input_artifact(artifact2)
+
+
+class TestExtraction:
+    def test_valid_output_extracted(self) -> None:
+        out = extract_draft_bytes(json.dumps({"atoms": [{"name": "t", "requires": "x > 0", "ensures": "y", "effects": []}]}))
+        assert out is not None
+        assert json.loads(out)["atoms"][0]["name"] == "t"
+
+    def test_markdown_fence_stripped(self) -> None:
+        out = extract_draft_bytes('```json\n{"atoms": [{"name": "t", "requires": "x", "ensures": "y"}]}\n```')
+        assert out is not None
+
+    def test_malformed_output_fails_closed(self) -> None:
+        assert extract_draft_bytes("not json at all") is None
+        assert extract_draft_bytes("") is None
+        assert extract_draft_bytes('{"no_atoms": true}') is None
+        assert extract_draft_bytes('{"atoms": []}') is None
+
+    def test_schema_invalid_atoms_fail_closed(self) -> None:
+        assert extract_draft_bytes(json.dumps({"atoms": [{"requires": "x", "ensures": "y"}]})) is None  # no name
+        assert extract_draft_bytes(json.dumps({"atoms": [{"name": "t"}]})) is None  # missing clauses
+        assert extract_draft_bytes(json.dumps({"atoms": ["just a string"]})) is None
+
+    def test_never_executes_text(self) -> None:
+        # Text is parsed as JSON only — even executable-looking content in string
+        # fields is data, never evaluation input.
+        evil = json.dumps({"atoms": [{"name": "t", "requires": "__import__('os').system('id')", "ensures": "x", "effects": []}]})
+        out = extract_draft_bytes(evil)
+        assert out is not None  # shape-valid data, carried inertly
+
+    def test_request_replacement_fail_closed(self) -> None:
+        artifact = build_replacement_input(draft_bytes=b"{}", validation={}, candidates=_candidates(), classification=None, created_at="now")
+        assert request_replacement(FakeProvider("garbage"), artifact, model="m") is None
+        assert request_replacement(FakeProvider("", fail=True), artifact, model="m") is None
+        good = json.dumps({"atoms": [{"name": "t", "requires": "x", "ensures": "y", "effects": []}]})
+        assert request_replacement(FakeProvider(good), artifact, model="m") is not None
+
+
+class TestPromptSafety:
+    def test_prompt_contains_evidence_and_prohibitions_but_no_secrets_or_env(self, monkeypatch) -> None:
+        monkeypatch.setenv("LLM_API_KEY", SECRET_SENTINEL)
+        monkeypatch.setenv("HOME", "/home/secretuser")
+        artifact = build_replacement_input(
+            draft_bytes=b'{"atoms": [{"name": "transfer", "requires": "a", "ensures": "b"}]}',
+            validation=_validation_with_contradiction(), candidates=_candidates(),
+            classification=None, created_at="now",
+        )
+        messages = build_messages(artifact)
+        payload = json.dumps(messages)
+        assert "weaken" in payload and "self-contradictory" in payload
+        assert SECRET_SENTINEL not in payload
+        assert "/home/" not in payload  # no checkout-local paths
+        import os
+        for key in os.environ:
+            if key.endswith(("_KEY", "_TOKEN", "_SECRET")):
+                continue
+        assert "PATH=" not in payload  # no env dump
+
+    def test_provider_messages_are_exactly_artifact_content(self) -> None:
+        artifact = build_replacement_input(draft_bytes=b"{}", validation={}, candidates=_candidates(), classification=None, created_at="now")
+        provider = FakeProvider(json.dumps({"atoms": [{"name": "t", "requires": "x", "ensures": "y", "effects": []}]}))
+        request_replacement(provider, artifact, model="m")
+        assert len(provider.calls) == 1
+        assert provider.calls[0][0]["role"] == "system"
+        assert "prohibitions" in provider.calls[0][1]["content"]
+
+
+def _pipeline(tmp_path: Path, *extra: str) -> tuple[Path, int | None]:
+    md = tmp_path / "in.md"
+    md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "false", "ensures": "result >= 0", "effects": []}]}))
+    out = tmp_path / "out"
+    parser = argparse.ArgumentParser()
+    build_parser(parser)
+    main(parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec),
+                            "--validate-spec", "--no-solver", "--draft-loop", *extra]))
+    return out, None
+
+
+class TestCliWiring:
+    def test_generate_replacement_input_emits_artifact_no_network(self, tmp_path: Path) -> None:
+        out, _ = _pipeline(tmp_path, "--generate-replacement-input")
+        artifact = json.loads((out / "replacement-input.json").read_text())
+        assert validate_replacement_input_artifact(artifact) == []
+        assert artifact["boundary"] == BOUNDARY
+        # deterministic artifact only — no replacement bytes, no LLM call, no v1 artifacts
+        assert not (out / "spec-validation-v1.json").exists()
+
+    def test_flags_require_draft_loop(self, tmp_path: Path, capsys) -> None:
+        import pytest
+        md = tmp_path / "in.md"
+        md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
+        spec = tmp_path / "spec.json"
+        spec.write_text(json.dumps({"atoms": []}))
+        out = tmp_path / "out"
+        parser = argparse.ArgumentParser()
+        build_parser(parser)
+        with pytest.raises(SystemExit):
+            main(parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec),
+                                    "--generate-replacement-input"]))
+        assert "require --draft-loop" in capsys.readouterr().err
+
+    def test_alternative_sources_rejected(self, tmp_path: Path, capsys) -> None:
+        import pytest
+        md = tmp_path / "in.md"
+        md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
+        spec = tmp_path / "spec.json"
+        spec.write_text(json.dumps({"atoms": []}))
+        replacement = tmp_path / "replacement.json"
+        replacement.write_text(json.dumps({"atoms": []}))
+        out = tmp_path / "out"
+        parser = argparse.ArgumentParser()
+        build_parser(parser)
+        with pytest.raises(SystemExit):
+            main(parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec),
+                                    "--draft-loop", "--replacement-draft", str(replacement), "--llm-replacement"]))
+        assert "alternative replacement sources" in capsys.readouterr().err
+
+    def test_llm_replacement_valid_bytes_flow_through_harness(self, tmp_path: Path, monkeypatch) -> None:
+        """End-to-end with a fake backend: valid bytes independently validated
+        and packaged exactly like an operator replacement. Iteration justification
+        needs real contradiction evidence, so this test uses the solver binary
+        when present and skips honestly when not."""
+        import pytest
+        from tests.test_spec_discovery import _solver_binary
+        binary = _solver_binary()
+        if binary is None:
+            pytest.skip("solver binary unavailable")
+        import os
+        monkeypatch.setenv("MUMEI_BIN", binary)
+        from agent.draft_replacement_input import extract_draft_bytes
+        monkeypatch.setenv("LLM_API_KEY", SECRET_SENTINEL)
+        good_output = json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0", "ensures": "result >= 0", "effects": []}]})
+
+        from agent import draft_replacement_input as dri
+
+        def fake_request(provider, artifact, *, model):
+            return extract_draft_bytes(good_output)
+
+        monkeypatch.setattr(dri, "request_replacement", fake_request)
+        monkeypatch.setattr("agent.llm_provider.OpenAILLMProvider", lambda config: object())
+        # pipeline without --no-solver
+        md = tmp_path / "in.md"
+        md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
+        spec = tmp_path / "spec.json"
+        spec.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "false", "ensures": "result >= 0", "effects": []}]}))
+        out = tmp_path / "out"
+        parser = argparse.ArgumentParser()
+        build_parser(parser)
+        main(parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec),
+                                "--validate-spec", "--draft-loop", "--llm-replacement"]))
+        monkeypatch.undo()
+        assert (out / "spec-validation-v1.json").exists()
+        assert (out / "spec-refinement-candidates-v1.json").exists()
+        assert (out / "replacement-input.json").exists()
+        report = json.loads((out / "loop-report.json").read_text())
+        assert report["iterations"] == 1
+        assert SECRET_SENTINEL not in json.dumps(report)
+        assert SECRET_SENTINEL not in (out / "replacement-input.json").read_text()
+        # LLM bytes validated through the same function semantics as operator bytes
+        v1 = json.loads((out / "spec-validation-v1.json").read_text())
+        assert v1["spec_source"]["extraction_provenance"] == "none"
+
+    def test_llm_bytes_share_operator_validation_semantics(self) -> None:
+        """Boundary check: bytes from extract_draft_bytes are the same untrusted
+        class as operator file bytes — no provenance privilege."""
+        from agent.spec_validation import validate_extracted_atoms
+        llm_bytes = extract_draft_bytes(json.dumps({"atoms": [{"name": "t", "requires": "x > 0", "ensures": "y >= 0", "effects": []}]}))
+        assert llm_bytes is not None
+        atoms = json.loads(llm_bytes)["atoms"]
+        validation = validate_extracted_atoms(atoms, extraction_provenance="none", source_description="t", solver=False)
+        assert validation["spec_source"]["extraction_provenance"] == "none"
+
+    def test_llm_replacement_unconfigured_fails_closed(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.delenv("LLM_API_KEY", raising=False)
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        out, _ = _pipeline(tmp_path, "--llm-replacement")
+        # no crash, no replacement — fail closed
+        assert not (out / "spec-validation-v1.json").exists()
+        assert (out / "loop-report.json").exists()
+        report = json.loads((out / "loop-report.json").read_text())
+        assert report["approval"] == {"state": "unreviewed"}
+
+    def test_no_network_in_default_flow(self, tmp_path: Path, monkeypatch) -> None:
+        """--generate-replacement-input must never touch the network even with a key set."""
+        monkeypatch.setenv("LLM_API_KEY", SECRET_SENTINEL)
+        import socket
+
+        def no_connect(*a, **k):
+            raise AssertionError("network access attempted")
+
+        monkeypatch.setattr(socket.socket, "connect", no_connect)
+        out, _ = _pipeline(tmp_path, "--generate-replacement-input")
+        assert (out / "replacement-input.json").exists()
