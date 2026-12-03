@@ -547,3 +547,20 @@ class TestDedupAndCoverage:
         assert comp["status"] == "not_established"
         assert comp["coverage"]["validated_rows"] == 1
         assert comp["coverage"]["refs_present_rows"] == 0
+
+
+class TestRowIdentityDenominator:
+    def test_same_case_multiple_runs_counted_separately(self, tmp_path: Path) -> None:
+        """Blocking: measurement row identity is (id, run) — denominator must
+        not collapse distinct runs of the same case."""
+        from scripts.aggregate_replacement_measurement import resolve_reviewer_burden
+        path, sha = _write_candidates(tmp_path, "c.json", ["human_decision_required"])
+        row1 = _row_with_ref("a", "v0_candidates", path, sha)
+        row1["run"] = 1
+        row2 = _row_with_ref("a", "v0_candidates", path, sha)
+        row2["run"] = 2
+        comp = resolve_reviewer_burden([row1, row2], tmp_path)["components"]["candidates_v0"]
+        assert comp["coverage"]["refs_present_rows"] == 2
+        assert comp["coverage"]["validated_rows"] == 2
+        # but the artifact burden is still deduped — same artifact, one load unit
+        assert comp["unique_artifacts"] == 1

@@ -183,7 +183,9 @@ def resolve_reviewer_burden(rows: list, evidence_root: Path | None) -> dict:
                 continue  # backend/malformed rows never contribute candidate burden — separated
             refs_list = row.get("evidence_refs")
             if isinstance(refs_list, dict) and isinstance(refs_list.get(key), dict):
-                refs.append((row.get("id"), refs_list[key]))
+                # measurement row identity is (id, run) — case id alone would
+                # collapse distinct runs into one denominator entry
+                refs.append(((row.get("id"), row.get("run")), refs_list[key]))
         # coverage denominator: consumers must see how many validated rows
         # carry references — partial coverage is machine-readable, and
         # absence of refs is never treated as zero burden
