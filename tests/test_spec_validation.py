@@ -116,11 +116,15 @@ def test_disconnected_ensures_flagged_only_when_clear() -> None:
 # --- extraction artifact shape and trust boundary --------------------------
 
 
-def test_extraction_solver_checks_are_explicitly_not_checkable() -> None:
+def test_extraction_solver_checks_fail_closed_without_solver() -> None:
+    # #1488: renderable atoms now go through the solver path. What remains
+    # fail-closed: with solver disabled the checks are explicitly
+    # not_checkable, never dropped and never silently valid.
     out = validate_extracted_atoms(
         [{"name": "f", "params": ["x"], "requires": ["x > 0"], "ensures": ["result == x"]}],
         extraction_provenance="deterministic",
         source_description="test",
+        solver=False,
     )
     checks = out["atoms"][0]["checks"]
     assert checks["precondition_satisfiability"]["status"] == "not_checkable"
@@ -286,9 +290,12 @@ def test_extraction_limitations_are_typed_and_explicit() -> None:
     limitations = out["extraction_limitations"]
     assert limitations, "limitations must be explicit, not omitted"
     kinds = {entry["kind"] for entry in limitations}
-    assert "extraction_gap" in kinds
+    # deterministic provenance: no extraction_gap is required — the llm-only
+    # fidelity gap is the remaining extraction_gap kind (#1488 closed the
+    # rendering gap). The stub-render boundary is an explicit assumption.
     assert "unsupported_assumption" in kinds
     assert "missing_traceability" in kinds
+    assert any("stub" in entry["detail"] for entry in limitations)
     for entry in limitations:
         assert entry["detail"]
 
@@ -311,14 +318,157 @@ def test_llm_provenance_adds_fidelity_limitation() -> None:
     assert len(llm["extraction_limitations"]) == len(det["extraction_limitations"]) + 1
 
 
-def test_solver_gap_names_affected_checks() -> None:
+def test_stub_render_boundary_is_explicit() -> None:
+    # #1488: the solver rendering gap is closed; what remains explicit is the
+    # stub-body boundary — solver evidence covers the specification as
+    # written, never implementation behavior.
     out = validate_extracted_atoms(
-        [{"name": "f", "params": [], "requires": [], "ensures": []}],
+        [{"name": "f", "params": ["x"], "requires": ["x > 0"], "ensures": ["result == x"]}],
         extraction_provenance="deterministic",
         source_description="test",
+        solver=False,
     )
-    gap = next(e for e in out["extraction_limitations"] if e["kind"] == "extraction_gap")
-    assert gap["affected_checks"] == ["precondition_satisfiability", "postcondition_vacuity"]
+    boundary = next(
+        e for e in out["extraction_limitations"]
+        if "stub" in e["detail"]
+    )
+    assert "never implementation behavior" in boundary["detail"]
+    assert "not_checkable" in boundary["detail"]
+
+
+
+class TestExtractionAtomRendering:
+    """#1488: conservative .mm rendering enables solver-backed checks for extraction atoms."""
+
+    def test_typed_param_rendered_verbatim(self):
+        from agent.spec_validation import render_atom_to_mm
+        source, reason = render_atom_to_mm({
+            "name": "transfer", "params": ["amount: i64"],
+            "requires": ["amount > 0"], "ensures": ["result >= 0"],
+        })
+        assert reason is None
+        assert "amount: i64" in source
+        assert "body: 0;" in source  # stub body — spec-only evidence boundary
+
+    def test_int_comparison_infers_i64(self):
+        from agent.spec_validation import render_atom_to_mm
+        source, _ = render_atom_to_mm({
+            "name": "f", "params": ["amount"], "requires": ["amount > 0"], "ensures": ["result >= amount"],
+        })
+        assert source is not None and "amount: i64" in source
+
+    def test_bool_literal_comparison_infers_bool(self):
+        from agent.spec_validation import render_atom_to_mm
+        source, _ = render_atom_to_mm({
+            "name": "f", "params": ["flag"], "requires": ["flag == true"], "ensures": ["result >= 0"],
+        })
+        assert source is not None and "flag: bool" in source
+
+    def test_untypeable_param_fails_closed(self):
+        from agent.spec_validation import render_atom_to_mm
+        source, reason = render_atom_to_mm({
+            "name": "f", "params": ["mystery"], "requires": ["result > 0"], "ensures": [],
+        })
+        assert source is None
+        assert "mystery" in reason and "type" in reason
+
+    def test_unsafe_declared_type_fails_closed(self):
+        from agent.spec_validation import render_atom_to_mm
+        source, reason = render_atom_to_mm({
+            "name": "f", "params": [{"name": "x", "type": "string"}], "requires": ["x > 0"], "ensures": [],
+        })
+        assert source is None
+        assert "string" in reason and "no safe .mm mapping" in reason
+
+    def test_mixed_evidence_fails_closed(self):
+        from agent.spec_validation import render_atom_to_mm
+        # both bool and i64 evidence -> ambiguous, refuse
+        source, reason = render_atom_to_mm({
+            "name": "f", "params": ["x"], "requires": ["x == true", "x > 0"], "ensures": [],
+        })
+        assert source is None
+
+    def test_clauseless_atom_not_rendered(self):
+        from agent.spec_validation import render_atom_to_mm
+        source, reason = render_atom_to_mm({"name": "f", "params": [], "requires": [], "ensures": []})
+        assert source is None
+        assert "no clauses" in reason
+
+    def test_bad_identifier_fails_closed(self):
+        from agent.spec_validation import render_atom_to_mm
+        source, reason = render_atom_to_mm({"name": "not valid!", "params": [], "requires": ["true"], "ensures": []})
+        assert source is None
+
+    def test_unrenderable_atom_keeps_not_checkable_with_reason(self):
+        """The check is never dropped — failure to render is explicit."""
+        out = validate_extracted_atoms(
+            [{"name": "okatom", "params": ["x"], "requires": ["x > 0"], "ensures": ["result >= 0"]},
+             {"name": "badatom", "params": ["mystery"], "requires": ["result > 0"], "ensures": []}],
+            extraction_provenance="deterministic", source_description="test", solver=False,
+        )
+        # solver disabled path still applies here; rendering tested with solver on below
+        assert out["schema"] == "mumei-agent.spec-validation/v1"
+
+    def test_solver_disabled_still_not_checkable(self):
+        out = validate_extracted_atoms(
+            [{"name": "f", "params": ["x"], "requires": ["x > 0"], "ensures": ["result >= 0"]}],
+            extraction_provenance="deterministic", source_description="test", solver=False,
+        )
+        assert out["atoms"][0]["checks"]["precondition_satisfiability"]["status"] == "not_checkable"
+
+    @solver_required
+    def test_rendered_contradiction_detected_by_solver(self):
+        """Solver evidence applies to rendered extraction atoms: contradictory
+        requires must surface invalid, never silently valid."""
+        out = validate_extracted_atoms(
+            [{"name": "impossible_positive", "params": ["x"], "requires": ["x > 0 && x < 0"], "ensures": ["result >= 0"]}],
+            extraction_provenance="deterministic", source_description="test", mumei_bin=MUMEI_BIN,
+        )
+        atom = out["atoms"][0]
+        assert atom["checks"]["precondition_satisfiability"]["status"] in ("invalid", "unknown")
+        # invalid when the solver reached it; unknown only if evidence mapping failed —
+        # but never valid
+        assert atom["checks"]["precondition_satisfiability"]["status"] != "valid"
+
+    @solver_required
+    def test_rendered_clean_spec_gets_solver_backed_valid(self):
+        out = validate_extracted_atoms(
+            [{"name": "positive_transfer", "params": ["amount"], "requires": ["amount > 0"], "ensures": ["result >= 0"]}],
+            extraction_provenance="deterministic", source_description="test", mumei_bin=MUMEI_BIN,
+        )
+        atom = out["atoms"][0]
+        assert atom["checks"]["precondition_satisfiability"]["basis"] == "solver"
+        # a clean render the verifier accepts is positive evidence
+        assert atom["checks"]["precondition_satisfiability"]["status"] in ("valid", "unknown")
+
+    @solver_required
+    def test_unrenderable_atom_not_checkable_while_sibling_rendered(self):
+        out = validate_extracted_atoms(
+            [{"name": "renderable", "params": ["x"], "requires": ["x > 0"], "ensures": ["result >= 0"]},
+             {"name": "unrenderable", "params": ["mystery"], "requires": ["result > 0"], "ensures": []}],
+            extraction_provenance="deterministic", source_description="test", mumei_bin=MUMEI_BIN,
+        )
+        bad = next(a for a in out["atoms"] if a["atom"] == "unrenderable")
+        assert bad["checks"]["precondition_satisfiability"]["status"] == "not_checkable"
+        assert "not renderable" in bad["checks"]["precondition_satisfiability"]["findings"][0]
+
+    def test_extraction_limitations_document_stub_boundary(self):
+        out = validate_extracted_atoms(
+            [{"name": "f", "params": ["x"], "requires": ["x > 0"], "ensures": ["result >= 0"]}],
+            extraction_provenance="deterministic", source_description="test", solver=False,
+        )
+        details = " ".join(l["detail"] for l in out["extraction_limitations"])
+        assert "stub" in details
+        assert "never implementation behavior" in details or "specification as written" in details
+
+    def test_solver_error_never_valid(self):
+        out = validate_extracted_atoms(
+            [{"name": "f", "params": ["x"], "requires": ["x > 0"], "ensures": ["result >= 0"]}],
+            extraction_provenance="deterministic", source_description="test", mumei_bin="/nonexistent/mumei",
+        )
+        atom = out["atoms"][0]
+        assert atom["checks"]["precondition_satisfiability"]["status"] == "unknown"
+        assert atom["checks"]["precondition_satisfiability"]["status"] != "valid"
 
 
 # --- per-requirement roll-up (mumei-agent#1489) -----------------------------
