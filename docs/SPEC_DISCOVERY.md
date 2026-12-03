@@ -52,3 +52,23 @@ Any stage failure exits 1 and leaves no partial artifacts:
 
 The deterministic path (`--spec-file`) skips LLM extraction entirely and
 is what the end-to-end fixture uses.
+
+## Refinement reruns
+
+`--refine-against <prior traceability.json>` turns a rerun into explicit
+refinement evidence: the new artifact carries a revision chain
+(`number`/`parent_revision`/`change_reason`) and the pipeline diffs
+prior → new with the `refine-review` logic (#1497 — composed, not
+duplicated), writing `refinement-review.json` alongside the other
+outputs.
+
+- `--refine-rationales` / `--refine-approvals` are reviewer-controlled
+  JSON inputs; both require `--refine-against`
+- **rerun success is never approval**: entries stay `unreviewed` unless
+  the reviewer explicitly supplies `human_reviewed` with an actor
+- weakening refinements without rationale fail the pipeline before any
+  output is published — the #1497 validator semantics apply unchanged,
+  so silent requirement dropping, silent clause weakening and linkage
+  typos remain invalid
+- refinement validation failure leaves no partial artifacts: everything
+  is staged and only moved into place after all validations pass

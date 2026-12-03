@@ -34,6 +34,7 @@ import tempfile
 from pathlib import Path
 
 from agent.requirement_mining import candidates_to_json, mine_requirements_file
+from agent.spec_refinement_review import diff_traceability_revisions, validate_refinement_artifact
 from agent.requirement_traceability import (
     ClauseLink,
     RequirementInput,
@@ -108,11 +109,29 @@ def build_parser(parser):
         default=None,
         help="Reviewer-controlled JSON overlay supplying clause links for mined candidates",
     )
+    parser.add_argument(
+        "--refine-against",
+        default=None,
+        help="Previous traceability artifact to diff against, emitting refinement-review.json",
+    )
+    parser.add_argument(
+        "--refine-rationales",
+        default=None,
+        help="Reviewer-controlled JSON object mapping requirement ids to refinement rationales",
+    )
+    parser.add_argument(
+        "--refine-approvals",
+        default=None,
+        help="Reviewer-controlled JSON object mapping requirement ids to approval objects (never inferred)",
+    )
     return parser
 
 
 def main(args) -> None:
     output_dir = Path(args.output_dir).expanduser()
+    if (args.refine_rationales or args.refine_approvals) and not args.refine_against:
+        print("Error: --refine-rationales/--refine-approvals require --refine-against.", file=sys.stderr)
+        sys.exit(1)
     staging = Path(tempfile.mkdtemp(prefix="discover-spec-", dir=str(output_dir.parent if output_dir.parent.exists() else None)))
     try:
         # Stage 1: mining (deterministic, lexical).
@@ -163,12 +182,30 @@ def main(args) -> None:
         # Stage 4: traceability emission + validation.
         from datetime import datetime, timezone
 
+        prior = None
+        if args.refine_against:
+            prior = _load_json(Path(args.refine_against), "prior traceability artifact")
+            if not isinstance(prior, dict) or not isinstance(prior.get("requirements"), list):
+                print("Error: --refine-against must be a traceability artifact with requirements", file=sys.stderr)
+                sys.exit(1)
+        revision = 1
+        parent_revision = None
+        change_reason = None
+        if prior is not None:
+            parent = prior.get("revision", {}).get("number")
+            if isinstance(parent, int) and parent >= 1:
+                parent_revision = parent
+                revision = parent + 1
+                change_reason = "refinement rerun of the discovery pipeline"
         try:
             requirements = load_requirements_file(str(requirements_path))
             artifact = emit_traceability_artifact(
                 requirements,
                 spec=spec,
                 spec_evidence_path="spec.json",
+                revision=revision,
+                parent_revision=parent_revision,
+                change_reason=change_reason,
                 created_at=datetime.now(timezone.utc).isoformat(),
             )
         except TraceabilityError as exc:
@@ -185,11 +222,41 @@ def main(args) -> None:
             encoding="utf-8",
         )
 
+        # Stage 5 (optional): refinement review against the prior artifact.
+        refinement_path = None
+        if prior is not None:
+            rationales = _load_json(Path(args.refine_rationales), "refine rationales") if args.refine_rationales else None
+            approvals = _load_json(Path(args.refine_approvals), "refine approvals") if args.refine_approvals else None
+            try:
+                refinement = diff_traceability_revisions(
+                    prior, artifact,
+                    rationales=rationales, approvals=approvals,
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                )
+            except Exception as exc:
+                print(f"Error: discovery pipeline failed at refinement diff: {exc}", file=sys.stderr)
+                sys.exit(1)
+            problems = validate_refinement_artifact(refinement, prior, artifact)
+            if problems:
+                for problem in problems:
+                    print(f"Error: refinement artifact invalid: {problem}", file=sys.stderr)
+                sys.exit(1)
+            refinement_path = staging / "refinement-review.json"
+            refinement_path.write_text(
+                json.dumps(refinement, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+
         # Publish: move staged outputs into place only now.
         output_dir.mkdir(parents=True, exist_ok=True)
-        for name in ("requirements.json", "spec.json", "traceability.json"):
+        names = ["requirements.json", "spec.json", "traceability.json"]
+        if refinement_path is not None:
+            names.append("refinement-review.json")
+        for name in names:
             shutil.move(str(staging / name), str(output_dir / name))
         counts = artifact["coverage"]["by_status"]
+        if refinement_path is not None:
+            print("Refinement review artifact written to refinement-review.json — review evidence, not approval")
         print(
             f"Discovery pipeline complete: {artifact['coverage']['total']} candidates "
             f"({counts['formalized']} formalized, {counts['needs_review']} needs_review, "

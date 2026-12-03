@@ -183,3 +183,122 @@ class TestOverlayMerge:
         candidates[0].linked_clauses = []
         apply_reviewed_overlay(candidates, [{"requirement_id": "REQ-001"}])
         assert candidates[0].linked_clauses == []
+
+
+class TestRefinementWiring:
+    """#1499: discover-spec --refine-against composes refine-review without duplication."""
+
+    def _first_run(self, tmp_path, overlay_entries):
+        md = _write(tmp_path, "requirements.md", FIXTURE_MD)
+        spec = _write(tmp_path, "spec.json", json.dumps(FIXTURE_SPEC))
+        overlay = _write(tmp_path, "overlay.json", json.dumps(overlay_entries))
+        out = tmp_path / "run1"
+        _run(md, out, "--spec-file", str(spec), "--reviewed-requirements", str(overlay))
+        return md, spec, overlay, out
+
+    def test_refinement_artifact_emitted(self, tmp_path):
+        md, spec, overlay, out1 = self._first_run(tmp_path, OVERLAY)
+        revised = _write(tmp_path, "overlay2.json", json.dumps(OVERLAY + [
+            {"requirement_id": "REQ-002", "linked_clauses": [
+                {"atom": "transfer", "clause_type": "ensures", "clause_text": "result >= 0"}]},
+        ]))
+        # REQ-002 strengthened: unformalized -> formalized with a new link
+        out2 = tmp_path / "run2"
+        _run(md, out2, "--spec-file", str(spec), "--reviewed-requirements", str(revised),
+             "--refine-against", str(out1 / "traceability.json"))
+        refinement = json.loads((out2 / "refinement-review.json").read_text(encoding="utf-8"))
+        assert refinement["schema"] == "mumei-agent.spec-refinement-review/v1"
+        assert validate_artifact(json.loads((out2 / "traceability.json").read_text(encoding="utf-8"))) == []
+
+    def test_end_to_end_strengthened_weakening_unreviewed(self, tmp_path):
+        """Acceptance fixture: one strengthened link, one weakening requiring rationale,
+        unreviewed approval states throughout."""
+        md = _write(tmp_path, "requirements.md", FIXTURE_MD)
+        spec = _write(tmp_path, "spec.json", json.dumps(FIXTURE_SPEC))
+        # first run: REQ-001 formalized with two links
+        overlay1 = _write(tmp_path, "ov1.json", json.dumps([
+            {"requirement_id": "REQ-001", "linked_clauses": [
+                {"atom": "transfer", "clause_type": "requires", "clause_text": "amount > 0"},
+                {"atom": "transfer", "clause_type": "ensures", "clause_text": "result >= 0"},
+            ]},
+        ]))
+        out1 = tmp_path / "run1"
+        _run(md, out1, "--spec-file", str(spec), "--reviewed-requirements", str(overlay1))
+        # second run: REQ-001 loses the ensures link (weakening), REQ-002 gains one (strengthening)
+        overlay2 = _write(tmp_path, "ov2.json", json.dumps([
+            {"requirement_id": "REQ-001", "linked_clauses": [
+                {"atom": "transfer", "clause_type": "requires", "clause_text": "amount > 0"}]},
+            {"requirement_id": "REQ-002", "linked_clauses": [
+                {"atom": "transfer", "clause_type": "ensures", "clause_text": "result >= 0"}]},
+        ]))
+        rationales = _write(tmp_path, "rat.json", json.dumps({"REQ-001": "ensures clause descoped by reviewer"}))
+        out2 = tmp_path / "run2"
+        _run(md, out2, "--spec-file", str(spec), "--reviewed-requirements", str(overlay2),
+             "--refine-against", str(out1 / "traceability.json"),
+             "--refine-rationales", str(rationales))
+        refinement = json.loads((out2 / "refinement-review.json").read_text(encoding="utf-8"))
+        by_id = {r["requirement_id"]: r for r in refinement["refinements"]}
+        # strengthened: REQ-002 gained a link, not weakening
+        assert by_id["REQ-002"]["change_type"] == "modified"
+        assert "weakening" not in by_id["REQ-002"]
+        added = [i for i in by_id["REQ-002"]["impacted_clauses"] if i["direction"] == "added"]
+        assert added and added[0]["clause_type"] == "ensures"
+        # weakening: REQ-001 lost a link, rationale present
+        assert by_id["REQ-001"]["weakening"] is True
+        assert by_id["REQ-001"]["rationale"] == "ensures clause descoped by reviewer"
+        # rerun success is never approval
+        assert all(r["approval"]["state"] == "unreviewed" for r in refinement["refinements"])
+
+    def test_revision_chain_links_reruns(self, tmp_path):
+        md, spec, overlay, out1 = self._first_run(tmp_path, OVERLAY)
+        out2 = tmp_path / "run2"
+        _run(md, out2, "--spec-file", str(spec), "--reviewed-requirements", str(overlay),
+             "--refine-against", str(out1 / "traceability.json"))
+        artifact = json.loads((out2 / "traceability.json").read_text(encoding="utf-8"))
+        assert artifact["revision"]["number"] == 2
+        assert artifact["revision"]["parent_revision"] == 1
+        assert artifact["revision"]["change_reason"]
+
+    def test_weakening_without_rationale_fails_closed(self, tmp_path, capsys):
+        md, spec, overlay, out1 = self._first_run(tmp_path, [
+            {"requirement_id": "REQ-001", "linked_clauses": [
+                {"atom": "transfer", "clause_type": "requires", "clause_text": "amount > 0"},
+                {"atom": "transfer", "clause_type": "ensures", "clause_text": "result >= 0"}]},
+        ])
+        overlay2 = _write(tmp_path, "ov2.json", json.dumps([
+            {"requirement_id": "REQ-001", "linked_clauses": [
+                {"atom": "transfer", "clause_type": "requires", "clause_text": "amount > 0"}]},
+        ]))
+        out2 = tmp_path / "run2"
+        with pytest.raises(SystemExit) as exc:
+            _run(md, out2, "--spec-file", str(spec), "--reviewed-requirements", str(overlay2),
+                 "--refine-against", str(out1 / "traceability.json"))
+        assert exc.value.code == 1
+        assert "silent clause weakening" in capsys.readouterr().err
+        assert not (out2 / "refinement-review.json").exists()
+        assert not (out2 / "traceability.json").exists()
+
+    def test_rationales_without_refine_against_rejected(self, tmp_path):
+        md, spec, overlay, _ = self._first_run(tmp_path, OVERLAY)
+        rationales = _write(tmp_path, "rat.json", json.dumps({}))
+        with pytest.raises(SystemExit) as exc:
+            _run(md, tmp_path / "out", "--spec-file", str(spec), "--reviewed-requirements", str(overlay),
+                 "--refine-rationales", str(rationales))
+        assert exc.value.code == 1
+
+    def test_no_refinement_option_means_no_refinement_file(self, tmp_path):
+        md, spec, overlay, out1 = self._first_run(tmp_path, OVERLAY)
+        assert not (out1 / "refinement-review.json").exists()
+
+    def test_explicit_approvals_only_path_to_human_reviewed(self, tmp_path):
+        md, spec, overlay, out1 = self._first_run(tmp_path, OVERLAY)
+        approvals = _write(tmp_path, "appr.json", json.dumps({
+            "REQ-001": {"state": "human_reviewed", "actor": "alice@example.com"}}))
+        out2 = tmp_path / "run2"
+        _run(md, out2, "--spec-file", str(spec), "--reviewed-requirements", str(overlay),
+             "--refine-against", str(out1 / "traceability.json"), "--refine-approvals", str(approvals))
+        refinement = json.loads((out2 / "refinement-review.json").read_text(encoding="utf-8"))
+        entry = next(r for r in refinement["refinements"] if r["requirement_id"] == "REQ-001")
+        assert entry["approval"]["state"] == "human_reviewed"
+        others = [r for r in refinement["refinements"] if r["requirement_id"] != "REQ-001"]
+        assert all(r["approval"]["state"] == "unreviewed" for r in others)
