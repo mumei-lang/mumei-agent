@@ -33,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -51,6 +52,81 @@ APPROVAL_STATES = ("unreviewed", "approved", "rejected")
 # self-reported unless externally bound evidence exists.
 PROVENANCE_KINDS = ("agent_authored_fixture", "human_reviewed", "reviewer-curated")
 HUMAN_IMPLYING_KINDS = ("human_reviewed", "reviewer-curated")
+
+# Machine-checkable minimum shape for externally inspectable review references
+# (#1550). The schema can never prove a review happened — but it must not call
+# arbitrary self-describing text ("ref", "pr-review-evt-123") a concrete review
+# reference. The minimum honest shape is a locatable reference: an absolute
+# http(s) URL with a host and a non-trivial path, or an object carrying such a
+# URL plus optional metadata. Even when well-formed, the reference remains
+# producer-declared metadata: well-formedness says nothing about whether the
+# event exists, what it says, or whether it approves this content. Consumers
+# can infer exactly one thing from a well-formed reference — that the producer
+# claims a review event is inspectable at that location — and nothing else.
+#
+# Query strings are accepted as locators (many review systems encode the event
+# id in the query). Whether a query carries secret-like material is impossible
+# to detect mechanically — a secret can be any string — so the schema makes no
+# claim there: keeping credentials out of the reference is a producer
+# responsibility, and consumers must not treat the absence of detection as
+# evidence of absence. What the schema does reject outright is userinfo, which
+# has exactly one purpose in a URL: carrying credentials.
+#
+# Migration semantics: this tightening lands before any adopted artifact
+# carries a ``review_reference`` at all (#1548 introduced the field in the same
+# pre-adoption window; existing real-lane artifacts carry no provenance block
+# or are being relabeled as agent-authored fixtures under mumei-demo#525). The
+# only loose-shape usages were synthetic test fixtures, so there is no deployed
+# artifact to migrate: rejecting opaque strings breaks no adopted evidence.
+# Had adopted artifacts existed, the honest migration would have been a
+# documented revalidation event — never silent re-interpretation of opaque
+# strings as inspectable references.
+
+
+def _is_inspectable_url(value: str) -> bool:
+    """Absolute http(s) URL that can in principle locate a specific event."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    stripped = value.strip()
+    # interior whitespace or control characters make the locator ambiguous —
+    # and never belong in committed evidence text
+    if stripped != value or any(ord(c) < 0x21 or ord(c) == 0x7F for c in stripped):
+        return False
+    try:
+        parsed = urllib.parse.urlparse(stripped)
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    if not parsed.netloc:
+        return False
+    # userinfo can carry credentials — a reference must never embed them
+    if "@" in parsed.netloc:
+        return False
+    # a bare scheme+host cannot locate a review event; the path (or a query)
+    # must carry the event locator
+    if len(parsed.path) <= 1 and not parsed.query:
+        return False
+    return True
+
+
+def is_inspectable_review_reference(value: Any) -> bool:
+    """Minimum machine-checkable shape for an externally inspectable reference.
+
+    Accepted shapes:
+
+    - a string that is an absolute http(s) URL with host and non-trivial path
+    - an object with a ``url`` field of the same shape; additional keys are
+      optional metadata and never required
+
+    Everything else — opaque ids, relative paths, non-http schemes, bare
+    domains, non-string scalars — is not an inspectable reference.
+    """
+    if isinstance(value, str):
+        return _is_inspectable_url(value)
+    if isinstance(value, dict):
+        return _is_inspectable_url(value.get("url"))
+    return False
 
 REQUIREMENT_ID_PATTERN = re.compile(r"^REQ-[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -260,9 +336,14 @@ def validate_provenance_block(artifact: dict[str, Any]) -> list[str]:
     Absent block: no problems (backward compatibility). Present block:
     fail-closed on malformed shape or unknown kind — an unknown kind is never
     upgraded or ignored. Human-implying kinds require a concrete recorded
-    review reference (a non-empty ``review_reference`` string naming the
-    review event, e.g. a pull-request review URL); without one the human
-    claim is fabricated provenance and a structural failure.
+    review reference; without one the human claim is fabricated provenance
+    and a structural failure. Since #1550 the reference must also be
+    externally inspectable in shape (absolute http(s) URL or reference
+    object) — an opaque self-describing string is not a review event and is
+    rejected the same way. Even a well-formed reference remains
+    producer-declared: consumers can infer only that the producer claims
+    the event is inspectable at that location, never that it exists or
+    approves anything.
     """
     provenance = artifact.get("provenance")
     if provenance is None:
@@ -276,13 +357,19 @@ def validate_provenance_block(artifact: dict[str, Any]) -> list[str]:
             f"provenance kind {kind!r} outside pinned vocabulary {PROVENANCE_KINDS} — "
             "unknown provenance is never upgraded or ignored"
         )
-    elif kind in HUMAN_IMPLYING_KINDS and not (
-        isinstance(provenance.get("review_reference"), str) and provenance["review_reference"].strip()
-    ):
-        problems.append(
-            f"provenance kind {kind!r} implies human review but carries no review_reference — "
-            "human/reviewer provenance is reserved for artifacts with a concrete recorded review event"
-        )
+    elif kind in HUMAN_IMPLYING_KINDS:
+        reference = provenance.get("review_reference")
+        if reference is None or (isinstance(reference, str) and not reference.strip()):
+            problems.append(
+                f"provenance kind {kind!r} implies human review but carries no review_reference — "
+                "human/reviewer provenance is reserved for artifacts with a concrete recorded review event"
+            )
+        elif not is_inspectable_review_reference(reference):
+            problems.append(
+                f"provenance kind {kind!r} review_reference is not externally inspectable — "
+                "an opaque self-describing string never evidences a review event; "
+                "use an absolute http(s) URL or reference object locating the event"
+            )
     return problems
 
 
