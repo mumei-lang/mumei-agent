@@ -18,7 +18,7 @@ import json
 import re
 from pathlib import Path
 
-SCHEMA = "mumei-agent.replacement-escape-evidence/v1"
+SCHEMA = "mumei-agent.replacement-escape-evidence/v2"
 
 OUTCOMES = frozenset({"escape_detected", "no_cataloged_escape_detected", "not_established"})
 
@@ -39,52 +39,15 @@ INTERPRETATION_CEILING = (
 
 
 def resolve_verifier_provenance(mumei_bin: str | None) -> dict:
-    """Machine-readable verifier provenance for reproduction (#1583).
-    Binary digest + resolved trusted path + source commit when discoverable —
-    never fabricated; absent components are honest not_established."""
-    import hashlib as _h
-    import subprocess
-    prov: dict = {
-        "mumei_bin_present": False,
-        "mumei_bin_sha256": "not_established — no verifier binary",
-        "mumei_bin_resolved_path": "not_established — no verifier binary",
-        "mumei_source_commit": "not_established — no verifier binary",
-    }
-    if not mumei_bin:
-        return prov
-    try:
-        binary = Path(mumei_bin)
-        data = binary.read_bytes()
-    except (OSError, PermissionError):
-        prov["mumei_bin_sha256"] = "not_established — binary unreadable"
-        prov["mumei_bin_resolved_path"] = "not_established — binary unreadable"
-        prov["mumei_source_commit"] = "not_established — binary unreadable"
-        return prov
-    prov["mumei_bin_present"] = True
-    prov["mumei_bin_sha256"] = _h.sha256(data).hexdigest()
-    try:
-        prov["mumei_bin_resolved_path"] = str(binary.resolve())
-    except OSError:
-        prov["mumei_bin_resolved_path"] = str(binary)
-    # source commit: the solver repo lives next to the binary in this workspace
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(binary.parent.parent.parent), "rev-parse", "HEAD"],
-            capture_output=True, text=True, timeout=10,
-        )
-        commit = result.stdout.strip()
-        if result.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", commit):
-            prov["mumei_source_commit"] = commit
-        else:
-            prov["mumei_source_commit"] = "not_established — source repo not resolvable from binary path"
-    except (OSError, subprocess.TimeoutExpired):
-        prov["mumei_source_commit"] = "not_established — source repo not resolvable from binary path"
-    return prov
+    """Epistemically typed verifier provenance (#1598) — delegates to the shared
+    resolver in agent/verifier_provenance.py so escape and witness evidence can
+    never diverge. Binary facts are established; path-layout source metadata is
+    inferred, never a trust root."""
+    from agent.verifier_provenance import resolve_verifier_provenance as _resolve
+    return _resolve(mumei_bin)
 
 
-VERIFIER_PROVENANCE_KEYS = frozenset(
-    {"mumei_bin_present", "mumei_bin_sha256", "mumei_bin_resolved_path", "mumei_source_commit"}
-)
+
 
 
 def validate_escape_evidence_artifact(artifact: object) -> list[str]:
@@ -96,15 +59,8 @@ def validate_escape_evidence_artifact(artifact: object) -> list[str]:
         problems.append(f"schema must be {SCHEMA}")
     if artifact.get("interpretation_ceiling") != INTERPRETATION_CEILING:
         problems.append("interpretation_ceiling must be the exact pinned text — a weakened ceiling is structural failure")
-    prov = artifact.get("verifier_provenance")
-    if not isinstance(prov, dict):
-        problems.append("verifier_provenance missing or not an object — reproduction impossible")
-    else:
-        missing = VERIFIER_PROVENANCE_KEYS - prov.keys()
-        if missing:
-            problems.append(f"verifier_provenance missing keys: {sorted(missing)}")
-        if not isinstance(prov.get("mumei_bin_present"), bool):
-            problems.append("mumei_bin_present not a strict bool")
+    from agent.verifier_provenance import validate_verifier_provenance
+    problems.extend(validate_verifier_provenance(artifact.get("verifier_provenance")))
     blob = json.dumps(artifact)
     forbidden_token = "non" + "_vacuous"  # split so the vocabulary audit never matches detection code itself
     if forbidden_token in blob:
