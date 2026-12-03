@@ -26,3 +26,14 @@ python -m agent classify-failure --validation spec-validation.json \
 ## Binding
 
 Inputs are bound by path + sha256 digest in the artifact's `inputs` block. Categories requiring evidence references fail structural validation without them — free-text claims alone are never sufficient. Approval-state fields and overclaim vocabulary are structural validation failures.
+
+## Multi-atom verification inputs (#1530)
+
+Verification input parsing supports the verifier's real multi-atom `mumei verify --json` shape, atom-scoped and fail-closed:
+
+- per-atom evidence lives **only** in diagnostics keyed by the exact atom name. Verified atoms emit no diagnostics, so absence of diagnostics is ambiguous (verified vs skipped vs unreported) and never treated as evidence
+- top-level `failure_type`/`status` merely echo the first failure in a multi-atom file; they are attributed to the target atom only when no diagnostics name other atoms — preserving single-atom-file backward compatibility without ever mixing evidence across atoms
+- file-level diagnostics (`atom: ""`) establish nothing per-atom
+- duplicate diagnostics for the same atom with conflicting failure types are ambiguous and fail closed (no counterexample evidence)
+- `spec_lowering_failed` diagnostics mean no proof attempt was reached → `not_established`, never counterexample evidence
+- malformed/non-dict input degrades to absence, never crashes, never guesses
