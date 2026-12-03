@@ -14,6 +14,7 @@ Known gotchas:
 
 - `uv run pytest` fails to collect tests in this repo; use `PYTHONPATH=$PWD .venv/bin/python -m pytest`. On a branch/worktree, `PYTHONPATH` must point at that checkout — the `.venv` has the main checkout installed editable.
 - Tests marked `integration` need a *trusted absolute* `MUMEI_BIN` plus `--run-integration`; they silently skip otherwise. Check `-rs` skip reasons before claiming real-CLI evidence.
+- Every test item must execute in at least one GitHub Actions lane — `tests/test_lane_registration.py` enforces this in the default CI lane. When you add a test file, or mark tests `integration`/`benchmark` in a file no integration lane lists, check `python3 scripts/check_test_lane_registration.py` still passes; register the file in the appropriate workflow or add a documented exemption to `tests/lane_registration_exemptions.yaml` (reason, owner and review date are mandatory).
 - Optional Go tests (`tests/test_go_*.py`) need Go 1.26+ at `~/.local/go/bin` (not on PATH): `PATH="$HOME/.local/go/bin:$PATH"`.
 - Parametrized tests with large inputs need short explicit `ids=` — pytest embeds values in test IDs and stalls the verbose CI run.
 - Pre-commit hooks (ruff + hygiene) are configured in `.pre-commit-config.yaml`; `pre-commit install` once.

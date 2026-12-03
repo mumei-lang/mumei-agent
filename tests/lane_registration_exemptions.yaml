@@ -1,0 +1,28 @@
+# Lane registration exemptions for tests/test_lane_registration.py.
+#
+# Every test item under tests/ must execute in at least one GitHub Actions
+# lane. Entries here are the ONLY sanctioned way to keep a test item outside
+# all lanes — each is a documented decision, never silence. Required fields:
+#
+#   - nodeid: file or nodeid prefix the exemption applies to
+#   - reason: why no CI lane can execute this test
+#   - owner: who is accountable for the decision
+#   - review_date: when the exemption must be revisited (YYYY-MM-DD)
+#
+# The gate fails on entries missing fields, entries matching no test item
+# (stale documentation) and entries whose items are lane-covered after all
+# (unnecessary exemptions must be removed, or they silently re-hide gaps).
+#
+- nodeid: tests/test_spec_extractor_e2e.py
+  reason: >-
+    module-wide integration mark, but the real gate is LLM credentials
+    (3 of 4 items skip without LLM_API_KEY) rather than the mumei binary.
+    No CI lane carries LLM credentials, and the zero-skip floor of the
+    native-real-core lane rejects environmentally-skipped items, so the
+    file cannot join either existing lane as marked today. The correct
+    resolution is marker reclassification — the credential-free item does
+    not need the mumei binary and belongs in the default lane — tracked
+    as a follow-up (#1480); changing test metadata is deliberately out of scope
+    for the lane-gate PR itself.
+  owner: mumei-agent maintainers
+  review_date: "2026-03-01"
