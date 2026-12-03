@@ -1,0 +1,200 @@
+"""Specification Discovery pipeline wrapper: mining -> extraction -> traceability.
+
+Chains the deterministic miner (#1486) with spec extraction and the
+traceability emitter (#1477/#1484) behind one additive command. The
+wrapper exists as a separate command rather than folding the chain into
+``extract-spec`` because the failure domains are distinct — mining is
+lexical and deterministic, extraction is LLM-dependent, traceability
+validation is structural — and conflating them in one CLI would make
+partial-failure attribution ambiguous.
+
+Trust boundary: the output is discovery/refinement evidence, not approved
+specification evidence. Mined candidates stay ``needs_review``/``assumed``;
+nothing is auto-approved. The only path to ``formalized`` is a
+reviewer-controlled overlay (``--reviewed-requirements``) supplying clause
+links, which the emitter still validates verbatim against the spec.
+
+Fail-closed pipeline rules:
+
+- all steps run inside a temporary staging directory; outputs are moved
+  into ``--output-dir`` only after the final artifact validates with
+  ``validate_artifact``. A failure in any stage exits 1 and leaves no
+  partial artifacts in the output directory
+- overlay entries referencing unknown requirement ids are an error, so a
+  reviewer typo cannot silently drop a link
+- the deterministic path (``--spec-file``) skips LLM extraction entirely
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+from agent.requirement_mining import candidates_to_json, mine_requirements_file
+from agent.requirement_traceability import (
+    ClauseLink,
+    RequirementInput,
+    TraceabilityError,
+    emit_traceability_artifact,
+    load_requirements_file,
+    validate_artifact,
+)
+
+
+def _load_json(path: Path, what: str) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise TraceabilityError(f"cannot read {what}: {exc}") from exc
+
+
+def apply_reviewed_overlay(
+    candidates: list[RequirementInput],
+    overlay_entries: list[dict],
+) -> list[RequirementInput]:
+    """Merge reviewer-controlled clause links into mined candidates by id.
+
+    Fail-closed: an overlay entry for an unknown id is an error — a
+    reviewer typo must never silently drop a link. Overlay may set
+    linked_clauses, evidence_paths, approval_state/actor and rationale;
+    it cannot change identity fields (id/source/extracted_text).
+    """
+    by_id = {c.requirement_id: c for c in candidates}
+    for entry in overlay_entries:
+        rid = entry.get("requirement_id", "")
+        if rid not in by_id:
+            raise TraceabilityError(
+                f"reviewed-requirements entry {rid!r} does not match any mined candidate — refusing to continue"
+            )
+        target = by_id[rid]
+        links = []
+        for link in entry.get("linked_clauses", []) or []:
+            links.append(
+                ClauseLink(
+                    atom=link.get("atom", ""),
+                    clause_type=link.get("clause_type", ""),
+                    clause_text=link.get("clause_text", ""),
+                )
+            )
+        if links:
+            target.linked_clauses = links
+            if "status" not in entry:
+                # Reviewer-supplied links supersede the mined interpretation
+                # status: the emitter derives formalized from the validated
+                # links. Approval state is untouched — formalized is not
+                # approved.
+                target.status = None
+        if "status" in entry:
+            target.status = entry["status"]
+        for key in ("evidence_paths", "approval_state", "approval_actor", "rationale"):
+            if key in entry:
+                setattr(target, key, entry[key])
+    return candidates
+
+
+def build_parser(parser):
+    parser.add_argument("--input", required=True, help="Markdown/plain-text requirements input to mine")
+    parser.add_argument("--output-dir", required=True, help="Directory receiving requirements.json, spec.json and traceability.json")
+    parser.add_argument(
+        "--spec-file",
+        default=None,
+        help="Deterministic path: use this existing forge task spec instead of LLM extraction",
+    )
+    parser.add_argument(
+        "--reviewed-requirements",
+        default=None,
+        help="Reviewer-controlled JSON overlay supplying clause links for mined candidates",
+    )
+    return parser
+
+
+def main(args) -> None:
+    output_dir = Path(args.output_dir).expanduser()
+    staging = Path(tempfile.mkdtemp(prefix="discover-spec-", dir=str(output_dir.parent if output_dir.parent.exists() else None)))
+    try:
+        # Stage 1: mining (deterministic, lexical).
+        try:
+            candidates = mine_requirements_file(args.input)
+        except TraceabilityError as exc:
+            print(f"Error: discovery pipeline failed at mining: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+        # Stage 2: reviewer-controlled overlay (optional).
+        if args.reviewed_requirements:
+            overlay = _load_json(Path(args.reviewed_requirements), "reviewed requirements overlay")
+            if not isinstance(overlay, list):
+                print("Error: reviewed requirements overlay must be a JSON list", file=sys.stderr)
+                sys.exit(1)
+            try:
+                candidates = apply_reviewed_overlay(candidates, overlay)
+            except TraceabilityError as exc:
+                print(f"Error: discovery pipeline failed at overlay merge: {exc}", file=sys.stderr)
+                sys.exit(1)
+
+        requirements_path = staging / "requirements.json"
+        requirements_path.write_text(candidates_to_json(candidates), encoding="utf-8")
+
+        # Stage 3: spec acquisition.
+        spec_path = staging / "spec.json"
+        if args.spec_file:
+            spec = _load_json(Path(args.spec_file), "spec file")
+            if not isinstance(spec, dict) or not spec.get("atoms"):
+                print("Error: --spec-file must be a forge task spec object with atoms", file=sys.stderr)
+                sys.exit(1)
+            spec_path.write_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        else:
+            from agent.extract_spec import build_parser as extract_build_parser, main as extract_main
+            import argparse
+
+            parser = argparse.ArgumentParser()
+            extract_build_parser(parser=parser)
+            extract_args = parser.parse_args([
+                "--text-file", args.input,
+                "--output", str(spec_path),
+            ])
+            extract_main(extract_args)  # exits 1 itself on failure
+            spec = json.loads(spec_path.read_text(encoding="utf-8"))
+            if "merged_spec" in spec:
+                spec = spec["merged_spec"]
+
+        # Stage 4: traceability emission + validation.
+        from datetime import datetime, timezone
+
+        try:
+            requirements = load_requirements_file(str(requirements_path))
+            artifact = emit_traceability_artifact(
+                requirements,
+                spec=spec,
+                spec_evidence_path="spec.json",
+                created_at=datetime.now(timezone.utc).isoformat(),
+            )
+        except TraceabilityError as exc:
+            print(f"Error: discovery pipeline failed at traceability emission: {exc}", file=sys.stderr)
+            sys.exit(1)
+        problems = validate_artifact(artifact)
+        if problems:
+            for problem in problems:
+                print(f"Error: traceability artifact invalid: {problem}", file=sys.stderr)
+            sys.exit(1)
+        traceability_path = staging / "traceability.json"
+        traceability_path.write_text(
+            json.dumps(artifact, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
+        # Publish: move staged outputs into place only now.
+        output_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("requirements.json", "spec.json", "traceability.json"):
+            shutil.move(str(staging / name), str(output_dir / name))
+        counts = artifact["coverage"]["by_status"]
+        print(
+            f"Discovery pipeline complete: {artifact['coverage']['total']} candidates "
+            f"({counts['formalized']} formalized, {counts['needs_review']} needs_review, "
+            f"{counts['assumed']} assumed, {counts['unformalized']} unformalized) — "
+            "discovery evidence, not approved specification"
+        )
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)

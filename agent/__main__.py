@@ -15,6 +15,7 @@ _SUBCOMMANDS = {
     "audit",
     "extract-spec",
     "mine-requirements",
+    "discover-spec",
     "validate-spec",
     "validate-spec-artifact",
     "validate-contract-fidelity",
@@ -307,6 +308,21 @@ def main() -> None:
         mine_build_parser(parser)
         args = parser.parse_args(argv[1:])
         mine_main(args)
+    elif command == "discover-spec":
+        import argparse
+        from agent.spec_discovery import build_parser as discovery_build_parser, main as discovery_main
+
+        parser = argparse.ArgumentParser(
+            prog="python -m agent discover-spec",
+            description=(
+                "Run the Specification Discovery pipeline: mine requirement candidates, "
+                "acquire a spec, emit the traceability artifact. Output is discovery "
+                "evidence requiring human review, not approved specification."
+            ),
+        )
+        discovery_build_parser(parser)
+        args = parser.parse_args(argv[1:])
+        discovery_main(args)
     elif command == "validate-spec":
         import argparse
         from agent.cross_validation import (
