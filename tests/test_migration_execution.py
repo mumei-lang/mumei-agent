@@ -1511,6 +1511,7 @@ def test_type_fidelity_bytes_param_is_unrepresentable():
 # --- producer-declared edge classification metadata (mumei-agent#1510) ------
 
 from agent.migration_execution import (
+    EDGE_CLASS_TAXONOMY_VERSION,
     EDGE_CLASS_VOCABULARY,
     _edge_classification_block,
     validate_edge_classification_metadata,
@@ -1612,6 +1613,53 @@ def test_validate_rejects_malformed_metadata() -> None:
     block2 = _edge_classification_block()
     del block2["edges"][0]["basis"]
     assert validate_edge_classification_metadata(block2) != []
+
+
+def test_taxonomy_version_emitted_and_shape_matches_consumer_pin() -> None:
+    # consumer-pilot derives its pin identically from its pinned vocabulary
+    # (consumer-taxonomy-sha256 over sorted pipe-joined class strings, first 16 hex)
+    import hashlib
+
+    expected = "consumer-taxonomy-sha256:" + hashlib.sha256(
+        "|".join(sorted(EDGE_CLASS_VOCABULARY)).encode("utf-8")
+    ).hexdigest()[:16]
+    assert EDGE_CLASS_TAXONOMY_VERSION == expected
+    assert _edge_classification_block()["taxonomy_version"] == expected
+
+
+def test_taxonomy_version_matches_consumer_pilot_pinned_derivation() -> None:
+    # drift pin for the exact 8-class vocabulary both sides share; if the consumer
+    # taxonomy changes, this literal breaks and the dependency must be re-tracked
+    assert EDGE_CLASS_TAXONOMY_VERSION == "consumer-taxonomy-sha256:3778e500a69f2047"
+
+
+def test_taxonomy_version_is_content_derived_not_static() -> None:
+    # a vocabulary change must change the version — otherwise the pin is decorative
+    import hashlib
+
+    widened = sorted(EDGE_CLASS_VOCABULARY | {"hypothetical_new_class"})
+    other = "consumer-taxonomy-sha256:" + hashlib.sha256(
+        "|".join(widened).encode("utf-8")
+    ).hexdigest()[:16]
+    assert other != EDGE_CLASS_TAXONOMY_VERSION
+
+
+def test_validate_rejects_missing_taxonomy_version() -> None:
+    block = _edge_classification_block()
+    del block["taxonomy_version"]
+    problems = validate_edge_classification_metadata(block)
+    assert any("taxonomy_version missing" in p for p in problems)
+
+
+def test_validate_rejects_inconsistent_taxonomy_version() -> None:
+    block = _edge_classification_block()
+    block["taxonomy_version"] = "consumer-taxonomy-sha256:0000000000000000"
+    problems = validate_edge_classification_metadata(block)
+    assert any("inconsistent with emitted vocabulary" in p for p in problems)
+
+
+def test_validate_accepts_real_block_with_version() -> None:
+    assert validate_edge_classification_metadata(_edge_classification_block()) == []
 
 
 def test_vocabulary_matches_consumer_taxonomy_strings() -> None:
