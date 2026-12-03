@@ -32,7 +32,7 @@ The stub body `Parsed { ok: false, value: 0 }` exposes one constant mutation sit
 
 When the rendered body violates the specification (the trivially-unsatisfying stub against any success-requiring spec — the #1565 blind spot), verification fails at `postcondition_violated` before the vacuity analysis runs. No verdict exists at all — neither vacuous nor non-vacuous. This is the gap `witness_body` scaffolding filled in the fixture measurement.
 
-**Summary of what the evidence means**: a non-vacuous verdict is evidence that the specification constrains the neighborhood of the analyzed body — nothing more. A vacuous verdict is evidence that some small mutation of the analyzed body escapes detection — meaningful weakness signal, but its absence proves little. Neither verdict, with any witness, is evidence of implementation correctness, intent fidelity, or specification adequacy.
+**Summary of what the evidence means**: a "non-vacuous" verdict from mutation analysis is evidence that the specification constrains the neighborhood of the analyzed body — nothing more; and even this local claim is witness-shaped. A vacuous verdict is evidence that some small mutation of the analyzed body escapes detection — meaningful weakness signal, but its absence proves little. Neither verdict, with any witness, is evidence of implementation correctness, intent fidelity, or specification adequacy.
 
 ## 2. Options compared
 
@@ -44,8 +44,8 @@ Solver-level queries over the specification text with no implementation involved
 - **domain-shaped escape analysis**: for result structs with success flags (the `ok: bool` pattern dominant in extraction-shaped atoms), test whether the never-success assignment satisfies ensures for all inputs — the exact vacuity class the benchmark actually exhibited
 - **degenerate-input triviality**: whether the spec is satisfied by a constant output (the probe-1c weakness class) — ∃ constant c. ∀ inputs. ensures(inputs, c)
 
-**Strengths**: measures the semantic property directly; no witness needed at all, so no witness threat surface; body-independent, so the blind spot disappears by construction; solver-only, deterministic, no LLM class input.
-**Weaknesses**: only covers vacuity classes someone enumerates — escape shapes beyond the catalog (e.g. success-flag-free atoms, multi-field degenerate regions) need new queries, and an incomplete catalog means vacuity classes escape silently unless absence-of-coverage is itself reported; universal triviality is almost never the interesting question (specs are rarely *that* weak); does not leverage the existing verifier mutation machinery — new solver-query infrastructure in mumei-core or the harness.
+**Strengths**: no witness needed at all, so no witness threat surface; body-independent, so the blind spot disappears by construction; solver-only, deterministic, no LLM class input. **Ceiling, stated here because everything else builds on it**: these queries can only *exclude the escape classes someone cataloged* — they establish `no_cataloged_escape_detected`, never `non_vacuous` in any global sense, and they remain internal-consistency evidence throughout.
+**Weaknesses**: the ceiling is the weakness made structural — only covers vacuity classes someone enumerates — escape shapes beyond the catalog (e.g. success-flag-free atoms, multi-field degenerate regions) need new queries, and an incomplete catalog means vacuity classes escape silently unless absence-of-coverage is itself reported; universal triviality is almost never the interesting question (specs are rarely *that* weak); does not leverage the existing verifier mutation machinery — new solver-query infrastructure in mumei-core or the harness.
 
 ### Option B — verifier-checked witness synthesis
 
@@ -84,7 +84,7 @@ A witness participates in evidence production. Treating it as neutral scaffoldin
 
 - witness provenance is mandatory artifact content: source class (`solver_synthesized` / `caller_supplied` / `llm_supplied` / `fixture`), exact bytes digest, synthesis template identity where applicable
 - verdict vocabulary must carry the body-relativity in the field name or schema — e.g. `mutation_sensitivity_around_witness`, never bare `vacuity` — because schema names outlive documentation
-- never-success escape analysis (Option A's domain-shaped query) is body-independent and therefore immune to T1/T2 entirely for the dominant vacuity class — the strongest single mitigation available
+- never-success escape analysis (Option A's domain-shaped query) is body-independent and therefore immune to T1/T2 entirely for the dominant vacuity class — the strongest single mitigation available; note it still only excludes that cataloged class, which is exactly why the strongest honest vocabulary anywhere is `no_cataloged_escape_detected`
 - witness absence, synthesis failure, and analysis abort are three distinct explicit states, never collapsed
 
 ## 4. What remains internal-consistency evidence — the adequacy boundary
@@ -105,7 +105,7 @@ The fixture measurement's `draft_candidate_for_review` terminal state already en
 Concretely, in order:
 
 1. **Spec-only escape analysis first** (Option A, narrowed): implement never-success escape detection for success-flagged result shapes, plus constant-output degeneracy, as solver-only body-independent queries. These cover the empirically dominant vacuity classes (every #1558 finding was one of them), carry no witness threat surface, and their coverage limits are honestly enumerable. Where the catalog does not cover a spec shape, the result is `not_established` — never silent.
-2. **Witness-assisted mutation analysis demoted to heuristic** (Option D): when a witness exists, the mutation verdict is reported as `mutation_sensitivity_around_witness` with mandatory witness provenance — a sensitivity signal consumers may read as *supporting* evidence, never as vacuity establishment. Strong claims (`non_vacuous` as evidence) require the spec-only layer.
+2. **Witness-assisted mutation analysis demoted to heuristic** (Option D): when a witness exists, the mutation verdict is reported as `mutation_sensitivity_around_witness` with mandatory witness provenance — a sensitivity signal consumers may read as *supporting* evidence, never as vacuity establishment. The strongest claim available anywhere in this design is `no_cataloged_escape_detected` from the spec-only layer — itself internal-consistency evidence, never `non_vacuous`: the catalog is enumerably incomplete, and an uncataloged escape shape is indistinguishable from strength.
 3. **Witness provenance mandatory** regardless of source: bytes digest, source class, and — for synthesized witnesses — template identity, recorded in the artifact schema. Absence of provenance fails closed.
 4. **Defer verifier-checked synthesis** (Option B) to its own follow-up: it is the most engineering-heavy option, fixes only witness availability, not the semantic gap, and its template-shaping problem means it does not even remove the threat model — it just changes who shapes it.
 
@@ -124,11 +124,65 @@ Concretely, in order:
 
 ## 6. Implementation follow-up split (proposed issues, no implementation in this slice)
 
-1. **spec-only escape analysis — never-success and constant-output queries**: new solver-query path in the validation harness (possibly leveraging existing mumei rendering of spec-only probes), coverage catalog explicit, uncovered shapes `not_established`. Test plan: adversarial cases (specs evading each catalog entry), escape-positive cases mirroring the #1558 benchmark findings, coverage-honesty cases.
+1. **spec-only escape analysis — never-success and constant-output queries**: new solver-query path in the validation harness (possibly leveraging existing mumei rendering of spec-only probes), coverage catalog explicit, uncovered shapes `not_established`. The positive outcome vocabulary is `no_cataloged_escape_detected` — internal-consistency evidence only, never `non_vacuous` — and the schema must make overclaiming structurally difficult, not merely documented-against. Test plan: adversarial cases (specs evading each catalog entry — these must still report `no_cataloged_escape_detected` honestly, which is exactly why the vocabulary cannot claim more), escape-positive cases mirroring the #1558 benchmark findings, coverage-honesty cases.
 2. **heuristic witness-sensitivity layer**: schema field `mutation_sensitivity_around_witness` with mandatory witness provenance (source class, bytes digest, template identity), fail-closed on missing provenance. Test plan: adversarial witness shapes (T1 manufacturing attempts), degenerate witnesses (T2), provenance-stripped artifacts (T3, must fail closed), missing witness, stub-body regression, abort-vs-absence distinction.
 3. **witness synthesis scoping** (analysis only): template design space, decidability boundaries, cost — before any synthesis implementation is committed.
-4. **documentation of the internal-consistency ceiling** in consumer-facing vocabulary: schema review for any field a consumer could read as strength/adequacy evidence.
+4. **documentation of the internal-consistency ceiling** in consumer-facing vocabulary: schema review for any field a consumer could read as strength/adequacy evidence — including a grep-level audit that the token `non_vacuous` never appears as a verdict value anywhere in the produced artifacts; the strongest honest verdict string is `no_cataloged_escape_detected`.
 
 ## 7. Validation of this document's empirical claims
 
-Every probe in §1 is reproducible: the embedded specs are complete `.mm` files, the binary is pinned (`addc323d`), and the observed outputs are quoted verbatim. The fixture measurement report (`artifacts/replacement_measurement/measurement_report.json`, merged in #1565) is the primary evidence for the blind-spot framing: 23/26 rows `input_not_established` under stub rendering, 25/26 `draft_candidate_for_review` under witness rendering — the analysis abortion of §1d measured at benchmark scale.
+Every probe in §1 is reproduced in full in the appendix: complete `.mm` inputs, the exact command, and verbatim observed outputs, against the pinned binary (`addc323d`, debug build — same-environment reproduction, not a portable-reproducibility claim). The fixture measurement report (`artifacts/replacement_measurement/measurement_report.json`, merged in #1565) is the primary evidence for the blind-spot framing: 23/26 rows `input_not_established` under stub rendering, 25/26 `draft_candidate_for_review` under witness rendering — the analysis abortion of §1d measured at benchmark scale.
+
+
+## Appendix — complete probe reproduction
+
+All probes run 2026-12-04 against `/home/ubuntu/repos/mumei/target/debug/mumei` built from mumei commit `addc323d` (debug build — probe outputs are build-sensitive and this is not a portable-reproducibility claim; see the reproducibility discussion in #1565's provenance design). Command for every probe: `mumei verify <file>.mm --json --enable-vacuity-check`.
+
+### Probe A — weak one-sided spec, satisfying witness
+
+```mm
+struct Parsed {
+    ok: bool,
+    value: i64,
+}
+
+atom parse_amount(value: i64) -> Parsed
+    requires: value >= (0 - 2147483648) && value <= 2147483647;
+    ensures: result.ok => (value > 0 && result.value == value);
+    body: Parsed { ok: value > 0, value: value };
+```
+
+Observed output (verbatim): `status: failed` — `Verification Error: Specification is vacuous: surviving mutants [constant:0->1@1]; tested 2, killed 1, unanalyzable 0.`
+
+### Probe B — same weak spec, never-ok stub body
+
+```mm
+struct Parsed {
+    ok: bool,
+    value: i64,
+}
+
+atom parse_amount(value: i64) -> Parsed
+    requires: value >= (0 - 2147483648) && value <= 2147483647;
+    ensures: result.ok => (value > 0 && result.value == value);
+    body: Parsed { ok: false, value: 0 };
+```
+
+Observed output (verbatim): `status: failed` — `Verification Error: Specification is vacuous: surviving mutants [constant:0->1@0]; tested 1, killed 0, unanalyzable 0.` (One mutation site vs two in probe A — witness richness changes the test itself.)
+
+### Probe C — interior constant body, range spec
+
+```mm
+atom clamp(x: i64) -> i64
+    requires: x >= 0 && x <= 100;
+    ensures: result >= 0 && result <= 100;
+    body: 50;
+```
+
+Observed output (verbatim): `status: failed` — `Verification Error: Specification is vacuous: surviving mutants [constant:50->0@0, constant:50->1@0]; tested 2, killed 0, unanalyzable 0.` (Both mutants land inside [0,100] — correct weakness signal about a spec too weak to pin behavior.)
+
+### Probe D — strengthened spec, trivially-unsatisfying stub (the blind spot)
+
+Same shape as probe B but with the success-requiring conjunct added: `ensures: result.ok => (value > 0 && result.value == value) && (value > 0 => (result.ok && result.value == value));` with body `Parsed { ok: false, value: 0 }`.
+
+Observed output (verbatim): `status: failed` — `postcondition_violated | Verification Error: Postcondition (ensures) is not satisfied.` — no vacuity diagnostics at all: the analysis never runs. This is §1d at probe scale; the benchmark-scale measurement is the 23/26 `input_not_established` figure from #1565.
