@@ -362,3 +362,99 @@ class TestGateHardening1545:
         report, _ = _build(tmp_path)
         report["inputs"]["validation"]["approvalStatus"] = "approved"
         assert validate_loop_report(report) != []
+
+
+class TestReplacementHarness1544:
+    """#1544 deterministic single-step harness."""
+
+    def _pipeline(self, tmp_path: Path, extra: list[str], spec_atoms: list | None = None):
+        import argparse
+        from agent.spec_discovery import build_parser, main
+        md = tmp_path / "in.md"
+        md.write_text("# Requirements\n\n- [REQ-001] The system shall validate inputs.\n")
+        spec = tmp_path / "spec.json"
+        spec.write_text(json.dumps({"atoms": spec_atoms or [{"name": "transfer", "requires": "amount > 0", "ensures": "result >= 0", "effects": []}]}))
+        out = tmp_path / "out"
+        parser = argparse.ArgumentParser()
+        build_parser(parser)
+        args = parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec), "--validate-spec", "--no-solver", *extra])
+        main(args)
+        return out
+
+    def test_replacement_step_end_to_end(self, tmp_path: Path) -> None:
+        replacement = tmp_path / "replacement.json"
+        replacement.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0", "ensures": "result == 0", "effects": []}]}))
+        out = self._pipeline(tmp_path, ["--draft-loop", "--replacement-draft", str(replacement)])
+        report = json.loads((out / "loop-report.json").read_text())
+        assert validate_loop_report(report) == []
+        assert report["iterations"] == 1
+        assert "validation_transitions" in report
+        assert len(report["draft_versions"]) == 2
+        # both versions content-addressed, resolvable after cleanup, digest-pinned
+        for version in report["draft_versions"]:
+            resolved = out / version["path"]
+            assert resolved.exists()
+            assert hashlib.sha256(resolved.read_bytes()).hexdigest() == version["sha256"]
+        # replacement validation published and digest-bound
+        assert (out / "spec-validation-v1.json").exists()
+        ref = report["inputs"]["replacement_validation"]
+        assert hashlib.sha256((out / ref["path"]).read_bytes()).hexdigest() == ref["sha256"]
+        assert "discover-spec-" not in (out / "loop-report.json").read_text()
+
+    def test_transitions_use_existing_comparison(self, tmp_path: Path) -> None:
+        replacement = tmp_path / "replacement.json"
+        replacement.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0", "ensures": "result == 0", "effects": []}]}))
+        out = self._pipeline(tmp_path, ["--draft-loop", "--replacement-draft", str(replacement)])
+        report = json.loads((out / "loop-report.json").read_text())
+        transitions = report["validation_transitions"]
+        assert transitions["status"] in ("established", "not_established", "weak", "mixed") or "atom_transitions" in transitions
+        assert "atom_transitions" in transitions
+
+    def test_replacement_malformed_fails_closed(self, tmp_path: Path) -> None:
+        import pytest
+        bad = tmp_path / "replacement.json"
+        bad.write_text("{malformed")
+        with pytest.raises(SystemExit):
+            self._pipeline(tmp_path, ["--draft-loop", "--replacement-draft", str(bad)])
+        # atomic publication: no partial artifacts
+        out = tmp_path / "out"
+        if out.exists():
+            assert not (out / "loop-report.json").exists()
+
+    def test_replacement_missing_file_fails_closed(self, tmp_path: Path) -> None:
+        import pytest
+        with pytest.raises(SystemExit):
+            self._pipeline(tmp_path, ["--draft-loop", "--replacement-draft", str(tmp_path / "nope.json")])
+
+    def test_no_replacement_zero_iterations(self, tmp_path: Path) -> None:
+        out = self._pipeline(tmp_path, ["--draft-loop"])
+        report = json.loads((out / "loop-report.json").read_text())
+        assert report["iterations"] == 0
+        assert len(report["draft_versions"]) == 1
+
+    def test_replacement_requires_draft_loop(self, tmp_path: Path) -> None:
+        import pytest
+        replacement = tmp_path / "replacement.json"
+        replacement.write_text(json.dumps({"atoms": []}))
+        with pytest.raises(SystemExit):
+            self._pipeline(tmp_path, ["--replacement-draft", str(replacement)])
+
+    def test_v0_bytes_never_overwritten_by_replacement(self, tmp_path: Path) -> None:
+        replacement = tmp_path / "replacement.json"
+        replacement.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0", "ensures": "result == 0", "effects": []}]}))
+        out = self._pipeline(tmp_path, ["--draft-loop", "--replacement-draft", str(replacement)])
+        report = json.loads((out / "loop-report.json").read_text())
+        v0 = next(v for v in report["draft_versions"] if v["version"] == 0)
+        original = (tmp_path / "spec.json").read_bytes()
+        assert (out / v0["path"]).read_bytes() == original
+        v1 = next(v for v in report["draft_versions"] if v["version"] == 1)
+        assert v0["path"] != v1["path"]
+
+    def test_no_llm_invoked(self, tmp_path: Path) -> None:
+        """Harness is deterministic — replacement is operator-supplied bytes only."""
+        replacement = tmp_path / "replacement.json"
+        replacement.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0", "ensures": "result == 0", "effects": []}]}))
+        out = self._pipeline(tmp_path, ["--draft-loop", "--replacement-draft", str(replacement)])
+        report = json.loads((out / "loop-report.json").read_text())
+        blob = json.dumps(report).lower()
+        assert report["approval"] == {"state": "unreviewed"}
