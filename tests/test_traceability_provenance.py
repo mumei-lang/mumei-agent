@@ -65,7 +65,7 @@ def test_reviewer_curated_without_reference_fails():
 
 
 def test_reviewer_curated_with_reference_valid():
-    artifact = emit({"kind": "reviewer-curated", "review_reference": "pr-review-evt-123", "curated_source": "requirements.json"})
+    artifact = emit({"kind": "reviewer-curated", "review_reference": "https://github.com/org/repo/pull/7#pullrequestreview-42", "curated_source": "requirements.json"})
     assert validate_artifact(artifact) == []
 
 
@@ -125,8 +125,92 @@ def test_rollup_input_unaffected():
     # spec_validation consumes requirements entries only — provenance block
     # must not break the existing consumer path
     from agent.spec_validation import _apply_traceability
-    artifact = emit({"kind": "human_reviewed", "review_reference": "ref"})
+    artifact = emit({"kind": "human_reviewed", "review_reference": "https://example.com/review/1"})
     atom_entries = [{"atom": "alpha", "status": "valid", "traceability": {"status": "not_linked"}}]
     validation_doc: dict = {}
     _apply_traceability(atom_entries, validation_doc, artifact)
     assert validation_doc["requirements"], "roll-up consumption unaffected by the provenance block"
+
+
+"""#1550 hardening — opaque strings are never externally inspectable review
+events; well-formed references remain producer-declared."""
+
+
+def test_opaque_string_reference_rejected():
+    for opaque in ("ref", "pr-review-evt-123", "see the review", "12345"):
+        problems = validate_provenance_block({"provenance": {"kind": "human_reviewed", "review_reference": opaque}})
+        assert any("not externally inspectable" in p for p in problems), opaque
+
+
+def test_emitter_rejects_opaque_reference():
+    with pytest.raises(TraceabilityError, match="not externally inspectable"):
+        emit({"kind": "human_reviewed", "review_reference": "pr-review-evt-123"})
+
+
+def test_malformed_urls_rejected():
+    bad = [
+        "github.com/org/repo/pull/1",  # no scheme — relative text, not a URL
+        "ftp://example.com/review/1",  # non-http scheme
+        "https://",  # no host
+        "https://github.com",  # bare domain cannot locate an event
+        "https://github.com/",  # root path cannot locate an event
+        "not a url at all",
+        "",
+    ]
+    for value in bad:
+        problems = validate_provenance_block({"provenance": {"kind": "reviewer-curated", "review_reference": value}})
+        assert problems, f"{value!r} must not pass as an inspectable review reference"
+
+
+def test_nonstring_scalars_rejected():
+    for value in (123, True, ["https://x.com/a"], None):
+        problems = validate_provenance_block({"provenance": {"kind": "human_reviewed", "review_reference": value}})
+        assert problems, f"{value!r} is not an inspectable reference"
+
+
+def test_wellformed_url_accepted_structurally():
+    good = [
+        "https://github.com/org/repo/pull/1#pullrequestreview-2",
+        "https://github.com/org/repo/pull/1/checks",
+        "http://review.internal.example.com/events/abc-123",
+        "https://example.com/review?id=123",  # query-only locator is inspectable
+    ]
+    for value in good:
+        problems = validate_provenance_block({"provenance": {"kind": "human_reviewed", "review_reference": value}})
+        assert problems == [], f"{value!r} is a locatable reference: {problems}"
+
+
+def test_reference_object_form():
+    ref = {"url": "https://github.com/org/repo/pull/1#pullrequestreview-2", "event": "pull_request_review", "captured_at": "2026-12-04"}
+    problems = validate_provenance_block({"provenance": {"kind": "human_reviewed", "review_reference": ref}})
+    assert problems == [], f"object form with locatable url must pass structurally: {problems}"
+
+
+def test_reference_object_malformed():
+    for bad in ({}, {"url": ""}, {"url": "opaque"}, {"url": 42}, {"link": "https://x.com/a"}):
+        problems = validate_provenance_block({"provenance": {"kind": "reviewer-curated", "review_reference": bad}})
+        assert problems, f"{bad!r} must fail closed"
+
+
+def test_wellformed_reference_still_producer_declared():
+    # structural acceptance must not change any approval or roll-up semantics:
+    # a well-formed reference never evidences that the event exists or approves
+    artifact = emit({"kind": "human_reviewed", "review_reference": "https://github.com/org/repo/pull/1#pullrequestreview-2"})
+    assert validate_artifact(artifact) == []
+    # provenance validation never inspects or upgrades per-requirement approval:
+    artifact["requirements"][0]["approval"] = {"state": "unreviewed"}
+    assert validate_artifact(artifact) == [], "unreviewed stays unreviewed — well-formed provenance upgrades nothing"
+
+
+def test_agent_fixture_needs_no_reference():
+    artifact = emit({"kind": "agent_authored_fixture"})
+    assert validate_artifact(artifact) == [], "agent-authored fixtures are honest exactly because they claim no review"
+
+
+def test_reference_shape_helper_edges():
+    from agent.requirement_traceability import is_inspectable_review_reference
+    assert is_inspectable_review_reference("https://a.b/c")
+    assert not is_inspectable_review_reference("https://a.b")
+    assert not is_inspectable_review_reference({"url": None})
+    assert not is_inspectable_review_reference(None)
+    assert not is_inspectable_review_reference(0)
