@@ -428,38 +428,198 @@ def validate_mm_spec(
     }
 
 
+_MM_TYPES = {"i64", "i32", "u64", "bool"}
+_INT_LITERAL_RE = re.compile(r"^-?\d+$")
+
+
+def _normalize_extraction_param(param) -> tuple[str, str | None]:
+    """Return (name, type-or-None) for one extraction param shape.
+
+    Shapes tolerated: plain name strings, "name: type" strings, and dicts
+    with name/type keys. Anything else yields an empty name, which the
+    renderer fails closed on."""
+    if isinstance(param, str):
+        if ":" in param:
+            name, ptype = param.split(":", 1)
+            return name.strip(), ptype.strip()
+        return param.strip(), None
+    if isinstance(param, dict):
+        return str(param.get("name") or param.get("param") or "").strip(), (
+            str(param.get("type")).strip() if param.get("type") else None
+        )
+    return "", None
+
+
+def _infer_param_type(name: str, clauses: list[str]) -> str | None:
+    """Conservative type inference from clause text.
+
+    Only unambiguous evidence types a parameter: comparison against a
+    boolean literal types it bool; arithmetic use or comparison against an
+    integer literal types it i64. Mixed or absent evidence yields None —
+    the caller fails closed rather than guessing."""
+    evidence: set[str] = set()
+    for clause in clauses:
+        for match in re.finditer(rf"\b{re.escape(name)}\b\s*(==|!=)\s*(true|false)\b", clause):
+            evidence.add("bool")
+        for match in re.finditer(rf"\b(true|false)\b\s*(==|!=)\s*{re.escape(name)}\b", clause):
+            evidence.add("bool")
+        if re.search(rf"\b{re.escape(name)}\b\s*[+\-*/%]", clause) or re.search(rf"[+\-*/%]\s*\b{re.escape(name)}\b", clause):
+            evidence.add("i64")
+        for match in re.finditer(rf"\b{re.escape(name)}\b\s*(?:<|>|<=|>=|==|!=)\s*(-?\d+)\b", clause):
+            evidence.add("i64")
+        for match in re.finditer(rf"\b(-?\d+)\b\s*(?:<|>|<=|>=|==|!=)\s*{re.escape(name)}\b", clause):
+            evidence.add("i64")
+    if len(evidence) == 1:
+        return evidence.pop()
+    return None
+
+
+def render_atom_to_mm(atom: dict) -> tuple[str | None, str | None]:
+    """Render one extraction atom to a minimal .mm source, conservatively.
+
+    Returns (source, None) or (None, reason). Fail-closed rules: unknown or
+    conflicting param types, missing atom names, and untypeable params all
+    refuse rendering with an explicit reason — the check is never dropped
+    and never silently valid.
+
+    Boundary: the body is a stub (`body: 0;`) whose only purpose is making
+    the file parseable. Solver evidence extracted from the render covers
+    requires-satisfiability and vacuity *of the specification as written*
+    only — never anything about implementation behavior, matching the
+    evidence extraction in `_solver_evidence_by_atom`, which ignores body
+    failures by design.
+    """
+    name = str(atom.get("name") or "").strip()
+    if not name or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", name):
+        return None, f"atom name {name!r} is not renderable as a .mm identifier"
+    clauses = list(atom.get("requires") or []) + list(atom.get("ensures") or [])
+    typed_params: list[str] = []
+    untypeable: list[str] = []
+    for raw in atom.get("params") or []:
+        pname, ptype = _normalize_extraction_param(raw)
+        if not pname or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", pname):
+            return None, f"param of atom {name} is not renderable as a .mm identifier: {raw!r}"
+        if ptype is not None:
+            if ptype not in _MM_TYPES:
+                untypeable.append(f"{pname} (declared type {ptype!r} has no safe .mm mapping)")
+                continue
+        else:
+            ptype = _infer_param_type(pname, clauses)
+            if ptype is None:
+                untypeable.append(f"{pname} (no unambiguous type evidence in clauses)")
+                continue
+        typed_params.append(f"{pname}: {ptype}")
+    if untypeable:
+        return None, "untypeable params: " + "; ".join(untypeable)
+    requires = "".join(f"    requires: {clause};\n" for clause in (atom.get("requires") or []))
+    ensures = "".join(f"    ensures: {clause};\n" for clause in (atom.get("ensures") or []))
+    if not requires and not ensures:
+        return None, f"atom {name} carries no clauses — nothing for the solver to check"
+    params_text = ", ".join(typed_params)
+    source = (
+        f"atom {name}({params_text}) -> i64\n"
+        f"{requires}{ensures}"
+        "    body: 0;\n"
+    )
+    return source, None
+
+
 def validate_extracted_atoms(
     atoms: list[dict],
     *,
     extraction_provenance: str,
     source_description: str,
+    mumei_bin: str | None = None,
+    solver: bool = True,
+    timeout_s: int = 120,
 ) -> dict:
-    """Validate an extracted foreign-code specification (deterministic only).
+    """Validate an extracted foreign-code specification.
 
-    Solver-backed checks are explicitly not_checkable in this slice: the
-    extraction atoms are not rendered to .mm here, and missing evidence is
-    stated rather than omitted. Deterministic clause checks still apply —
-    fail closed, never silently valid."""
-    atom_entries = []
-    counts = {status: 0 for status in STATUSES}
+    Atoms are conservatively rendered to a minimal `.mm` file (stub bodies)
+    so the same solver evidence path as `.mm` inputs applies. Atoms that
+    cannot be rendered keep ``not_checkable`` solver checks with an explicit
+    reason — the check is never dropped and never reported valid without
+    solver evidence. The render boundary is documented in the artifact:
+    stub bodies mean solver evidence covers the specification as written,
+    never implementation behavior."""
+    normalized_atoms = []
     for atom in atoms:
-        normalized = {
+        normalized_atoms.append({
             "name": atom.get("name") or atom.get("function") or "unknown",
             "params": list(atom.get("params") or atom.get("parameters") or []),
             "requires": list(atom.get("requires") or []),
             "ensures": list(atom.get("ensures") or []),
-        }
+        })
+
+    rendered_sources: dict[str, str] = {}
+    render_failures: dict[str, str] = {}
+    if solver:
+        for atom in normalized_atoms:
+            source, reason = render_atom_to_mm(atom)
+            if source is not None:
+                rendered_sources[atom["name"]] = source
+            else:
+                render_failures[atom["name"]] = reason or "unknown render failure"
+
+    solver_error: str | None = None
+    solver_evidence: dict[str, dict] | None = None
+    overall_success = False
+    if solver and rendered_sources:
+        import tempfile
+
+        combined = "\n".join(rendered_sources.values())
+        try:
+            with tempfile.NamedTemporaryFile("w", suffix=".mm", delete=False, encoding="utf-8") as handle:
+                handle.write(combined)
+                render_path = handle.name
+        except OSError as exc:
+            render_path = None
+            solver_error = f"could not write rendered .mm: {type(exc).__name__}"
+        if render_path is not None:
+            verify_output, solver_error = _run_mumei_verify(render_path, mumei_bin, timeout_s)
+            if verify_output is not None:
+                solver_evidence = _solver_evidence_by_atom(verify_output)
+                overall_success = verify_output.get("status") == "success"
+            try:
+                Path(render_path).unlink()
+            except OSError:
+                pass
+    elif solver and not rendered_sources:
+        solver_error = "no extraction atom could be rendered to .mm"
+    elif not solver:
+        solver_error = "solver checks disabled"
+
+    atom_entries = []
+    counts = {status: 0 for status in STATUSES}
+    for atom, normalized in zip(atoms, normalized_atoms):
         checks = _deterministic_clause_checks(normalized)
-        checks["precondition_satisfiability"] = {
-            "status": "not_checkable",
-            "findings": ["solver-backed checks require .mm rendering, which this slice does not perform"],
-            "basis": "solver",
-        }
-        checks["postcondition_vacuity"] = {
-            "status": "not_checkable",
-            "findings": ["solver-backed checks require .mm rendering, which this slice does not perform"],
-            "basis": "solver",
-        }
+        if not solver:
+            checks["precondition_satisfiability"] = {
+                "status": "not_checkable",
+                "findings": ["solver checks disabled for this run"],
+                "basis": "solver",
+            }
+            checks["postcondition_vacuity"] = {
+                "status": "not_checkable",
+                "findings": ["solver checks disabled for this run"],
+                "basis": "solver",
+            }
+        elif normalized["name"] in render_failures:
+            reason = render_failures[normalized["name"]]
+            checks["precondition_satisfiability"] = {
+                "status": "not_checkable",
+                "findings": [f"atom not renderable to .mm: {reason}"],
+                "basis": "solver",
+            }
+            checks["postcondition_vacuity"] = {
+                "status": "not_checkable",
+                "findings": [f"atom not renderable to .mm: {reason}"],
+                "basis": "solver",
+            }
+        else:
+            checks.update(
+                _solver_checks(normalized["name"], solver_evidence, solver_error, overall_success)
+            )
         status = _worst_status(checks)
         counts[status] = counts.get(status, 0) + 1
         atom_entries.append(
@@ -500,9 +660,13 @@ def _extraction_limitations(extraction_provenance: str) -> list[dict]:
     - missing_traceability: requirement links absent from the input"""
     limitations = [
         {
-            "kind": "extraction_gap",
-            "detail": "solver-backed checks not_checkable: extraction atoms are not rendered to .mm in this slice",
-            "affected_checks": ["precondition_satisfiability", "postcondition_vacuity"],
+            "kind": "unsupported_assumption",
+            "detail": (
+                "solver evidence comes from a rendered .mm file whose bodies are stubs: it covers "
+                "requires-satisfiability and vacuity of the specification as written, never "
+                "implementation behavior. Atoms that cannot be rendered (unsafe or unclear param "
+                "types) keep not_checkable solver checks with an explicit reason"
+            ),
         },
         {
             "kind": "unsupported_assumption",
