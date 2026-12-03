@@ -157,13 +157,18 @@ def build_escape_evidence(
     }
     if validation_path is not None:
         binding["validation_path"] = validation_path
+    # single resolution shared by provenance and analysis — provenance must
+    # digest the exact binary that produced the analysis, never diverge
+    import shutil as _shutil
+    import os as _os
+    resolved_bin = mumei_bin or _os.environ.get("MUMEI_BIN") or _shutil.which("mumei")
     if verifier_provenance is None:
-        verifier_provenance = resolve_verifier_provenance(mumei_bin)
+        verifier_provenance = resolve_verifier_provenance(resolved_bin)
 
     invocation_failure = None
     analysis = None
     try:
-        analysis = analyze_escape(atoms, mumei_bin=mumei_bin, solver=solver)
+        analysis = analyze_escape(atoms, mumei_bin=resolved_bin, solver=solver)
     except Exception as exc:  # noqa: BLE001 — operational failure is evidence-shaped, never swallowed
         invocation_failure = f"verifier operational failure at invocation: {type(exc).__name__}"
 

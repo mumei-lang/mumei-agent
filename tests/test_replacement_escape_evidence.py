@@ -327,3 +327,42 @@ class TestRunIdentityAndProvenance:
             assert "not_established" not in prov["mumei_bin_resolved_path"]
         else:
             assert prov["mumei_bin_present"] is False
+
+
+class TestProvenanceAnalysisConsistency:
+    def test_env_unset_path_present_consistent(self, monkeypatch, tmp_path: Path) -> None:
+        """env unset + PATH present: provenance digests the same binary the
+        analysis would use — never records absent while PATH binary is used."""
+        import shutil as _sh
+        fake_bin_dir = tmp_path / "bin"
+        fake_bin_dir.mkdir()
+        fake_bin = fake_bin_dir / "mumei"
+        fake_bin.write_bytes(b"fake-binary-bytes")
+        fake_bin.chmod(0o755)
+        monkeypatch.delenv("MUMEI_BIN", raising=False)
+        monkeypatch.setenv("PATH", f"{fake_bin_dir}:{_sh.os.environ.get('PATH', '')}")
+        artifact = build_escape_evidence(
+            draft_bytes=b"x", atoms=[ATOM], solver=False, created_at="2026-01-01T00:00:00Z",
+        )
+        prov = artifact["verifier_provenance"]
+        assert prov["mumei_bin_present"] is True
+        assert prov["mumei_bin_sha256"] == hashlib.sha256(b"fake-binary-bytes").hexdigest()
+
+    def test_env_set_explicit_binary(self, monkeypatch, tmp_path: Path) -> None:
+        fake_bin = tmp_path / "solver"
+        fake_bin.write_bytes(b"env-binary")
+        monkeypatch.setenv("MUMEI_BIN", str(fake_bin))
+        artifact = build_escape_evidence(
+            draft_bytes=b"x", atoms=[ATOM], solver=False, created_at="2026-01-01T00:00:00Z",
+        )
+        assert artifact["verifier_provenance"]["mumei_bin_sha256"] == hashlib.sha256(b"env-binary").hexdigest()
+
+    def test_binary_absent_honest(self, monkeypatch, tmp_path: Path) -> None:
+        monkeypatch.delenv("MUMEI_BIN", raising=False)
+        monkeypatch.setenv("PATH", str(tmp_path))  # no mumei anywhere
+        artifact = build_escape_evidence(
+            draft_bytes=b"x", atoms=[ATOM], solver=False, created_at="2026-01-01T00:00:00Z",
+        )
+        prov = artifact["verifier_provenance"]
+        assert prov["mumei_bin_present"] is False
+        assert "not_established" in prov["mumei_bin_sha256"]
