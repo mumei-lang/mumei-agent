@@ -181,10 +181,9 @@ def build_loop_report(
 
     if draft_raw is not None:
         drafts_dir = staging / "drafts"
-        try:
-            versions.append(store_draft_version(draft_raw, drafts_dir) | {"version": 0, "source": str(draft_path)})
-        except ValueError:
-            versions = []
+        # collision/corruption is a hard failure (propagates) — never silent
+        # version dropping in a publishable report
+        versions.append(store_draft_version(draft_raw, drafts_dir) | {"version": 0, "source": str(draft_path)})
 
     missing_inputs = draft_raw is None or validation is None or traceability is None
     if not admitted:
@@ -252,6 +251,28 @@ def validate_loop_report(report: object) -> list[str]:
     if approval != {"state": "unreviewed"}:
         problems.append('approval must be exactly {"state": "unreviewed"} — extra keys launder actor/state claims the loop never grants')
     problems.extend(_scan_laundering(report, "report", canonical=True))
+    boundary = report.get("boundary")
+    if boundary != BOUNDARY:
+        problems.append("boundary must be the exact pinned trust boundary text — missing or weakened boundary is structural failure")
+    inputs = report.get("inputs")
+    if not isinstance(inputs, dict):
+        problems.append("inputs must be an object")
+    else:
+        import re as _re
+        for kind, ref in inputs.items():
+            if ref is None:
+                continue
+            if not isinstance(ref, dict):
+                problems.append(f"inputs.{kind} must be an object with path+sha256")
+                continue
+            path = ref.get("path")
+            sha = ref.get("sha256")
+            if not isinstance(path, str) or not path:
+                problems.append(f"inputs.{kind} path must be a non-empty string")
+            elif path.startswith("/") or "discover-spec-" in path or ".." in path.split("/"):
+                problems.append(f"inputs.{kind} path must be a stable relative path — absolute/staging/traversal paths are forbidden")
+            if not isinstance(sha, str) or not _re.fullmatch(r"[0-9a-f]{64}", sha):
+                problems.append(f"inputs.{kind} sha256 must be lowercase 64-hex")
     admission = report.get("admission")
     if not isinstance(admission, dict) or not isinstance(admission.get("admitted"), bool):
         problems.append("admission block missing or malformed")
