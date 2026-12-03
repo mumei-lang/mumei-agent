@@ -19,6 +19,14 @@ from pathlib import Path
 
 SCHEMA = "mumei-agent.spec-validation/v1"
 
+INTERPRETATION_CEILING = (
+    "internal-consistency evidence only — a `valid` status means the named deterministic or "
+    "solver check found no internal inconsistency in the specification text. It is never "
+    "implementation correctness, intent fidelity, business or domain adequacy, approval, "
+    "defect detection, or semantic equivalence, and absence of a finding is never positive "
+    "proof of strength."
+)
+
 STATUSES = ("valid", "warning", "invalid", "unknown", "not_checkable")
 
 _WORST = {"invalid": 4, "warning": 3, "unknown": 2, "valid": 1, "not_checkable": 0}
@@ -384,6 +392,9 @@ def validate_spec_validation_artifact(artifact: dict, *, expect_requirements: bo
     adequacy = artifact.get("adequacy")
     if not isinstance(adequacy, dict) or adequacy.get("status") != "not_checkable":
         problems.append("adequacy must remain explicit not_checkable")
+    ceiling = artifact.get("interpretation_ceiling")
+    if not isinstance(ceiling, str) or "internal-consistency evidence only" not in ceiling or "never" not in ceiling:
+        problems.append("interpretation_ceiling missing or weakened — positive check statuses must never read as verdicts")
     if not isinstance(artifact.get("extraction_limitations"), list):
         problems.append("extraction_limitations must be a list")
     summary = artifact.get("summary")
@@ -515,6 +526,7 @@ def validate_mm_spec(
             },
             "atoms": [],
             "adequacy": _adequacy_block("none"),
+            "interpretation_ceiling": INTERPRETATION_CEILING,
             "extraction_limitations": [],
             "operational_error": f"spec source unreadable: {type(exc).__name__}",
             "summary": {status: 0 for status in STATUSES} | {"atoms": 0},
@@ -576,6 +588,7 @@ def validate_mm_spec(
         },
         "atoms": atom_entries,
         "adequacy": _adequacy_block("none"),
+        "interpretation_ceiling": INTERPRETATION_CEILING,
         "extraction_limitations": [],
         "summary": counts | {"atoms": len(atoms)},
     }
@@ -991,6 +1004,7 @@ def validate_extracted_atoms(
         },
         "atoms": atom_entries,
         "adequacy": _adequacy_block(extraction_provenance),
+        "interpretation_ceiling": INTERPRETATION_CEILING,
         "extraction_limitations": _extraction_limitations(extraction_provenance),
         "summary": counts | {"atoms": len(atoms)},
     }

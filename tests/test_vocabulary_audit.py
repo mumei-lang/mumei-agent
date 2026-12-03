@@ -1,0 +1,116 @@
+"""Vocabulary audit regression tests — forbidden verdict vocabulary must never be reintroduced."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import audit_vocabulary  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class TestAuditScript:
+    def test_audit_passes_on_repository(self) -> None:
+        report = audit_vocabulary.audit()
+        assert report["status"] == "pass", report["problems"]
+
+    def test_non_vacuous_never_unguarded_in_source(self) -> None:
+        report = audit_vocabulary.audit()
+        assert report["inventory"]["unguarded_source_occurrences"] == []
+        assert report["inventory"]["unguarded_artifact_values"] == []
+
+    def test_cli_emits_machine_readable_inventory(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts" / "audit_vocabulary.py"), "--json"],
+            capture_output=True, text=True,
+        )
+        assert proc.returncode == 0
+        report = json.loads(proc.stdout)
+        assert report["schema"] == "mumei-agent.vocabulary-audit/v0"
+        assert report["inventory"]["artifact_files_scanned"] > 0
+
+    def test_unguarded_injected_token_would_fail(self, tmp_path) -> None:
+        probe = tmp_path / "probe.py"
+        probe.write_text('outcome = "non_vacuous"\n')
+        findings = audit_vocabulary.scan_source(probe)
+        assert any(f["classification"] == "UNGUARDED" for f in findings)
+
+    def test_prohibition_mentions_allowlisted(self, tmp_path) -> None:
+        probe = tmp_path / "probe.py"
+        probe.write_text('# `non_vacuous` is not part of this vocabulary and never will be.\n')
+        findings = audit_vocabulary.scan_source(probe)
+        assert findings and all(f["classification"] == "prohibition_mention" for f in findings)
+
+    def test_artifact_value_injection_detected(self) -> None:
+        out: list = []
+        audit_vocabulary.scan_artifact_values({"outcome": "non_vacuous"}, "test", out)
+        assert out and out[0]["classification"] == "UNGUARDED_VALUE"
+
+    def test_negated_prose_in_ceiling_fields_not_flagged(self) -> None:
+        out: list = []
+        audit_vocabulary.scan_artifact_values(
+            {"ceiling": "never non_vacuous — internal-consistency evidence only"}, "test", out)
+        assert not out
+
+
+class TestCeilingEnforcement:
+    def test_validation_artifact_validator_requires_ceiling(self) -> None:
+        from agent.spec_validation import validate_spec_validation_artifact
+        artifact = {
+            "schema": "mumei-agent.spec-validation/v1",
+            "spec_source": {"kind": "mm", "extraction_provenance": "none"},
+            "atoms": [],
+            "adequacy": {"status": "not_checkable"},
+            "extraction_limitations": [],
+            "summary": {"atoms": 0},
+        }
+        problems = validate_spec_validation_artifact(artifact)
+        assert any("interpretation_ceiling" in p for p in problems)
+
+    def test_validation_artifact_with_ceiling_passes_validator(self) -> None:
+        from agent.spec_validation import INTERPRETATION_CEILING, validate_spec_validation_artifact
+        artifact = {
+            "schema": "mumei-agent.spec-validation/v1",
+            "spec_source": {"kind": "mm", "extraction_provenance": "none"},
+            "atoms": [],
+            "adequacy": {"status": "not_checkable"},
+            "interpretation_ceiling": INTERPRETATION_CEILING,
+            "extraction_limitations": [],
+            "summary": {"atoms": 0},
+        }
+        problems = validate_spec_validation_artifact(artifact)
+        assert not any("interpretation_ceiling" in p for p in problems)
+
+    def test_weakened_ceiling_fails_closed(self) -> None:
+        from agent.spec_validation import validate_spec_validation_artifact
+        artifact = {
+            "schema": "mumei-agent.spec-validation/v1",
+            "spec_source": {"kind": "mm", "extraction_provenance": "none"},
+            "atoms": [],
+            "adequacy": {"status": "not_checkable"},
+            "interpretation_ceiling": "this spec is valid and correct",
+            "extraction_limitations": [],
+            "summary": {"atoms": 0},
+        }
+        problems = validate_spec_validation_artifact(artifact)
+        assert any("interpretation_ceiling" in p for p in problems)
+
+    def test_new_validation_artifacts_carry_ceiling(self, tmp_path) -> None:
+        from agent.spec_validation import INTERPRETATION_CEILING, validate_mm_spec
+        spec = tmp_path / "probe.mm"
+        spec.write_text("atom double(x: i64) -> i64\n    requires: x >= 0;\n    ensures: result == x + x;\n    body: x + x;\n")
+        artifact = validate_mm_spec(str(spec), solver=False)
+        assert artifact.get("interpretation_ceiling") == INTERPRETATION_CEILING
+        assert "never" in artifact["interpretation_ceiling"]
+
+    def test_frozen_legacy_artifacts_inventoried_not_rewritten(self) -> None:
+        report = audit_vocabulary.audit()
+        # the frozen measurement snapshot keeps its generation-time schema; the audit inventories
+        # it explicitly rather than rewriting digest-chained evidence
+        assert report["inventory"]["legacy_pre_ceiling_frozen_artifacts"] >= 0
+        assert report["inventory"]["ceiling_missing_artifacts"] == []
