@@ -114,3 +114,33 @@ class TestCeilingEnforcement:
         # it explicitly rather than rewriting digest-chained evidence
         assert report["inventory"]["legacy_pre_ceiling_frozen_artifacts"] >= 0
         assert report["inventory"]["ceiling_missing_artifacts"] == []
+
+class TestGuardedTokenInventory:
+    def test_no_ambiguous_occurrences(self) -> None:
+        report = audit_vocabulary.audit()
+        assert report["inventory"]["ambiguous_occurrences"] == []
+
+    def test_scan_is_recursive_over_nested_modules(self) -> None:
+        report = audit_vocabulary.audit()
+        # non-recursive scanning would see 190; nested artifact-producing modules included
+        assert report["inventory"]["source_files_scanned"] > 190
+        assert "recursive" in report["inventory"]["scan_scope"]
+
+    def test_artifact_guarded_histogram_machine_checked(self) -> None:
+        report = audit_vocabulary.audit()
+        hist = report["inventory"]["artifact_guarded_histogram"]
+        # per-check internal-consistency statuses dominate; no correctness/approval/ adoption values
+        assert hist.get("value:valid", 0) > 0
+        for forbidden_surface in ("value:correct", "value:approved", "value:adoption", "value:sound", "key:correctness"):
+            assert forbidden_surface not in hist
+
+    def test_ambiguous_classification_fails_audit(self) -> None:
+        # a token occurrence matching no reviewed rule is ambiguous, never silently passed
+        classification, reason = audit_vocabulary.classify_guarded("sound", 'outcome = "sound"')
+        assert classification == "ambiguous"
+
+    def test_known_safe_classification_examples(self) -> None:
+        assert audit_vocabulary.classify_guarded("valid", 'if status == "valid":')[0] in (
+            "internal_consistency_status", "negated_or_ceiling")
+        assert audit_vocabulary.classify_guarded("adequacy", '"adequacy": _adequacy_block(x)')[0] in (
+            "explicit_not_checkable_block", "negated_or_ceiling")
