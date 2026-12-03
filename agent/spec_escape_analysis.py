@@ -176,7 +176,49 @@ def _class_probe(atom: dict, body: str, mumei_bin: str | None, timeout_s: int) -
             "status": "escape_detected",
             "evidence": "constructive — the degenerate implementation verified clean against the unchanged specification; the escape is exhibited, not inferred",
         }
-    return {"status": "no_escape_detected", "reason": "the degenerate implementation does not satisfy the specification — absence of detection, never proof of absence"}
+    return _classify_probe_failure(output)
+
+
+# Failure shapes where the proof attempt itself never established anything —
+# spec lowering failures, unresolved names, input/internal errors, missing
+# diagnostics. None of these may read as "the spec rejects the degenerate
+# implementation". Only a verification that actually executed and judged the
+# degenerate body against the clauses is negative evidence.
+_PROOF_ATTEMPT_FAILURE_MARKERS = (
+    "unresolved name",
+    "failed to lower",
+    "unsupported",
+    "not supported",
+    "parse error",
+    "type error",
+)
+_GENUINE_FAILURE_TYPES = {"postcondition_violated", "requires_violated", "invariant_violated", "precondition_violated"}
+
+
+def _classify_probe_failure(output: dict) -> dict:
+    """Fail-closed classification of a non-success verify output.
+
+    `no_escape_detected` requires positive evidence that verification actually
+    executed against the degenerate body: a genuine semantic failure type, at
+    least one diagnostic, and no proof-attempt-failure marker in any message.
+    Everything else is `not_established`."""
+    status = output.get("status")
+    if status in {"input_error", "internal_error", "unverifiable"}:
+        return {"status": "not_established", "reason": f"verifier returned {status} — the proof attempt never ran; not evidence the spec rejects degenerate implementations"}
+    failure_type = output.get("failure_type")
+    if failure_type in {"spec_lowering_failed", "input_error", "internal_error", "unverifiable"}:
+        return {"status": "not_established", "reason": f"{failure_type} — the proof attempt was blocked before execution"}
+    diagnostics = [d for d in output.get("diagnostics") or [] if isinstance(d, dict)]
+    if not diagnostics:
+        return {"status": "not_established", "reason": "verify failed with no diagnostics — nothing shows the degenerate body was actually evaluated"}
+    messages = " ".join(str(d.get("message", "")) for d in diagnostics).lower()
+    for marker in _PROOF_ATTEMPT_FAILURE_MARKERS:
+        if marker in messages:
+            return {"status": "not_established", "reason": f"proof attempt failure ('{marker}') — the spec could not be evaluated as written, so failure is not evidence it rejects degenerate implementations"}
+    types = {d.get("failure_type") for d in diagnostics}
+    if failure_type in _GENUINE_FAILURE_TYPES or types & _GENUINE_FAILURE_TYPES:
+        return {"status": "no_escape_detected", "reason": "verification executed and the degenerate implementation does not satisfy the specification — absence of detection, never proof of absence"}
+    return {"status": "not_established", "reason": f"failure type {failure_type or sorted(t for t in types if t) or 'unknown'} is not a genuine semantic verdict — fail closed"}
 
 
 def _resolve_mumei_bin(mumei_bin: str | None) -> str | None:
