@@ -42,6 +42,16 @@ REQUIREMENT_STATUSES = ("formalized", "unformalized", "rejected", "assumed", "ne
 CLAUSE_TYPES = ("requires", "ensures", "effect", "invariant")
 APPROVAL_STATES = ("unreviewed", "approved", "rejected")
 
+# Artifact-level curation provenance vocabulary (#1548). The provenance block
+# is optional for backward compatibility, but when present its kind is pinned.
+# Human-implying kinds are reserved for artifacts carrying a concrete recorded
+# review reference — absence of that reference is never human review.
+# Everything in the block is producer-declared metadata only: never independent
+# approval, adequacy, or correctness evidence, and approval actors remain
+# self-reported unless externally bound evidence exists.
+PROVENANCE_KINDS = ("agent_authored_fixture", "human_reviewed", "reviewer-curated")
+HUMAN_IMPLYING_KINDS = ("human_reviewed", "reviewer-curated")
+
 REQUIREMENT_ID_PATTERN = re.compile(r"^REQ-[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -140,6 +150,7 @@ def emit_traceability_artifact(
     change_reason: str | None = None,
     created_at: str,
     generator: str = "mumei-agent requirement-traceability emitter",
+    provenance: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Emit the versioned traceability artifact for the given requirements.
 
@@ -230,6 +241,10 @@ def emit_traceability_artifact(
         artifact["revision"]["change_reason"] = change_reason
     if spec_evidence_path:
         artifact["spec_evidence_path"] = spec_evidence_path
+    if provenance is not None:
+        artifact["provenance"] = dict(provenance)
+        problems = validate_provenance_block(artifact)
+        _require(not problems, "; ".join(problems))
     return artifact
 
 
@@ -237,6 +252,38 @@ def artifact_digest(artifact: dict[str, Any]) -> str:
     """Content digest over the canonical JSON — identity for diffing revisions."""
     canonical = json.dumps(artifact, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def validate_provenance_block(artifact: dict[str, Any]) -> list[str]:
+    """Validate the optional artifact-level provenance block (#1548).
+
+    Absent block: no problems (backward compatibility). Present block:
+    fail-closed on malformed shape or unknown kind — an unknown kind is never
+    upgraded or ignored. Human-implying kinds require a concrete recorded
+    review reference (a non-empty ``review_reference`` string naming the
+    review event, e.g. a pull-request review URL); without one the human
+    claim is fabricated provenance and a structural failure.
+    """
+    provenance = artifact.get("provenance")
+    if provenance is None:
+        return []
+    if not isinstance(provenance, dict):
+        return ["provenance must be an object when present"]
+    problems: list[str] = []
+    kind = provenance.get("kind")
+    if kind not in PROVENANCE_KINDS:
+        problems.append(
+            f"provenance kind {kind!r} outside pinned vocabulary {PROVENANCE_KINDS} — "
+            "unknown provenance is never upgraded or ignored"
+        )
+    elif kind in HUMAN_IMPLYING_KINDS and not (
+        isinstance(provenance.get("review_reference"), str) and provenance["review_reference"].strip()
+    ):
+        problems.append(
+            f"provenance kind {kind!r} implies human review but carries no review_reference — "
+            "human/reviewer provenance is reserved for artifacts with a concrete recorded review event"
+        )
+    return problems
 
 
 def validate_artifact(artifact: dict[str, Any]) -> list[str]:
@@ -250,6 +297,7 @@ def validate_artifact(artifact: dict[str, Any]) -> list[str]:
         return ["artifact must be a JSON object"]
     if artifact.get("schema") != SCHEMA_VERSION:
         problems.append(f"schema must be {SCHEMA_VERSION}")
+    problems.extend(validate_provenance_block(artifact))
     revision = artifact.get("revision")
     if not isinstance(revision, dict) or not isinstance(revision.get("number"), int) or revision["number"] < 1:
         problems.append("revision.number must be a positive integer")

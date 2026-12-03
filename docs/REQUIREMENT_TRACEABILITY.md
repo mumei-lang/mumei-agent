@@ -85,3 +85,27 @@ one that does not exist verbatim in the extracted spec — fails the run
 with exit 1 rather than emitting an unsupported claim. The canonical spec
 output payload, exit codes and all other keys are unchanged when the
 options are absent.
+
+## Curation provenance block (#1548)
+
+An optional artifact-level `provenance` block records how the requirement
+rows were curated. The vocabulary is pinned:
+
+- `agent_authored_fixture` — rows authored or assembled by automation; honest
+  fixture/producer-declared data, no human review implied
+- `human_reviewed` — rows reviewed by a human reviewer; **requires** a
+  non-empty `review_reference` naming the concrete recorded review event
+  (for example a pull-request review URL)
+- `reviewer-curated` — legacy human-implying kind; same `review_reference`
+  requirement
+
+Human-implying kinds without a recorded review reference are structural
+validation failures: the absence of a review event is never human review.
+An unknown kind is never upgraded or ignored — validation fails closed.
+The block is optional for backward compatibility; artifacts without it are
+neither trusted nor distrusted, simply unlabeled.
+
+Everything in the provenance block — like the per-requirement approval
+actor — is producer-declared metadata only, never independent approval,
+adequacy, or correctness evidence. Approval actors are self-reported unless
+externally bound evidence of the review event exists.
