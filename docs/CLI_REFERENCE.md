@@ -30,7 +30,7 @@ A bare `python -m agent <file>` invocation uses `heal` mode. The `mumei-heal`,
 | `discover-spec` | 7 | Run the Specification Discovery pipeline: mine requirement candidates, acquire a spec, emit the traceability artifact. Output is discovery evidence requiring human review, not approved specification. |
 | `refine-review` | 5 | Diff two requirement traceability revisions into a specification refinement review artifact. Report-only: review evidence, not approval. |
 | `validate-spec` | 6 | Validate natural-language specifications for logical health. |
-| `validate-spec-artifact` | 7 | Emit the additive mumei-agent.spec-validation/v1 artifact: consistency, vacuity and adequacy-boundary checks for a .mm specification or an extraction fixture. |
+| `validate-spec-artifact` | 8 | Emit the additive mumei-agent.spec-validation/v1 artifact: consistency, vacuity and adequacy-boundary checks for a .mm specification or an extraction fixture. |
 | `validate-contract-fidelity` | 5 | Emit the additive mumei-agent.contract-fidelity/v1 artifact: report-only assessment of whether contracts are strong enough to represent intent. |
 | `validate-code` | 7 | Infer and verify contracts from existing code (Python, Rust, TypeScript, Go, Solidity). |
 | `validate-spec-to-code` | 8 | Detect missing implementation constraints and report the spec constraint to code line relationship. |
@@ -432,6 +432,7 @@ Emit the additive mumei-agent.spec-validation/v1 artifact: consistency, vacuity 
 |---|---|---|---|---|
 | `--spec-file` | `<SPEC_FILE>` | no | — | Path to a .mm specification file to validate. |
 | `--extraction-json` | `<EXTRACTION_JSON>` | no | — | Path to a JSON extraction fixture: a list of atoms with requires/ensures clause strings, or a forge_task_spec-shaped object with an atoms list. |
+| `--traceability-json` | `<TRACEABILITY_JSON>` | no | — | Optional mumei-agent.requirement-traceability/v1 artifact for per-requirement roll-up. |
 | `--extraction-provenance` | `{deterministic, llm}` | no | llm | How the extraction was produced. LLM provenance is the default because it is the conservative assumption — it never promotes the result. |
 | `--mumei-bin` | `<MUMEI_BIN>` | no | — | Verifier binary for solver-backed checks (default: mumei on PATH). |
 | `--solver` | — | no | True | — |

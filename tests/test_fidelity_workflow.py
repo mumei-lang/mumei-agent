@@ -11,7 +11,16 @@ from agent.spec_validation import parse_mm_atoms
 
 FIXTURES = Path(__file__).parent / "fixtures" / "spec_validation"
 MUMEI_BIN = os.environ.get("MUMEI_BIN") or "/home/ubuntu/repos/mumei/target/debug/mumei"
-solver_required = pytest.mark.skipif(not Path(MUMEI_BIN).exists(), reason="local mumei debug binary not built")
+def _solver_available() -> bool:
+    if not MUMEI_BIN:
+        return False
+    try:
+        return Path(MUMEI_BIN).exists()
+    except OSError:
+        return False
+
+
+solver_required = pytest.mark.skipif(not _solver_available(), reason="local mumei debug binary not built")
 
 
 # --- producer semantics -----------------------------------------------------

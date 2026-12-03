@@ -23,7 +23,12 @@ MUMEI_BIN = os.environ.get("MUMEI_BIN") or "/home/ubuntu/repos/mumei/target/debu
 
 
 def _solver_available() -> bool:
-    return bool(MUMEI_BIN) and Path(MUMEI_BIN).exists()
+    if not MUMEI_BIN:
+        return False
+    try:
+        return Path(MUMEI_BIN).exists()
+    except OSError:
+        return False
 
 
 solver_required = pytest.mark.skipif(
@@ -464,3 +469,164 @@ class TestExtractionAtomRendering:
         atom = out["atoms"][0]
         assert atom["checks"]["precondition_satisfiability"]["status"] == "unknown"
         assert atom["checks"]["precondition_satisfiability"]["status"] != "valid"
+
+
+# --- per-requirement roll-up (mumei-agent#1489) -----------------------------
+
+
+def _traceability(requirements: list[dict]) -> dict:
+    return {
+        "schema": "mumei-agent.requirement-traceability/v1",
+        "requirements": requirements,
+    }
+
+
+def _req(req_id: str, atoms: list[str], status: str = "formalized", approval: str = "approved") -> dict:
+    return {
+        "requirement_id": req_id,
+        "status": status,
+        "linked_clauses": [{"atom": a, "clause_type": "ensures", "clause_text": "x"} for a in atoms],
+        "approval": {"state": approval},
+    }
+
+
+GOOD_ATOMS = [
+    {"name": "increment", "params": ["x"], "requires": ["x >= 0"], "ensures": ["result == x + 1"]},
+    {"name": "weak_spec", "params": ["x"], "requires": ["true"], "ensures": ["true"]},
+]
+
+
+def test_rollup_worst_status_aggregation() -> None:
+    out = validate_extracted_atoms(
+        GOOD_ATOMS,
+        extraction_provenance="deterministic",
+        source_description="test",
+        traceability=_traceability([_req("REQ-1", ["increment", "weak_spec"])]),
+    )
+    req = out["requirements"][0]
+    # weak_spec is warning (true/true clauses) — worst wins
+    assert req["validation_rollup"] == "warning"
+    assert out["requirements_summary"]["total"] == 1
+
+
+def test_rollup_valid_when_all_atoms_clean() -> None:
+    # deterministic clauses with valid content — but solver checks are
+    # not_checkable for extraction inputs, which caps atoms at unknown,
+    # so the roll-up must be unknown, never valid
+    out = validate_extracted_atoms(
+        [GOOD_ATOMS[0]],
+        extraction_provenance="deterministic",
+        source_description="test",
+        traceability=_traceability([_req("REQ-1", ["increment"])]),
+    )
+    assert out["requirements"][0]["validation_rollup"] == "unknown"
+
+
+def test_rollup_unknown_never_collapses_to_valid() -> None:
+    atoms = [
+        {"name": "a", "params": ["x"], "requires": ["x > 0"], "ensures": ["result == x"]},
+        {"name": "b", "params": ["x"], "requires": ["x > 0"], "ensures": ["result == x"]},
+    ]
+    out = validate_extracted_atoms(
+        atoms,
+        extraction_provenance="deterministic",
+        source_description="test",
+        traceability=_traceability([_req("REQ-1", ["a", "b"])]),
+    )
+    assert out["requirements"][0]["validation_rollup"] == "unknown"
+
+
+def test_negative_control_unlinked_requirement_not_established() -> None:
+    out = validate_extracted_atoms(
+        [GOOD_ATOMS[0]],
+        extraction_provenance="deterministic",
+        source_description="test",
+        traceability=_traceability([_req("REQ-NOLINK", [])]),
+    )
+    req = out["requirements"][0]
+    assert req["validation_rollup"] == "not_established"
+    assert "not meaningful" in req["note"]
+
+
+def test_negative_control_link_typo_is_invalid_never_silent() -> None:
+    out = validate_extracted_atoms(
+        [GOOD_ATOMS[0]],
+        extraction_provenance="deterministic",
+        source_description="test",
+        traceability=_traceability([_req("REQ-1", ["increment", "incremnt"])]),
+    )
+    req = out["requirements"][0]
+    assert req["validation_rollup"] == "invalid"
+    assert "incremnt" in req["note"]
+    assert req["linked_atoms"] == ["increment"]
+
+
+def test_atom_entries_gain_linked_traceability() -> None:
+    out = validate_extracted_atoms(
+        [GOOD_ATOMS[0]],
+        extraction_provenance="deterministic",
+        source_description="test",
+        traceability=_traceability([_req("REQ-1", ["increment"])]),
+    )
+    atom = out["atoms"][0]
+    assert atom["traceability"]["status"] == "linked"
+    assert atom["traceability"]["requirement_ids"] == ["REQ-1"]
+
+
+def test_no_traceability_input_preserves_first_slice_semantics() -> None:
+    out = validate_extracted_atoms(
+        [GOOD_ATOMS[0]],
+        extraction_provenance="deterministic",
+        source_description="test",
+    )
+    assert "requirements" not in out
+    assert out["atoms"][0]["traceability"]["status"] == "not_linked"
+
+
+def test_wrong_traceability_schema_recorded_not_applied() -> None:
+    out = validate_extracted_atoms(
+        [GOOD_ATOMS[0]],
+        extraction_provenance="deterministic",
+        source_description="test",
+        traceability={"schema": "wrong/v0", "requirements": []},
+    )
+    assert "traceability_error" in out
+    assert "requirements" not in out
+
+
+def test_rollup_statuses_include_not_established_vocabulary() -> None:
+    from agent.spec_validation import REQUIREMENT_ROLLUP_STATUSES
+    assert "not_established" in REQUIREMENT_ROLLUP_STATUSES
+
+
+def test_cli_with_traceability_json(tmp_path) -> None:
+    import json as jsonlib
+    trace = _traceability([_req("REQ-1", ["add_bonus"])])
+    trace_path = tmp_path / "trace.json"
+    trace_path.write_text(jsonlib.dumps(trace))
+    proc = subprocess.run(
+        [
+            sys.executable, "-m", "agent", "validate-spec-artifact",
+            "--extraction-json", str(FIXTURES / "extraction_llm.json"),
+            "--traceability-json", str(trace_path),
+            "--no-solver",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0
+    artifact = jsonlib.loads(proc.stdout)
+    assert artifact["requirements"][0]["requirement_id"] == "REQ-1"
+    assert artifact["requirements"][0]["validation_rollup"] in ("warning", "unknown", "valid", "invalid", "not_established")
+
+
+@solver_required
+def test_rollup_valid_with_positive_solver_evidence() -> None:
+    out = validate_mm_spec(
+        str(FIXTURES / "good.mm"),
+        mumei_bin=MUMEI_BIN,
+        traceability=_traceability([_req("REQ-1", ["increment"])]),
+    )
+    req = out["requirements"][0]
+    assert req["validation_rollup"] == "valid"
+    assert out["atoms"][0]["traceability"]["status"] == "linked"

@@ -324,6 +324,83 @@ def _worst_status(checks: dict[str, dict]) -> str:
     return worst
 
 
+REQUIREMENT_ROLLUP_STATUSES = ("valid", "warning", "invalid", "unknown", "not_established")
+
+
+def _apply_traceability(atom_entries: list[dict], artifact: dict, traceability: dict | None) -> None:
+    """Additively attach requirement links and a per-requirement roll-up.
+
+    Consumes a mumei-agent.requirement-traceability/v1 artifact. Rules:
+
+    - worst-status aggregation across linked atoms, with the same
+      conservative cap as atoms: unknown/not_checkable never collapse into
+      valid.
+    - a requirement with no linked clauses is ``not_established`` — the
+      roll-up is not meaningful, and unformalized intent must not silently
+      pass.
+    - links pointing at atoms absent from the validation input are a
+      fail-closed ``invalid``: the evidence chain is inconsistent. Silent
+      link typos must never read as satisfied requirements. Consumers
+      validating an atom subset should pass a matching traceability subset.
+    - when no traceability input is given at all, nothing changes: the
+      per-atom/artifact semantics of the first slice are preserved verbatim.
+    """
+    if traceability is None:
+        return
+    if traceability.get("schema") != "mumei-agent.requirement-traceability/v1":
+        artifact["traceability_error"] = (
+            "unsupported or missing traceability artifact schema — links not applied"
+        )
+        return
+    atom_index = {entry["atom"]: entry for entry in atom_entries}
+    req_entries = []
+    counts: dict[str, int] = {}
+    rank = {"invalid": 4, "warning": 3, "unknown": 2, "valid": 1}
+    for req in traceability.get("requirements", []):
+        req_id = req.get("requirement_id", "?")
+        linked_atoms = sorted({link["atom"] for link in req.get("linked_clauses", []) if isinstance(link, dict)})
+        present = [name for name in linked_atoms if name in atom_index]
+        missing = [name for name in linked_atoms if name not in atom_index]
+        for name in present:
+            atom_entry = atom_index[name]
+            trace = atom_entry["traceability"]
+            if trace["status"] == "not_linked":
+                atom_entry["traceability"] = {"status": "linked", "requirement_ids": [req_id]}
+            else:
+                ids = trace.setdefault("requirement_ids", [])
+                if req_id not in ids:
+                    ids.append(req_id)
+        note = None
+        if not linked_atoms:
+            rollup = "not_established"
+            note = "requirement has no linked clauses — validation roll-up not meaningful"
+        elif missing:
+            rollup = "invalid"
+            note = f"linked atoms absent from validation input — evidence chain inconsistent: {', '.join(missing)}"
+        else:
+            worst = "valid"
+            for name in present:
+                status = atom_index[name]["status"]
+                if status == "not_checkable":
+                    status = "unknown"
+                if rank.get(status, 2) > rank.get(worst, 1):
+                    worst = status
+            rollup = worst
+        counts[rollup] = counts.get(rollup, 0) + 1
+        entry = {
+            "requirement_id": req_id,
+            "traceability_status": req.get("status"),
+            "approval_state": req.get("approval", {}).get("state"),
+            "linked_atoms": present,
+            "validation_rollup": rollup,
+        }
+        if note:
+            entry["note"] = note
+        req_entries.append(entry)
+    artifact["requirements"] = req_entries
+    artifact["requirements_summary"] = counts | {"total": len(req_entries)}
+
+
 def _adequacy_block(extraction_provenance: str) -> dict:
     return {
         "status": "not_checkable",
@@ -349,6 +426,7 @@ def validate_mm_spec(
     mumei_bin: str | None = None,
     solver: bool = True,
     timeout_s: int = 120,
+    traceability: dict | None = None,
 ) -> dict:
     """Validate a .mm specification file into the additive artifact."""
     path = Path(spec_path)
@@ -414,7 +492,7 @@ def validate_mm_spec(
             }
         )
 
-    return {
+    artifact = {
         "schema": SCHEMA,
         "spec_source": {
             "path": str(spec_path),
@@ -426,6 +504,8 @@ def validate_mm_spec(
         "extraction_limitations": [],
         "summary": counts | {"atoms": len(atoms)},
     }
+    _apply_traceability(atom_entries, artifact, traceability)
+    return artifact
 
 
 _MM_TYPES = {"i64", "i32", "u64", "bool"}
@@ -532,6 +612,7 @@ def validate_extracted_atoms(
     mumei_bin: str | None = None,
     solver: bool = True,
     timeout_s: int = 120,
+    traceability: dict | None = None,
 ) -> dict:
     """Validate an extracted foreign-code specification.
 
@@ -634,7 +715,7 @@ def validate_extracted_atoms(
             }
         )
 
-    return {
+    artifact = {
         "schema": SCHEMA,
         "spec_source": {
             "path": source_description,
@@ -646,6 +727,8 @@ def validate_extracted_atoms(
         "extraction_limitations": _extraction_limitations(extraction_provenance),
         "summary": counts | {"atoms": len(atoms)},
     }
+    _apply_traceability(atom_entries, artifact, traceability)
+    return artifact
 
 
 def _extraction_limitations(extraction_provenance: str) -> list[dict]:
