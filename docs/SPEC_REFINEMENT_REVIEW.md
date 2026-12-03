@@ -66,3 +66,9 @@ approval. Movement toward them is checkability loss, never improvement.
 An `invalid` to `valid` transition is internal contradiction-resolution
 evidence only — it does not establish business adequacy or that the
 specification says the right thing.
+
+## Failure-classification linkage (additive, optional)
+
+When the discovery pipeline emits refinement evidence alongside failure classification (#1525), the refinement artifact carries an additive optional `failure_classification_evidence` block binding the exact artifact bytes by path + sha256 for both the `before` and `after` revisions. Exact-bytes digest is the binding because the artifact is machine-generated and byte-stable; canonical-content digesting would add a parse trust step without strengthening the binding.
+
+Absence is backward-compatible and never weakens validation transition semantics. A missing, unreadable, malformed, or wrong-schema classification artifact degrades only that linkage entry to `not_established` with an explicit reason — never invalidating unrelated validation/refinement evidence. The linkage never implies approval, business adequacy, implementation correctness, or host semantic equivalence.

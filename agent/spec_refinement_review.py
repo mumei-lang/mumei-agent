@@ -234,6 +234,100 @@ def compare_validation_revisions(
     }
 
 
+_LINKAGE_TRUST_BOUNDARY = (
+    "failure-classification linkage is digest/path evidence binding only — classification "
+    "presence or content never implies approval, business adequacy, implementation "
+    "correctness, or host semantic equivalence, and never weakens validation transition "
+    "semantics"
+)
+
+_LINKAGE_STATUSES = frozenset({"linked", "not_established"})
+
+
+def build_failure_classification_linkage(path: object, *, label: str) -> dict:
+    """Build one additive linkage entry for a failure-classification artifact.
+
+    Exact-bytes sha256 binding: the artifact is machine-generated and
+    byte-stable, so a bytes digest is the exact binding; canonical-content
+    digesting would add a parse trust step without strengthening the binding.
+    Missing or malformed artifact bytes degrade only this linkage to
+    not_established — never invalidating unrelated refinement evidence."""
+    import hashlib as _hashlib
+
+    if path is None:
+        return {
+            "status": "not_established",
+            "reason": f"no failure-classification artifact available for the {label} revision",
+        }
+    from pathlib import Path as _Path
+
+    candidate = _Path(str(path))
+    try:
+        raw = candidate.read_bytes()
+    except OSError:
+        return {
+            "status": "not_established",
+            "reason": f"failure-classification artifact for the {label} revision is unreadable or absent",
+        }
+    import json as _json
+
+    try:
+        parsed = _json.loads(raw)
+    except ValueError:
+        return {
+            "status": "not_established",
+            "reason": f"failure-classification artifact for the {label} revision is malformed JSON — linkage degraded, never trusted",
+        }
+    if not isinstance(parsed, dict) or parsed.get("schema") != "mumei-agent.failure-classification/v1":
+        return {
+            "status": "not_established",
+            "reason": f"failure-classification artifact for the {label} revision has wrong or missing schema — linkage degraded, never trusted",
+        }
+    return {
+        "status": "linked",
+        "path": str(candidate),
+        "sha256": _hashlib.sha256(raw).hexdigest(),
+    }
+
+
+def validate_failure_classification_linkage(block: object) -> list[str]:
+    """Structural validation of the additive linkage block. Absence is valid
+    (backward compatible); a present block must be well-formed — but
+    not_established entries are always structurally acceptable regardless of
+    why the linkage could not be established."""
+    problems: list[str] = []
+    if block is None:
+        return problems
+    if not isinstance(block, dict):
+        return ["failure_classification_evidence must be an object when present"]
+    import re as _re
+
+    for side in ("before", "after"):
+        entry = block.get(side)
+        if entry is None:
+            continue
+        if not isinstance(entry, dict):
+            problems.append(f"failure_classification_evidence.{side} must be an object")
+            continue
+        status = entry.get("status")
+        if status not in _LINKAGE_STATUSES:
+            problems.append(f"failure_classification_evidence.{side}.status must be one of {sorted(_LINKAGE_STATUSES)}")
+            continue
+        if status == "linked":
+            sha = entry.get("sha256")
+            if not isinstance(sha, str) or not _re.fullmatch(r"[0-9a-f]{64}", sha):
+                problems.append(f"failure_classification_evidence.{side} linked entry requires a 64-hex sha256")
+            if not isinstance(entry.get("path"), str) or not entry.get("path"):
+                problems.append(f"failure_classification_evidence.{side} linked entry requires a path")
+        else:
+            if not isinstance(entry.get("reason"), str) or not entry.get("reason"):
+                problems.append(f"failure_classification_evidence.{side} not_established entry requires a reason")
+    boundary = block.get("trust_boundary")
+    if not isinstance(boundary, str) or "never implies approval" not in boundary:
+        problems.append("failure_classification_evidence missing honest trust boundary")
+    return problems
+
+
 def diff_traceability_revisions(
     before: dict[str, Any],
     after: dict[str, Any],
@@ -245,6 +339,7 @@ def diff_traceability_revisions(
     after_validation: object = None,
     before_validation_error: str | None = None,
     after_validation_error: str | None = None,
+    failure_classification_linkage: dict | None = None,
     created_at: str,
     generator: str = "mumei-agent spec-refinement-review emitter",
 ) -> dict[str, Any]:
@@ -326,6 +421,8 @@ def diff_traceability_revisions(
         "generator": generator,
         "refinements": refinements,
     }
+    if failure_classification_linkage is not None:
+        artifact["failure_classification_evidence"] = failure_classification_linkage
     artifact["validation_transitions"] = compare_validation_revisions(
         before_validation,
         after_validation,
@@ -349,6 +446,8 @@ def validate_refinement_artifact(
         return ["artifact must be a JSON object"]
     if artifact.get("schema") != SCHEMA_VERSION:
         problems.append(f"schema must be {SCHEMA_VERSION}")
+    linkage_problems = validate_failure_classification_linkage(artifact.get("failure_classification_evidence"))
+    problems.extend(linkage_problems)
     refinements = artifact.get("refinements")
     if not isinstance(refinements, list):
         problems.append("refinements must be a list")

@@ -689,3 +689,69 @@ class TestClassifyFailuresSolverBacked:
         entry = artifact["classifications"][0]
         assert entry["category"] == "implementation_defect_candidate"
         assert "does not by itself prove" in entry["rationale"]
+
+
+class TestRefinementClassificationLinkage:
+    """#1528: refinement-review carries additive digest/path linkage to the
+    failure-classification artifact when present."""
+
+    def _two_revisions(self, tmp_path, deterministic_inputs, classify: bool = True):
+        md, spec, overlay = deterministic_inputs
+        out1 = tmp_path / "out1"
+        args1 = ["--spec-file", str(spec), "--reviewed-requirements", str(overlay),
+                 "--validate-spec", "--no-solver"]
+        if classify:
+            args1.append("--classify-failures")
+        _run(md, out1, *args1)
+        out2 = tmp_path / "out2"
+        args2 = list(args1) + ["--refine-against", str(out1 / "traceability.json")]
+        _run(md, out2, *args2)
+        return out1, out2
+
+    def test_linkage_present_and_digest_bound(self, tmp_path, deterministic_inputs):
+        import hashlib
+        out1, out2 = self._two_revisions(tmp_path, deterministic_inputs)
+        refinement = json.loads((out2 / "refinement-review.json").read_text(encoding="utf-8"))
+        linkage = refinement["failure_classification_evidence"]
+        assert linkage["after"]["status"] == "linked"
+        expected = hashlib.sha256((out2 / "failure-classification.json").read_bytes()).hexdigest()
+        assert linkage["after"]["sha256"] == expected
+        assert linkage["before"]["status"] == "linked"
+        expected_before = hashlib.sha256((out1 / "failure-classification.json").read_bytes()).hexdigest()
+        assert linkage["before"]["sha256"] == expected_before
+        assert "never implies approval" in linkage["trust_boundary"]
+
+    def test_linkage_absent_classification_is_not_established_not_invalid(self, tmp_path, deterministic_inputs):
+        out1, out2 = self._two_revisions(tmp_path, deterministic_inputs, classify=False)
+        refinement = json.loads((out2 / "refinement-review.json").read_text(encoding="utf-8"))
+        linkage = refinement["failure_classification_evidence"]
+        assert linkage["before"]["status"] == "not_established"
+        assert linkage["after"]["status"] == "not_established"
+        # refinement artifact itself stays structurally valid
+        from agent.spec_refinement_review import validate_refinement_artifact
+        problems = validate_refinement_artifact(refinement)
+        assert not any("failure_classification" in p for p in problems)
+        assert refinement["schema"] == "mumei-agent.spec-refinement-review/v1"
+
+    def test_no_linkage_when_no_refinement(self, tmp_path, deterministic_inputs):
+        md, spec, overlay = deterministic_inputs
+        out = tmp_path / "out"
+        _run(md, out, "--spec-file", str(spec), "--validate-spec", "--no-solver", "--classify-failures")
+        assert not (out / "refinement-review.json").exists()
+
+    def test_malformed_sibling_classification_degrades_only_linkage(self, tmp_path, deterministic_inputs):
+        out1, _ = self._two_revisions(tmp_path, deterministic_inputs)
+        # corrupt the prior revision's classification artifact, rerun refinement
+        (out1 / "failure-classification.json").write_text("{corrupted")
+        md, spec, overlay = deterministic_inputs
+        out3 = tmp_path / "out3"
+        _run(md, out3, "--spec-file", str(spec), "--reviewed-requirements", str(overlay),
+             "--validate-spec", "--no-solver", "--classify-failures",
+             "--refine-against", str(out1 / "traceability.json"))
+        refinement = json.loads((out3 / "refinement-review.json").read_text(encoding="utf-8"))
+        linkage = refinement["failure_classification_evidence"]
+        assert linkage["before"]["status"] == "not_established"
+        assert "malformed" in linkage["before"]["reason"]
+        assert linkage["after"]["status"] == "linked"
+        # unrelated refinement evidence unaffected
+        assert refinement["refinements"]
