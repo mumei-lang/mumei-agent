@@ -110,6 +110,34 @@ class TestStateSeparation:
         assert entry["state"] == "analysis_aborted"
         assert entry["state"] != "witness_absent"
 
+    def test_semantic_failure_in_diagnostics_only_is_abort(self, monkeypatch) -> None:
+        """Top-level failure_type missing but diagnostics carry
+        postcondition_violated — must still be analysis_aborted, never
+        completed-clean."""
+        import agent.spec_validation as sv
+
+        output = {
+            "status": "failed",
+            "failure_type": None,
+            "diagnostics": [{"failure_type": "postcondition_violated", "message": "Verification Error: Postcondition (ensures) is not satisfied."}],
+        }
+        monkeypatch.setattr(sv, "_run_mumei_verify", lambda *a, **k: (output, None))
+        entry = analyze_witness_sensitivity(WEAK_SPEC, make_witness(WITNESS_BODY), mumei_bin=MUMEI_BIN)
+        assert entry["state"] == "analysis_aborted"
+        assert "violates the specification" in entry["detail"]
+
+    def test_unknown_failed_shape_never_completed(self, monkeypatch) -> None:
+        """A failed verify with neither mutation evidence nor recognized
+        semantic failure is an unknown shape — fail closed to
+        analysis_aborted rather than reading as a completed measurement."""
+        import agent.spec_validation as sv
+
+        output = {"status": "failed", "failure_type": "some_unrecognized_type", "diagnostics": [{"failure_type": "some_unrecognized_type", "message": "opaque failure"}]}
+        monkeypatch.setattr(sv, "_run_mumei_verify", lambda *a, **k: (output, None))
+        entry = analyze_witness_sensitivity(WEAK_SPEC, make_witness(WITNESS_BODY), mumei_bin=MUMEI_BIN)
+        assert entry["state"] == "analysis_aborted"
+        assert "unrecognized shape" in entry["detail"]
+
     def test_proof_attempt_blocked_is_abort(self, monkeypatch) -> None:
         import agent.spec_validation as sv
 
@@ -185,6 +213,14 @@ class TestLiveMeasurement:
     def test_strong_spec_satisfying_witness_completes(self) -> None:
         entry = analyze_witness_sensitivity(STRONG_SPEC, make_witness(WITNESS_BODY), mumei_bin=MUMEI_BIN)
         assert entry["state"] == "completed"
+        signal = entry["mutation_sensitivity_around_witness"]
+        if "evidence_absence_ambiguity" in signal:
+            # the ambiguity must be visible, machine-readable, and honest —
+            # never hidden behind a clean-looking empty survivor list
+            assert "cannot distinguish all-killed" in signal["evidence_absence_ambiguity"]
+        else:
+            # counts path is unambiguous — real mutation evidence parsed
+            assert signal["mutants_tested"] >= 1
 
     def test_solver_synthesized_template_carried(self) -> None:
         witness = make_witness(WITNESS_BODY, source_class="solver_synthesized", synthesis_template="zero-init-v1")

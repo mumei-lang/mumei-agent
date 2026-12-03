@@ -86,9 +86,16 @@ unchanged and remains valid. What changes going forward:
   minimizes it. Provenance makes the choice *attributable*, not honest. The
   layer detects neither manufacturing nor suppression — it discloses the
   surface on which they operate.
-- **Clean-run counts are qualitative.** The verifier emits tested/killed
-  counts only in surviving-mutant diagnostics; a clean run reports no counts.
-  The layer reports the qualitative fact rather than inventing numbers.
+- **Clean-run absence is ambiguous — verified against the verifier.**
+  Empirical probe (strong spec + satisfying witness, `mumei verify --json
+  --enable-vacuity-check`, verifier at commit addc323d): the output contains
+  no mutation-related keys whatsoever — `mutant`/`vacuity`/`killed`/`tested`
+  all absent, zero diagnostics. The verifier therefore cannot distinguish
+  all-mutants-killed from no analyzable mutation sites or mutation analysis
+  not reached. The layer reports this as the machine-readable
+  `evidence_absence_ambiguity` field rather than a measured sensitivity
+  level — absence of surviving-mutant diagnostics is absence of evidence,
+  never evidence of sensitivity.
 - **The signal never escalates.** It is not vacuity evidence, not non-vacuity,
   not correctness, not intent fidelity, not adequacy, not approval, not
   semantic equivalence. It never overrides spec-only escape evidence — the

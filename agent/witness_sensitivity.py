@@ -174,15 +174,25 @@ def analyze_witness_sensitivity(
         if isinstance(d, dict)
     ]
     mutation = _parse_mutation_evidence(messages)
-    postcond_failure = output.get("failure_type") in {"postcondition_violated", "requires_violated"} and not any(
-        "vacuous" in m.lower() or "surviving mutants" in m.lower() for m in messages
-    )
-    if postcond_failure:
+    vacuity_marked = any("vacuous" in m.lower() or "surviving mutants" in m.lower() for m in messages)
+    semantic_types = {"postcondition_violated", "requires_violated", "invariant_violated", "precondition_violated"}
+    diag_types = {d.get("failure_type") for d in output.get("diagnostics") or [] if isinstance(d, dict)}
+    semantic_failure = (output.get("failure_type") in semantic_types or bool(diag_types & semantic_types)) and not vacuity_marked
+    if semantic_failure:
         entry["state"] = "analysis_aborted"
         entry["detail"] = (
             "the witness body itself violates the specification — the mutation analysis did not produce "
             "sensitivity evidence around a satisfying witness; a failing witness is a witness defect, "
             "never sensitivity evidence"
+        )
+        return entry
+
+    if mutation is None and not vacuity_marked and output.get("status") not in {"success", "passed"}:
+        entry["state"] = "analysis_aborted"
+        entry["detail"] = (
+            f"verify failed in an unrecognized shape (status {output.get('status')!r}, "
+            f"failure_type {output.get('failure_type')!r}) without mutation or semantic-failure evidence — "
+            "fail closed: an unknown failed shape never reads as a completed measurement"
         )
         return entry
 
@@ -197,13 +207,18 @@ def analyze_witness_sensitivity(
     if mutation is not None:
         entry["mutation_sensitivity_around_witness"] = mutation
     else:
-        # Clean verify, no surviving-mutant diagnostics: the mutation analysis
-        # killed everything it generated. The counts are not directly visible
-        # in the output, so report the qualitative signal honestly — never
-        # invent counts.
+        # Verified empirically (see analysis doc): the verifier emits NO
+        # mutation information for runs without surviving-mutant diagnostics.
+        # "no survivors reported" therefore cannot distinguish all-killed from
+        # no analyzable mutation sites, mutation analysis not reached, or
+        # operator coverage gaps — report the ambiguity, never invent counts.
         entry["mutation_sensitivity_around_witness"] = {
             "surviving_mutants": [],
-            "note": "no surviving-mutant diagnostics — mutation analysis generated no survivors around this witness; exact tested/killed counts not emitted by the verifier for clean runs",
+            "evidence_absence_ambiguity": (
+                "no surviving-mutant diagnostics — cannot distinguish all-killed from absent or unreached "
+                "mutation analysis; the verifier emits no tested/killed counts for clean runs, so this is "
+                "qualitative absence-of-evidence, never a measured sensitivity level"
+            ),
         }
     entry["interpretation_ceiling"] = (
         "local tightness around this specific witness body only — a different witness is a different test; "
