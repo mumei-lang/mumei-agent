@@ -14,6 +14,7 @@ _SUBCOMMANDS = {
     "scale-report",
     "audit",
     "extract-spec",
+    "mine-requirements",
     "validate-spec",
     "validate-code",  # deprecated verify-foreign is integrated here.
     "validate-spec-to-code",
@@ -290,6 +291,20 @@ def main() -> None:
         extract_build_parser(parser=parser)
         args = parser.parse_args(argv[1:])
         extract_main(args)
+    elif command == "mine-requirements":
+        import argparse
+        from agent.requirement_mining import build_parser as mine_build_parser, main as mine_main
+
+        parser = argparse.ArgumentParser(
+            prog="python -m agent mine-requirements",
+            description=(
+                "Mine atomic requirement candidates from Markdown/plain text. "
+                "Output is discovery input for human review, not approved specification."
+            ),
+        )
+        mine_build_parser(parser)
+        args = parser.parse_args(argv[1:])
+        mine_main(args)
     elif command == "validate-spec":
         import argparse
         from agent.cross_validation import (

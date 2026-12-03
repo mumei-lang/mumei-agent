@@ -26,6 +26,7 @@ A bare `python -m agent <file>` invocation uses `heal` mode. The `mumei-heal`,
 | `health` | 3 | Measure proof health metrics for the mumei std library (SI-5 Phase 3-A). |
 | `audit` | 42 | Audit existing code by extracting specs, verifying contracts, emitting cross_validation_gaps, and optionally producing migration_hints. |
 | `extract-spec` | 22 | Extract Mumei specifications from natural language text. Optionally generate and verify code in one step. |
+| `mine-requirements` | 2 | Mine atomic requirement candidates from Markdown/plain text. Output is discovery input for human review, not approved specification. |
 | `validate-spec` | 6 | Validate natural-language specifications for logical health. |
 | `validate-code` | 7 | Infer and verify contracts from existing code (Python, Rust, TypeScript, Go, Solidity). |
 | `validate-spec-to-code` | 8 | Detect missing implementation constraints and report the spec constraint to code line relationship. |
@@ -354,6 +355,18 @@ Exactly one of `--text`, `--text-file`, `--code-file` is required.
 | `--forge-log-path` | `<FORGE_LOG_PATH>` | no | — | Path to forge_log.json when --forge runs |
 | `--requirements-file` | `<REQUIREMENTS_FILE>` | no | — | Path to a JSON list of atomic requirements for traceability linking |
 | `--traceability-output` | `<TRACEABILITY_OUTPUT>` | no | — | Write a requirement traceability artifact (mumei-agent.requirement-traceability/v1) to this path; requires --requirements-file |
+
+
+## `mumei-agent mine-requirements`
+
+Mine atomic requirement candidates from Markdown/plain text. Output is discovery input for human review, not approved specification.
+
+### Options
+
+| Option | Value | Required | Default | Description |
+|---|---|---|---|---|
+| `--input` | `<INPUT>` | yes | — | Markdown/plain-text file to mine |
+| `--output` | `<OUTPUT>` | yes | — | Output path for the requirements-file JSON |
 
 
 ## `mumei-agent validate-spec`
