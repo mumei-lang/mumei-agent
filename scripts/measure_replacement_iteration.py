@@ -159,13 +159,18 @@ def load_replacement_fixture(path: Path) -> tuple[dict[str, list[dict]] | None, 
 def measure_iterations(
     *,
     config: dict,
-    rows_source: list[dict],
     backend: FixtureBackend | None,
     validate_fn,
     benchmark_fixture_bytes: bytes,
     rows_bytes: bytes,
     replacement_fixture_bytes: bytes | None = None,
 ) -> dict:
+    # rows_source is derived from rows_bytes — the pinned bytes are the
+    # canonical input, so a caller cannot pin one file and measure another.
+    try:
+        rows_source = json.loads(rows_bytes)
+    except ValueError:
+        return {"schema": REPORT_SCHEMA, "overall": "not_established", "reason": "rows bytes are not valid JSON — measurement input unreadable"}
     """Run replacement-iteration measurement over case rows.
 
     ``validate_fn(atom_dicts, case)`` must return the validation artifact for
@@ -320,7 +325,7 @@ def main() -> None:
     try:
         config = json.loads(args.config.read_bytes())
         rows_bytes = args.rows.read_bytes()
-        rows_source = json.loads(rows_bytes)
+        json.loads(rows_bytes)  # early malformed-input error with exit 1
     except (OSError, ValueError) as exc:
         print(f"Error: measurement inputs unreadable or malformed: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -352,7 +357,6 @@ def main() -> None:
 
     report = measure_iterations(
         config=config,
-        rows_source=rows_source,
         backend=backend,
         validate_fn=validate_fn,
         benchmark_fixture_bytes=args.benchmark_fixture.read_bytes(),

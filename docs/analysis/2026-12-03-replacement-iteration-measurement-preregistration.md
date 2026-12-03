@@ -33,7 +33,7 @@ failure handling are pinned in advance.
   requirements — it is a separate follow-up that must publish its completed
   pre-registration before interpretation.
 - No prompt/threshold/mutation/iteration tuning. `stop_policy` is pinned
-  vocabulary (`single_step`/`fixed_bound`); acceptance-rate-chasing
+  to `single_step` only in this slice (see below); acceptance-rate-chasing
   vocabulary like "until it passes" is a structural validation failure.
 - No acceptance-rate target treated as a gate.
 
