@@ -455,3 +455,59 @@ class TestMeasurementCliProvenanceConsistency:
         # absent binary must never produce semantic verdicts
         for entry in artifact["atoms"]:
             assert entry["failure_class"] != "verifier_reached_semantic_verdict"
+
+
+class TestRefOutcomeHonesty:
+    def test_no_first_atom_aggregation(self, tmp_path: Path) -> None:
+        """Multi-atom mixed outcomes must appear per-atom in the report ref —
+        never aggregated from the first atom."""
+        import os
+        import subprocess
+        import sys
+        from scripts.measure_replacement_iteration import build_config
+
+        atom_weak = dict(ATOM)
+        atom_weak["name"] = "weak_atom"
+        rows_content = json.dumps([{
+            "id": "c1", "run": 1, "iteration_justified": True,
+            "corrected_validation_status": "invalid", "is_false_acceptance": True,
+            "is_correct_behavior": False, "routed_to_review": True,
+        }])
+        replacements = [{"id": "c1", "run": 1, "atoms": [ATOM, atom_weak]}]
+        fixture_content = json.dumps({"replacements": replacements})
+        bench = b"bench"
+        config = build_config(
+            backend_kind="fixture",
+            benchmark_fixture_sha256=hashlib.sha256(bench).hexdigest(),
+            fixture_sha256=hashlib.sha256(fixture_content.encode()).hexdigest(),
+            rows_sha256=hashlib.sha256(rows_content.encode()).hexdigest(),
+            created_at="2026-01-01T00:00:00Z",
+        )
+        (tmp_path / "config.json").write_text(json.dumps(config))
+        (tmp_path / "rows.json").write_text(rows_content)
+        (tmp_path / "bench.json").write_bytes(bench)
+        (tmp_path / "fixture.json").write_text(fixture_content)
+        out_path = tmp_path / "out.json"
+        env = dict(os.environ)
+        env.pop("MUMEI_BIN", None)
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        env["PATH"] = str(empty)
+        result = subprocess.run(
+            [sys.executable, "scripts/measure_replacement_iteration.py",
+             "--config", str(tmp_path / "config.json"), "--rows", str(tmp_path / "rows.json"),
+             "--benchmark-fixture", str(tmp_path / "bench.json"),
+             "--replacement-fixture", str(tmp_path / "fixture.json"), "--output", str(out_path)],
+            capture_output=True, text=True, cwd=Path(__file__).parent.parent, env=env,
+        )
+        assert result.returncode == 0, result.stderr
+        report = json.loads(out_path.read_text())
+        ref = report["escape_evidence"]["artifacts"][0]
+        # no scalar aggregate outcome key at all
+        assert "outcome" not in ref
+        outcomes = ref["atom_outcomes"]
+        assert len(outcomes) == 2, "every atom must appear — never first-atom-only"
+        names = {o["atom"] for o in outcomes}
+        assert "weak_atom" in names
+        for o in outcomes:
+            assert o["outcome"] in OUTCOMES

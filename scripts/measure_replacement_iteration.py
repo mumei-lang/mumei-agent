@@ -552,7 +552,12 @@ def main() -> None:
                 "case_id": case_id,
                 "path": f"escape-evidence/{fname}",
                 "sha256": hashlib.sha256(data).hexdigest(),
-                "outcome": artifact["atoms"][0]["outcome"] if artifact["atoms"] else "not_established",
+                # no aggregate outcome — atoms are a list and first-atom-only
+                # aggregation misrepresents mixed outcomes; consumers read all
+                "atom_outcomes": [
+                    {"atom": entry.get("atom", "unknown"), "outcome": entry.get("outcome", "not_established")}
+                    for entry in artifact.get("atoms", [])
+                ],
             })
         escape_section = {
             "status": "produced",

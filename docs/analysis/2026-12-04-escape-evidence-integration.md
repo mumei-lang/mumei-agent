@@ -51,3 +51,9 @@ into replacement-draft validation and measurement evidence.
   solver binary; the integration is honest about it rather than silent
 - The artifact is evidence for a human reviewer, not a gate: nothing in
   the measurement pipeline consumes it for control flow
+- Report refs carry no aggregate outcome: atoms are listed per-atom with
+  names — first-atom-only aggregation would misrepresent mixed outcomes
+- Source-commit provenance uses a path-layout heuristic (solver repo two
+  levels above the binary). On layouts that differ it honestly reports
+  not_established, and on coincidental layouts it can misattribute — it is
+  reproduction assistance, never a trust root
