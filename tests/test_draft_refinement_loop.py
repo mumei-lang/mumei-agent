@@ -1,0 +1,307 @@
+"""Draft-refinement loop first-slice tests (#1541)."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from agent.draft_refinement_loop import (
+    TERMINAL_STATES,
+    build_loop_report,
+    check_admission,
+    store_draft_version,
+    validate_loop_report,
+)
+
+
+def _traceability(tmp_path: Path, state: str | None = "unreviewed") -> Path:
+    entry = {"id": "REQ-001", "status": "formalized"}
+    if state is not None:
+        entry["approval"] = {"state": state}
+    artifact = {"schema": "mumei-agent.requirement-traceability/v1", "requirements": [entry]}
+    p = tmp_path / "traceability.json"
+    p.write_text(json.dumps(artifact))
+    return p
+
+
+def _validation(tmp_path: Path, status: str = "valid", checks: dict | None = None) -> Path:
+    checks = checks if checks is not None else {
+        "precondition_satisfiability": {"status": "valid", "findings": [], "basis": "solver"},
+        "postcondition_vacuity": {"status": "valid", "findings": [], "basis": "solver"},
+    }
+    artifact = {"schema": "x", "atoms": [{"atom": "f", "checks": checks, "status": status}]}
+    p = tmp_path / "spec-validation.json"
+    p.write_text(json.dumps(artifact))
+    return p
+
+
+def _draft(tmp_path: Path) -> Path:
+    p = tmp_path / "spec.json"
+    p.write_text(json.dumps({"atoms": [{"name": "f", "requires": "x > 0", "ensures": "result > 0", "effects": []}]}))
+    return p
+
+
+def _candidates(tmp_path: Path, kinds: list[str]) -> Path:
+    artifact = {"schema": "c", "candidates": [{"atom": "f", "kind": k} for k in kinds]}
+    p = tmp_path / "spec-refinement-candidates.json"
+    p.write_text(json.dumps(artifact))
+    return p
+
+
+def _build(tmp_path, state="unreviewed", status="valid", kinds=None):
+    return build_loop_report(
+        traceability_path=_traceability(tmp_path, state),
+        validation_path=_validation(tmp_path, status),
+        draft_path=_draft(tmp_path),
+        candidates_path=_candidates(tmp_path, kinds) if kinds is not None else None,
+        staging=tmp_path / "staging",
+        created_at="t",
+    )
+
+
+def test_terminal_vocabulary_pinned() -> None:
+    assert TERMINAL_STATES == {
+        "draft_candidate_for_review", "human_decision_required", "solver_limitation",
+        "no_progress", "input_not_established", "loop_bound_exhausted",
+    }
+
+
+def test_valid_unreviewed_draft_admitted_clean_terminal(tmp_path: Path) -> None:
+    report, refusal = _build(tmp_path)
+    assert refusal is None
+    assert report["admission"]["admitted"] is True
+    assert report["terminal_state"] == "draft_candidate_for_review"
+    assert validate_loop_report(report) == []
+
+
+def test_admission_refused_when_state_missing(tmp_path: Path) -> None:
+    admitted, reason = check_admission({"schema": "mumei-agent.requirement-traceability/v1", "requirements": [{"requirement_id": "R", "status": "formalized"}]})
+    assert admitted is False
+    assert "refus" in reason
+
+
+def test_admission_refused_when_reviewed_or_approved(tmp_path: Path) -> None:
+    for state in ("approved", "rejected", "human_reviewed", "adopted", "unknown"):
+        report, refusal = _build(tmp_path, state=state)
+        assert refusal is not None
+        assert report["admission"]["admitted"] is False
+        assert report["terminal_state"] == "input_not_established"
+        assert validate_loop_report(report) == []  # refusal is machine-readable, not invalid
+
+
+def test_admission_refused_when_traceability_missing(tmp_path: Path) -> None:
+    report, refusal = build_loop_report(
+        traceability_path=tmp_path / "nope.json",
+        validation_path=_validation(tmp_path),
+        draft_path=_draft(tmp_path),
+        staging=tmp_path / "staging",
+        created_at="t",
+    )
+    assert report["admission"]["admitted"] is False
+    assert report["terminal_state"] == "input_not_established"
+
+
+def test_contradiction_terminates_no_progress(tmp_path: Path) -> None:
+    report, _ = _build(tmp_path, kinds=["resolve_contradiction"])
+    assert report["terminal_state"] == "no_progress"
+    assert "no replacement-draft machinery" in report["terminal_reason"]
+
+
+def test_counterexample_terminates_human_decision(tmp_path: Path) -> None:
+    report, _ = _build(tmp_path, kinds=["human_decision_required"])
+    assert report["terminal_state"] == "human_decision_required"
+
+
+def test_solver_limitation_terminal(tmp_path: Path) -> None:
+    report, _ = _build(tmp_path, kinds=["solver_limitation_no_candidate"])
+    assert report["terminal_state"] == "solver_limitation"
+
+
+def test_malformed_validation_input_not_established(tmp_path: Path) -> None:
+    bad = tmp_path / "spec-validation.json"
+    bad.write_text("{broken")
+    report, _ = build_loop_report(
+        traceability_path=_traceability(tmp_path),
+        validation_path=bad,
+        draft_path=_draft(tmp_path),
+        staging=tmp_path / "st2",
+        created_at="t",
+    )
+    assert report["terminal_state"] == "input_not_established"
+
+
+def test_draft_version_content_addressed_never_overwritten(tmp_path: Path) -> None:
+    drafts = tmp_path / "drafts"
+    v1 = store_draft_version(b'{"a": 1}', drafts)
+    v2 = store_draft_version(b'{"a": 1}', drafts)
+    assert v1["path"] == v2["path"]
+    assert v1["sha256"] == hashlib.sha256(b'{"a": 1}').hexdigest()
+    v3 = store_draft_version(b'{"a": 2}', drafts)
+    assert v3["path"] != v1["path"]
+    assert len(list(drafts.iterdir())) == 2
+    # original bytes intact — never overwritten
+    assert (drafts / Path(v1["path"]).name).read_bytes() == b'{"a": 1}'
+
+
+def test_digest_binding_inputs(tmp_path: Path) -> None:
+    report, _ = _build(tmp_path)
+    vsha = report["inputs"]["validation"]["sha256"]
+    assert vsha == hashlib.sha256((tmp_path / "spec-validation.json").read_bytes()).hexdigest()
+    # change sensitivity
+    (tmp_path / "spec-validation.json").write_text(json.dumps({"changed": True}))
+    report2 = build_loop_report(
+        traceability_path=tmp_path / "traceability.json",
+        validation_path=tmp_path / "spec-validation.json",
+        draft_path=tmp_path / "spec.json",
+        staging=tmp_path / "st3",
+        created_at="t",
+    )[0]
+    assert report2["inputs"]["validation"]["sha256"] != vsha
+
+
+def test_stable_output_relative_paths(tmp_path: Path) -> None:
+    report, _ = _build(tmp_path)
+    assert report["inputs"]["validation"]["path"] == "spec-validation.json"
+    assert report["inputs"]["traceability"]["path"] == "traceability.json"
+    assert report["draft_versions"][0]["path"].startswith("drafts/")
+    assert "staging" not in json.dumps(report["inputs"])
+
+
+def test_approval_laundering_rejected(tmp_path: Path) -> None:
+    report, _ = _build(tmp_path)
+    report["approval"] = {"state": "human_reviewed"}
+    assert validate_loop_report(report) != []
+    report2, _ = _build(tmp_path)
+    report2["adopted"] = True
+    assert validate_loop_report(report2) != []
+
+
+def test_out_of_vocabulary_terminal_rejected(tmp_path: Path) -> None:
+    report, _ = _build(tmp_path)
+    report["terminal_state"] = "approved"
+    assert validate_loop_report(report) != []
+
+
+def test_no_automatic_adoption_fields(tmp_path: Path) -> None:
+    report, _ = _build(tmp_path)
+    assert report["approval"] == {"state": "unreviewed"}
+    assert report["iterations"] == 0
+    assert "adopted" not in report
+
+
+def test_end_to_end_discover_spec_draft_loop(tmp_path: Path) -> None:
+    import argparse
+    from agent.spec_discovery import build_parser, main
+    md = tmp_path / "in.md"
+    md.write_text("# Requirements\n\n- [REQ-001] The system shall validate inputs.\n")
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0", "ensures": "result >= 0", "effects": []}]}))
+    out = tmp_path / "out"
+    parser = argparse.ArgumentParser()
+    build_parser(parser)
+    args = parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec), "--validate-spec", "--no-solver", "--draft-loop"])
+    main(args)
+    report_file = out / "loop-report.json"
+    assert report_file.exists()
+    report = json.loads(report_file.read_text())
+    assert validate_loop_report(report) == []
+    assert report["schema"] == "mumei-agent.draft-refinement-loop/v1"
+    # staging cleaned: no transient paths, versions resolvable after publication
+    assert "discover-spec-" not in report_file.read_text()
+    for version in report["draft_versions"]:
+        resolved = out / version["path"]
+        assert resolved.exists()
+        assert hashlib.sha256(resolved.read_bytes()).hexdigest() == version["sha256"]
+
+
+def test_draft_loop_requires_validate_spec(tmp_path: Path) -> None:
+    import argparse
+    import pytest
+    from agent.spec_discovery import build_parser, main
+    md = tmp_path / "in.md"
+    md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({"atoms": [{"name": "t", "requires": "a > 0", "ensures": "result >= 0", "effects": []}]}))
+    parser = argparse.ArgumentParser()
+    build_parser(parser)
+    args = parser.parse_args(["--input", str(md), "--output-dir", str(tmp_path / "o"), "--spec-file", str(spec), "--draft-loop"])
+    with pytest.raises(SystemExit):
+        main(args)
+
+
+def test_backward_compat_no_flag_no_report(tmp_path: Path) -> None:
+    import argparse
+    from agent.spec_discovery import build_parser, main
+    md = tmp_path / "in.md"
+    md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({"atoms": [{"name": "t", "requires": "a > 0", "ensures": "result >= 0", "effects": []}]}))
+    out = tmp_path / "out"
+    parser = argparse.ArgumentParser()
+    build_parser(parser)
+    main(parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec), "--validate-spec", "--no-solver"]))
+    assert not (out / "loop-report.json").exists()
+
+
+def test_admission_refused_on_wrong_or_missing_schema(tmp_path: Path) -> None:
+    for bad in ({"requirements": [{"approval": {"state": "unreviewed"}}]},
+                {"schema": "x", "requirements": [{"approval": {"state": "unreviewed"}}]},
+                {"schema": "mumei-agent.requirement-traceability/v2", "requirements": [{"approval": {"state": "unreviewed"}}]}):
+        admitted, reason = check_admission(bad)
+        assert admitted is False
+        assert "schema" in reason or "traceability" in reason
+
+
+def test_laundering_variants_rejected(tmp_path: Path) -> None:
+    for injection in (
+        {"approval_actor": "someone"},
+        {"approvalActor": "someone"},
+        {"approvalState": "approved"},
+        {"approvedBy": "x"},
+        {"adoption": {"state": "adopted"}},
+    ):
+        report, _ = _build(tmp_path)
+        report.update(injection)
+        assert validate_loop_report(report) != [], injection
+
+
+def test_nested_laundering_rejected(tmp_path: Path) -> None:
+    report, _ = _build(tmp_path)
+    report["draft_versions"][0]["approval_actor"] = "smuggled"
+    assert validate_loop_report(report) != []
+    report2, _ = _build(tmp_path)
+    report2["inputs"]["validation"]["approved"] = True
+    assert validate_loop_report(report2) != []
+
+
+def test_canonical_approval_object_accepted(tmp_path: Path) -> None:
+    report, _ = _build(tmp_path)
+    assert validate_loop_report(report) == []
+
+
+def test_approval_extra_keys_laundering_rejected(tmp_path: Path) -> None:
+    report, _ = _build(tmp_path)
+    report["approval"] = {"state": "unreviewed", "actor": "smuggled"}
+    assert validate_loop_report(report) != []
+    report2, _ = _build(tmp_path)
+    report2["approval"] = {"state": "unreviewed", "reviewed_by": "x"}
+    assert validate_loop_report(report2) != []
+
+
+def test_vocabulary_level_variants_rejected(tmp_path: Path) -> None:
+    for key in ("approvalStatus", "approval_state", "approved-by", "adoptedAt", "adoptionState"):
+        report, _ = _build(tmp_path)
+        report[key] = "anything"
+        assert validate_loop_report(report) != [], key
+
+
+def test_top_level_approval_state_alias_not_admission_evidence(tmp_path: Path) -> None:
+    """Canonical traceability vocabulary is nested approval.state only —
+    a top-level approval_state alias is not evidence and must refuse."""
+    artifact = {"schema": "mumei-agent.requirement-traceability/v1",
+                "requirements": [{"requirement_id": "R", "approval_state": "unreviewed"}]}
+    admitted, reason = check_admission(artifact)
+    assert admitted is False

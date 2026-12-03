@@ -104,3 +104,7 @@ Trust boundaries, exactly as the standalone artifact: taxonomy and evidence bind
 ## Refinement candidates (additive, report-only)
 
 With `--validate-spec` the pipeline also emits `spec-refinement-candidates.json` — deterministic reviewable proposals derived from validation/classification evidence. Contradictions and vacuity yield `resolve_contradiction`/`resolve_vacuity` candidates locating atom and clause without guessed text; solver limitations yield `solver_limitation_no_candidate` (never a spec edit); counterexamples yield `human_decision_required` since they never distinguish implementation from specification defects. Approval state is always `unreviewed` — fabrication is a structural validation failure. No automatic application, no weakening-as-fix.
+
+## Bounded draft-refinement loop report (opt-in, report-only)
+
+`--draft-loop` (requires `--validate-spec`) emits `loop-report.json` plus content-addressed draft versions under `drafts/` — the first slice of the bounded pre-adoption refinement loop design. Admission is fail-closed: every requirement entry must carry explicit `unreviewed` state in the traceability vocabulary; absent/unknown/reviewed/adopted states refuse to run and the refusal itself is recorded as machine-readable evidence. Terminal states are pinned: `draft_candidate_for_review`, `human_decision_required`, `solver_limitation`, `no_progress`, `input_not_established`, `loop_bound_exhausted` — none is acceptance. No LLM calls, no semantic repair, no automatic clause synthesis, no adoption, approval always `unreviewed`.

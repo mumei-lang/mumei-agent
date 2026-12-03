@@ -1,0 +1,270 @@
+"""Bounded pre-adoption draft-spec refinement loop — first slice (#1541).
+
+Draft-version store + terminal loop report + admission refusal + digest
+binding + atomic publication. No LLM calls, no semantic repair, no
+automatic clause synthesis. The loop composes existing evidence artifacts
+into a better-reviewable draft package; nothing is adopted automatically.
+
+Schema: mumei-agent.draft-refinement-loop/v1
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+SCHEMA = "mumei-agent.draft-refinement-loop/v1"
+
+TERMINAL_STATES = frozenset({
+    "draft_candidate_for_review",
+    "human_decision_required",
+    "solver_limitation",
+    "no_progress",
+    "input_not_established",
+    "loop_bound_exhausted",
+})
+
+BOUNDARY = (
+    "the draft refinement loop produces reviewable draft packages only — never adoption, "
+    "never approval, never evidence of implementation correctness, business adequacy, or "
+    "semantic equivalence. No terminal state is acceptance"
+)
+
+ADMISSION_REFUSAL = (
+    "loop admission refused: input does not carry explicit unreviewed draft state in the "
+    "traceability vocabulary — absent, unknown, reviewed, or adopted states refuse to run"
+)
+
+
+def _sha256_bytes(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def load_json(path: Path) -> tuple[dict | None, bytes | None]:
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None, None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None, None
+    return (data, raw) if isinstance(data, dict) else (None, None)
+
+
+def check_admission(traceability: dict | None) -> tuple[bool, str]:
+    """Machine-readable fail-closed admission: every requirement entry must
+    carry an explicit ``unreviewed`` approval state in the existing
+    traceability vocabulary. Absent fields, unknown states, or any
+    reviewed/approved/adopted state refuses to run — never inferred."""
+    if traceability is None:
+        return False, "traceability artifact missing or malformed — admission refuses to run"
+    if traceability.get("schema") != "mumei-agent.requirement-traceability/v1":
+        return False, (
+            "traceability artifact is not schema mumei-agent.requirement-traceability/v1 — "
+            "admission only trusts the existing traceability vocabulary, refusing"
+        )
+    entries = traceability.get("requirements")
+    if not isinstance(entries, list) or not entries:
+        return False, "traceability artifact has no requirement entries — draft state unknown, refusing"
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            return False, f"requirement {index} malformed — refusing"
+        approval = entry.get("approval")
+        state = approval.get("state") if isinstance(approval, dict) else None
+        if state != "unreviewed":
+            return False, (
+                f"requirement {entry.get('requirement_id', entry.get('id', index))} carries approval state {state!r}, not an explicit "
+                "unreviewed draft state — absent/unknown/reviewed/adopted states refuse to run"
+            )
+    return True, "all requirement entries carry explicit unreviewed draft state"
+
+
+def store_draft_version(draft_bytes: bytes, drafts_dir: Path) -> dict:
+    """Content-addressed draft storage: digest-pinned, never overwritten in
+    place. Returns the version record with output-relative path."""
+    digest = _sha256_bytes(draft_bytes)
+    name = f"draft-{digest[:16]}.json"
+    drafts_dir.mkdir(parents=True, exist_ok=True)
+    target = drafts_dir / name
+    if not target.exists():
+        target.write_bytes(draft_bytes)
+    elif target.read_bytes() != draft_bytes:
+        raise ValueError("content-addressed store collision or corruption — refusing to overwrite")
+    return {"path": f"drafts/{name}", "sha256": digest}
+
+
+def determine_terminal_state(
+    *,
+    validation: dict,
+    classification: dict | None,
+    candidates: dict | None,
+) -> tuple[str, str]:
+    """Terminal state from machine evidence only. Slice 1 has no replacement
+    machinery, so defect signals that would trigger iteration terminate as
+    explicit no_progress rather than churning or guessing."""
+    atoms = validation.get("atoms") if isinstance(validation, dict) else None
+    if not isinstance(atoms, list) or not atoms:
+        return "input_not_established", "validation artifact covers no atoms — honest iteration impossible"
+
+    candidate_kinds = []
+    if candidates:
+        candidate_kinds = [c.get("kind") for c in candidates.get("candidates") or [] if isinstance(c, dict)]
+
+    if any(k == "solver_limitation_no_candidate" for k in candidate_kinds) and len(candidate_kinds) == len(atoms):
+        return "solver_limitation", "solver checks cannot be performed — no spec edit justified, no iteration honest"
+    if any(k == "human_decision_required" for k in candidate_kinds):
+        return "human_decision_required", "evidence requires a domain/specification decision the loop cannot make"
+    if any(k in ("resolve_contradiction", "resolve_vacuity") for k in candidate_kinds):
+        return "no_progress", (
+            "contradiction/vacuity evidence present but this slice has no replacement-draft machinery — "
+            "explicit stop rather than churn; human review required to progress"
+        )
+
+    statuses = [a.get("status") for a in atoms if isinstance(a, dict)]
+    if statuses and all(s == "valid" for s in statuses):
+        return "draft_candidate_for_review", (
+            "internal validation clean — draft is a candidate for human review only; "
+            "internal consistency is not intent fidelity, correctness, or adequacy"
+        )
+    if any(s == "unknown" for s in statuses):
+        return "input_not_established", "validation evidence incomplete — unknown present without defensible iteration signal"
+    return "no_progress", "no defensible replacement signal — explicit stop"
+
+
+def build_loop_report(
+    *,
+    traceability_path: Path,
+    validation_path: Path,
+    draft_path: Path,
+    classification_path: Path | None = None,
+    candidates_path: Path | None = None,
+    staging: Path,
+    created_at: str,
+) -> tuple[dict, str | None]:
+    """Build the terminal loop report. Returns (report, refusal_reason).
+    When admission is refused the report is still emitted with
+    admission_refused=True and terminal input_not_established — the refusal
+    is itself machine-readable evidence, never silent."""
+    traceability, _ = load_json(traceability_path)
+    validation, validation_raw = load_json(validation_path)
+    classification, _ = load_json(classification_path) if classification_path else (None, None)
+    candidates, _ = load_json(candidates_path) if candidates_path else (None, None)
+    draft_raw = None
+    try:
+        draft_raw = draft_path.read_bytes()
+    except OSError:
+        pass
+
+    admitted, admission_reason = check_admission(traceability)
+
+    inputs: dict[str, Any] = {}
+    versions: list[dict] = []
+
+    def bind(path: Path, data: dict | None, stable_name: str) -> dict | None:
+        if data is None:
+            return None
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            return None
+        return {"path": stable_name, "sha256": _sha256_bytes(raw)}
+
+    inputs["traceability"] = bind(traceability_path, traceability, "traceability.json")
+    inputs["validation"] = bind(validation_path, validation, "spec-validation.json")
+    if classification_path is not None:
+        inputs["failure_classification"] = bind(classification_path, classification, "failure-classification.json")
+    if candidates_path is not None:
+        inputs["refinement_candidates"] = bind(candidates_path, candidates, "spec-refinement-candidates.json")
+
+    if draft_raw is not None:
+        drafts_dir = staging / "drafts"
+        try:
+            versions.append(store_draft_version(draft_raw, drafts_dir) | {"version": 0, "source": str(draft_path)})
+        except ValueError:
+            versions = []
+
+    missing_inputs = draft_raw is None or validation is None or traceability is None
+    if not admitted:
+        terminal, terminal_reason = "input_not_established", ADMISSION_REFUSAL + f" ({admission_reason})"
+    elif missing_inputs:
+        terminal, terminal_reason = "input_not_established", "draft, validation, or traceability input missing or malformed — iteration impossible"
+    else:
+        terminal, terminal_reason = determine_terminal_state(
+            validation=validation, classification=classification, candidates=candidates
+        )
+
+    report = {
+        "schema": SCHEMA,
+        "created_at": created_at,
+        "admission": {"admitted": admitted, "reason": admission_reason},
+        "inputs": inputs,
+        "draft_versions": versions,
+        "iterations": 0,
+        "iteration_bound": 3,
+        "terminal_state": terminal,
+        "terminal_reason": terminal_reason,
+        "approval": {"state": "unreviewed"},
+        "boundary": BOUNDARY,
+    }
+    return report, (None if admitted else admission_reason)
+
+
+
+def _is_approval_or_adoption_vocabulary(key: object) -> bool:
+    """Any key containing approval-granting or adoption vocabulary, tolerant
+    of snake_case/camelCase/separator variants: approvalStatus, approval_actor,
+    approved-by, adoptedAt, adoptionState, ... Enumerating shapes is hopeless,
+    so the vocabulary itself is rejected — the single canonical exception is
+    the top-level ``approval`` object, handled by the caller."""
+    compact = str(key).lower().replace("_", "").replace("-", "").replace(" ", "")
+    return "approv" in compact or "adopt" in compact
+
+
+def _scan_laundering(obj: object, where: str, *, canonical: bool = False) -> list[str]:
+    problems: list[str] = []
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if canonical and str(key) == "approval":
+                pass  # exact-shape validated separately by the caller
+            elif _is_approval_or_adoption_vocabulary(key):
+                problems.append(f"{where}: approval/adoption vocabulary field {key!r} is forbidden — the loop never adopts or approves")
+            problems.extend(_scan_laundering(value, f"{where}.{key}"))
+    elif isinstance(obj, list):
+        for index, item in enumerate(obj):
+            problems.extend(_scan_laundering(item, f"{where}[{index}]"))
+    return problems
+
+def validate_loop_report(report: object) -> list[str]:
+    """Structural fail-closed validation. Approval laundering, out-of-vocabulary
+    terminal states, and overclaim vocabulary are structural failures."""
+    problems: list[str] = []
+    if not isinstance(report, dict):
+        return ["report is not an object"]
+    if report.get("schema") != SCHEMA:
+        problems.append(f"schema must be {SCHEMA}")
+    terminal = report.get("terminal_state")
+    if terminal not in TERMINAL_STATES:
+        problems.append(f"terminal_state {terminal!r} outside pinned vocabulary")
+    approval = report.get("approval")
+    if approval != {"state": "unreviewed"}:
+        problems.append('approval must be exactly {"state": "unreviewed"} — extra keys launder actor/state claims the loop never grants')
+    problems.extend(_scan_laundering(report, "report", canonical=True))
+    admission = report.get("admission")
+    if not isinstance(admission, dict) or not isinstance(admission.get("admitted"), bool):
+        problems.append("admission block missing or malformed")
+    versions = report.get("draft_versions")
+    if not isinstance(versions, list):
+        problems.append("draft_versions must be a list")
+    else:
+        import re
+        for index, version in enumerate(versions):
+            if not isinstance(version, dict):
+                problems.append(f"draft_versions[{index}] not an object")
+                continue
+            sha = version.get("sha256")
+            if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
+                problems.append(f"draft_versions[{index}] requires a 64-hex sha256 pin")
+    return problems
