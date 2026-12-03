@@ -1243,6 +1243,12 @@ def build_parser(parser: argparse.ArgumentParser | None = None) -> argparse.Argu
     )
     parser.add_argument("--output", help="Optional output path.")
     parser.add_argument(
+        "--spec-quality-evidence-dir",
+        metavar="PATH",
+        default=None,
+        help="Report-only: assess specification-quality evidence artifacts in this directory and embed the assessment in JSON output.",
+    )
+    parser.add_argument(
         "--sarif-output",
         metavar="PATH",
         help=(
@@ -2254,6 +2260,11 @@ def main(args: argparse.Namespace | None = None) -> AuditResult | AuditDirectory
             result.report = _build_report(result)
         else:
             result.summary = _build_directory_report(result)
+    evidence_dir = getattr(args, "spec_quality_evidence_dir", None)
+    if evidence_dir is not None and hasattr(result, "specification_quality"):
+        from agent.spec_quality_evidence import assess_spec_quality
+
+        result.specification_quality = assess_spec_quality(evidence_dir)
     output_format = "json" if args.json else args.format
     payload = _format_result(result, output_format)
     if args.output:

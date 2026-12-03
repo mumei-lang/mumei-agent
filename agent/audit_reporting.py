@@ -875,7 +875,13 @@ def _result_report(result: AuditResult | AuditDirectoryResult) -> str:
 
 def _format_result(result: AuditResult | AuditDirectoryResult, output_format: str) -> str:
     if output_format == "json":
-        return json.dumps(asdict(result), ensure_ascii=False, indent=2)
+        payload = asdict(result)
+        # specification_quality is additive opt-in evidence (#1501): when the
+        # audit ran without --spec-quality-evidence-dir the key must not appear
+        # at all, keeping existing audit output byte-compatible.
+        if payload.get("specification_quality") is None:
+            payload.pop("specification_quality", None)
+        return json.dumps(payload, ensure_ascii=False, indent=2)
     if output_format == "text":
         return _result_report(result)
     from agent.report_formatter import format_result_report

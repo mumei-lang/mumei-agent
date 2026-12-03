@@ -105,6 +105,7 @@ class AuditResult:
     report: str = ""
     errors: list[str] = field(default_factory=list)
     skipped_rate_limited: bool = False
+    specification_quality: dict | None = field(default=None, kw_only=True)
 
 @dataclass
 class AuditDirectoryResult:
