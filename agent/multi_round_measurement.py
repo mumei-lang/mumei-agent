@@ -345,6 +345,26 @@ def validate_series(series: object) -> list[str]:
 
     burden = series.get("burden_series")
     coverage = series.get("burden_coverage")
+    per_version = series.get("burden_per_version")
+    # cross-consistency is fail-closed: claims in any single field can never
+    # contradict the per-version ground truth
+    if not isinstance(per_version, list):
+        problems.append("burden_per_version missing — per-version presence/absence is mandatory ground truth")
+        per_version = []
+    pv_nulls = sorted(
+        e.get("version_index") for e in per_version
+        if isinstance(e, dict) and e.get("burden") is None
+    )
+    pv_indices = sorted(
+        e.get("version_index") for e in per_version if isinstance(e, dict)
+    )
+    if len(pv_indices) != len(set(pv_indices)):
+        problems.append("burden_per_version contains duplicate version indices")
+    if series.get("burden_established") and pv_nulls:
+        problems.append(
+            f"burden_established contradicted by per-version absence at versions {pv_nulls} — "
+            "established requires numeric burden on every committed version"
+        )
     if not isinstance(coverage, dict):
         problems.append("burden_coverage missing — per-version presence/absence must be machine-readable")
     else:
@@ -353,11 +373,25 @@ def validate_series(series: object) -> list[str]:
         missing = coverage.get("missing_versions")
         if not isinstance(total, int) or not isinstance(covered, int) or not isinstance(missing, list):
             problems.append("burden_coverage malformed")
-        elif series.get("burden_established") and missing:
-            problems.append(
-                f"burden_established with missing versions {missing} — partial coverage can never be established"
-            )
-        elif isinstance(burden, list) and len(burden) != total and series.get("burden_established"):
+        else:
+            if series.get("burden_established") and missing:
+                problems.append(
+                    f"burden_established with missing versions {missing} — partial coverage can never be established"
+                )
+            if per_version:
+                if sorted(missing) != pv_nulls:
+                    problems.append(
+                        f"coverage missing_versions {sorted(missing)} contradicts per-version absence {pv_nulls}"
+                    )
+                if total != len(per_version):
+                    problems.append("coverage total_versions contradicts burden_per_version length")
+                if covered != len(per_version) - len(pv_nulls):
+                    problems.append("coverage covered_versions contradicts per-version presence")
+                if coverage.get("partial") is False and pv_nulls:
+                    problems.append(
+                        f"coverage partial=False contradicted by per-version absence at versions {pv_nulls}"
+                    )
+        if isinstance(burden, list) and len(burden) != total and series.get("burden_established"):
             problems.append("established burden_series length does not cover all committed versions")
     if series.get("burden_established"):
         problems.extend(validate_burden_series(burden))

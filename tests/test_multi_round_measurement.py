@@ -413,3 +413,51 @@ class TestInitialDraftAnchor:
         bad = copy.deepcopy(series)
         del bad["initial_draft_sha256"]
         assert any("unanchored" in p for p in validate_series(bad))
+
+class TestBurdenCrossConsistency:
+    def _partial_series(self):
+        val = {0: {"validation_outcome": "validation_completed", "candidates": candidates("resolve_contradiction"),
+                   "terminal_state": "no_progress", "burden": None},
+               1: {"validation_outcome": "validation_completed", "candidates": no_candidates(),
+                   "terminal_state": "draft_candidate_for_review", "burden": 30}}
+        initial = {"candidates": candidates("resolve_contradiction"), "terminal_state": "no_progress", "burden": 10}
+        return run(ScriptedProvider({}, val), initial=initial)
+
+    def test_established_with_null_per_version_rejected(self):
+        # reproduction (a): burden_established=True with per_version[1].burden=None
+        import copy
+        series = copy.deepcopy(self._partial_series())
+        series["burden_established"] = True
+        assert any("contradicted by per-version absence" in p for p in validate_series(series))
+
+    def test_partial_false_with_null_per_version_rejected(self):
+        # reproduction (c): coverage.partial=False with per_version null
+        import copy
+        series = copy.deepcopy(self._partial_series())
+        series["burden_coverage"]["partial"] = False
+        assert any("partial=False contradicted" in p for p in validate_series(series))
+
+    def test_burden_per_version_deletion_rejected(self):
+        # reproduction (d): burden_per_version absent entirely
+        series = self._partial_series()
+        bad = {k: v for k, v in series.items() if k != "burden_per_version"}
+        assert any("mandatory ground truth" in p for p in validate_series(bad))
+
+    def test_coverage_missing_versions_mismatch_rejected(self):
+        import copy
+        series = copy.deepcopy(self._partial_series())
+        series["burden_coverage"]["missing_versions"] = []
+        assert validate_series(series)
+
+    def test_coverage_total_mismatch_rejected(self):
+        import copy
+        series = copy.deepcopy(self._partial_series())
+        series["burden_coverage"]["total_versions"] = 2
+        assert validate_series(series)
+
+    def test_honest_partial_series_valid(self):
+        assert validate_series(self._partial_series()) == []
+
+    def test_honest_complete_series_valid(self):
+        series = run(ScriptedProvider({}, {}))
+        assert validate_series(series) == []
