@@ -174,6 +174,7 @@ def resolve_reviewer_burden(rows: list, evidence_root: Path | None) -> dict:
     components: dict = {}
 
     # candidates components: resolvable only through digest-bound references
+    validated_rows_total = sum(1 for row in rows if row.get("replacement_outcome") == "validated")
     for key in ("v0_candidates", "v1_candidates"):
         name = "candidates_v0" if key == "v0_candidates" else "candidates_v1"
         refs = []
@@ -183,19 +184,38 @@ def resolve_reviewer_burden(rows: list, evidence_root: Path | None) -> dict:
             refs_list = row.get("evidence_refs")
             if isinstance(refs_list, dict) and isinstance(refs_list.get(key), dict):
                 refs.append((row.get("id"), refs_list[key]))
+        # coverage denominator: consumers must see how many validated rows
+        # carry references — partial coverage is machine-readable, and
+        # absence of refs is never treated as zero burden
+        rows_with_refs = len({row_id for row_id, _ in refs})
+        coverage = {
+            "validated_rows": validated_rows_total,
+            "refs_present_rows": rows_with_refs,
+            "rows_without_refs": max(0, validated_rows_total - rows_with_refs),
+        }
         if evidence_root is None:
-            components[name] = {"status": "not_established", "reason": "no evidence root supplied — references cannot be resolved in this slice configuration"}
+            components[name] = {"status": "not_established", "reason": "no evidence root supplied — references cannot be resolved in this slice configuration", "coverage": coverage}
         elif not refs:
-            components[name] = {"status": "not_established", "reason": "no digest-bound references present in measurement rows — absence is never zero burden"}
+            components[name] = {"status": "not_established", "reason": "no digest-bound references present in measurement rows — absence is never zero burden", "coverage": coverage}
         else:
-            resolutions = [resolve_candidates_ref(ref, evidence_root) for _, ref in refs]
+            # dedup by exact artifact identity (path + sha256): the same
+            # artifact referenced by many rows is one unit of reviewer load,
+            # never counted repeatedly
+            unique: dict = {}
+            for _row_id, ref in refs:
+                identity = (ref.get("path"), ref.get("sha256"))
+                unique.setdefault(identity, ref)
+            resolutions = [resolve_candidates_ref(ref, evidence_root) for ref in unique.values()]
             if all(r["status"] == "established" for r in resolutions):
                 components[name] = {
                     "status": "established",
+                    "raw_ref_count": len(refs),
+                    "unique_artifacts": len(resolutions),
                     "resolved_refs": len(resolutions),
                     "candidate_count": sum(r["candidate_count"] for r in resolutions),
                     "human_decision_items": sum(r["human_decision_items"] for r in resolutions),
                     "unresolved_items": sum(r["unresolved_items"] for r in resolutions),
+                    "coverage": coverage,
                 }
             else:
                 components[name] = {
@@ -203,6 +223,7 @@ def resolve_reviewer_burden(rows: list, evidence_root: Path | None) -> dict:
                     "reason": resolutions[0].get("reason") if resolutions else "no references",
                     "failed_refs": sum(1 for r in resolutions if r["status"] != "established"),
                     "total_refs": len(resolutions),
+                    "coverage": coverage,
                 }
 
     # terminal draft versions: loop-report territory — explicitly out of

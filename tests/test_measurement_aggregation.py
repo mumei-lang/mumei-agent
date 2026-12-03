@@ -496,3 +496,54 @@ class TestResolvableSemantics:
         burden = resolve_reviewer_burden([], tmp_path)
         # no rows at all — candidates not_established, so never resolvable
         assert burden["resolvable"] is False
+
+
+class TestDedupAndCoverage:
+    def test_duplicate_refs_deduped_by_digest_identity(self, tmp_path: Path) -> None:
+        """Same artifact referenced by many rows is one unit of reviewer load."""
+        from scripts.aggregate_replacement_measurement import resolve_reviewer_burden
+        path, sha = _write_candidates(tmp_path, "c.json", ["human_decision_required"])
+        rows = [
+            _row_with_ref("a", "v0_candidates", path, sha),
+            _row_with_ref("b", "v0_candidates", path, sha),
+            _row_with_ref("c", "v0_candidates", path, sha),
+        ]
+        comp = resolve_reviewer_burden(rows, tmp_path)["components"]["candidates_v0"]
+        assert comp["status"] == "established"
+        assert comp["raw_ref_count"] == 3
+        assert comp["unique_artifacts"] == 1
+        assert comp["candidate_count"] == 1  # never triple-counted
+
+    def test_distinct_artifacts_counted_separately(self, tmp_path: Path) -> None:
+        """Nonvacuous check: genuinely distinct artifacts do count separately."""
+        from scripts.aggregate_replacement_measurement import resolve_reviewer_burden
+        p1, s1 = _write_candidates(tmp_path, "c1.json", ["human_decision_required"])
+        p2, s2 = _write_candidates(tmp_path, "c2.json", ["resolve_vacuity"])
+        rows = [
+            _row_with_ref("a", "v0_candidates", p1, s1),
+            _row_with_ref("b", "v0_candidates", p2, s2),
+        ]
+        comp = resolve_reviewer_burden(rows, tmp_path)["components"]["candidates_v0"]
+        assert comp["unique_artifacts"] == 2
+        assert comp["candidate_count"] == 2
+
+    def test_coverage_denominator_machine_readable(self, tmp_path: Path) -> None:
+        from scripts.aggregate_replacement_measurement import resolve_reviewer_burden
+        path, sha = _write_candidates(tmp_path, "c.json", ["human_decision_required"])
+        rows = [
+            _row_with_ref("a", "v0_candidates", path, sha),
+            _row("b", replacement_outcome="validated", iterations=1),  # validated but no refs
+        ]
+        comp = resolve_reviewer_burden(rows, tmp_path)["components"]["candidates_v0"]
+        cov = comp["coverage"]
+        assert cov["validated_rows"] == 2
+        assert cov["refs_present_rows"] == 1
+        assert cov["rows_without_refs"] == 1  # partial coverage is machine-readable
+
+    def test_coverage_present_even_when_not_established(self, tmp_path: Path) -> None:
+        from scripts.aggregate_replacement_measurement import resolve_reviewer_burden
+        rows = [_row("a", replacement_outcome="validated", iterations=1)]
+        comp = resolve_reviewer_burden(rows, tmp_path)["components"]["candidates_v0"]
+        assert comp["status"] == "not_established"
+        assert comp["coverage"]["validated_rows"] == 1
+        assert comp["coverage"]["refs_present_rows"] == 0
