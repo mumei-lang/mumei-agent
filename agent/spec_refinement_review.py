@@ -65,6 +65,174 @@ def _is_weakening(before: dict[str, Any], after: dict[str, Any]) -> bool:
     return False
 
 
+
+VALIDATION_COMPARISON_STATUSES = ("established", "not_established")
+VALIDATION_STATUSES = {"valid", "warning", "invalid", "unknown", "not_checkable"}
+VALIDATION_CLASSIFICATIONS = {
+    "contradiction_fixed",
+    "contradiction_introduced",
+    "contradiction_no_longer_observed",
+    "warning_introduced",
+    "warning_resolved",
+    "checkability_gained",
+    "checkability_lost",
+    "no_positive_evidence_unchanged",
+    "unchanged",
+    "status_changed",
+    "atom_added",
+    "atom_removed",
+    "malformed_check_status",
+}
+_NO_POSITIVE_EVIDENCE = {"unknown", "not_checkable"}
+_POSITIVE_EVIDENCE = {"valid", "warning", "invalid"}
+
+
+def _validation_atom_index(artifact: object) -> tuple[dict[str, dict[str, Any]] | None, str | None]:
+    if artifact is None:
+        return None, "validation artifact not supplied"
+    if not isinstance(artifact, dict):
+        return None, "validation artifact is not a JSON object"
+    from agent.spec_validation import validate_spec_validation_artifact
+
+    structural_problems = validate_spec_validation_artifact(artifact)
+    if structural_problems:
+        return None, "validation artifact malformed: " + "; ".join(structural_problems[:3])
+    atoms = artifact["atoms"]
+    indexed: dict[str, dict[str, Any]] = {}
+    for atom in atoms:
+        if not isinstance(atom, dict) or not isinstance(atom.get("atom"), str) or atom.get("status") not in VALIDATION_STATUSES:
+            return None, "validation artifact contains a malformed atom entry"
+        name = atom["atom"]
+        if name in indexed:
+            return None, f"validation artifact contains duplicate atom {name!r}"
+        indexed[name] = atom
+    return indexed, None
+
+
+def _status_transition_classifications(before_status: str, after_status: str) -> list[str]:
+    classifications: list[str] = []
+    if before_status != "invalid" and after_status == "invalid":
+        classifications.append("contradiction_introduced")
+    if before_status == "invalid" and after_status == "valid":
+        classifications.append("contradiction_fixed")
+    elif before_status == "invalid" and after_status != "invalid":
+        classifications.append("contradiction_no_longer_observed")
+    if before_status != "warning" and after_status == "warning":
+        classifications.append("warning_introduced")
+    if before_status == "warning" and after_status == "valid":
+        classifications.append("warning_resolved")
+    if before_status in _NO_POSITIVE_EVIDENCE and after_status in _POSITIVE_EVIDENCE:
+        classifications.append("checkability_gained")
+    if before_status in _POSITIVE_EVIDENCE and after_status in _NO_POSITIVE_EVIDENCE:
+        classifications.append("checkability_lost")
+    if not classifications:
+        if before_status == after_status and before_status in _NO_POSITIVE_EVIDENCE:
+            classifications.append("no_positive_evidence_unchanged")
+        elif before_status == after_status:
+            classifications.append("unchanged")
+        else:
+            classifications.append("status_changed")
+    return classifications
+
+
+def compare_validation_revisions(
+    before: object,
+    after: object,
+    *,
+    before_error: str | None = None,
+    after_error: str | None = None,
+) -> dict[str, Any]:
+    """Compare two spec-validation artifacts as additive refinement evidence.
+
+    Missing or malformed input never invalidates traceability refinement: it
+    degrades this comparison to explicit not_established. Status movement is
+    internal specification-quality evidence only, never approval or adequacy.
+    """
+    before_atoms, before_problem = _validation_atom_index(before)
+    after_atoms, after_problem = _validation_atom_index(after)
+    problems = [problem for problem in (before_error, after_error, before_problem, after_problem) if problem]
+    if before_atoms is None or after_atoms is None:
+        return {
+            "status": "not_established",
+            "reason": "; ".join(dict.fromkeys(problems)) or "validation artifacts unavailable",
+            "atom_transitions": [],
+            "trust_boundary": "validation comparison unavailable; traceability refinement evidence is unaffected",
+        }
+
+    transitions: list[dict[str, Any]] = []
+    counts: dict[str, int] = {}
+    for atom_name in sorted(set(before_atoms) | set(after_atoms)):
+        before_atom = before_atoms.get(atom_name)
+        after_atom = after_atoms.get(atom_name)
+        if before_atom is None:
+            classifications = ["atom_added"]
+            before_status = None
+            after_status = after_atom["status"]
+        elif after_atom is None:
+            classifications = ["atom_removed"]
+            before_status = before_atom["status"]
+            after_status = None
+        else:
+            before_status = before_atom["status"]
+            after_status = after_atom["status"]
+            classifications = _status_transition_classifications(before_status, after_status)
+        for classification in classifications:
+            counts[classification] = counts.get(classification, 0) + 1
+        entry: dict[str, Any] = {
+            "atom": atom_name,
+            "before_status": before_status,
+            "after_status": after_status,
+            "classifications": classifications,
+        }
+        if before_atom is not None and after_atom is not None:
+            check_transitions = []
+            before_checks = before_atom.get("checks") if isinstance(before_atom.get("checks"), dict) else {}
+            after_checks = after_atom.get("checks") if isinstance(after_atom.get("checks"), dict) else {}
+            for check_name in sorted(set(before_checks) | set(after_checks)):
+                before_check = before_checks.get(check_name) if isinstance(before_checks.get(check_name), dict) else {}
+                after_check = after_checks.get(check_name) if isinstance(after_checks.get(check_name), dict) else {}
+                bstatus = before_check.get("status", "not_established")
+                astatus = after_check.get("status", "not_established")
+                if bstatus == astatus:
+                    continue
+                if bstatus == "not_established" and astatus in _POSITIVE_EVIDENCE | {"unknown"}:
+                    check_classifications = ["checkability_gained"]
+                elif bstatus in _POSITIVE_EVIDENCE | {"unknown"} and astatus == "not_established":
+                    check_classifications = ["checkability_lost"]
+                elif bstatus == "not_established" and astatus == "not_checkable":
+                    check_classifications = ["status_changed"]
+                elif bstatus == "not_checkable" and astatus == "not_established":
+                    check_classifications = ["status_changed"]
+                elif bstatus not in VALIDATION_STATUSES or astatus not in VALIDATION_STATUSES:
+                    check_classifications = ["malformed_check_status"]
+                else:
+                    check_classifications = _status_transition_classifications(bstatus, astatus)
+                check_transitions.append({
+                    "check": check_name,
+                    "before_status": bstatus,
+                    "after_status": astatus,
+                    "classifications": check_classifications,
+                })
+            if check_transitions:
+                entry["check_transitions"] = check_transitions
+        transitions.append(entry)
+
+    before_source = before.get("spec_source") if isinstance(before, dict) else {}
+    after_source = after.get("spec_source") if isinstance(after, dict) else {}
+    return {
+        "status": "established",
+        "before_extraction_provenance": before_source.get("extraction_provenance") if isinstance(before_source, dict) else None,
+        "after_extraction_provenance": after_source.get("extraction_provenance") if isinstance(after_source, dict) else None,
+        "atom_transitions": transitions,
+        "summary": {"classification_counts": counts, "total_atoms": len(transitions)},
+        "trust_boundary": (
+            "internal specification-quality transition evidence only; improved validation status "
+            "is not approval, business adequacy, host semantic equivalence, or evidence that the "
+            "specification says the right thing"
+        ),
+    }
+
+
 def diff_traceability_revisions(
     before: dict[str, Any],
     after: dict[str, Any],
@@ -72,6 +240,10 @@ def diff_traceability_revisions(
     approvals: dict[str, dict[str, str]] | None = None,
     rationales: dict[str, str] | None = None,
     evidence_refs: dict[str, list[str]] | None = None,
+    before_validation: object = None,
+    after_validation: object = None,
+    before_validation_error: str | None = None,
+    after_validation_error: str | None = None,
     created_at: str,
     generator: str = "mumei-agent spec-refinement-review emitter",
 ) -> dict[str, Any]:
@@ -145,7 +317,7 @@ def diff_traceability_revisions(
             entry["evidence_refs"] = list(evidence_refs[rid])
         refinements.append(entry)
 
-    return {
+    artifact = {
         "schema": SCHEMA_VERSION,
         "base_revision": before.get("revision", {}).get("number"),
         "target_revision": after.get("revision", {}).get("number"),
@@ -153,6 +325,13 @@ def diff_traceability_revisions(
         "generator": generator,
         "refinements": refinements,
     }
+    artifact["validation_transitions"] = compare_validation_revisions(
+        before_validation,
+        after_validation,
+        before_error=before_validation_error,
+        after_error=after_validation_error,
+    )
+    return artifact
 
 
 def validate_refinement_artifact(
@@ -202,6 +381,76 @@ def validate_refinement_artifact(
         elif approval["state"] in ("human_reviewed", "rejected") and not approval.get("actor"):
             problems.append(f"{where}: {approval['state']} approval requires an actor")
 
+    validation = artifact.get("validation_transitions")
+    if validation is not None:
+        if not isinstance(validation, dict):
+            problems.append("validation_transitions must be an object when present")
+        else:
+            vstatus = validation.get("status")
+            if vstatus not in VALIDATION_COMPARISON_STATUSES:
+                problems.append("validation_transitions.status outside pinned vocabulary")
+            transitions = validation.get("atom_transitions")
+            if not isinstance(transitions, list):
+                problems.append("validation_transitions.atom_transitions must be a list")
+                transitions = []
+            if vstatus == "not_established" and not validation.get("reason"):
+                problems.append("not_established validation comparison requires an explicit reason")
+            if vstatus == "not_established" and transitions:
+                problems.append("not_established validation comparison must not carry atom transitions")
+            if vstatus == "established":
+                summary = validation.get("summary")
+                if not isinstance(summary, dict):
+                    problems.append("established validation comparison requires a summary object")
+                else:
+                    if summary.get("total_atoms") != len(transitions):
+                        problems.append("validation transition summary total_atoms inconsistent")
+                    counts = summary.get("classification_counts")
+                    if not isinstance(counts, dict) or any(
+                        not isinstance(name, str) or not isinstance(count, int) or count < 0
+                        for name, count in counts.items()
+                    ):
+                        problems.append("validation transition classification_counts must map strings to non-negative integers")
+            for vindex, transition in enumerate(transitions):
+                where = f"validation transition {vindex}"
+                if not isinstance(transition, dict):
+                    problems.append(f"{where} must be an object")
+                    continue
+                if "approval" in transition:
+                    problems.append(f"{where}: validation improvement must never carry approval")
+                if not isinstance(transition.get("atom"), str) or not transition.get("atom"):
+                    problems.append(f"{where}: atom is required")
+                for key in ("before_status", "after_status"):
+                    value = transition.get(key)
+                    if value is not None and value not in VALIDATION_STATUSES:
+                        problems.append(f"{where}: {key} outside validation status vocabulary")
+                classifications = transition.get("classifications")
+                if not isinstance(classifications, list) or not classifications or any(not isinstance(c, str) for c in classifications):
+                    problems.append(f"{where}: classifications must be a non-empty list of strings")
+                elif any(c not in VALIDATION_CLASSIFICATIONS for c in classifications):
+                    problems.append(f"{where}: classification outside pinned vocabulary")
+                check_transitions = transition.get("check_transitions", [])
+                if not isinstance(check_transitions, list):
+                    problems.append(f"{where}: check_transitions must be a list when present")
+                    continue
+                for cindex, check in enumerate(check_transitions):
+                    cwhere = f"{where} check {cindex}"
+                    if not isinstance(check, dict):
+                        problems.append(f"{cwhere} must be an object")
+                        continue
+                    if "approval" in check:
+                        problems.append(f"{cwhere}: validation improvement must never carry approval")
+                    if not isinstance(check.get("check"), str) or not check.get("check"):
+                        problems.append(f"{cwhere}: check name is required")
+                    for key in ("before_status", "after_status"):
+                        value = check.get(key)
+                        if value not in VALIDATION_STATUSES and value != "not_established":
+                            problems.append(f"{cwhere}: {key} outside validation status vocabulary")
+                    cclasses = check.get("classifications")
+                    if not isinstance(cclasses, list) or not cclasses or any(not isinstance(c, str) for c in cclasses):
+                        problems.append(f"{cwhere}: classifications must be a non-empty list of strings")
+                    elif any(c not in VALIDATION_CLASSIFICATIONS for c in cclasses):
+                        problems.append(f"{cwhere}: classification outside pinned vocabulary")
+
     if before is not None and after is not None:
         before_ids = {e.get("requirement_id") for e in before.get("requirements", []) if isinstance(e, dict)}
         after_ids = {e.get("requirement_id") for e in after.get("requirements", []) if isinstance(e, dict)}
@@ -239,6 +488,8 @@ def build_parser(parser):
     parser.add_argument("--output", required=True, help="Output path for the refinement review artifact (report-only)")
     parser.add_argument("--rationales", default=None, help="Optional JSON object mapping requirement ids to rationale strings")
     parser.add_argument("--approvals", default=None, help="Optional JSON object mapping requirement ids to approval objects")
+    parser.add_argument("--before-validation", default=None, help="Optional base spec-validation artifact (JSON)")
+    parser.add_argument("--after-validation", default=None, help="Optional target spec-validation artifact (JSON)")
     return parser
 
 
@@ -259,10 +510,25 @@ def main(args) -> None:
     after = _load(args.after, "after artifact")
     rationales = _load(args.rationales, "rationales") if args.rationales else None
     approvals = _load(args.approvals, "approvals") if args.approvals else None
+
+    def _load_optional_validation(path: str | None) -> tuple[object, str | None]:
+        if not path:
+            return None, "validation artifact not supplied"
+        try:
+            return json.loads(Path(path).read_text(encoding="utf-8")), None
+        except (OSError, json.JSONDecodeError) as exc:
+            return None, f"validation artifact unreadable: {type(exc).__name__}"
+
+    before_validation, before_validation_error = _load_optional_validation(args.before_validation)
+    after_validation, after_validation_error = _load_optional_validation(args.after_validation)
     try:
         artifact = diff_traceability_revisions(
             before, after,
             approvals=approvals, rationales=rationales,
+            before_validation=before_validation,
+            after_validation=after_validation,
+            before_validation_error=before_validation_error,
+            after_validation_error=after_validation_error,
             created_at=datetime.now(timezone.utc).isoformat(),
         )
     except RefinementError as exc:

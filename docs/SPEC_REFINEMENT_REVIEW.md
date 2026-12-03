@@ -18,7 +18,10 @@ Per requirement id: `change_type` (`added`/`dropped`/`modified`/
 `unchanged`), before/after snapshots (status + sorted clause linkage),
 `impacted_clauses` with direction, a `weakening` flag when coverage is
 lost (fewer links, loss of `formalized` status, or changed clause text),
-optional `rationale`/`evidence_refs`, and approval state.
+optional `rationale`/`evidence_refs`, and approval state. When validation
+artifacts are supplied, the artifact additively records
+`validation_transitions`: per-atom and per-check status movement between the
+two `mumei-agent.spec-validation/v1` revisions.
 
 ## Fail-closed rules
 
@@ -33,6 +36,9 @@ optional `rationale`/`evidence_refs`, and approval state.
 - reviewer inputs (rationales/approvals/evidence refs) referencing
   unknown ids are an error, so a reviewer typo never attaches to nothing
 - `human_reviewed`/`rejected` approval requires an actor
+- validation improvement never carries or implies approval; malformed or
+  missing validation input degrades only the validation comparison to
+  explicit `not_established`, leaving traceability refinement evidence intact
 
 ## Usage (report-only)
 
@@ -40,8 +46,23 @@ optional `rationale`/`evidence_refs`, and approval state.
 python -m agent refine-review \
   --before traceability-r1.json --after traceability-r2.json \
   --output refinement-review.json \
-  [--rationales rationales.json] [--approvals approvals.json]
+  [--rationales rationales.json] [--approvals approvals.json] \
+  [--before-validation spec-validation-r1.json] \
+  [--after-validation spec-validation-r2.json]
 ```
 
 The CLI validates the artifact against both inputs before writing and
 never modifies the input artifacts, the spec, or any proof verdict.
+
+## Validation transitions
+
+Validation comparison classifications include `contradiction_fixed`,
+`contradiction_introduced`, `warning_resolved`, `warning_introduced`,
+`checkability_gained`, `checkability_lost`, `atom_added`, `atom_removed`,
+`contradiction_no_longer_observed`, `unchanged`, `status_changed`,
+`malformed_check_status`, and `no_positive_evidence_unchanged`. `unknown` and `not_checkable` remain
+distinct inputs; movement away from them is only checkability gain, never
+approval. Movement toward them is checkability loss, never improvement.
+An `invalid` to `valid` transition is internal contradiction-resolution
+evidence only — it does not establish business adequacy or that the
+specification says the right thing.

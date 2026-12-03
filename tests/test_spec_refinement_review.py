@@ -189,6 +189,237 @@ class TestValidationNegativeControls:
         assert validate_refinement_artifact(art) == []
 
 
+def validation_artifact(atom_rows, provenance="deterministic"):
+    atoms = []
+    for row in atom_rows:
+        name, status = row[0], row[1]
+        checks = row[2] if len(row) > 2 else {"precondition_satisfiability": {"status": status, "findings": [], "basis": "solver"}}
+        atoms.append({"atom": name, "status": status, "checks": checks, "traceability": {"status": "not_linked"}})
+    return {
+        "schema": "mumei-agent.spec-validation/v1",
+        "spec_source": {"kind": "extraction", "extraction_provenance": provenance},
+        "atoms": atoms,
+        "adequacy": {"status": "not_checkable"},
+        "extraction_limitations": [],
+        "summary": {"atoms": len(atoms)},
+    }
+
+
+class TestValidationTransitions:
+    def test_invalid_to_valid_is_contradiction_fixed_but_never_approval(self):
+        before = artifact([])
+        after = artifact([], revision=2)
+        art = diff(
+            before, after,
+            before_validation=validation_artifact([("transfer", "invalid")]),
+            after_validation=validation_artifact([("transfer", "valid")]),
+        )
+        validation = art["validation_transitions"]
+        transition = validation["atom_transitions"][0]
+        assert validation["status"] == "established"
+        assert "contradiction_fixed" in transition["classifications"]
+        assert "approval" not in transition
+        assert validate_refinement_artifact(art, before, after) == []
+
+    def test_valid_to_invalid_is_contradiction_introduced(self):
+        art = diff(
+            artifact([]), artifact([], revision=2),
+            before_validation=validation_artifact([("transfer", "valid")]),
+            after_validation=validation_artifact([("transfer", "invalid")]),
+        )
+        classes = art["validation_transitions"]["atom_transitions"][0]["classifications"]
+        assert "contradiction_introduced" in classes
+
+    def test_warning_introduced_and_resolved(self):
+        introduced = diff(
+            artifact([]), artifact([], revision=2),
+            before_validation=validation_artifact([("a", "valid")]),
+            after_validation=validation_artifact([("a", "warning")]),
+        )["validation_transitions"]["atom_transitions"][0]["classifications"]
+        resolved = diff(
+            artifact([]), artifact([], revision=2),
+            before_validation=validation_artifact([("a", "warning")]),
+            after_validation=validation_artifact([("a", "valid")]),
+        )["validation_transitions"]["atom_transitions"][0]["classifications"]
+        assert "warning_introduced" in introduced
+        assert "warning_resolved" in resolved
+
+    def test_evidence_loss_is_not_improvement(self):
+        art = diff(
+            artifact([]), artifact([], revision=2),
+            before_validation=validation_artifact([("a", "valid")]),
+            after_validation=validation_artifact([("a", "unknown")]),
+        )
+        classes = art["validation_transitions"]["atom_transitions"][0]["classifications"]
+        assert "checkability_lost" in classes
+        assert "unchanged" not in classes
+
+    def test_unknown_to_valid_is_evidence_gain_not_approval(self):
+        art = diff(
+            artifact([]), artifact([], revision=2),
+            before_validation=validation_artifact([("a", "unknown")]),
+            after_validation=validation_artifact([("a", "valid")]),
+        )
+        transition = art["validation_transitions"]["atom_transitions"][0]
+        assert "checkability_gained" in transition["classifications"]
+        assert "approval" not in transition
+
+    def test_not_checkable_to_valid_check_transition_visible(self):
+        before_checks = {"precondition_satisfiability": {"status": "not_checkable", "findings": [], "basis": "solver"}}
+        after_checks = {"precondition_satisfiability": {"status": "valid", "findings": [], "basis": "solver"}}
+        art = diff(
+            artifact([]), artifact([], revision=2),
+            before_validation=validation_artifact([("a", "unknown", before_checks)]),
+            after_validation=validation_artifact([("a", "valid", after_checks)]),
+        )
+        transition = art["validation_transitions"]["atom_transitions"][0]
+        check = transition["check_transitions"][0]
+        assert check["check"] == "precondition_satisfiability"
+        assert "checkability_gained" in check["classifications"]
+
+
+    def test_missing_check_in_one_revision_is_evidence_transition_not_malformed(self):
+        before_checks = {"precondition_satisfiability": {"status": "unknown", "findings": [], "basis": "solver"}}
+        after_checks = {
+            "precondition_satisfiability": {"status": "unknown", "findings": [], "basis": "solver"},
+            "input_shape": {"status": "invalid", "findings": [], "basis": "deterministic"},
+        }
+        art = diff(
+            artifact([]), artifact([], revision=2),
+            before_validation=validation_artifact([("a", "unknown", before_checks)]),
+            after_validation=validation_artifact([("a", "invalid", after_checks)]),
+        )
+        transition = art["validation_transitions"]["atom_transitions"][0]
+        input_shape = next(c for c in transition["check_transitions"] if c["check"] == "input_shape")
+        assert input_shape["before_status"] == "not_established"
+        assert input_shape["classifications"] == ["checkability_gained"]
+
+
+    @pytest.mark.parametrize(("before_status", "after_status", "expected"), [
+        ("valid", "valid", "unchanged"),
+        ("warning", "warning", "unchanged"),
+        ("invalid", "invalid", "unchanged"),
+        ("unknown", "unknown", "no_positive_evidence_unchanged"),
+        ("not_checkable", "not_checkable", "no_positive_evidence_unchanged"),
+        ("unknown", "not_checkable", "status_changed"),
+    ])
+    def test_status_matrix_unchanged_and_no_positive_evidence(self, before_status, after_status, expected):
+        art = diff(
+            artifact([]), artifact([], revision=2),
+            before_validation=validation_artifact([("a", before_status)]),
+            after_validation=validation_artifact([("a", after_status)]),
+        )
+        assert expected in art["validation_transitions"]["atom_transitions"][0]["classifications"]
+
+
+    def test_missing_check_unknown_and_not_checkable_are_not_malformed(self):
+        before_checks = {}
+        after_checks = {
+            "precondition_satisfiability": {"status": "unknown", "findings": [], "basis": "solver"},
+            "postcondition_vacuity": {"status": "not_checkable", "findings": [], "basis": "solver"},
+        }
+        art = diff(
+            artifact([]), artifact([], revision=2),
+            before_validation=validation_artifact([("a", "unknown", {"input_shape": {"status": "valid", "findings": [], "basis": "deterministic"}})]),
+            after_validation=validation_artifact([("a", "unknown", after_checks)]),
+        )
+        transitions = {c["check"]: c["classifications"] for c in art["validation_transitions"]["atom_transitions"][0]["check_transitions"]}
+        assert transitions["precondition_satisfiability"] == ["checkability_gained"]
+        assert transitions["postcondition_vacuity"] == ["status_changed"]
+        assert transitions["input_shape"] == ["checkability_lost"]
+
+    def test_malformed_check_status_is_fail_closed_at_check_level(self):
+        before_checks = {"precondition_satisfiability": {"status": "unknown", "findings": [], "basis": "solver"}}
+        after_checks = {"precondition_satisfiability": {"status": "proved", "findings": [], "basis": "solver"}}
+        art = diff(
+            artifact([]), artifact([], revision=2),
+            before_validation=validation_artifact([("a", "unknown", before_checks)]),
+            after_validation=validation_artifact([("a", "unknown", after_checks)]),
+        )
+        check = art["validation_transitions"]["atom_transitions"][0]["check_transitions"][0]
+        assert check["classifications"] == ["malformed_check_status"]
+
+    def test_atom_added_and_removed(self):
+        art = diff(
+            artifact([]), artifact([], revision=2),
+            before_validation=validation_artifact([("old", "valid")]),
+            after_validation=validation_artifact([("new", "valid")]),
+        )
+        classes = {t["atom"]: t["classifications"] for t in art["validation_transitions"]["atom_transitions"]}
+        assert classes["old"] == ["atom_removed"]
+        assert classes["new"] == ["atom_added"]
+
+    def test_missing_validation_is_not_established_and_traceability_remains_valid(self, before_after):
+        before, after = before_after
+        art = diff(before, after, rationales={"REQ-001": "x", "REQ-002": "y"})
+        validation = art["validation_transitions"]
+        assert validation["status"] == "not_established"
+        assert "not supplied" in validation["reason"]
+        assert validate_refinement_artifact(art, before, after) == []
+
+    def test_malformed_validation_is_not_established_not_invalidating(self, before_after):
+        before, after = before_after
+        art = diff(
+            before, after,
+            rationales={"REQ-001": "x", "REQ-002": "y"},
+            before_validation={"schema": "wrong"},
+            after_validation=validation_artifact([]),
+        )
+        assert art["validation_transitions"]["status"] == "not_established"
+        assert validate_refinement_artifact(art, before, after) == []
+
+    def test_extraction_provenance_remains_distinguished(self):
+        art = diff(
+            artifact([]), artifact([], revision=2),
+            before_validation=validation_artifact([], provenance="llm"),
+            after_validation=validation_artifact([], provenance="deterministic"),
+        )
+        validation = art["validation_transitions"]
+        assert validation["before_extraction_provenance"] == "llm"
+        assert validation["after_extraction_provenance"] == "deterministic"
+
+
+    def test_inconsistent_validation_summary_is_invalid(self):
+        before, after = artifact([]), artifact([], revision=2)
+        art = diff(
+            before, after,
+            before_validation=validation_artifact([("a", "invalid")]),
+            after_validation=validation_artifact([("a", "valid")]),
+        )
+        art["validation_transitions"]["summary"]["total_atoms"] = 99
+        assert any("total_atoms inconsistent" in p for p in validate_refinement_artifact(art))
+
+
+
+    def test_not_established_validation_cannot_carry_transitions(self):
+        before, after = artifact([]), artifact([], revision=2)
+        art = diff(before, after)
+        art["validation_transitions"]["atom_transitions"] = [{
+            "atom": "a", "before_status": "invalid", "after_status": "valid", "classifications": ["contradiction_fixed"],
+        }]
+        assert any("must not carry atom transitions" in p for p in validate_refinement_artifact(art))
+
+    def test_validation_classification_vocabulary_is_fail_closed(self):
+        before, after = artifact([]), artifact([], revision=2)
+        art = diff(
+            before, after,
+            before_validation=validation_artifact([("a", "invalid")]),
+            after_validation=validation_artifact([("a", "valid")]),
+        )
+        art["validation_transitions"]["atom_transitions"][0]["classifications"] = ["proof_of_correctness"]
+        assert any("outside pinned vocabulary" in p for p in validate_refinement_artifact(art))
+
+    def test_validation_transition_cannot_launder_approval(self):
+        before, after = artifact([]), artifact([], revision=2)
+        art = diff(
+            before, after,
+            before_validation=validation_artifact([("a", "invalid")]),
+            after_validation=validation_artifact([("a", "valid")]),
+        )
+        art["validation_transitions"]["atom_transitions"][0]["approval"] = {"state": "human_reviewed"}
+        assert any("must never carry approval" in p for p in validate_refinement_artifact(art))
+
+
 class TestCli:
     def test_report_only_cli_writes_valid_artifact(self, tmp_path):
         import argparse
@@ -209,6 +440,32 @@ class TestCli:
         artifact_out = json.loads(out.read_text(encoding="utf-8"))
         assert artifact_out["schema"] == SCHEMA_VERSION
         assert validate_refinement_artifact(artifact_out, before, after) == []
+
+
+    def test_cli_compares_optional_validation_artifacts(self, tmp_path):
+        import argparse
+        from agent.spec_refinement_review import build_parser, main
+        before = artifact([])
+        after = artifact([], revision=2)
+        bp = tmp_path / "before.json"
+        ap = tmp_path / "after.json"
+        bp.write_text(json.dumps(before), encoding="utf-8")
+        ap.write_text(json.dumps(after), encoding="utf-8")
+        bv = tmp_path / "before-validation.json"
+        av = tmp_path / "after-validation.json"
+        bv.write_text(json.dumps(validation_artifact([("a", "invalid")])), encoding="utf-8")
+        av.write_text(json.dumps(validation_artifact([("a", "valid")])), encoding="utf-8")
+        out = tmp_path / "review.json"
+        parser = argparse.ArgumentParser()
+        build_parser(parser)
+        args = parser.parse_args([
+            "--before", str(bp), "--after", str(ap), "--output", str(out),
+            "--before-validation", str(bv), "--after-validation", str(av),
+        ])
+        main(args)
+        written = json.loads(out.read_text(encoding="utf-8"))
+        transition = written["validation_transitions"]["atom_transitions"][0]
+        assert "contradiction_fixed" in transition["classifications"]
 
     def test_cli_fails_on_dangling_rationale_id(self, tmp_path, capsys):
         import argparse
