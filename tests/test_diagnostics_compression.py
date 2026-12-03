@@ -37,6 +37,16 @@ def test_finding_summary_empty_rows():
         "actionable": 0,
         "non_actionable": 0,
         "by_bucket": {},
+        # The tier projection keeps a stable shape even with no rows so
+        # consumers can iterate all six tiers without special-casing.
+        "by_tier": {
+            "environment": 0,
+            "llm_hypothesis": 0,
+            "spec_quality": 0,
+            "spec_refinement_candidate": 0,
+            "unsupported_extraction": 0,
+            "verified_defect_evidence": 0,
+        },
     }
 
 

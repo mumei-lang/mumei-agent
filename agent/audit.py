@@ -712,6 +712,13 @@ class AuditPipeline:
             success=success,
             source_file=source_label,
             language=audit_language,
+            # Run-level LLM provenance for the evidence-tier projection:
+            # extraction merges LLM atoms whenever a client or key is
+            # configured, so solver-backed rows in such runs are evidence
+            # about an LLM-influenced model, not the deterministic chain.
+            spec_extraction_llm=(
+                self._llm_client is not None or bool(self.config.api_key)
+            ),
             spec_extracted=True,
             verification_status=verification_status
             or _verification_status_from_foreign_result(None),
