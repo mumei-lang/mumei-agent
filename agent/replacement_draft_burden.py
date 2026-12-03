@@ -96,6 +96,9 @@ def resolve_draft_ref(ref: object, evidence_root: Path | None) -> tuple[dict | N
         return None, "referenced artifact is not parseable JSON"
     if not isinstance(draft, dict):
         return None, "referenced artifact is not a JSON object"
+    declared_schema = draft.get("schema")
+    if declared_schema != DRAFT_SCHEMA:
+        return None, f"artifact schema {declared_schema!r} is not {DRAFT_SCHEMA} — arbitrary JSON objects are not replacement-draft evidence; fail closed"
     return draft, None
 
 
@@ -111,11 +114,13 @@ def assess_draft_components(draft: dict) -> dict:
     coverage is visible, never silently zero."""
     components: dict[str, dict] = {}
 
-    base_requires = _clause_set(draft.get("base_requires"))
-    base_ensures = _clause_set(draft.get("base_ensures"))
-    requires = _clause_set(draft.get("requires"))
-    ensures = _clause_set(draft.get("ensures"))
-    if requires or ensures or base_requires or base_ensures:
+    clause_fields = ("base_requires", "base_ensures", "requires", "ensures")
+    missing = [f for f in clause_fields if not isinstance(draft.get(f), list)]
+    if not missing:
+        base_requires = _clause_set(draft["base_requires"])
+        base_ensures = _clause_set(draft["base_ensures"])
+        requires = _clause_set(draft["requires"])
+        ensures = _clause_set(draft["ensures"])
         added = (requires - base_requires) | (ensures - base_ensures)
         removed = (base_requires - requires) | (base_ensures - ensures)
         # clauses present in both but semantically re-negotiated cannot be
@@ -126,17 +131,28 @@ def assess_draft_components(draft: dict) -> dict:
             "clauses_added": len(added),
             "clauses_removed": len(removed),
             "load": len(added) + len(removed),
+            "note": "recorded empty lists are genuine zero — all four clause fields present and list-shaped",
         }
     else:
-        components["clause_diff_review"] = {"status": "not_established", "reason": "no clause data in draft artifact"}
+        components["clause_diff_review"] = {
+            "status": "not_established",
+            "reason": f"clause fields missing or not list-shaped: {missing} — absent data is never zero diff",
+        }
 
-    rationale = draft.get("rationale")
-    if rationale is None:
-        components["rationale_review"] = {"status": "established", "load": 0, "note": "no rationale present — zero because absence of a claim is genuinely nothing to verify, though its absence is itself visible here"}
-    elif isinstance(rationale, str) and rationale.strip():
-        components["rationale_review"] = {"status": "established", "load": 1, "note": "rationale present — one claim-set requiring verification against domain intent"}
+    if "rationale" not in draft:
+        # a producer can drop the field to erase this load component —
+        # absent record-keeping is evidence absence, never "nothing to verify"
+        components["rationale_review"] = {"status": "not_established", "reason": "rationale field absent — cannot distinguish no-rationale-given from unrecorded rationale; absence is never zero load"}
     else:
-        components["rationale_review"] = {"status": "not_established", "reason": "rationale field malformed"}
+        rationale = draft["rationale"]
+        if isinstance(rationale, str) and rationale.strip():
+            components["rationale_review"] = {"status": "established", "load": 1, "note": "rationale present — one claim-set requiring verification against domain intent"}
+        elif rationale is None or (isinstance(rationale, str) and not rationale.strip()):
+            # explicit null/empty is a recorded statement that no rationale
+            # was given — genuine zero for this component, and visible as such
+            components["rationale_review"] = {"status": "established", "load": 0, "note": "recorded as no rationale given — genuine zero; the reviewer sees that no justification was offered, which is itself informative"}
+        else:
+            components["rationale_review"] = {"status": "not_established", "reason": "rationale field malformed — not a string or null"}
 
     questions = draft.get("unresolved_domain_questions")
     if isinstance(questions, list):
@@ -223,9 +239,15 @@ def assess_burden(refs: list, *, evidence_root: Path | None = None) -> dict:
 
     drafts_total = len(refs)
     drafts_resolved = len(resolved)
-    if drafts_resolved == 0:
+    # resolution status and burden-evidence status are different things:
+    # a fully resolved set of drafts whose component evidence is entirely
+    # absent establishes NOTHING about burden. overall fails closed on
+    # component coverage, not just reference resolution.
+    components_all_absent = all(per_component[name]["drafts_established"] == 0 for name in COMPONENT_VOCABULARY)
+    components_some_absent = any(per_component[name]["drafts_not_established"] > 0 for name in COMPONENT_VOCABULARY)
+    if drafts_resolved == 0 or components_all_absent:
         status = "not_established"
-    elif resolution_failures:
+    elif resolution_failures or components_some_absent:
         status = "partially_established"
     else:
         status = "established"

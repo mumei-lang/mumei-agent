@@ -58,6 +58,23 @@ Overall status: `established` only when every reference resolves;
 when no references are supplied at all. **Empty input is absence of
 evidence, never zero burden.**
 
+## Fail-closed record-keeping semantics (parent-review hardened)
+
+- **Recorded empty vs absent field.** A recorded empty clause list is genuine
+  zero diff; a missing clause field is `not_established` — absent data is
+  never zero diff. Same for rationale: field absence is `not_established`
+  (a producer cannot erase load by dropping the field); explicit null/empty
+  string is a *recorded* no-rationale statement — genuine zero, and visible
+  as informative in itself.
+- **Resolution ≠ burden evidence.** Overall status composes both reference
+  resolution AND component coverage: `established` requires every reference
+  resolved AND every component established on every resolved draft; all-
+  component-absent drafts yield `not_established` even when fully resolved.
+- **Schema enforcement.** References must carry
+  `schema: mumei-agent.replacement-draft/v1` — arbitrary JSON objects are
+  not replacement-draft evidence; mismatch or absence fails closed at
+  resolution.
+
 ## What burden never means
 
 Embedded in every artifact as `ceiling`: burden measures structural

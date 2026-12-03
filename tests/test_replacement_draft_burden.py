@@ -195,3 +195,68 @@ class TestArtifactHonesty:
         artifact = assess_burden([ref], evidence_root=root)
         assert artifact["status"] == "established"
         assert artifact["total_load"]["clause_diff_review"] == 2
+
+
+class TestRecordedEmptyVsAbsentFields:
+    """Parent-review blocking regressions: the slice's own central rule —
+    recorded empty is genuine zero, absent field is not_established."""
+
+    def test_recorded_empty_clause_lists_established_zero(self, root) -> None:
+        empty = dict(FULL_DRAFT, base_requires=[], base_ensures=[], requires=[], ensures=[])
+        comp = assess_draft_components(empty)["clause_diff_review"]
+        assert comp["status"] == "established"
+        assert comp["load"] == 0
+
+    def test_missing_clause_fields_not_established(self) -> None:
+        for field in ("base_requires", "base_ensures", "requires", "ensures"):
+            broken = {k: v for k, v in FULL_DRAFT.items() if k != field}
+            comp = assess_draft_components(broken)["clause_diff_review"]
+            assert comp["status"] == "not_established", field
+            assert field in comp["reason"]
+
+    def test_missing_rationale_not_established(self) -> None:
+        broken = {k: v for k, v in FULL_DRAFT.items() if k != "rationale"}
+        comp = assess_draft_components(broken)["rationale_review"]
+        assert comp["status"] == "not_established"
+        # producer cannot erase load by dropping the field
+
+    def test_explicit_null_rationale_is_recorded_zero(self) -> None:
+        recorded = dict(FULL_DRAFT, rationale=None)
+        comp = assess_draft_components(recorded)["rationale_review"]
+        assert comp["status"] == "established" and comp["load"] == 0
+
+    def test_all_components_absent_never_overall_established(self, root) -> None:
+        """A fully resolvable draft with zero component evidence must not
+        produce overall established — resolution ≠ burden evidence."""
+        bare = {"schema": "mumei-agent.replacement-draft/v1"}
+        ref = write_draft(root, "bare.json", bare)
+        artifact = assess_burden([ref], evidence_root=root)
+        assert artifact["status"] == "not_established"
+
+    def test_partial_component_coverage_partially_established(self, root) -> None:
+        partial = {
+            "schema": "mumei-agent.replacement-draft/v1",
+            "base_requires": [], "base_ensures": [], "requires": [], "ensures": [],
+            "rationale": "some claim",
+        }
+        ref = write_draft(root, "partial.json", partial)
+        artifact = assess_burden([ref], evidence_root=root)
+        assert artifact["status"] == "partially_established"
+
+    def test_schema_mismatch_fails_closed(self, root) -> None:
+        wrong = dict(FULL_DRAFT, schema="mumei-agent.something-else/v1")
+        ref = write_draft(root, "wrong.json", wrong)
+        draft, error = resolve_draft_ref(ref, root)
+        assert draft is None and "schema" in error
+
+    def test_schema_absent_fails_closed(self, root) -> None:
+        no_schema = {k: v for k, v in FULL_DRAFT.items() if k != "schema"}
+        ref = write_draft(root, "nosch.json", no_schema)
+        draft, error = resolve_draft_ref(ref, root)
+        assert draft is None
+
+    def test_full_draft_overall_established(self, root) -> None:
+        """Positive control: a complete draft still reaches established."""
+        ref = write_draft(root, "full.json", FULL_DRAFT)
+        artifact = assess_burden([ref], evidence_root=root)
+        assert artifact["status"] == "established"
