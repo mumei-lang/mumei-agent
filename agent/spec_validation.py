@@ -300,11 +300,16 @@ def _solver_checks(
 
 
 def _worst_status(checks: dict[str, dict]) -> str:
+    # Conservative roll-up: an atom is "valid" only when every check that
+    # exists produced positive evidence. unknown and not_checkable both mean
+    # "no positive evidence" — for different reasons (evidence missing vs.
+    # structurally not runnable in this lane) — and either one caps the atom
+    # at unknown rather than letting missing evidence collapse into valid.
     worst = "valid"
     for check in checks.values():
         status = check.get("status", "unknown")
         if status == "not_checkable":
-            continue
+            status = "unknown"
         if _WORST.get(status, 2) > _WORST.get(worst, 1):
             worst = status
     return worst

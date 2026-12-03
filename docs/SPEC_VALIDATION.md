@@ -27,6 +27,7 @@ Solver-backed checks run `mumei verify --json --enable-vacuity-check` once per f
 - `adequacy` is always explicit `not_checkable`: host-domain adequacy — whether the specification says the *right* thing — requires human/domain evidence. Mathematical verification can only establish internal coherence.
 - An LLM-extracted specification is never promoted to adequacy because a solver accepts it; solver acceptance covers internal coherence of the extracted model only. Extraction provenance (`deterministic`/`llm`) is recorded in the artifact.
 - Fail closed: missing solver evidence is `unknown`/`not_checkable`, never `valid`; extraction inputs that cannot be rendered to `.mm` in this slice carry solver checks as explicit `not_checkable` rather than omitting them.
+- Atom status is conservative: an atom is `valid` only when every check produced positive evidence. `unknown` (evidence missing) and `not_checkable` (structurally not runnable in this lane) both cap the atom at `unknown` — missing evidence never collapses into `valid`.
 - Additive only: no audit keys, proof verdicts, fingerprints, gate order or exit-code semantics of existing surfaces change. The process exits 1 when any atom is `invalid` (evidence against the specification), 2 for operational input errors; warnings are review items and do not fail the process.
 
 ## Non-goals for this slice
