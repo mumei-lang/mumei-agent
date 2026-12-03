@@ -499,6 +499,61 @@ def main() -> None:
     )
     tables = iteration_tables(report)
     report["tables"] = tables
+
+    # additive escape-analysis evidence (#1583): report-only, digest-bound,
+    # never input to routing/adoption. Solver-dependent — absence is honest.
+    escape_section = {"status": "not_produced", "reason": "no validated replacement atoms in this run"}
+    escape_artifacts = []
+    if report.get("rows") and not args.no_solver:
+        import os as _os
+        from datetime import datetime, timezone
+
+        from agent.replacement_escape_evidence import build_escape_evidence, escape_evidence_for_malformed_draft
+        for row in report["rows"]:
+            if row.get("replacement_outcome") != "validated":
+                continue
+            if backend is None:
+                continue
+            raw = backend.replacement_for(row["id"], row.get("run"))
+            if raw is None:
+                continue
+            try:
+                atoms = json.loads(raw).get("atoms") or []
+            except (ValueError, AttributeError):
+                ev = escape_evidence_for_malformed_draft(
+                    draft_bytes=raw, detail="replacement bytes unparseable at evidence stage",
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                )
+                escape_artifacts.append((row["id"], ev))
+                continue
+            verifier_prov = {"mumei_bin_present": bool(_os.environ.get("MUMEI_BIN"))}
+            ev = build_escape_evidence(
+                draft_bytes=raw, atoms=atoms,
+                verifier_provenance=verifier_prov, solver=not args.no_solver,
+                created_at=datetime.now(timezone.utc).isoformat(),
+            )
+            escape_artifacts.append((row["id"], ev))
+    if escape_artifacts:
+        escape_dir = args.output.parent / "escape-evidence"
+        escape_dir.mkdir(exist_ok=True)
+        refs = []
+        for case_id, artifact in escape_artifacts:
+            data = json.dumps(artifact, indent=2, sort_keys=True).encode()
+            fname = f"escape-evidence-{case_id}.json"
+            (escape_dir / fname).write_bytes(data)
+            refs.append({
+                "case_id": case_id,
+                "path": f"escape-evidence/{fname}",
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "outcome": artifact["atoms"][0]["outcome"] if artifact["atoms"] else "not_established",
+            })
+        escape_section = {
+            "status": "produced",
+            "artifacts": refs,
+            "note": "additive report-only evidence — never routing input, adoption evidence, approval, correctness, defect detection, or semantic equivalence",
+        }
+    report["escape_evidence"] = escape_section
+
     if report.get("rows") is not None:
         from scripts.aggregate_replacement_measurement import aggregate_rows
 
