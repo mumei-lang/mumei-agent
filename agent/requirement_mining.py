@@ -126,7 +126,8 @@ def candidates_to_json(candidates: list[RequirementInput]) -> str:
     payload = []
     for candidate in candidates:
         entry = asdict(candidate)
-        entry.pop("linked_clauses", None)  # mining never produces clause links
+        if not entry.get("linked_clauses"):
+            entry.pop("linked_clauses", None)  # mining never produces clause links
         if entry["status"] is None:
             entry.pop("status")
         for key in ("approval_actor", "rationale"):

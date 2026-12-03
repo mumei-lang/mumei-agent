@@ -27,6 +27,7 @@ A bare `python -m agent <file>` invocation uses `heal` mode. The `mumei-heal`,
 | `audit` | 42 | Audit existing code by extracting specs, verifying contracts, emitting cross_validation_gaps, and optionally producing migration_hints. |
 | `extract-spec` | 22 | Extract Mumei specifications from natural language text. Optionally generate and verify code in one step. |
 | `mine-requirements` | 2 | Mine atomic requirement candidates from Markdown/plain text. Output is discovery input for human review, not approved specification. |
+| `discover-spec` | 4 | Run the Specification Discovery pipeline: mine requirement candidates, acquire a spec, emit the traceability artifact. Output is discovery evidence requiring human review, not approved specification. |
 | `validate-spec` | 6 | Validate natural-language specifications for logical health. |
 | `validate-spec-artifact` | 7 | Emit the additive mumei-agent.spec-validation/v1 artifact: consistency, vacuity and adequacy-boundary checks for a .mm specification or an extraction fixture. |
 | `validate-contract-fidelity` | 5 | Emit the additive mumei-agent.contract-fidelity/v1 artifact: report-only assessment of whether contracts are strong enough to represent intent. |
@@ -369,6 +370,20 @@ Mine atomic requirement candidates from Markdown/plain text. Output is discovery
 |---|---|---|---|---|
 | `--input` | `<INPUT>` | yes | — | Markdown/plain-text file to mine |
 | `--output` | `<OUTPUT>` | yes | — | Output path for the requirements-file JSON |
+
+
+## `mumei-agent discover-spec`
+
+Run the Specification Discovery pipeline: mine requirement candidates, acquire a spec, emit the traceability artifact. Output is discovery evidence requiring human review, not approved specification.
+
+### Options
+
+| Option | Value | Required | Default | Description |
+|---|---|---|---|---|
+| `--input` | `<INPUT>` | yes | — | Markdown/plain-text requirements input to mine |
+| `--output-dir` | `<OUTPUT_DIR>` | yes | — | Directory receiving requirements.json, spec.json and traceability.json |
+| `--spec-file` | `<SPEC_FILE>` | no | — | Deterministic path: use this existing forge task spec instead of LLM extraction |
+| `--reviewed-requirements` | `<REVIEWED_REQUIREMENTS>` | no | — | Reviewer-controlled JSON overlay supplying clause links for mined candidates |
 
 
 ## `mumei-agent validate-spec`
