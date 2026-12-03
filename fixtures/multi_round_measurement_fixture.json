@@ -1,0 +1,254 @@
+{
+  "rows": [
+    {
+      "attempts": [
+        {
+          "generation": {
+            "draft_text": "{\n  \"ensures\": [\n    \"result >= 0\"\n  ],\n  \"rationale\": \"narrows the postcondition to close the vacuity candidate\",\n  \"requires\": [\n    \"amount > 0\"\n  ],\n  \"schema\": \"mumei-agent.replacement-draft/v1\",\n  \"terminal_state\": \"draft_candidate_for_review\"\n}",
+            "generation_outcome": "bytes_obtained"
+          },
+          "validation": {
+            "burden": 9,
+            "candidates": {
+              "candidates": []
+            },
+            "terminal_state": "draft_candidate_for_review",
+            "validation_outcome": "validation_completed"
+          }
+        }
+      ],
+      "id": "clean-termination",
+      "initial_draft": "plain draft v0 clean-termination",
+      "initial_validation": {
+        "burden": 4,
+        "candidates": {
+          "candidates": [
+            {
+              "kind": "resolve_vacuity"
+            }
+          ]
+        },
+        "terminal_state": "no_progress"
+      }
+    },
+    {
+      "attempts": [
+        {
+          "generation": {
+            "draft_text": "fixpoint draft bytes",
+            "generation_outcome": "bytes_obtained"
+          },
+          "validation": {
+            "burden": 2,
+            "candidates": {
+              "candidates": [
+                {
+                  "kind": "resolve_vacuity"
+                }
+              ]
+            },
+            "terminal_state": "no_progress",
+            "validation_outcome": "validation_completed"
+          }
+        }
+      ],
+      "id": "stationary-fixpoint",
+      "initial_draft": "fixpoint draft bytes",
+      "initial_validation": {
+        "burden": 2,
+        "candidates": {
+          "candidates": [
+            {
+              "kind": "resolve_vacuity"
+            }
+          ]
+        },
+        "terminal_state": "no_progress"
+      }
+    },
+    {
+      "attempts": [
+        {
+          "generation": {
+            "draft_text": "cap draft v1",
+            "generation_outcome": "bytes_obtained"
+          },
+          "validation": {
+            "burden": 5,
+            "candidates": {
+              "candidates": [
+                {
+                  "kind": "resolve_vacuity"
+                }
+              ]
+            },
+            "terminal_state": "no_progress",
+            "validation_outcome": "validation_completed"
+          }
+        },
+        {
+          "generation": {
+            "draft_text": "cap draft v2",
+            "generation_outcome": "bytes_obtained"
+          },
+          "validation": {
+            "burden": 6,
+            "candidates": {
+              "candidates": [
+                {
+                  "kind": "resolve_vacuity"
+                }
+              ]
+            },
+            "terminal_state": "no_progress",
+            "validation_outcome": "validation_completed"
+          }
+        }
+      ],
+      "id": "no-progress-cap",
+      "initial_draft": "cap draft v0",
+      "initial_validation": {
+        "burden": 3,
+        "candidates": {
+          "candidates": [
+            {
+              "kind": "resolve_vacuity"
+            }
+          ]
+        },
+        "terminal_state": "no_progress"
+      }
+    },
+    {
+      "attempts": [
+        {
+          "generation": {
+            "draft_text": "sparse draft v1",
+            "generation_outcome": "bytes_obtained"
+          },
+          "validation": {
+            "candidates": {
+              "candidates": [
+                {
+                  "kind": "resolve_vacuity"
+                }
+              ]
+            },
+            "terminal_state": "no_progress",
+            "validation_outcome": "validation_completed"
+          }
+        },
+        {
+          "generation": {
+            "draft_text": "sparse draft v2",
+            "generation_outcome": "bytes_obtained"
+          },
+          "validation": {
+            "burden": 30,
+            "candidates": {
+              "candidates": [
+                {
+                  "kind": "resolve_vacuity"
+                }
+              ]
+            },
+            "terminal_state": "no_progress",
+            "validation_outcome": "validation_completed"
+          }
+        }
+      ],
+      "id": "sparse-burden",
+      "initial_draft": "sparse draft v0",
+      "initial_validation": {
+        "burden": 10,
+        "candidates": {
+          "candidates": [
+            {
+              "kind": "resolve_vacuity"
+            }
+          ]
+        },
+        "terminal_state": "no_progress"
+      }
+    },
+    {
+      "attempts": [
+        {
+          "generation": {
+            "generation_outcome": "backend_failure"
+          },
+          "validation": {
+            "validation_outcome": "backend_failure"
+          }
+        },
+        {
+          "generation": {
+            "generation_outcome": "backend_failure"
+          },
+          "validation": {
+            "validation_outcome": "backend_failure"
+          }
+        }
+      ],
+      "id": "infrastructure-failure",
+      "initial_draft": "infra draft v0",
+      "initial_validation": {
+        "burden": 1,
+        "candidates": {
+          "candidates": [
+            {
+              "kind": "resolve_vacuity"
+            }
+          ]
+        },
+        "terminal_state": "no_progress"
+      }
+    },
+    {
+      "attempts": [
+        {
+          "generation": {
+            "draft_text": "admission draft v1",
+            "generation_outcome": "bytes_obtained"
+          },
+          "validation": {
+            "burden": 4,
+            "candidates": {
+              "candidates": []
+            },
+            "terminal_state": "no_progress",
+            "validation_outcome": "validation_completed"
+          }
+        },
+        {
+          "generation": {
+            "draft_text": "admission draft v2",
+            "generation_outcome": "bytes_obtained"
+          },
+          "validation": {
+            "burden": 5,
+            "candidates": {
+              "candidates": []
+            },
+            "terminal_state": "no_progress",
+            "validation_outcome": "validation_completed"
+          }
+        }
+      ],
+      "id": "admission-stops-clean",
+      "initial_draft": "admission draft v0",
+      "initial_validation": {
+        "burden": 2,
+        "candidates": {
+          "candidates": [
+            {
+              "kind": "resolve_vacuity"
+            }
+          ]
+        },
+        "terminal_state": "no_progress"
+      }
+    }
+  ],
+  "schema": "mumei-agent.multi-round-fixture/v1"
+}
