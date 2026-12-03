@@ -47,6 +47,18 @@ EDGE_CLASS_VOCABULARY = frozenset({
     "not_established",
 })
 
+# Taxonomy-version pinning (contract section 4.3, mumei-agent#1514): the version is a
+# content digest over the vocabulary this artifact emits, in exactly the shape the
+# consumer cross-check derives from its own pinned vocabulary. Because both sides
+# digest the same canonical class strings, matching digests mean vocabulary agreement;
+# any vocabulary change on either side is visible as a digest mismatch and degrades
+# consumer-side checking to structural-only — never failing previously passable
+# evidence. The version is a compatibility/drift-detection pin only: it is not evidence,
+# not approval, and says nothing about host semantic equivalence.
+EDGE_CLASS_TAXONOMY_VERSION = "consumer-taxonomy-sha256:" + hashlib.sha256(
+    "|".join(sorted(EDGE_CLASS_VOCABULARY)).encode("utf-8")
+).hexdigest()[:16]
+
 _EDGE_CLASSIFICATION_NOTE = (
     "producer_classification metadata is producer_declared input, additive and optional. "
     "It never upgrades or replaces consumer-pinned edge classifications: absence means "
@@ -66,6 +78,7 @@ def _edge_classification_block() -> dict[str, object]:
     return {
         "metadata_provenance": "producer_declared",
         "taxonomy_source": "mumei-demo/scripts/evidence_edges.py",
+        "taxonomy_version": EDGE_CLASS_TAXONOMY_VERSION,
         "note": _EDGE_CLASSIFICATION_NOTE,
         "edges": [
             {
@@ -108,6 +121,13 @@ def validate_edge_classification_metadata(block: object) -> list[str]:
         return ["edge_classification is not an object"]
     if block.get("metadata_provenance") != "producer_declared":
         problems.append("metadata_provenance must be producer_declared")
+    version = block.get("taxonomy_version")
+    if not isinstance(version, str) or not version:
+        problems.append("taxonomy_version missing — consumers cannot pin vocabulary agreement")
+    elif version != EDGE_CLASS_TAXONOMY_VERSION:
+        # emitting a version inconsistent with the validated vocabulary is
+        # self-contradictory metadata — a producer-side defect, never evidence
+        problems.append(f"taxonomy_version {version!r} inconsistent with emitted vocabulary")
     edges = block.get("edges")
     if not isinstance(edges, list):
         problems.append("edges must be a list")
