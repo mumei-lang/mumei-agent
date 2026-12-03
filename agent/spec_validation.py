@@ -92,6 +92,8 @@ def parse_mm_atoms(source_text: str) -> list[dict]:
                 "params": params,
                 "requires": requires,
                 "ensures": ensures,
+                "span_start": match.end(),
+                "span_end": end,
             }
         )
     return atoms
@@ -193,12 +195,19 @@ def _solver_evidence_by_atom(verify_output: dict) -> dict[str, dict]:
     return by_atom
 
 
-def _run_mumei_verify(spec_path: str, mumei_bin: str | None, timeout_s: int = 120) -> tuple[dict | None, str | None]:
-    """Run mumei verify with vacuity analysis. Returns (output, error).
+def _run_mumei_verify(
+    spec_path: str,
+    mumei_bin: str | None,
+    timeout_s: int = 120,
+    vacuity_check: bool = True,
+) -> tuple[dict | None, str | None]:
+    """Run mumei verify. Returns (output, error).
 
     Any operational failure yields (None, reason) — callers must turn that
     into unknown/not_checkable, never into valid."""
-    cmd = [mumei_bin or "mumei", "verify", spec_path, "--json", "--enable-vacuity-check"]
+    cmd = [mumei_bin or "mumei", "verify", spec_path, "--json"]
+    if vacuity_check:
+        cmd.append("--enable-vacuity-check")
     try:
         proc = subprocess.run(
             cmd,
