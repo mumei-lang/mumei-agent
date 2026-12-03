@@ -42,12 +42,13 @@ from pathlib import Path
 from typing import Any
 
 from agent.failure_classification import validate_classification_artifact
+from agent.draft_refinement_loop import validate_loop_report
 from agent.requirement_traceability import validate_artifact
 from agent.spec_refinement_review import validate_refinement_artifact
 
 SCHEMA_VERSION = "mumei-agent.spec-quality-evidence/v1"
 
-LAYERS = ("requirement_traceability", "spec_refinement_review", "spec_validation", "contract_fidelity", "failure_classification")
+LAYERS = ("requirement_traceability", "spec_refinement_review", "spec_validation", "contract_fidelity", "failure_classification", "draft_refinement_loop")
 
 
 def _load(path: Path) -> tuple[dict[str, Any] | None, str | None]:
@@ -168,6 +169,101 @@ def assess_contract_fidelity(path: Path | None) -> dict[str, Any]:
     if summary.get("weak") or summary.get("needs_review"):
         return {"status": "weak", "reason": "contracts weak or needing review — LLM-produced contracts cap here without independent evidence", **detail}
     return {"status": "established", "reason": "contracts supported — sensitivity evidence, not semantic equivalence", **detail}
+
+
+def assess_draft_refinement_loop(path: Path | None) -> dict[str, Any]:
+    """Consume a ``mumei-agent.draft-refinement-loop/v1`` loop report.
+
+    Report-only reviewer-consumption integration (#1553): surfaces the
+    terminal draft package exactly as emitted — terminal state and reason,
+    iterations, draft versions, reviewer-burden dimensions — verbatim,
+    never reinterpreted as acceptance, adoption, correctness, adequacy,
+    intent fidelity, extraction fidelity, or semantic equivalence. Review
+    evidence exists only through externally inspectable references: the
+    layer binds itself to exact artifact bytes and re-verifies embedded
+    input digest bindings against the referenced input files — a stale or
+    unresolvable binding degrades the layer to ``not_established``.
+    Version scoping is preserved exactly: v0 and v1 candidates/validation
+    are reported under separate keys and never mixed. No gate, verdict, or
+    exit-code semantics change.
+    """
+    import hashlib
+
+    if path is None or not path.exists():
+        return {"status": "not_established", "reason": "artifact not supplied"}
+    data, error = _load(path)
+    if error:
+        return {"status": "not_established", "reason": error}
+    problems = validate_loop_report(data)
+    if problems:
+        return {"status": "not_established", "reason": f"artifact invalid: {problems[0]}"}
+
+    try:
+        artifact_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return {"status": "not_established", "reason": "artifact unreadable for digest binding"}
+
+    base = path.parent
+    inputs = data.get("inputs") or {}
+    bindings: dict[str, Any] = {}
+    unresolvable: list[str] = []
+    for name, ref in inputs.items():
+        if not isinstance(ref, dict):
+            continue
+        ref_path = ref.get("path")
+        ref_sha = ref.get("sha256")
+        if not isinstance(ref_path, str) or not isinstance(ref_sha, str):
+            unresolvable.append(f"{name}: binding shape incomplete")
+            continue
+        target = base / ref_path
+        try:
+            actual = hashlib.sha256(target.read_bytes()).hexdigest()
+        except OSError:
+            unresolvable.append(f"{name}: referenced input {ref_path} unresolvable — bytes cannot be re-verified")
+            continue
+        bindings[name] = {"path": ref_path, "sha256_matches": actual == ref_sha}
+        if actual != ref_sha:
+            unresolvable.append(f"{name}: digest mismatch — binding provably stale")
+
+    detail: dict[str, Any] = {
+        "artifact_sha256": artifact_sha256,
+        "terminal_state": data.get("terminal_state"),
+        "terminal_reason": data.get("terminal_reason"),
+        "iterations": data.get("iterations"),
+        "iteration_bound": data.get("iteration_bound"),
+        "reviewer_burden": {
+            "draft_versions": len(data.get("draft_versions") or []),
+            "versions_detail": [
+                {"version": v.get("version"), "source": v.get("source"), "sha256": v.get("sha256")}
+                for v in (data.get("draft_versions") or []) if isinstance(v, dict)
+            ],
+        },
+        "version_scoping": {
+            "v0_candidates_evidence": "refinement_candidates" in inputs,
+            "v1_candidates_evidence": "replacement_candidates" in inputs,
+            "v1_validation_evidence": "replacement_validation" in inputs,
+            "note": "v0 and v1 evidence are reported under separate keys exactly as scoped — never mixed in control flow",
+        },
+        "input_bindings": bindings,
+        "replacement_generation": data.get("replacement_generation"),
+        "approval": data.get("approval"),
+    }
+
+    if unresolvable:
+        return {
+            "status": "not_established",
+            "reason": f"input bindings cannot be re-verified: {unresolvable[0]}",
+            **detail,
+        }
+    return {
+        "status": "established",
+        "reason": (
+            "loop report internally valid and input bindings re-verified — "
+            "established means the review evidence package is inspectable, "
+            "never acceptance, approval, correctness, or adequacy of any draft"
+        ),
+        **detail,
+    }
 
 
 def assess_failure_classification(path: Path | None) -> dict[str, Any]:
@@ -295,6 +391,7 @@ def assess_spec_quality(evidence_dir: str | Path) -> dict[str, Any]:
     layers["spec_validation"] = assess_spec_validation(base / "spec-validation.json")
     layers["contract_fidelity"] = assess_contract_fidelity(base / "contract-fidelity.json")
     layers["failure_classification"] = assess_failure_classification(base / "failure-classification.json")
+    layers["draft_refinement_loop"] = assess_draft_refinement_loop(base / "loop-report.json")
     worst_order = ("contradicted", "not_established", "unsupported", "weak", "established")
     statuses = [layer["status"] for layer in layers.values()]
     overall = "established"

@@ -143,3 +143,30 @@ Absent configuration, backend failure, malformed output, or schema-invalid
 atoms all fail closed — no replacement bytes are used, never fabricated.
 Both flags require `--draft-loop` and are mutually exclusive with
 `--replacement-draft` (alternative replacement sources).
+
+## Reviewer-consumption integration (audit evidence surface)
+
+Terminal draft packages are consumable through the audit evidence surface
+(#1553): `assess_spec_quality` carries an additive report-only
+`draft_refinement_loop` layer consuming `loop-report.json`. The layer
+surfaces terminal state/reason, iterations, draft versions, reviewer-burden
+dimensions (versions detail, per-version source provenance), v0/v1 evidence
+scoping (separate keys, never mixed), input binding re-verification, and
+replacement-generation outcomes — verbatim, never reinterpreted.
+
+Review evidence exists only through externally inspectable references: the
+layer binds exact artifact bytes and re-verifies embedded input digests
+against the referenced files. Unresolvable or stale bindings degrade the
+layer to `not_established`; producer self-report is never trusted.
+`established` means the review evidence package is inspectable — never
+acceptance, approval, correctness, adequacy, intent fidelity, extraction
+fidelity, or semantic equivalence. No gate, verdict, or exit-code semantics
+change; approval remains exactly `{"state": "unreviewed"}`.
+
+What reviewers can inspect: terminal state and reason, iteration counts
+against the bound, per-version provenance and digests, v0/v1 validation and
+candidates artifacts by stable output-relative digest-bound reference, and
+generation outcomes. What remains outside machine evidence: whether any
+draft matches intent, whether a replacement should be adopted, and every
+business/domain adequacy question — those are human decisions the evidence
+package supports but never makes.
