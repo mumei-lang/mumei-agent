@@ -26,6 +26,16 @@ TERMINAL_STATES = frozenset({
     "loop_bound_exhausted",
 })
 
+REPLACEMENT_GENERATION_OUTCOMES = frozenset({
+    "not_justified",
+    "pending",
+    "bytes_obtained",
+    "backend_not_configured",
+    "backend_failure",
+    "malformed_or_schema_invalid_output",
+    "admission_refused_no_call",
+})
+
 BOUNDARY = (
     "the draft refinement loop produces reviewable draft packages only — never adoption, "
     "never approval, never evidence of implementation correctness, business adequacy, or "
@@ -390,4 +400,25 @@ def validate_loop_report(report: object) -> list[str]:
             sha = version.get("sha256")
             if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
                 problems.append(f"draft_versions[{index}] requires a 64-hex sha256 pin")
+    generation = report.get("replacement_generation")
+    if generation is not None:
+        if not isinstance(generation, dict):
+            problems.append("replacement_generation must be an object")
+        else:
+            if not isinstance(generation.get("opted_in"), bool):
+                problems.append("replacement_generation.opted_in must be a boolean")
+            justified = generation.get("iteration_justified")
+            if justified is not None and not isinstance(justified, bool):
+                problems.append("replacement_generation.iteration_justified must be a boolean or null")
+            outcome = generation.get("outcome")
+            if outcome not in REPLACEMENT_GENERATION_OUTCOMES:
+                problems.append(f"replacement_generation.outcome {outcome!r} outside pinned vocabulary — outcomes are machine-readable evidence, never freeform")
+            allowed_keys = {"opted_in", "iteration_justified", "outcome", "detail"}
+            extra = set(generation) - allowed_keys
+            if extra:
+                problems.append(f"replacement_generation carries unexpected keys {sorted(extra)} — freeform fields can launder secrets or unverifiable claims")
+            detail = generation.get("detail")
+            if detail is not None:
+                if not isinstance(detail, str) or len(detail) > 64 or not detail.replace("_", "").replace("-", "").replace(":", "").isalnum():
+                    problems.append("replacement_generation.detail must be a short machine-ish token (e.g. exception type name), never freeform text")
     return problems

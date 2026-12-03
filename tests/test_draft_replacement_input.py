@@ -523,3 +523,52 @@ class TestReview1554Round2:
         report = json.loads((out / "loop-report.json").read_text())
         assert report["replacement_generation"]["outcome"] == "backend_failure"
         assert report["terminal_state"] == "input_not_established"
+
+
+class TestGenerationValidation1554:
+    def _report_with_generation(self, generation) -> dict:
+        from agent.draft_refinement_loop import SCHEMA, BOUNDARY, TERMINAL_STATES
+        return {
+            "schema": SCHEMA,
+            "created_at": "now",
+            "admission": {"admitted": True, "reason": "ok"},
+            "inputs": {},
+            "draft_versions": [],
+            "iterations": 0,
+            "iteration_bound": 3,
+            "terminal_state": "draft_candidate_for_review",
+            "terminal_reason": "x",
+            "approval": {"state": "unreviewed"},
+            "boundary": BOUNDARY,
+            "replacement_generation": generation,
+        }
+
+    def test_valid_generation_passes(self) -> None:
+        from agent.draft_refinement_loop import validate_loop_report
+        report = self._report_with_generation({"opted_in": True, "iteration_justified": True, "outcome": "bytes_obtained"})
+        assert not any("replacement_generation" in p for p in validate_loop_report(report))
+        # absence is backward-compatible
+        report2 = self._report_with_generation(None)
+        del report2["replacement_generation"]
+        assert not any("replacement_generation" in p for p in validate_loop_report(report2))
+
+    def test_unknown_outcome_structural_failure(self) -> None:
+        from agent.draft_refinement_loop import validate_loop_report
+        report = self._report_with_generation({"opted_in": True, "iteration_justified": True, "outcome": "backend_failure:RuntimeError"})
+        assert any("outside pinned vocabulary" in p for p in validate_loop_report(report))
+        report = self._report_with_generation({"opted_in": True, "iteration_justified": None, "outcome": "invented"})
+        assert any("outside pinned vocabulary" in p for p in validate_loop_report(report))
+
+    def test_shape_failures(self) -> None:
+        from agent.draft_refinement_loop import validate_loop_report
+        for bad in (
+            {"opted_in": "yes", "outcome": "bytes_obtained"},
+            {"opted_in": True, "iteration_justified": "yes", "outcome": "bytes_obtained"},
+            {"opted_in": True, "outcome": "bytes_obtained", "secret_notes": "freeform"},
+            {"opted_in": True, "outcome": "backend_failure", "detail": "the api key was sk-abc and it failed badly"},
+        ):
+            report = self._report_with_generation(bad)
+            assert any("replacement_generation" in p for p in validate_loop_report(report)), bad
+        # pinned outcome + short machine-ish detail passes
+        report = self._report_with_generation({"opted_in": True, "iteration_justified": True, "outcome": "backend_failure", "detail": "RuntimeError"})
+        assert not any("replacement_generation" in p for p in validate_loop_report(report))

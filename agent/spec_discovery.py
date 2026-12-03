@@ -495,6 +495,8 @@ def main(args) -> None:
                             provider = OpenAILLMProvider(config)
                             result = request_replacement(provider, replacement_input, model=config.model)
                             replacement_generation["outcome"] = result["status"]
+                            if result.get("detail"):
+                                replacement_generation["detail"] = result["detail"]
                             if result["status"] == "bytes_obtained":
                                 replacement_bytes = result["bytes"]
                                 # provenance is recorded from the call path, never
@@ -506,7 +508,8 @@ def main(args) -> None:
                             else:
                                 print("Note: LLM replacement output missing/malformed/schema-invalid — fails closed, no replacement bytes used", file=sys.stderr)
                     except Exception as exc:
-                        replacement_generation["outcome"] = f"backend_failure:{type(exc).__name__}"
+                        replacement_generation["outcome"] = "backend_failure"
+                        replacement_generation["detail"] = type(exc).__name__
                         print(f"Note: LLM backend unavailable ({type(exc).__name__}) — fails closed, no replacement bytes used", file=sys.stderr)
             elif args.llm_replacement and not llm_admission_ok:
                 # admission refused — no artifact generation, no network call;
