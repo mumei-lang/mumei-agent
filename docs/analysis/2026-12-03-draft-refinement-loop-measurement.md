@@ -15,7 +15,7 @@ comparison: `docs/analysis/spec_validation_false_acceptance_report.json`
 ## What was recorded
 
 - fixture `tests/fixtures/spec_validation_benchmark/llm_contract_benchmark.json`,
-  sha256 `0d0e…` (exact digest in report `fixture_sha256`); mutation check
+  sha256 `5f32710cb40d…` (exact digest in report `fixture_sha256`); mutation check
   before/after: **fixture unmodified**
 - loop configuration: iteration bound 3, schema versions
   (`draft-refinement-loop/v1`, `spec-refinement-candidates/v1`,
