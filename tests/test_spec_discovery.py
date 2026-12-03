@@ -636,15 +636,45 @@ class TestClassifyFailuresWiring:
         assert a1["inputs"]["validation"]["sha256"] != a2["inputs"]["validation"]["sha256"]
 
 
+def _path_accessible(path: Path) -> bool:
+    """exists() that fails closed: an unreadable parent or permission error
+    means the binary is not available, never a collection-time crash."""
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
 def _solver_binary() -> str | None:
     """Resolve a usable solver binary the pipeline will actually pick up."""
     env = os.environ.get("MUMEI_BIN")
-    if env and Path(env).exists():
+    if env and _path_accessible(Path(env)):
         return env
     candidate = Path("/home/ubuntu/repos/mumei/target/debug/mumei")
-    if candidate.exists():
+    if _path_accessible(candidate):
         return str(candidate)
     return None
+
+
+class TestSolverBinaryResolution:
+    """Access-inaccessible paths are not-available, never collection errors."""
+
+    def test_permission_error_in_path_fails_closed(self, tmp_path, monkeypatch):
+        import os as _os
+        blocked = tmp_path / "blocked"
+        blocked.mkdir()
+        target = blocked / "mumei"
+        monkeypatch.setattr(Path, "exists", lambda self: (_ for _ in ()).throw(PermissionError(13, "Permission denied")) if str(self).startswith(str(blocked)) else _os.path.exists(str(self)))
+        assert _path_accessible(target) is False
+        monkeypatch.setenv("MUMEI_BIN", str(target))
+        # resolution must not raise and must fall through / return None
+        result = _solver_binary()
+        assert result is None or result != str(target)
+
+    def test_nonexistent_env_path_not_returned(self, monkeypatch):
+        monkeypatch.setenv("MUMEI_BIN", "/nonexistent/definitely-not-here/mumei")
+        result = _solver_binary()
+        assert result != "/nonexistent/definitely-not-here/mumei"
 
 
 @pytest.mark.skipif(_solver_binary() is None, reason="solver-backed classification tests need the mumei binary")
