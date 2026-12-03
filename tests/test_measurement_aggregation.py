@@ -140,9 +140,36 @@ class TestFailClosed:
 
 class TestReviewerBurden:
     def test_burden_never_invented(self) -> None:
+        """Without references, candidates components are not_established —
+        never zero, never absent, never invented."""
         agg = aggregate_rows([_row("a")])
-        assert agg["reviewer_burden"]["resolvable"] is False
-        assert "never invented" in agg["reviewer_burden"]["note"]
+        burden = agg["reviewer_burden"]
+        assert burden["components"]["candidates_v0"]["status"] == "not_established"
+        assert burden["components"]["candidates_v1"]["status"] == "not_established"
+        assert "candidate_count" not in burden["components"]["candidates_v0"]  # never invented as zero
+        assert burden["partially_established"] is True
+        assert "component-level" in burden["note"]
+
+    def test_all_components_enumerated(self) -> None:
+        agg = aggregate_rows([_row("a")])
+        for name in ("candidates_v0", "candidates_v1", "terminal_draft_versions", "validation_transitions_review", "loop_report_components"):
+            assert name in agg["reviewer_burden"]["components"], name
+        # out-of-scope components are explicit not_established, never absent
+        assert agg["reviewer_burden"]["components"]["terminal_draft_versions"]["status"] == "not_established"
+        assert agg["reviewer_burden"]["components"]["loop_report_components"]["status"] == "not_established"
+
+    def test_backend_failure_rows_never_contribute_burden(self, tmp_path: Path) -> None:
+        """Backend failure/malformed/not_attempted rows are separated — never
+        candidate burden even when they carry refs."""
+        import hashlib
+        from scripts.aggregate_replacement_measurement import resolve_reviewer_burden
+        artifact = {"schema": "mumei-agent.spec-refinement-candidates/v1", "created_at": "now", "candidates": []}
+        # build a canonical artifact — need valid schema; use minimal valid shape
+        ref_row = _row("a", replacement_outcome="malformed_replacement_output")
+        ref_row["evidence_refs"] = {"v0_candidates": {"path": "c.json", "sha256": "0" * 64}}
+        burden = resolve_reviewer_burden([ref_row], tmp_path)
+        # malformed row excluded -> no refs -> not_established, never resolved from backend failure
+        assert burden["components"]["candidates_v0"]["status"] == "not_established"
 
 
 class TestHonestyBoundary:
@@ -151,10 +178,18 @@ class TestHonestyBoundary:
         assert agg["honesty_boundary"] == HONESTY_BOUNDARY
         assert "not detection" in agg["honesty_boundary"]
         assert agg["schema"] == AGGREGATION_SCHEMA
-        # forbidden vocabulary absent outside the boundary text
-        blob = json.dumps(agg).replace(HONESTY_BOUNDARY, "").lower()
-        for forbidden in ("defect_rejection", "detection_rate", "approved", "adoption"):
-            assert forbidden not in blob
+        # scan machine-countable evidence surfaces only — never the pinned
+        # negating prose, which legitimately mentions these terms
+        surfaces = json.dumps({
+            "outcomes": agg["replacement_outcome_distribution"],
+            "terminals": agg["terminal_state_distribution"],
+            "ids": agg["discriminatory_routing_case_ids"],
+            "fa": agg["false_acceptance_rows"],
+            "correct": agg["correct_behavior_rows"],
+            "reachability": agg["proof_attempt_reachability"],
+        }).lower()
+        for forbidden in ("approved", "adopted", "acceptance_rate", "defect_rejection", "detection_rate"):
+            assert forbidden not in surfaces, forbidden
 
     def test_overall_note_disclaims_effectiveness(self) -> None:
         agg = aggregate_rows([_row("a")])
@@ -303,3 +338,117 @@ class TestPartialMeasurementRows:
         assert aggregate_rows([row])["malformed_input_rows"] == 1
         row = _row("a", validation_transitions={"before": "invalid", "after": ["valid"]})
         assert aggregate_rows([row])["malformed_input_rows"] == 1
+
+
+def _write_candidates(root: Path, name: str, kinds: list[str]) -> tuple[str, str]:
+    """Write a canonical candidates artifact; returns (path, sha256)."""
+    import hashlib
+    candidates = [
+        {
+            "kind": k,
+            "atom": "t",
+            "clause": "ensures result >= 0" if k not in ("human_decision_required", "solver_limitation_no_candidate") else None,
+            "rationale": "evidence-backed rationale",
+            "approval": {"state": "unreviewed"},
+            "evidence_refs": [{"path": "spec-validation-v1.json", "sha256": "0" * 64}],
+        }
+        for k in kinds
+    ]
+    doc = {"schema": "mumei-agent.spec-refinement-candidates/v1", "created_at": "now", "candidates": candidates}
+    data = json.dumps(doc, sort_keys=True).encode()
+    (root / name).write_bytes(data)
+    return name, hashlib.sha256(data).hexdigest()
+
+
+def _row_with_ref(case_id, key: str, path: str, sha: str, outcome: str = "validated") -> dict:
+    row = _row(case_id, replacement_outcome=outcome, iterations=1)
+    row["evidence_refs"] = {key: {"path": path, "sha256": sha}}
+    return row
+
+
+class TestBurdenResolution:
+    def test_positive_resolution(self, tmp_path: Path) -> None:
+        from scripts.aggregate_replacement_measurement import resolve_reviewer_burden
+        path, sha = _write_candidates(tmp_path, "c.json", ["human_decision_required", "resolve_vacuity", "resolve_contradiction"])
+        row = _row_with_ref("a", "v0_candidates", path, sha)
+        burden = resolve_reviewer_burden([row], tmp_path)
+        comp = burden["components"]["candidates_v0"]
+        assert comp["status"] == "established"
+        assert comp["candidate_count"] == 3
+        assert comp["human_decision_items"] == 1
+        assert comp["unresolved_items"] == 2
+
+    def test_stale_digest_unresolvable(self, tmp_path: Path) -> None:
+        from scripts.aggregate_replacement_measurement import resolve_reviewer_burden
+        path, sha = _write_candidates(tmp_path, "c.json", ["human_decision_required"])
+        row = _row_with_ref("a", "v0_candidates", path, "f" * 64)  # wrong digest
+        comp = resolve_reviewer_burden([row], tmp_path)["components"]["candidates_v0"]
+        assert comp["status"] == "unresolvable"
+        assert "digest mismatch" in comp["reason"] or comp["failed_refs"] == 1
+
+    def test_missing_artifact_unresolvable(self, tmp_path: Path) -> None:
+        from scripts.aggregate_replacement_measurement import resolve_reviewer_burden
+        row = _row_with_ref("a", "v0_candidates", "absent.json", "0" * 64)
+        comp = resolve_reviewer_burden([row], tmp_path)["components"]["candidates_v0"]
+        assert comp["status"] == "unresolvable"
+        assert comp.get("candidate_count") is None  # never invented
+
+    def test_malformed_artifact_unresolvable(self, tmp_path: Path) -> None:
+        import hashlib
+        from scripts.aggregate_replacement_measurement import resolve_reviewer_burden
+        bad = b'{"schema": "wrong-schema", "candidates": "not-a-list"}'
+        (tmp_path / "bad.json").write_bytes(bad)
+        row = _row_with_ref("a", "v0_candidates", "bad.json", hashlib.sha256(bad).hexdigest())
+        comp = resolve_reviewer_burden([row], tmp_path)["components"]["candidates_v0"]
+        assert comp["status"] == "unresolvable"
+        assert comp.get("candidate_count") is None
+
+    def test_path_traversal_refused(self, tmp_path: Path) -> None:
+        from scripts.aggregate_replacement_measurement import resolve_candidates_ref
+        for evil in ("../secret.json", "/etc/passwd", "a/../../b.json", "staging/x.json", "~/x.json"):
+            comp = resolve_candidates_ref({"path": evil, "sha256": "0" * 64}, tmp_path)
+            assert comp["status"] == "unresolvable"
+            assert "unsafe" in comp["reason"], evil
+
+    def test_malformed_sha_refused(self, tmp_path: Path) -> None:
+        from scripts.aggregate_replacement_measurement import resolve_candidates_ref
+        comp = resolve_candidates_ref({"path": "c.json", "sha256": "ZZZZ"}, tmp_path)
+        assert comp["status"] == "unresolvable"
+
+    def test_partially_established_visible_to_consumers(self, tmp_path: Path) -> None:
+        from scripts.aggregate_replacement_measurement import resolve_reviewer_burden
+        path, sha = _write_candidates(tmp_path, "c.json", ["human_decision_required"])
+        row = _row_with_ref("a", "v0_candidates", path, sha)
+        burden = resolve_reviewer_burden([row], tmp_path)
+        # v0 established but v1/loop components not_established — partially established
+        assert burden["components"]["candidates_v0"]["status"] == "established"
+        assert burden["partially_established"] is True
+        assert burden["resolvable"] is True  # no unresolvable refs, established exist
+        # component-level state is the authority — not_established components explicit
+        assert burden["components"]["candidates_v1"]["status"] == "not_established"
+
+    def test_unresolvable_ref_marks_burden_not_fully_resolvable(self, tmp_path: Path) -> None:
+        from scripts.aggregate_replacement_measurement import resolve_reviewer_burden
+        row = _row_with_ref("a", "v0_candidates", "missing.json", "0" * 64)
+        burden = resolve_reviewer_burden([row], tmp_path)
+        assert burden["resolvable"] is False
+        assert burden["components"]["candidates_v0"]["status"] == "unresolvable"
+
+    def test_aggregation_integration_with_evidence_root(self, tmp_path: Path) -> None:
+        path, sha = _write_candidates(tmp_path, "c.json", ["resolve_vacuity"])
+        row = _row_with_ref("a", "v0_candidates", path, sha)
+        agg = aggregate_rows([row], evidence_root=tmp_path)
+        comp = agg["reviewer_burden"]["components"]["candidates_v0"]
+        assert comp["status"] == "established"
+        assert comp["unresolved_items"] == 1
+
+    def test_resolution_no_network(self, tmp_path: Path) -> None:
+        import socket
+        from scripts.aggregate_replacement_measurement import resolve_reviewer_burden
+        original = socket.socket.connect
+        socket.socket.connect = lambda *a, **k: (_ for _ in ()).throw(AssertionError("network attempted"))
+        try:
+            path, sha = _write_candidates(tmp_path, "c.json", ["human_decision_required"])
+            resolve_reviewer_burden([_row_with_ref("a", "v0_candidates", path, sha)], tmp_path)
+        finally:
+            socket.socket.connect = original
