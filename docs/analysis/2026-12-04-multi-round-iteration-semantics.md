@@ -51,7 +51,7 @@ Failure termination is cap-based, measured per measurement series:
   non-stationary stall is honest; a third is not.
 - **`input_not_established`** caps at 1 — and is already a final terminal state; the
   cap exists for defense in depth against drivers that misclassify it as retryable.
-- **backend failure** caps at `max_backend_failure_rounds = 2` consecutive-or-total:
+- **backend failure** caps at `max_backend_failure_rounds = 2` total:
   infrastructure problems are not iteration evidence and must not burn the semantic
   budget.
 - **malformed or schema-invalid output** caps at `max_malformed_output_rounds = 1`:
@@ -95,9 +95,10 @@ statistics. Round outcomes are disjoint by construction:
   `not_justified` — only for rounds whose replacement bytes were actually validated
   through the deterministic harness path;
 - infrastructure: `backend_not_configured`, `backend_failure`,
-  `malformed_or_schema_invalid_output`, `input_not_established` — these aggregate only
-  into failure counts and never into iteration-quality statistics such as resolution
-  rates.
+  `malformed_or_schema_invalid_output` — these aggregate only into
+  infrastructure failure counts and never into iteration-quality statistics such as
+  resolution rates. `input_not_established` is not in this list; it is an
+  admission-side terminal state counted separately, as the table below pins.
 
 Round records carry **three disjoint vocabularies**, never to be conflated:
 
@@ -159,7 +160,7 @@ Raising the bound is legitimate only with committed measurement evidence that ro
 resolves evidence rounds 1–2 could not — which does not exist today. The config
 validator rejects `max_versions > 3` as config theater.
 
-## 9. Negative test plan (implemented in `tests/test_iteration_semantics.py`, 32 tests)
+## 9. Negative test plan (implemented in `tests/test_iteration_semantics.py`, 41 tests)
 
 - **stop-rule bypass**: identical stationary `no_progress` repeat must stop immediately;
   unknown terminal states must fail-closed stop; a clean draft must never continue;
@@ -170,8 +171,10 @@ validator rejects `max_versions > 3` as config theater.
   undercounting; negative/boolean/string burdens malformed.
 - **config theater**: `max_versions` above 3 rejected with the config-theater
   rationale; exact schema pin; lineage/burden flags mandatory.
-- **aggregation laundering**: infrastructure rounds carrying a semantic outcome label
-  must contribute no semantic outcome; unknown semantic vocabulary fails closed.
+- **aggregation laundering**: infrastructure rounds carrying a semantic outcome label,
+  unvalidated bytes carrying a semantic label, contradictory `not_justified` records,
+  and unknown semantic vocabulary all raise as malformed rather than silently dropping
+  into non-semantic statistics.
 
 ## 10. Compatibility and boundary
 
