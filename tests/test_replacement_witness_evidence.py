@@ -360,6 +360,28 @@ class TestAtomIdentityBinding:
         assert pairs[0][1] is not None
         assert pairs[1][1] is None  # beta honestly witness_absent — never fabricated
 
+    def test_negative_duplicate_measured_atom_identities(self):
+        from agent.replacement_witness_evidence import bind_witnesses_to_atoms
+        dup = [{"name": "alpha", "params": [], "requires": [], "ensures": []},
+               {"name": "alpha", "params": [], "requires": [], "ensures": []}]
+        pairs, problems = bind_witnesses_to_atoms(dup, [_w("alpha")])
+        assert any("duplicate measured atom identity" in p for p in problems)
+
+    def test_negative_missing_measured_atom_identity(self):
+        from agent.replacement_witness_evidence import bind_witnesses_to_atoms
+        no_name = [{"params": [], "requires": [], "ensures": []}]
+        _, problems = bind_witnesses_to_atoms(ATOMS2 + no_name, [_w("alpha")])
+        assert any("no usable identity" in p for p in problems)
+        empty_name = [{"name": "", "params": [], "requires": [], "ensures": []}]
+        _, problems2 = bind_witnesses_to_atoms(ATOMS2 + empty_name, [_w("alpha")])
+        assert any("no usable identity" in p for p in problems2)
+
+    def test_unique_measured_identities_required_even_without_witnesses(self):
+        from agent.replacement_witness_evidence import bind_witnesses_to_atoms
+        dup = [{"name": "alpha"}, {"name": "alpha"}]
+        _, problems = bind_witnesses_to_atoms(dup, [])
+        assert any("duplicate measured atom identity" in p for p in problems)
+
     def test_non_object_witness_rejected(self):
         from agent.replacement_witness_evidence import bind_witnesses_to_atoms
         _, problems = bind_witnesses_to_atoms(ATOMS2, ["not-a-dict"])

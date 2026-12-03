@@ -182,6 +182,24 @@ def bind_witnesses_to_atoms(atoms: list, witnesses: list) -> tuple[list, list[st
         return None
 
     names = [atom_name(atom) for atom in atoms]
+    # measured atom identities are the binding keys — they must be non-empty and
+    # unique, or the witness evidence is ambiguous no matter how clean the
+    # witness side is: a duplicate measured identity would bind one witness to
+    # two atoms indistinguishably, a missing identity can never be bound at all
+    seen_names: set = set()
+    for position, name in enumerate(names):
+        if name is None:
+            problems.append(
+                f"atoms[{position}] has no usable identity — measured atoms without identity "
+                "can never be witness-bound unambiguously, fail closed"
+            )
+        elif name in seen_names:
+            problems.append(
+                f"duplicate measured atom identity {name!r} — one witness would bind to two atoms "
+                "indistinguishably, ambiguous input fails closed"
+            )
+        else:
+            seen_names.add(name)
     by_atom: dict[str, dict] = {}
     positions: list[int] = []
     for index, witness in enumerate(witnesses):
