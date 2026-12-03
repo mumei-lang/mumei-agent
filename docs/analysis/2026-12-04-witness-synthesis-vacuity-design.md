@@ -131,12 +131,12 @@ Concretely, in order:
 
 ## 7. Validation of this document's empirical claims
 
-Every probe in §1 is reproduced in full in the appendix: complete `.mm` inputs, the exact command, and verbatim observed outputs, against the pinned binary (`addc323d`, debug build — same-environment reproduction, not a portable-reproducibility claim). The fixture measurement report (`artifacts/replacement_measurement/measurement_report.json`, merged in #1565) is the primary evidence for the blind-spot framing: 23/26 rows `input_not_established` under stub rendering, 25/26 `draft_candidate_for_review` under witness rendering — the analysis abortion of §1d measured at benchmark scale.
+Every probe in §1 is reproduced in full in the appendix: complete `.mm` inputs, the exact command, and exact stdout embedded verbatim, against the pinned binary (`addc323d`, debug build — same-environment reproduction, not a portable-reproducibility claim). stderr carries metrics noise and is disclosed but not embedded. The fixture measurement report (`artifacts/replacement_measurement/measurement_report.json`, merged in #1565) is the primary evidence for the blind-spot framing: 23/26 rows `input_not_established` under stub rendering, 25/26 `draft_candidate_for_review` under witness rendering — the analysis abortion of §1d measured at benchmark scale.
 
 
 ## Appendix — complete probe reproduction
 
-All probes run 2026-12-04 against `/home/ubuntu/repos/mumei/target/debug/mumei` built from mumei commit `addc323d` (debug build — probe outputs are build-sensitive and this is not a portable-reproducibility claim; see the reproducibility discussion in #1565's provenance design). Command for every probe: `mumei verify <file>.mm --json --enable-vacuity-check`.
+All probes run 2026-12-04 against `/home/ubuntu/repos/mumei/target/debug/mumei` built from mumei commit `addc323d` (debug build — probe outputs are build-sensitive and this is not a portable-reproducibility claim; see the reproducibility discussion in #1565's provenance design). Command for every probe: `mumei verify <file>.mm --json --enable-vacuity-check`. Each probe's **exact stdout** is embedded below — the JSON object verbatim, nothing extracted or re-composed. stderr additionally carries `[metrics]` phase-timing lines (operational noise, not part of the verdict); it exists and is not reproduced here.
 
 ### Probe A — weak one-sided spec, satisfying witness
 
@@ -152,7 +152,36 @@ atom parse_amount(value: i64) -> Parsed
     body: Parsed { ok: value > 0, value: value };
 ```
 
-Observed output (verbatim): `status: failed` — `Verification Error: Specification is vacuous: surviving mutants [constant:0->1@1]; tested 2, killed 1, unanalyzable 0.`
+Exact stdout:
+
+```json
+{
+  "diagnostics": [
+    {
+      "atom": "parse_amount",
+      "code": "failed",
+      "message": "Verification Error: Specification is vacuous: surviving mutants [constant:0->1@1]; tested 2, killed 1, unanalyzable 0.",
+      "severity": "error",
+      "tags": [
+        "failed",
+        "z3_sat"
+      ]
+    }
+  ],
+  "escalation_candidates": 0,
+  "exit_code": 1,
+  "failed": 1,
+  "inferred_invariants": {},
+  "infra_errors": 0,
+  "skipped": 0,
+  "skipped_clauses": 0,
+  "status": "failed",
+  "unverifiable": 0,
+  "verified": 0,
+  "warnings": [],
+  "z3_version": "4.14.1.0"
+}
+```
 
 ### Probe B — same weak spec, never-ok stub body
 
@@ -168,7 +197,38 @@ atom parse_amount(value: i64) -> Parsed
     body: Parsed { ok: false, value: 0 };
 ```
 
-Observed output (verbatim): `status: failed` — `Verification Error: Specification is vacuous: surviving mutants [constant:0->1@0]; tested 1, killed 0, unanalyzable 0.` (One mutation site vs two in probe A — witness richness changes the test itself.)
+Exact stdout:
+
+```json
+{
+  "diagnostics": [
+    {
+      "atom": "parse_amount",
+      "code": "failed",
+      "message": "Verification Error: Specification is vacuous: surviving mutants [constant:0->1@0]; tested 1, killed 0, unanalyzable 0.",
+      "severity": "error",
+      "tags": [
+        "failed",
+        "z3_sat"
+      ]
+    }
+  ],
+  "escalation_candidates": 0,
+  "exit_code": 1,
+  "failed": 1,
+  "inferred_invariants": {},
+  "infra_errors": 0,
+  "skipped": 0,
+  "skipped_clauses": 0,
+  "status": "failed",
+  "unverifiable": 0,
+  "verified": 0,
+  "warnings": [],
+  "z3_version": "4.14.1.0"
+}
+```
+
+One mutation site tested vs two in probe A — witness richness changes the test itself.
 
 ### Probe C — interior constant body, range spec
 
@@ -179,10 +239,265 @@ atom clamp(x: i64) -> i64
     body: 50;
 ```
 
-Observed output (verbatim): `status: failed` — `Verification Error: Specification is vacuous: surviving mutants [constant:50->0@0, constant:50->1@0]; tested 2, killed 0, unanalyzable 0.` (Both mutants land inside [0,100] — correct weakness signal about a spec too weak to pin behavior.)
+Exact stdout:
+
+```json
+{
+  "diagnostics": [
+    {
+      "atom": "clamp",
+      "code": "failed",
+      "message": "Verification Error: Specification is vacuous: surviving mutants [constant:50->0@0, constant:50->1@0]; tested 2, killed 0, unanalyzable 0.",
+      "severity": "error",
+      "tags": [
+        "failed",
+        "z3_sat"
+      ]
+    }
+  ],
+  "escalation_candidates": 0,
+  "exit_code": 1,
+  "failed": 1,
+  "inferred_invariants": {},
+  "infra_errors": 0,
+  "skipped": 0,
+  "skipped_clauses": 0,
+  "status": "failed",
+  "unverifiable": 0,
+  "verified": 0,
+  "warnings": [],
+  "z3_version": "4.14.1.0"
+}
+```
+
+Both mutants land inside [0,100] — correct weakness signal about a spec too weak to pin behavior.
 
 ### Probe D — strengthened spec, trivially-unsatisfying stub (the blind spot)
 
-Same shape as probe B but with the success-requiring conjunct added: `ensures: result.ok => (value > 0 && result.value == value) && (value > 0 => (result.ok && result.value == value));` with body `Parsed { ok: false, value: 0 }`.
+```mm
+struct Parsed {
+    ok: bool,
+    value: i64,
+}
 
-Observed output (verbatim): `status: failed` — `postcondition_violated | Verification Error: Postcondition (ensures) is not satisfied.` — no vacuity diagnostics at all: the analysis never runs. This is §1d at probe scale; the benchmark-scale measurement is the 23/26 `input_not_established` figure from #1565.
+atom parse_amount(value: i64) -> Parsed
+    requires: value >= (0 - 2147483648) && value <= 2147483647;
+    ensures: result.ok => (value > 0 && result.value == value) && (value > 0 => (result.ok && result.value == value));
+    body: Parsed { ok: false, value: 0 };
+
+```
+
+Exact stdout:
+
+```json
+{
+  "atom": "parse_amount",
+  "context_reachability": "reachable",
+  "counterexample": {
+    "value": "1"
+  },
+  "counterexample_fidelity": "approximate",
+  "counterexample_provenance": {
+    "complete": true,
+    "omitted_solver_symbols": [
+      "__mumei_struct_Parsed_1_ok",
+      "__mumei_struct_Parsed_1_value",
+      "__struct_Parsed_ok",
+      "__struct_Parsed_value",
+      "__struct___mumei_struct_Parsed_1_ok",
+      "__struct___mumei_struct_Parsed_1_value",
+      "__struct_result_ok",
+      "__struct_result_value",
+      "len#value",
+      "result_ok",
+      "result_value"
+    ],
+    "values": {
+      "result": {
+        "lowering": "struct",
+        "source_type": "Parsed",
+        "status": "raised"
+      },
+      "value": {
+        "lowering": "int",
+        "source_type": "i64",
+        "status": "raised"
+      }
+    }
+  },
+  "diagnostics": [
+    {
+      "atom": "parse_amount",
+      "code": "failed",
+      "failure_type": "postcondition_violated",
+      "message": "Verification Error: Postcondition (ensures) is not satisfied.",
+      "severity": "error",
+      "tags": [
+        "failed",
+        "z3_sat"
+      ]
+    }
+  ],
+  "ensures_outcomes": [
+    {
+      "clause": "result.ok =>(value > 0 && result.value == value)",
+      "outcome": "proved"
+    },
+    {
+      "clause": "value > 0 =>(result.ok && result.value == value)",
+      "outcome": "fails_on_some_inputs"
+    }
+  ],
+  "exit_code": 1,
+  "failed_clause": "value > 0 =>(result.ok && result.value == value)",
+  "failure_type": "postcondition_violated",
+  "inferred_invariants": [],
+  "input_a": "1",
+  "input_b": "N/A",
+  "reason": "Postcondition violated. The postcondition holds for some inputs but not all.",
+  "semantic_feedback": {
+    "context": {
+      "body_expr": "Parsed { ok: false, value: 0}",
+      "ensures": "result.ok =>(value > 0 && result.value == value) &&(value > 0 =>(result.ok && result.value == value))",
+      "requires": "value >=(0 - 2147483648) && value <= 2147483647"
+    },
+    "counterexample_validation_status": "unvalidated",
+    "reconstruction_loss": {
+      "counter_example": {
+        "result": "Parsed { ok: false, value: 0 }",
+        "value": 1
+      },
+      "formalization": {
+        "implementation_space": {
+          "definition": "The verified implementation space induced by the atom body and path constraints.",
+          "symbol": "V"
+        },
+        "metric": "L_recon(S,V,c) = ||eval_S(c) - eval_V(c)|| over the Z3 counterexample c.",
+        "specification_space": {
+          "definition": "The contract/specification space induced by requires/ensures clauses.",
+          "symbol": "S"
+        },
+        "zero_loss_condition": "L_recon = ∅ iff the verifier finds no counterexamples."
+      },
+      "is_zero_loss": false,
+      "loss_components": [
+        {
+          "magnitude": 1.0,
+          "observed": "Parsed { ok: false, value: 0 }",
+          "variable": "result"
+        },
+        {
+          "magnitude": 1.0,
+          "observed": 1,
+          "variable": "value"
+        }
+      ],
+      "loss_set_size": 1,
+      "loss_vector": [
+        {
+          "components": [
+            {
+              "magnitude": 1.0,
+              "observed": "Parsed { ok: false, value: 0 }",
+              "variable": "result"
+            },
+            {
+              "magnitude": 1.0,
+              "observed": 1,
+              "variable": "value"
+            }
+          ],
+          "counter_example": {
+            "result": "Parsed { ok: false, value: 0 }",
+            "value": 1
+          },
+          "magnitude": 2.0,
+          "violated_property": "result.ok =>(value > 0 && result.value == value) &&(value > 0 =>(result.ok && result.value == value))"
+        }
+      ],
+      "schema_version": "p9-de/v1",
+      "violated_property": "result.ok =>(value > 0 && result.value == value) &&(value > 0 =>(result.ok && result.value == value))"
+    },
+    "violated_constraints": []
+  },
+  "skipped_clauses": 0,
+  "span": {
+    "col": 1,
+    "file": "probe_d.mm",
+    "len": 4,
+    "line": 6
+  },
+  "status": "failed",
+  "structured_feedback": {
+    "error_type": "postcondition_violated",
+    "feedback_instruction": "The `ensures` clause is not satisfied for inputs: value=\"1\". Fix the body to satisfy `ensures`, or adjust `ensures` to match actual behaviour.\nVerifier suggestion (contextual): The ensures clause is not satisfied when value = 1. Adjust the body or relax ensures (value = 1 のとき ensures 句が満たされません。本体を修正するか ensures を緩和してください)",
+    "location": {
+      "file": "probe_d.mm",
+      "line": 6
+    },
+    "reconstruction_loss": {
+      "counter_example": {
+        "result": "Parsed { ok: false, value: 0 }",
+        "value": 1
+      },
+      "formalization": {
+        "implementation_space": {
+          "definition": "The verified implementation space induced by the atom body and path constraints.",
+          "symbol": "V"
+        },
+        "metric": "L_recon(S,V,c) = ||eval_S(c) - eval_V(c)|| over the Z3 counterexample c.",
+        "specification_space": {
+          "definition": "The contract/specification space induced by requires/ensures clauses.",
+          "symbol": "S"
+        },
+        "zero_loss_condition": "L_recon = ∅ iff the verifier finds no counterexamples."
+      },
+      "is_zero_loss": false,
+      "loss_components": [
+        {
+          "magnitude": 1.0,
+          "observed": "Parsed { ok: false, value: 0 }",
+          "variable": "result"
+        },
+        {
+          "magnitude": 1.0,
+          "observed": 1,
+          "variable": "value"
+        }
+      ],
+      "loss_set_size": 1,
+      "loss_vector": [
+        {
+          "components": [
+            {
+              "magnitude": 1.0,
+              "observed": "Parsed { ok: false, value: 0 }",
+              "variable": "result"
+            },
+            {
+              "magnitude": 1.0,
+              "observed": 1,
+              "variable": "value"
+            }
+          ],
+          "counter_example": {
+            "result": "Parsed { ok: false, value: 0 }",
+            "value": 1
+          },
+          "magnitude": 2.0,
+          "violated_property": "result.ok =>(value > 0 && result.value == value) &&(value > 0 =>(result.ok && result.value == value))"
+        }
+      ],
+      "schema_version": "p9-de/v1",
+      "violated_property": "result.ok =>(value > 0 && result.value == value) &&(value > 0 =>(result.ok && result.value == value))"
+    },
+    "status": "verification_failed"
+  },
+  "suggestion": "The ensures clause is not satisfied when value = 1. Adjust the body or relax ensures (value = 1 のとき ensures 句が満たされません。本体を修正するか ensures を緩和してください)",
+  "timeout_ms": 10000,
+  "warnings": [],
+  "z3_version": "4.14.1.0"
+}
+```
+
+No vacuity diagnostics anywhere in the output — `postcondition_violated` aborts verification before the analysis runs. This is §1d at probe scale; the benchmark-scale measurement is the 23/26 `input_not_established` figure from #1565.
