@@ -27,6 +27,7 @@ A bare `python -m agent <file>` invocation uses `heal` mode. The `mumei-heal`,
 | `audit` | 42 | Audit existing code by extracting specs, verifying contracts, emitting cross_validation_gaps, and optionally producing migration_hints. |
 | `extract-spec` | 22 | Extract Mumei specifications from natural language text. Optionally generate and verify code in one step. |
 | `validate-spec` | 6 | Validate natural-language specifications for logical health. |
+| `validate-spec-artifact` | 7 | Emit the additive mumei-agent.spec-validation/v1 artifact: consistency, vacuity and adequacy-boundary checks for a .mm specification or an extraction fixture. |
 | `validate-code` | 7 | Infer and verify contracts from existing code (Python, Rust, TypeScript, Go, Solidity). |
 | `validate-spec-to-code` | 8 | Detect missing implementation constraints and report the spec constraint to code line relationship. |
 | `validate-code-to-spec` | 8 | Detect spec drift by comparing changed code to specs. |
@@ -370,6 +371,23 @@ Validate natural-language specifications for logical health.
 | `--output` | `<OUTPUT>` | no | — | Optional report output path. |
 | `--no-llm` | — | no | — | Skip LLM contract extraction. |
 | `--no-mumei` | — | no | — | Skip mumei verify. |
+
+
+## `mumei-agent validate-spec-artifact`
+
+Emit the additive mumei-agent.spec-validation/v1 artifact: consistency, vacuity and adequacy-boundary checks for a .mm specification or an extraction fixture.
+
+### Options
+
+| Option | Value | Required | Default | Description |
+|---|---|---|---|---|
+| `--spec-file` | `<SPEC_FILE>` | no | — | Path to a .mm specification file to validate. |
+| `--extraction-json` | `<EXTRACTION_JSON>` | no | — | Path to a JSON extraction fixture: a list of atoms with requires/ensures clause strings, or a forge_task_spec-shaped object with an atoms list. |
+| `--extraction-provenance` | `{deterministic, llm}` | no | llm | How the extraction was produced. LLM provenance is the default because it is the conservative assumption — it never promotes the result. |
+| `--mumei-bin` | `<MUMEI_BIN>` | no | — | Verifier binary for solver-backed checks (default: mumei on PATH). |
+| `--solver` | — | no | True | — |
+| `--no-solver` | — | no | True | Skip solver-backed checks; they report not_checkable explicitly. |
+| `--output` | `<OUTPUT>` | no | — | Write the artifact JSON here instead of stdout. |
 
 
 ## `mumei-agent validate-code`
