@@ -138,17 +138,22 @@ class FixtureBackend:
     silently ignore per-run measurement structure. There is no case-id
     fallback — a missing row key is a missing replacement, never widened."""
 
-    def __init__(self, replacements: dict[tuple[str, int], list[dict]]) -> None:
+    def __init__(self, replacements: dict[tuple[str, int], object]) -> None:
         self.replacements = replacements
 
     def replacement_for(self, case_id: str, run: int | None = None) -> bytes | None:
-        atoms = self.replacements.get((case_id, run))
-        if atoms is None:
+        entry = self.replacements.get((case_id, run))
+        if entry is None:
             return None
-        return json.dumps({"atoms": atoms}, indent=2, sort_keys=True).encode()
+        # dict entries carry optional payload-level fields (rationale,
+        # unresolved_domain_questions) verbatim — fixture bytes are the same
+        # untrusted-draft class as live backend output, which can carry them;
+        # list entries are the bare-atoms legacy shape
+        payload = dict(entry) if isinstance(entry, dict) else {"atoms": entry}
+        return json.dumps(payload, indent=2, sort_keys=True).encode()
 
 
-def load_replacement_fixture(path: Path) -> tuple[dict[tuple[str, int], list[dict]] | None, str | None]:
+def load_replacement_fixture(path: Path) -> tuple[dict[tuple[str, int], object] | None, str | None]:
     """Fail-closed fixture load. Returns (replacements keyed by (id, run), error).
 
     The fixture schema carries ``replacements`` as a list of entry objects
@@ -160,7 +165,7 @@ def load_replacement_fixture(path: Path) -> tuple[dict[tuple[str, int], list[dic
         return None, f"replacement fixture unreadable or malformed: {exc}"
     if not isinstance(data, dict) or not isinstance(data.get("replacements"), list):
         return None, "replacement fixture missing replacements entry list"
-    replacements: dict[tuple[str, int], list[dict]] = {}
+    replacements: dict[tuple[str, int], object] = {}
     for index, entry in enumerate(data["replacements"]):
         if not isinstance(entry, dict):
             return None, f"replacement fixture entry {index} is not an object"
@@ -175,7 +180,11 @@ def load_replacement_fixture(path: Path) -> tuple[dict[tuple[str, int], list[dic
             return None, f"replacement fixture entry {case_id} run {run} atoms malformed"
         if (case_id, run) in replacements:
             return None, f"replacement fixture duplicate key ({case_id}, {run}) — ambiguous input fails closed"
-        replacements[(case_id, run)] = atoms
+        value: object = atoms
+        extras = {k: entry[k] for k in ("rationale", "unresolved_domain_questions") if k in entry}
+        if extras:
+            value = {"atoms": atoms, **extras}
+        replacements[(case_id, run)] = value
     return replacements, None
 
 
@@ -646,6 +655,81 @@ def main() -> None:
             "note": "additive heuristic report-only evidence — never routing input, adoption evidence, approval, correctness, defect detection, semantic equivalence, or vacuity evidence; no witness synthesis",
         }
     report["witness_evidence"] = witness_section
+
+    # additive replacement-draft persistence (#1585): validated replacement
+    # bytes become digest-bound replacement-draft/v1 artifacts; refs thread
+    # through rows for reviewer-burden resolution downstream — never summed
+    # with process burden, never approval/correctness evidence.
+    draft_refs_by_row: dict = {}
+    if report.get("rows") and backend is not None:
+        draft_dir = args.output.parent / "replacement-drafts"
+        wrote_any = False
+        for row in report["rows"]:
+            if row.get("replacement_outcome") != "validated":
+                continue
+            raw = backend.replacement_for(row["id"], row.get("run"))
+            if raw is None:
+                continue
+            try:
+                payload = json.loads(raw)
+                atoms = payload.get("atoms") or []
+            except (ValueError, AttributeError):
+                continue
+            requires: list = []
+            ensures: list = []
+            for atom in atoms:
+                if isinstance(atom, dict):
+                    requires.extend(str(c) for c in (atom.get("requires") or []))
+                    ensures.extend(str(c) for c in (atom.get("ensures") or []))
+            transitions = row.get("validation_transitions")
+            draft = {
+                "schema": "mumei-agent.replacement-draft/v1",
+                "case_id": row["id"],
+                "run": row.get("run"),
+                # base clauses are not knowable inside the measurement
+                # harness — absent fields are honest not_established for
+                # clause_diff_review, never fabricated zero
+                "requires": requires,
+                "ensures": ensures,
+                "unresolved_domain_questions": payload.get("unresolved_domain_questions"),
+                "validation_transitions": transitions if isinstance(transitions, dict) else None,
+            }
+            # rationale is presence-semantics (#1570): an absent field is
+            # not_established, explicit null is recorded-zero. Writing the
+            # key unconditionally would falsify absence into recorded-zero,
+            # so the key only exists when the payload actually carries it.
+            if "rationale" in payload:
+                draft["rationale"] = payload["rationale"]
+            # terminal_state is the core reviewer-burden component (#1570):
+            # the measurement row recomputes it per replacement, and omitting
+            # it here structurally zeroed terminal_state_review into permanent
+            # not_established. Presence semantics again — a row without the
+            # field leaves the key absent, never fabricated.
+            if row.get("terminal_state") is not None:
+                draft["terminal_state"] = row["terminal_state"]
+            data = json.dumps(draft, indent=2, sort_keys=True).encode()
+            run_key = row.get("run")
+            # the digest suffix is the uniqueness guarantee: rows are not
+            # validated for duplicate (id, run) identity, and two rows sharing
+            # an identity still differ in validation_transitions — bare
+            # identity naming overwrites one artifact and breaks the other's
+            # digest binding (same failure class as the escape/witness naming fix)
+            digest_suffix = hashlib.sha256(data).hexdigest()[:12]
+            if run_key is not None:
+                fname = f"replacement-draft-{row['id']}-run{run_key}-{digest_suffix}.json"
+            else:
+                fname = f"replacement-draft-{row['id']}-{digest_suffix}.json"
+            draft_dir.mkdir(exist_ok=True)
+            (draft_dir / fname).write_bytes(data)
+            ref = {"path": f"replacement-drafts/{fname}", "sha256": hashlib.sha256(data).hexdigest()}
+            row["replacement_draft_ref"] = ref  # additive key — existing consumers unaffected
+            draft_refs_by_row[(row["id"], run_key)] = ref
+            wrote_any = True
+        if wrote_any:
+            report["replacement_draft_artifacts"] = {
+                "note": "digest-bound replacement-draft/v1 artifacts — reviewer-burden input, never approval/correctness/defect evidence",
+                "count": len(draft_refs_by_row),
+            }
     if report.get("rows") is not None:
         from scripts.aggregate_replacement_measurement import aggregate_rows
 

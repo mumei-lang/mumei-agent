@@ -396,6 +396,42 @@ def aggregate_rows(rows: list, *, evidence_root: Path | None = None) -> dict:
 
     overall = "established" if malformed_inputs == 0 else "partially_not_established"
     reviewer_burden = resolve_reviewer_burden(valid_rows, evidence_root)
+
+    # sibling draft-content burden (#1585): same evidence root resolution,
+    # component vocabulary per #1570 — NEVER summed with process burden.
+    draft_refs = []
+    rows_with_draft_refs = 0
+    rows_without_draft_refs = 0
+    seen_ref_rows = set()
+    for row in valid_rows:
+        key = (row["id"], row["run"])
+        if key in seen_ref_rows:
+            continue
+        seen_ref_rows.add(key)
+        ref = row.get("replacement_draft_ref")
+        if isinstance(ref, dict):
+            draft_refs.append(ref)
+            rows_with_draft_refs += 1
+        else:
+            rows_without_draft_refs += 1
+    try:
+        from agent.replacement_draft_burden import assess_burden
+        draft_content_burden = assess_burden(draft_refs, evidence_root=evidence_root)
+    except Exception as exc:  # noqa: BLE001 — burden layer failure is honest not_established, never silent zero
+        draft_content_burden = {
+            "schema": "mumei-agent.replacement-draft-burden/v1",
+            "status": "not_established",
+            "reason": f"burden assessment raised {type(exc).__name__} — fail closed, never zero",
+        }
+    draft_content_burden["coverage"] = {
+        "validated_rows": len(valid_rows),
+        "rows_with_draft_refs": rows_with_draft_refs,
+        "rows_without_draft_refs": rows_without_draft_refs,
+    }
+    draft_content_burden["never_summed_note"] = (
+        "draft-content burden is a sibling to process-evidence reviewer burden — "
+        "the two measure different load and are never summed into one number"
+    )
     return {
         "schema": AGGREGATION_SCHEMA,
         "overall": overall,
@@ -429,5 +465,6 @@ def aggregate_rows(rows: list, *, evidence_root: Path | None = None) -> dict:
         "validation_transitions_count": transitions_count,
         "validation_transitions": transitions_detail,
         "reviewer_burden": reviewer_burden,
+        "draft_content_burden": draft_content_burden,
         "honesty_boundary": HONESTY_BOUNDARY,
     }
