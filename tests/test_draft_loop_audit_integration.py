@@ -9,6 +9,17 @@ from agent.draft_refinement_loop import BOUNDARY, SCHEMA, TERMINAL_STATES
 from agent.spec_quality_evidence import assess_draft_refinement_loop, assess_spec_quality
 
 
+def _write_draft(base: Path, index: int) -> dict:
+    """Write real draft bytes so content-addressed re-verification is honest."""
+    content = json.dumps({"atoms": [], "version": index}).encode()
+    digest = hashlib.sha256(content).hexdigest()
+    drafts = base / "drafts"
+    drafts.mkdir(exist_ok=True)
+    name = f"draft-{digest[:16]}.json"
+    (drafts / name).write_bytes(content)
+    return {"version": index, "source": "test", "sha256": digest, "path": f"drafts/{name}"}
+
+
 def _write_loop_package(base: Path, *, terminal: str = "no_progress", versions: int = 2) -> Path:
     """Write a minimal valid loop report plus the input artifacts it binds."""
     (base / "spec-validation.json").write_text(json.dumps({"schema": "mumei-agent.spec-validation/v1", "atoms": []}))
@@ -24,7 +35,7 @@ def _write_loop_package(base: Path, *, terminal: str = "no_progress", versions: 
         "created_at": "now",
         "admission": {"admitted": True, "reason": "all entries unreviewed"},
         "inputs": inputs,
-        "draft_versions": [{"version": i, "source": "test", "sha256": hashlib.sha256(b"x").hexdigest(), "path": "drafts/draft-x.json"} for i in range(versions)],
+        "draft_versions": [_write_draft(base, i) for i in range(versions)],
         "iterations": 1 if versions > 1 else 0,
         "iteration_bound": 3,
         "terminal_state": terminal,
@@ -127,3 +138,95 @@ class TestQualityIntegration:
         for forbidden in ("verdict", "gate", "acceptance_rate", "approved\"", "\"adopted"):
             assert forbidden not in blob, forbidden
         assert quality["layers"]["draft_refinement_loop"]["approval"] == {"state": "unreviewed"}
+
+
+class TestCompleteness1559:
+    def _package_with_candidates(self, tmp_path: Path) -> Path:
+        report_path = _write_loop_package(tmp_path)
+        # write real v0/v1 candidates artifacts and rebind inputs honestly
+        v0 = {"schema": "mumei-agent.spec-refinement-candidates/v1", "candidates": [
+            {"atom": "a", "kind": "human_decision_required", "clause": None},
+            {"atom": "b", "kind": "resolve_vacuity", "clause": "ensures"},
+        ]}
+        v1 = {"schema": "mumei-agent.spec-refinement-candidates/v1", "candidates": [
+            {"atom": "a", "kind": "resolve_contradiction", "clause": "requires"},
+        ]}
+        (tmp_path / "spec-refinement-candidates.json").write_text(json.dumps(v0))
+        (tmp_path / "spec-refinement-candidates-v1.json").write_text(json.dumps(v1))
+        data = json.loads(report_path.read_text())
+        data["inputs"]["refinement_candidates"] = {"path": "spec-refinement-candidates.json", "sha256": hashlib.sha256((tmp_path / "spec-refinement-candidates.json").read_bytes()).hexdigest()}
+        data["inputs"]["replacement_candidates"] = {"path": "spec-refinement-candidates-v1.json", "sha256": hashlib.sha256((tmp_path / "spec-refinement-candidates-v1.json").read_bytes()).hexdigest()}
+        data["validation_transitions"] = {"transitions": [{"atom": "a", "before": "invalid", "after": "valid"}], "note": "verbatim test fixture"}
+        report_path.write_text(json.dumps(data))
+        return report_path
+
+    def test_validation_transitions_verbatim(self, tmp_path: Path) -> None:
+        report_path = self._package_with_candidates(tmp_path)
+        layer = assess_draft_refinement_loop(report_path)
+        assert layer["status"] == "established"
+        assert layer["validation_transitions_present"] is True
+        assert layer["validation_transitions"]["note"] == "verbatim test fixture"  # never reinterpreted
+
+    def test_transitions_absent_backward_compatible(self, tmp_path: Path) -> None:
+        layer = assess_draft_refinement_loop(_write_loop_package(tmp_path))
+        assert layer["validation_transitions_present"] is False
+        assert layer["status"] == "established"
+
+    def test_candidates_burden_counted_from_underlying_artifacts(self, tmp_path: Path) -> None:
+        layer = assess_draft_refinement_loop(self._package_with_candidates(tmp_path))
+        burden = layer["reviewer_burden"]
+        v0 = burden["v0_candidates"]
+        v1 = burden["v1_candidates"]
+        assert v0["candidate_count"] == 2 and v0["human_decision_items"] == 1 and v0["unresolved_items"] == 1
+        assert v1["candidate_count"] == 1 and v1["unresolved_items"] == 1
+        # v0/v1 separation preserved exactly — separate keys, never merged
+        assert v0["path"] != v1["path"]
+
+    def test_draft_bytes_reverified_after_publication(self, tmp_path: Path) -> None:
+        layer = assess_draft_refinement_loop(_write_loop_package(tmp_path))
+        verification = layer["reviewer_burden"]["draft_byte_verification"]
+        assert all(entry["verified"] for entry in verification)
+        assert len(verification) == 2
+
+    def test_missing_draft_bytes_degrades(self, tmp_path: Path) -> None:
+        report_path = _write_loop_package(tmp_path)
+        # simulate publication cleanup loss: draft file referenced but absent
+        for draft in (tmp_path / "drafts").iterdir():
+            draft.unlink()
+        layer = assess_draft_refinement_loop(report_path)
+        assert layer["status"] == "not_established"
+        assert "unresolvable" in layer["reason"] or "inspectable" in layer["reason"]
+
+    def test_tampered_draft_bytes_degrades(self, tmp_path: Path) -> None:
+        report_path = _write_loop_package(tmp_path)
+        victim = next((tmp_path / "drafts").iterdir())
+        victim.write_bytes(b'{"tampered": true}')
+        layer = assess_draft_refinement_loop(report_path)
+        assert layer["status"] == "not_established"
+        assert "stale" in layer["reason"] or "tampered" in layer["reason"]
+
+    def test_real_end_to_end_package_consumption(self, tmp_path: Path) -> None:
+        """Realistic package: run the actual discovery pipeline with a
+        replacement step, then consume the published artifacts after staging
+        cleanup — the layer must establish with every binding verified."""
+        import argparse
+        from agent.spec_discovery import build_parser, main
+        md = tmp_path / "in.md"
+        md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
+        spec = tmp_path / "spec.json"
+        spec.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0", "ensures": "result >= 0", "effects": []}]}))
+        replacement = tmp_path / "replacement.json"
+        replacement.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 1", "ensures": "result >= 0", "effects": []}]}))
+        out = tmp_path / "out"
+        parser = argparse.ArgumentParser()
+        build_parser(parser)
+        main(parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec),
+                                "--validate-spec", "--no-solver", "--draft-loop", "--replacement-draft", str(replacement)]))
+        layer = assess_draft_refinement_loop(out / "loop-report.json")
+        assert layer["status"] == "established", layer.get("reason")
+        assert layer["validation_transitions_present"] is True
+        verification = layer["reviewer_burden"]["draft_byte_verification"]
+        assert len(verification) == 2 and all(e["verified"] for e in verification)
+        # stable output-relative paths — no staging leakage anywhere
+        assert "discover-spec-" not in json.dumps(layer)
+        assert layer["approval"] == {"state": "unreviewed"}

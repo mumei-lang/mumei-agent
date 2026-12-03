@@ -207,6 +207,34 @@ def assess_draft_refinement_loop(path: Path | None) -> dict[str, Any]:
     inputs = data.get("inputs") or {}
     bindings: dict[str, Any] = {}
     unresolvable: list[str] = []
+
+    # Content-addressed draft bytes re-verification: the terminal package is
+    # inspectable only when every draft version's bytes re-hash to its pin.
+    draft_versions = data.get("draft_versions") or []
+    draft_bindings: list[dict[str, Any]] = []
+    for index, version in enumerate(draft_versions):
+        if not isinstance(version, dict):
+            continue
+        vpath = version.get("path")
+        vsha = version.get("sha256")
+        entry: dict[str, Any] = {"version": version.get("version"), "path": vpath, "source": version.get("source")}
+        if not isinstance(vpath, str) or not isinstance(vsha, str):
+            unresolvable.append(f"draft_versions[{index}]: binding shape incomplete")
+            entry["verified"] = False
+            draft_bindings.append(entry)
+            continue
+        try:
+            actual = hashlib.sha256((base / vpath).read_bytes()).hexdigest()
+        except OSError:
+            unresolvable.append(f"draft_versions[{index}]: draft bytes {vpath} unresolvable after publication — package not fully inspectable")
+            entry["verified"] = False
+            draft_bindings.append(entry)
+            continue
+        entry["verified"] = actual == vsha
+        if actual != vsha:
+            unresolvable.append(f"draft_versions[{index}]: draft bytes digest mismatch — content-addressed store provably stale or tampered")
+        draft_bindings.append(entry)
+
     for name, ref in inputs.items():
         if not isinstance(ref, dict):
             continue
@@ -225,18 +253,52 @@ def assess_draft_refinement_loop(path: Path | None) -> dict[str, Any]:
         if actual != ref_sha:
             unresolvable.append(f"{name}: digest mismatch — binding provably stale")
 
+    def _candidates_burden(ref_key: str) -> dict[str, Any]:
+        """v0/v1 candidates burden from the underlying artifacts when
+        resolvable — counts are evidence about reviewer work, never defect
+        verdicts. Unresolvable artifacts degrade to absent, never invented."""
+        ref = inputs.get(ref_key)
+        if not isinstance(ref, dict) or not isinstance(ref.get("path"), str):
+            return {"present": False}
+        target = base / ref["path"]
+        try:
+            doc = json.loads(target.read_bytes())
+        except (OSError, ValueError):
+            return {"present": True, "resolvable": False, "path": ref["path"]}
+        candidates = doc.get("candidates") or []
+        kinds = [c.get("kind") for c in candidates if isinstance(c, dict)]
+        return {
+            "present": True,
+            "resolvable": True,
+            "path": ref["path"],
+            "sha256": ref.get("sha256"),
+            "candidate_count": len(candidates),
+            "human_decision_items": sum(1 for k in kinds if k == "human_decision_required"),
+            "unresolved_items": sum(
+                1 for c in candidates
+                if isinstance(c, dict) and c.get("kind") in ("resolve_contradiction", "resolve_vacuity", "add_missing_precondition", "strengthen_postcondition")
+            ),
+        }
+
     detail: dict[str, Any] = {
         "artifact_sha256": artifact_sha256,
         "terminal_state": data.get("terminal_state"),
         "terminal_reason": data.get("terminal_reason"),
         "iterations": data.get("iterations"),
         "iteration_bound": data.get("iteration_bound"),
+        # validation transitions are version-to-version evidence — verbatim,
+        # never reinterpreted, never recomputed here
+        "validation_transitions": data.get("validation_transitions"),
+        "validation_transitions_present": data.get("validation_transitions") is not None,
         "reviewer_burden": {
             "draft_versions": len(data.get("draft_versions") or []),
             "versions_detail": [
                 {"version": v.get("version"), "source": v.get("source"), "sha256": v.get("sha256")}
                 for v in (data.get("draft_versions") or []) if isinstance(v, dict)
             ],
+            "draft_byte_verification": draft_bindings,
+            "v0_candidates": _candidates_burden("refinement_candidates"),
+            "v1_candidates": _candidates_burden("replacement_candidates"),
         },
         "version_scoping": {
             "v0_candidates_evidence": "refinement_candidates" in inputs,
