@@ -267,3 +267,50 @@ def test_cli_extraction_json_path() -> None:
     artifact = json.loads(proc.stdout)
     assert artifact["spec_source"]["kind"] == "extraction"
     assert artifact["adequacy"]["status"] == "not_checkable"
+
+
+# --- extraction limitations / unsupported assumptions classification -------
+
+
+def test_extraction_limitations_are_typed_and_explicit() -> None:
+    out = validate_extracted_atoms(
+        [{"name": "f", "params": ["x"], "requires": ["x > 0"], "ensures": ["result == x"]}],
+        extraction_provenance="deterministic",
+        source_description="test",
+    )
+    limitations = out["extraction_limitations"]
+    assert limitations, "limitations must be explicit, not omitted"
+    kinds = {entry["kind"] for entry in limitations}
+    assert "extraction_gap" in kinds
+    assert "unsupported_assumption" in kinds
+    assert "missing_traceability" in kinds
+    for entry in limitations:
+        assert entry["detail"]
+
+
+def test_llm_provenance_adds_fidelity_limitation() -> None:
+    llm = validate_extracted_atoms(
+        [{"name": "f", "params": ["x"], "requires": ["x > 0"], "ensures": ["result == x"]}],
+        extraction_provenance="llm",
+        source_description="test",
+    )
+    det = validate_extracted_atoms(
+        [{"name": "f", "params": ["x"], "requires": ["x > 0"], "ensures": ["result == x"]}],
+        extraction_provenance="deterministic",
+        source_description="test",
+    )
+    llm_details = " ".join(e["detail"] for e in llm["extraction_limitations"])
+    det_details = " ".join(e["detail"] for e in det["extraction_limitations"])
+    assert "fidelity" in llm_details
+    assert "fidelity" not in det_details
+    assert len(llm["extraction_limitations"]) == len(det["extraction_limitations"]) + 1
+
+
+def test_solver_gap_names_affected_checks() -> None:
+    out = validate_extracted_atoms(
+        [{"name": "f", "params": [], "requires": [], "ensures": []}],
+        extraction_provenance="deterministic",
+        source_description="test",
+    )
+    gap = next(e for e in out["extraction_limitations"] if e["kind"] == "extraction_gap")
+    assert gap["affected_checks"] == ["precondition_satisfiability", "postcondition_vacuity"]
