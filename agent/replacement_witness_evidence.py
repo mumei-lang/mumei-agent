@@ -147,6 +147,76 @@ def build_witness_evidence(
     return artifact
 
 
+def bind_witnesses_to_atoms(atoms: list, witnesses: list) -> tuple[list, list[str]]:
+    """Bind caller-supplied witnesses to atoms by explicit atom identity — never
+    by position (#1596). Positional binding let a witness attach to the wrong atom
+    when fixture ordering or count was wrong while provenance still validated.
+
+    Returns ``(pairs, problems)`` where ``pairs`` is ``[(atom, witness|None), ...]``
+    in atom order — ``None`` means the atom honestly has no witness (the
+    ``witness_absent`` state, never fabricated coverage). Non-empty ``problems``
+    means the input is ambiguous or contradictory and the caller must fail
+    closed: no witness evidence may be produced from it.
+
+    Binding rules, all fail-closed:
+
+    - every witness entry must carry an explicit non-empty ``atom`` string —
+      positional-only legacy input is rejected, never silently treated as
+      semantic identity;
+    - duplicate atom identities are ambiguous input;
+    - witness atoms outside the measured atom set are extra/misattached input;
+    - witnesses must appear in atom order (a subsequence of the measured
+      atoms): reordering is contradictory input even though binding itself is
+      by name — the disagreement between declared identity and declared order
+      is evidence of fixture corruption, not of a valid partial ordering;
+    - atoms without a witness entry are not a problem: they bind ``None`` and
+      propagate ``witness_absent`` — absence is honest, never zero-coverage.
+    """
+    problems: list[str] = []
+
+    def atom_name(atom: object) -> str | None:
+        if isinstance(atom, dict):
+            name = atom.get("name") or atom.get("function")
+            if isinstance(name, str) and name:
+                return name
+        return None
+
+    names = [atom_name(atom) for atom in atoms]
+    by_atom: dict[str, dict] = {}
+    positions: list[int] = []
+    for index, witness in enumerate(witnesses):
+        if not isinstance(witness, dict):
+            problems.append(
+                f"witnesses[{index}] is not an object — positional-only legacy input rejected fail-closed"
+            )
+            continue
+        wname = witness.get("atom")
+        if not isinstance(wname, str) or not wname:
+            problems.append(
+                f"witnesses[{index}] missing explicit atom identity — positional-only legacy input "
+                "rejected fail-closed: positional order is never semantic identity"
+            )
+            continue
+        if wname in by_atom:
+            problems.append(f"duplicate witness atom identity {wname!r} — ambiguous input fails closed")
+            continue
+        if wname not in names:
+            problems.append(f"witness atom {wname!r} not in the measured atom set — extra witness atoms fail closed")
+            continue
+        position = names.index(wname)
+        if positions and position <= positions[-1]:
+            problems.append(
+                f"witnesses[{index}] atom {wname!r} is out of atom order — positional order disagrees "
+                "with explicit identity, contradictory input fails closed"
+            )
+            continue
+        positions.append(position)
+        by_atom[wname] = witness
+    pairs = [(atom, by_atom.get(atom_name(atom))) for atom in atoms]
+    return pairs, problems
+
+
+
 def resolve_witness_provenance(solver_bin: str | None) -> dict:
     """Machine-readable verifier provenance — binary digest + resolved path +
     source commit or honest not_established. Self-contained copy of the
