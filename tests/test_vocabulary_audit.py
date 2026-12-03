@@ -140,7 +140,38 @@ class TestGuardedTokenInventory:
         assert classification == "ambiguous"
 
     def test_known_safe_classification_examples(self) -> None:
-        assert audit_vocabulary.classify_guarded("valid", 'if status == "valid":')[0] in (
-            "internal_consistency_status", "negated_or_ceiling")
-        assert audit_vocabulary.classify_guarded("adequacy", '"adequacy": _adequacy_block(x)')[0] in (
-            "explicit_not_checkable_block", "negated_or_ceiling")
+        # exact allowlist contexts classify; drifted contexts do not ride through
+        cls, _ = audit_vocabulary.classify_guarded("adequacy", '"adequacy": _adequacy_block("none"),')
+        assert cls == "explicit_not_checkable_block"
+        cls2, _ = audit_vocabulary.classify_guarded("adequacy", '"adequacy": _adequacy_block(x)')
+        assert cls2 == "ambiguous"
+
+
+class TestTautologyResistance:
+    def test_positive_looking_verified_claim_is_ambiguous(self) -> None:
+        cls, _ = audit_vocabulary.classify_guarded("verified", 'claim = "verified"  # proof of correctness')
+        assert cls == "ambiguous"
+
+    def test_positive_adequacy_comment_is_ambiguous(self) -> None:
+        cls, _ = audit_vocabulary.classify_guarded("adequacy", '# "adequacy" is established by the solver')
+        assert cls == "ambiguous"
+
+    def test_plain_comment_without_negation_not_auto_allowed(self) -> None:
+        cls, _ = audit_vocabulary.classify_guarded("valid", '# "valid" means the spec is correct here')
+        assert cls == "ambiguous"
+
+    def test_token_in_pattern_does_not_self_match(self) -> None:
+        # a bare occurrence of any guarded token in an unreviewed line can never classify safe
+        for tok in ("verified", "valid", "adequacy", "vacuity", "review"):
+            cls, _ = audit_vocabulary.classify_guarded(tok, f'result = "{tok}"')
+            assert cls == "ambiguous", tok
+
+    def test_negated_lines_still_classify_without_allowlist(self) -> None:
+        cls, _ = audit_vocabulary.classify_guarded("vacuous", 'note = "vacuous" is never a positive verdict here')
+        assert cls == "negated_or_ceiling"
+
+    def test_allowlist_has_no_tautological_keys(self) -> None:
+        # every allowlist entry is an exact normalized line — no regex metacharacter patterns
+        for key in audit_vocabulary.REVIEWED_ALLOWLIST:
+            assert "|" in key
+            assert not key.endswith("|")

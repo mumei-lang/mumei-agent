@@ -10,7 +10,7 @@ Schema names outlive documentation. Can any vocabulary in validation, replacemen
 
 Scanned **253 modules recursively** under `agent/**/*.py` — including nested artifact-producing modules (`agent/strategies/` etc., 63 modules a non-recursive scan would miss) — and 111 produced artifacts under `artifacts/` (schemas: `spec-validation/v1` ×52, `spec-refinement-candidates/v1` ×52, replacement-iteration measurement config/report/rows/fixture/provenance ×5, regeneration provenance ×1). The audit script's scope is machine-declared in the inventory itself (`scan_scope` field), so a future regression to non-recursive scanning is visible in the machine output.
 
-Guarded-token inventory is classification-backed, not prose-asserted: every exact-quoted occurrence of `valid`/`vacuity`/`sensitivity`/`candidate`/`resolution`/`correct`/`review`/`adoption`/`approved`/`adequacy`/`vacuous`/`verified`/`detection`/`sound` in source is classified by reviewed rules into `internal_consistency_status`, `operational_verifier_verdict`, `operational_validity_check`, `prohibition_scan_token`, `approval_state_machine`, `evidence_data_key`, `check_name_key`, `control_or_mutation_context`, `explicit_not_checkable_block`, `operational_profile_resolution`, `review_state_machine`, `extraction_heuristic_keyword`, or `negated_or_ceiling`. **Any occurrence matching no reviewed rule is `ambiguous` and fails the audit** — extending coverage requires writing the justification as a machine rule, which is the machine-checked form of the manual review. Artifact-side, the exact-token histogram is machine-inventoried: `value:valid` ×337 (per-check internal-consistency statuses in validation artifacts), `key:valid` ×52 (`summary.valid` counts), `key:adequacy` ×52 (the explicit not_checkable blocks), and zero exact-value occurrences of `correct`, `sensitivity`, `candidate`, `approval`, `resolution`, `adoption`, `sound`, or `detection` in any produced artifact. Composite canonical labels (`is_correct_behavior` etc.) are pinned measurement vocabulary covered by the doc-level review in finding 4 — they are not exact-token positions and are never renamed.
+Guarded-token inventory is classification-backed, not prose-asserted: every exact-quoted occurrence of `valid`/`vacuity`/`sensitivity`/`candidate`/`resolution`/`correct`/`review`/`adoption`/`approved`/`adequacy`/`vacuous`/`verified`/`detection`/`sound` in source is classified by an exact normalized-line reviewed allowlist into `internal_consistency_status`, `operational_verifier_verdict`, `operational_validity_check`, `prohibition_scan_token`, `approval_state_machine`, `evidence_data_key`, `check_name_key`, `control_or_mutation_context`, `explicit_not_checkable_block`, `operational_profile_resolution`, `review_state_machine`, `extraction_heuristic_keyword`, or `negated_or_ceiling`. **Any occurrence with no exact allowlist entry is `ambiguous` and fails the audit** — extending coverage requires a human review writing the line's classification into the allowlist explicitly, which is the machine-checked form of the manual review. Artifact-side, the exact-token histogram is machine-inventoried: `value:valid` ×337 (per-check internal-consistency statuses in validation artifacts), `key:valid` ×52 (`summary.valid` counts), `key:adequacy` ×52 (the explicit not_checkable blocks), and zero exact-value occurrences of `correct`, `sensitivity`, `candidate`, `approval`, `resolution`, `adoption`, `sound`, or `detection` in any produced artifact. Composite canonical labels (`is_correct_behavior` etc.) are pinned measurement vocabulary covered by the doc-level review in finding 4 — they are not exact-token positions and are never renamed.
 
 ### Findings
 
@@ -30,7 +30,23 @@ Guarded-token inventory is classification-backed, not prose-asserted: every exac
 ## Anti-reintroduction controls
 
 - `scripts/audit_vocabulary.py`: forbidden verdict tokens (`non_vacuous`) fail the audit in any unguarded source occurrence or artifact value position; spec-validation artifacts outside frozen paths missing/weak ceilings fail the audit. Prohibition mentions are allowlisted only when visibly negated.
-- `tests/test_vocabulary_audit.py` (12 tests): audit passes on the repository, injection of unguarded tokens fails, validator requires the ceiling, weakened ceiling fails closed, newly generated artifacts carry the ceiling verbatim, frozen legacy artifacts are inventoried never rewritten.
+- `tests/test_vocabulary_audit.py` (23 tests): audit passes on the repository, injection of unguarded tokens fails, validator requires the ceiling, weakened ceiling fails closed, newly generated artifacts carry the ceiling verbatim, frozen legacy artifacts are inventoried never rewritten.
+
+### Exact-context allowlist (fail-closed by construction)
+
+Guarded-token occurrences are classified by an exact normalized-line allowlist
+(`REVIEWED_ALLOWLIST` in `scripts/audit_vocabulary.py`, 124 reviewed entries), not by
+pattern rules. There is deliberately no regex in the classification path: any new
+occurrence of a guarded token — and any edit drifting an existing line — has no exact
+key, classifies `ambiguous`, and fails the audit. Comment lines receive no automatic
+pass; a comment without an explicit negation marker and without an allowlist entry is
+ambiguous like any other line. Visibly negated lines (exact negation markers such as
+"never a positive verdict") still classify `negated_or_ceiling` without an entry.
+Tautology resistance is proven by negative tests: `claim = "verified"  # proof of
+correctness`, a bare positive `"adequacy"` comment, and plain comments asserting that
+"valid" means spec correctness all classify `ambiguous` — a token can never self-match
+because nothing is matched at all. Coverage extension requires a human review writing
+the line's classification into the allowlist explicitly.
 
 ## Boundary
 
