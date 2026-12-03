@@ -150,6 +150,11 @@ def build_parser(parser):
         ),
     )
     parser.add_argument(
+        "--draft-loop",
+        action="store_true",
+        help="Emit report-only bounded draft-refinement loop report (requires --validate-spec); never adopts, never rewrites",
+    )
+    parser.add_argument(
         "--verification-input",
         default=None,
         help="Optional mumei verify --json output feeding counterexample evidence into --classify-failures",
@@ -392,6 +397,33 @@ def main(args) -> None:
                 encoding="utf-8",
             )
 
+        # Stage 5d (optional): bounded draft-refinement loop report — first slice:
+        # draft-version store + terminal report + admission refusal only; no LLM,
+        # no semantic repair, no automatic clause synthesis.
+        loop_path = None
+        if args.draft_loop:
+            if validation_path is None:
+                print("Error: --draft-loop requires --validate-spec", file=sys.stderr)
+                sys.exit(1)
+            from agent.draft_refinement_loop import build_loop_report, validate_loop_report
+
+            report, _refusal = build_loop_report(
+                traceability_path=traceability_path,
+                validation_path=validation_path,
+                draft_path=Path(args.spec_file) if args.spec_file else spec_path,
+                classification_path=classification_path,
+                candidates_path=candidates_path,
+                staging=staging,
+                created_at=datetime.now(timezone.utc).isoformat(),
+            )
+            problems = validate_loop_report(report)
+            if problems:
+                for problem in problems:
+                    print(f"Error: draft-loop report invalid: {problem}", file=sys.stderr)
+                sys.exit(1)
+            loop_path = staging / "loop-report.json"
+            loop_path.write_text(json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True) + chr(10), encoding="utf-8")
+
         # Stage 6 (optional): refinement review against the prior artifact.
         refinement_path = None
         if prior is not None:
@@ -457,10 +489,18 @@ def main(args) -> None:
             names.append("failure-classification.json")
         if candidates_path is not None:
             names.append("spec-refinement-candidates.json")
+        if loop_path is not None:
+            names.append("loop-report.json")
         if refinement_path is not None:
             names.append("refinement-review.json")
         for name in names:
             shutil.move(str(staging / name), str(output_dir / name))
+        if loop_path is not None and (staging / "drafts").exists():
+            (output_dir / "drafts").mkdir(exist_ok=True)
+            for draft_file in (staging / "drafts").iterdir():
+                target = output_dir / "drafts" / draft_file.name
+                if not target.exists():
+                    shutil.move(str(draft_file), str(target))
         counts = artifact["coverage"]["by_status"]
         if validation_path is not None:
             print("Specification validation artifact written to spec-validation.json — report-only evidence, not approval")
@@ -468,6 +508,8 @@ def main(args) -> None:
             print("Failure-classification artifact written to failure-classification.json — report-only taxonomy evidence, not an oracle, not approval")
         if candidates_path is not None:
             print("Refinement-candidates artifact written to spec-refinement-candidates.json — reviewable proposals, never rewrites, unreviewed")
+        if loop_path is not None:
+            print("Draft-loop report written to loop-report.json — reviewable draft package, never adoption, unreviewed")
         if refinement_path is not None:
             print("Refinement review artifact written to refinement-review.json — review evidence, not approval")
         print(
