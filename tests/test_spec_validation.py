@@ -23,7 +23,12 @@ MUMEI_BIN = os.environ.get("MUMEI_BIN") or "/home/ubuntu/repos/mumei/target/debu
 
 
 def _solver_available() -> bool:
-    return bool(MUMEI_BIN) and Path(MUMEI_BIN).exists()
+    if not MUMEI_BIN:
+        return False
+    try:
+        return Path(MUMEI_BIN).exists()
+    except OSError:
+        return False
 
 
 solver_required = pytest.mark.skipif(
