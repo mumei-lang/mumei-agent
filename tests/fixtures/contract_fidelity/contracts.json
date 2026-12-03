@@ -1,0 +1,7 @@
+[
+  {"name": "strong_deterministic", "provenance": "deterministic", "atoms": ["increment"]},
+  {"name": "vacuous_contract", "provenance": "deterministic", "atoms": ["weak_spec"]},
+  {"name": "contradictory_contract", "provenance": "deterministic", "atoms": ["impossible_requires"]},
+  {"name": "llm_contract", "provenance": "llm", "atoms": ["increment"]},
+  {"name": "mutation_blind", "provenance": "deterministic", "atoms": ["blind_atom"]}
+]

@@ -16,6 +16,7 @@ _SUBCOMMANDS = {
     "extract-spec",
     "validate-spec",
     "validate-spec-artifact",
+    "validate-contract-fidelity",
     "validate-code",  # deprecated verify-foreign is integrated here.
     "validate-spec-to-code",
     "validate-code-to-spec",
@@ -323,6 +324,24 @@ def main() -> None:
         spec_validation_build_parser(parser)
         args = parser.parse_args(argv[1:])
         spec_validation_main(args)
+    elif command == "validate-contract-fidelity":
+        import argparse
+        from agent.contract_fidelity_cli import (
+            build_parser as fidelity_build_parser,
+            main as fidelity_main,
+        )
+
+        parser = argparse.ArgumentParser(
+            prog="python -m agent validate-contract-fidelity",
+            description=(
+                "Emit the additive mumei-agent.contract-fidelity/v1 artifact: "
+                "report-only assessment of whether contracts are strong enough "
+                "to represent intent."
+            ),
+        )
+        fidelity_build_parser(parser)
+        args = parser.parse_args(argv[1:])
+        fidelity_main(args)
     elif command == "validate-code":
         import argparse
         from agent.cross_validation import (
