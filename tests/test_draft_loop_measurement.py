@@ -195,3 +195,17 @@ class TestDiscriminatoryRoutingDefinition:
         tables = tabulate({"rows": []})
         assert "NOT the benchmark" in tables["discriminatory_routing_definition"]
         assert "both-right" in tables["discriminatory_routing_definition"]
+
+
+def test_analysis_doc_uses_corrected_vocabulary() -> None:
+    """Regression: the headline table must never reintroduce the superseded
+    rejection/detection framing — the most-read surface stays honest."""
+    doc = (Path(__file__).parent.parent / "docs" / "analysis" / "2026-12-03-draft-refinement-loop-measurement.md").read_text()
+    headline = doc.split("## Comparison")[0]
+    assert "draft rejection rate" not in headline
+    assert "both-right cases |" not in headline
+    assert "flagged by loop terminal/candidate evidence" not in headline
+    assert "false positives (correct-behavior rows flagged)" not in headline
+    assert "routed-to-review rate" in headline
+    assert "discriminatory routing cases" in headline
+    assert "| **0** |" in headline or "discriminatory routing cases (strict case-level definition) | **0**" in headline
