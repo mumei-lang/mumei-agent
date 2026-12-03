@@ -29,6 +29,7 @@ A bare `python -m agent <file>` invocation uses `heal` mode. The `mumei-heal`,
 | `mine-requirements` | 2 | Mine atomic requirement candidates from Markdown/plain text. Output is discovery input for human review, not approved specification. |
 | `discover-spec` | 10 | Run the Specification Discovery pipeline: mine requirement candidates, acquire a spec, emit the traceability artifact. Output is discovery evidence requiring human review, not approved specification. |
 | `refine-review` | 7 | Diff two requirement traceability revisions into a specification refinement review artifact. Report-only: review evidence, not approval. |
+| `classify-failure` | 4 | Emit a report-only failure-classification evidence artifact from validation/verification evidence. Taxonomy and evidence binding only — not an oracle, not approval. |
 | `validate-spec` | 6 | Validate natural-language specifications for logical health. |
 | `validate-spec-artifact` | 8 | Emit the additive mumei-agent.spec-validation/v1 artifact: consistency, vacuity and adequacy-boundary checks for a .mm specification or an extraction fixture. |
 | `validate-contract-fidelity` | 5 | Emit the additive mumei-agent.contract-fidelity/v1 artifact: report-only assessment of whether contracts are strong enough to represent intent. |
@@ -409,6 +410,20 @@ Diff two requirement traceability revisions into a specification refinement revi
 | `--approvals` | `<APPROVALS>` | no | — | Optional JSON object mapping requirement ids to approval objects |
 | `--before-validation` | `<BEFORE_VALIDATION>` | no | — | Optional base spec-validation artifact (JSON) |
 | `--after-validation` | `<AFTER_VALIDATION>` | no | — | Optional target spec-validation artifact (JSON) |
+
+
+## `mumei-agent classify-failure`
+
+Emit a report-only failure-classification evidence artifact from validation/verification evidence. Taxonomy and evidence binding only — not an oracle, not approval.
+
+### Options
+
+| Option | Value | Required | Default | Description |
+|---|---|---|---|---|
+| `--validation` | `<VALIDATION>` | yes | — | spec-validation artifact JSON |
+| `--verification` | `<VERIFICATION>` | no | — | mumei verify --json output (optional) |
+| `--atom` | `<ATOM>` | no | [] | atom to classify (repeatable); defaults to all atoms in the validation artifact |
+| `--output` | `<OUTPUT>` | yes | — | output artifact path |
 
 
 ## `mumei-agent validate-spec`
