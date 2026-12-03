@@ -214,10 +214,34 @@ def test_coherent_spec_valid() -> None:
 def test_negative_control_solver_failure_is_unknown_never_valid() -> None:
     out = validate_mm_spec(str(FIXTURES / "good.mm"), mumei_bin="/nonexistent/mumei")
     atom = out["atoms"][0]
-    assert atom["checks"]["precondition_satisfiability"]["status"] == "unknown"
-    assert atom["checks"]["postcondition_vacuity"]["status"] == "unknown"
+    assert atom["checks"]["precondition_satisfiability"]["status"] == "not_checkable"
+    assert atom["checks"]["postcondition_vacuity"]["status"] == "not_checkable"
     assert atom["status"] != "valid"
     assert "verifier binary not found" in atom["checks"]["precondition_satisfiability"]["findings"][0]
+
+
+def test_malformed_extraction_field_shapes_fail_closed_without_crash() -> None:
+    out = validate_extracted_atoms(
+        [{"name": "f", "params": 1, "requires": [1], "ensures": "result >= 0"}],
+        extraction_provenance="deterministic",
+        source_description="test",
+        solver=False,
+    )
+    atom = out["atoms"][0]
+    assert atom["status"] == "invalid"
+    assert atom["checks"]["input_shape"]["status"] == "invalid"
+    assert any("requires" in finding for finding in atom["checks"]["input_shape"]["findings"])
+
+
+def test_duplicate_extraction_atom_names_fail_closed() -> None:
+    duplicate = {"name": "f", "params": ["x: i64"], "requires": "x > 0", "ensures": "result >= 0"}
+    out = validate_extracted_atoms(
+        [duplicate, dict(duplicate)],
+        extraction_provenance="deterministic",
+        source_description="test",
+        solver=False,
+    )
+    assert all(atom["checks"]["input_shape"]["status"] == "invalid" for atom in out["atoms"])
 
 
 def test_no_solver_marks_checks_not_checkable() -> None:
@@ -467,7 +491,7 @@ class TestExtractionAtomRendering:
             extraction_provenance="deterministic", source_description="test", mumei_bin="/nonexistent/mumei",
         )
         atom = out["atoms"][0]
-        assert atom["checks"]["precondition_satisfiability"]["status"] == "unknown"
+        assert atom["checks"]["precondition_satisfiability"]["status"] == "not_checkable"
         assert atom["checks"]["precondition_satisfiability"]["status"] != "valid"
 
 

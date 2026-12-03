@@ -39,5 +39,5 @@ looks like success.
   either layer outranks `not_established` in the overall rollup
 
 Point `--spec-quality-evidence-dir` at a `discover-spec --output-dir`
-directory: the assessment picks up `traceability.json` and
-`refinement-review.json` by their pipeline names.
+directory: the assessment picks up `traceability.json`,
+`spec-validation.json` and `refinement-review.json` by their pipeline names.

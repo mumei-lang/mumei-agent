@@ -35,6 +35,7 @@ from pathlib import Path
 
 from agent.requirement_mining import candidates_to_json, mine_requirements_file
 from agent.spec_refinement_review import diff_traceability_revisions, validate_refinement_artifact
+from agent.spec_validation import validate_extracted_atoms, validate_spec_validation_artifact
 from agent.requirement_traceability import (
     ClauseLink,
     RequirementInput,
@@ -124,6 +125,24 @@ def build_parser(parser):
         default=None,
         help="Reviewer-controlled JSON object mapping requirement ids to approval objects (never inferred)",
     )
+    parser.add_argument(
+        "--validate-spec",
+        action="store_true",
+        help="Emit additive report-only spec-validation.json after traceability validation",
+    )
+    parser.add_argument(
+        "--solver",
+        dest="validation_solver",
+        action="store_true",
+        default=True,
+        help="With --validate-spec, run solver-backed checks (default)",
+    )
+    parser.add_argument(
+        "--no-solver",
+        dest="validation_solver",
+        action="store_false",
+        help="With --validate-spec, disable solver-backed checks explicitly; they remain visible as not_checkable",
+    )
     return parser
 
 
@@ -131,6 +150,9 @@ def main(args) -> None:
     output_dir = Path(args.output_dir).expanduser()
     if (args.refine_rationales or args.refine_approvals) and not args.refine_against:
         print("Error: --refine-rationales/--refine-approvals require --refine-against.", file=sys.stderr)
+        sys.exit(1)
+    if not args.validation_solver and not args.validate_spec:
+        print("Error: --no-solver requires --validate-spec.", file=sys.stderr)
         sys.exit(1)
     staging = Path(tempfile.mkdtemp(prefix="discover-spec-", dir=str(output_dir.parent if output_dir.parent.exists() else None)))
     try:
@@ -179,6 +201,11 @@ def main(args) -> None:
             if "merged_spec" in spec:
                 spec = spec["merged_spec"]
 
+        atoms = spec.get("atoms") if isinstance(spec, dict) else None
+        if not isinstance(atoms, list) or any(not isinstance(atom, dict) for atom in atoms):
+            print("Error: discovery pipeline failed at spec acquisition: spec atoms must be a list of objects", file=sys.stderr)
+            sys.exit(1)
+
         # Stage 4: traceability emission + validation.
         from datetime import datetime, timezone
 
@@ -222,7 +249,30 @@ def main(args) -> None:
             encoding="utf-8",
         )
 
-        # Stage 5 (optional): refinement review against the prior artifact.
+        # Stage 5 (optional): specification validation evidence. This is
+        # report-only inside discovery: an invalid spec is evidence in the
+        # artifact, not approval/rejection or a pipeline rewrite.
+        validation_path = None
+        if args.validate_spec:
+            validation = validate_extracted_atoms(
+                atoms,
+                extraction_provenance="deterministic" if args.spec_file else "llm",
+                source_description="spec.json",
+                solver=args.validation_solver,
+                traceability=artifact,
+            )
+            validation_problems = validate_spec_validation_artifact(validation, expect_requirements=True)
+            if validation_problems:
+                for problem in validation_problems:
+                    print(f"Error: specification validation artifact invalid: {problem}", file=sys.stderr)
+                sys.exit(1)
+            validation_path = staging / "spec-validation.json"
+            validation_path.write_text(
+                json.dumps(validation, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+
+        # Stage 6 (optional): refinement review against the prior artifact.
         refinement_path = None
         if prior is not None:
             rationales = _load_json(Path(args.refine_rationales), "refine rationales") if args.refine_rationales else None
@@ -250,11 +300,15 @@ def main(args) -> None:
         # Publish: move staged outputs into place only now.
         output_dir.mkdir(parents=True, exist_ok=True)
         names = ["requirements.json", "spec.json", "traceability.json"]
+        if validation_path is not None:
+            names.append("spec-validation.json")
         if refinement_path is not None:
             names.append("refinement-review.json")
         for name in names:
             shutil.move(str(staging / name), str(output_dir / name))
         counts = artifact["coverage"]["by_status"]
+        if validation_path is not None:
+            print("Specification validation artifact written to spec-validation.json — report-only evidence, not approval")
         if refinement_path is not None:
             print("Refinement review artifact written to refinement-review.json — review evidence, not approval")
         print(
