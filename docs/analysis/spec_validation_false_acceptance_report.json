@@ -1,6 +1,6 @@
 {
  "schema": "mumei-agent.spec-validation-false-acceptance-measurement/v1",
- "fixture_sha256": "be31c32be931da844a0493d0fd2087ad9a7ce5a1af55496484ac8eecd3fe2bdc",
+ "fixture_sha256": "5f32710cb40d5b99d404fa4922fc760759488d0e7d2acbbf75c00f36e975329e",
  "solver": true,
  "mumei_bin_present": true,
  "rows": [
@@ -15971,5 +15971,5 @@
    "flagged_by_deterministic_heuristics": 8
   }
  },
- "correction_note": "corrected_per_check rewrites solver-basis check statuses to not_checkable whenever the rendered artifact never reached a proof attempt (spec_lowering_failed / input_error / render failure / capability-limited unverifiable); deterministic text-level heuristic readings are unchanged. unknown (inconclusive) and not_checkable (check not performable) stay distinct."
+ "correction_note": "corrected_per_check rewrites solver-basis check statuses to not_checkable whenever the rendered artifact never reached a proof attempt (spec_lowering_failed / input_error / render failure / capability-limited unverifiable); deterministic text-level heuristic readings are unchanged. unknown (inconclusive) and not_checkable (check not performable) stay distinct. Fixture digest re-pinned to the committed (whitespace-normalized) fixture bytes; row content is whitespace-independent."
 }
