@@ -277,3 +277,73 @@ class TestCliWiring:
         monkeypatch.setattr(socket.socket, "connect", no_connect)
         out, _ = _pipeline(tmp_path, "--generate-replacement-input")
         assert (out / "replacement-input.json").exists()
+
+
+class TestReviewFixes1554:
+    def test_replacement_input_bound_in_loop_report(self, tmp_path: Path) -> None:
+        """#1554 review: replacement-input.json is digest-bound in loop report
+        inputs with stable output-relative path — prompt/input provenance is
+        traceable from the terminal evidence package."""
+        out, _ = _pipeline(tmp_path, "--generate-replacement-input")
+        report = json.loads((out / "loop-report.json").read_text())
+        ref = report["inputs"]["replacement_input"]
+        assert ref["path"] == "replacement-input.json"
+        assert "discover-spec-" not in ref["path"]
+        actual = (out / "replacement-input.json").read_bytes()
+        assert hashlib.sha256(actual).hexdigest() == ref["sha256"]
+
+    def test_evidence_refs_are_exact_bytes_digests(self, tmp_path: Path) -> None:
+        """#1554 review: machine_evidence artifact_ref binds exact bytes sha256
+        at stable paths — quoted evidence is a prompt auxiliary only."""
+        out, _ = _pipeline(tmp_path, "--generate-replacement-input")
+        artifact = json.loads((out / "replacement-input.json").read_text())
+        vref = artifact["machine_evidence"]["validation"]["artifact_ref"]
+        assert vref["path"] == "spec-validation.json"
+        assert hashlib.sha256((out / "spec-validation.json").read_bytes()).hexdigest() == vref["sha256"]
+        cref = artifact["machine_evidence"]["refinement_candidates"]["artifact_ref"]
+        assert cref["path"] == "spec-refinement-candidates.json"
+        assert hashlib.sha256((out / "spec-refinement-candidates.json").read_bytes()).hexdigest() == cref["sha256"]
+        assert "auxiliary" in artifact["machine_evidence"]["validation"]["role"]
+
+    def test_llm_provenance_honest_in_report(self, tmp_path: Path, monkeypatch) -> None:
+        """#1554 review: LLM replacements never recorded as operator-supplied —
+        provenance comes from the call path, never byte content."""
+        import pytest
+        from tests.test_spec_discovery import _solver_binary
+        binary = _solver_binary()
+        if binary is None:
+            pytest.skip("solver binary unavailable")
+        monkeypatch.setenv("MUMEI_BIN", binary)
+        monkeypatch.setenv("LLM_API_KEY", SECRET_SENTINEL)
+        from agent.draft_replacement_input import extract_draft_bytes
+        # byte-identical to what an operator might supply — provenance must
+        # still say untrusted LLM output
+        good_output = json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0", "ensures": "result >= 0", "effects": []}]})
+        from agent import draft_replacement_input as dri
+
+        monkeypatch.setattr(dri, "request_replacement", lambda provider, artifact, *, model: extract_draft_bytes(good_output))
+        monkeypatch.setattr("agent.llm_provider.OpenAILLMProvider", lambda config: object())
+        md = tmp_path / "in.md"
+        md.write_text("# R\n\n- [REQ-001] The system shall validate inputs.\n")
+        spec = tmp_path / "spec.json"
+        spec.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "false", "ensures": "result >= 0", "effects": []}]}))
+        out = tmp_path / "out"
+        parser = argparse.ArgumentParser()
+        build_parser(parser)
+        main(parser.parse_args(["--input", str(md), "--output-dir", str(out), "--spec-file", str(spec),
+                                "--validate-spec", "--draft-loop", "--llm-replacement"]))
+        report = json.loads((out / "loop-report.json").read_text())
+        v1 = next(v for v in report["draft_versions"] if v["version"] == 1)
+        assert v1["source"] == "untrusted LLM output"
+        assert "operator-supplied" not in json.dumps(v1)
+        # terminal reason must not claim operator provenance either
+        assert "operator-supplied replacement draft validated" not in report["terminal_reason"]
+
+    def test_operator_provenance_unchanged(self, tmp_path: Path) -> None:
+        """Operator harness vocabulary is exactly as before — review constraint."""
+        replacement = tmp_path / "replacement.json"
+        replacement.write_text(json.dumps({"atoms": [{"name": "transfer", "requires": "amount > 0", "ensures": "result >= 0", "effects": []}]}))
+        out, _ = _pipeline(tmp_path, "--replacement-draft", str(replacement))
+        report = json.loads((out / "loop-report.json").read_text())
+        v1 = next(v for v in report["draft_versions"] if v["version"] == 1)
+        assert v1["source"] == "operator-supplied replacement draft"

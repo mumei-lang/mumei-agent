@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 from typing import Any
 
 SCHEMA = "mumei-agent.replacement-input/v1"
@@ -51,6 +52,16 @@ def iteration_justified(candidates: dict | None) -> tuple[bool, str]:
     return False, "no contradiction/vacuity evidence — iteration not justified (clean drafts are never rewritten speculatively)"
 
 
+def _evidence_ref(path: Path, stable_name: str) -> dict:
+    """Reference to a machine artifact by stable output-relative path and the
+    sha256 of its exact bytes — the same binding vocabulary as the rest of
+    the evidence chain."""
+    return {
+        "path": stable_name,
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+
+
 def build_replacement_input(
     *,
     draft_bytes: bytes,
@@ -58,32 +69,41 @@ def build_replacement_input(
     candidates: dict | None,
     classification: dict | None = None,
     created_at: str,
+    validation_path: Path | None = None,
+    candidates_path: Path | None = None,
+    classification_path: Path | None = None,
 ) -> dict:
-    """Machine-readable replacement-input artifact: quoted digest-bound
-    machine evidence plus explicit prohibitions. Never paraphrases warnings
-    away — findings are quoted verbatim."""
+    """Machine-readable replacement-input artifact. Machine evidence is
+    digest-bound by stable output-relative path and exact-bytes sha256 of
+    the real artifacts; the quoted findings/candidates are prompt
+    auxiliaries only — the digest-bound references are the evidence."""
     justified, justification = iteration_justified(candidates)
     draft_text = draft_bytes.decode("utf-8", errors="replace")
 
     evidence: dict[str, Any] = {}
     if validation is not None:
-        evidence["validation"] = {
-            "sha256": _sha256_text(json.dumps(validation, sort_keys=True)),
-            "quoted_findings": _quote_findings(validation),
-        }
+        entry: dict[str, Any] = {}
+        if validation_path is not None:
+            entry["artifact_ref"] = _evidence_ref(validation_path, "spec-validation.json")
+        entry["quoted_findings"] = _quote_findings(validation)
+        entry["role"] = "quoted findings are a prompt auxiliary — the artifact_ref bytes digest is the evidence"
+        evidence["validation"] = entry
     if candidates:
-        evidence["refinement_candidates"] = {
-            "sha256": _sha256_text(json.dumps(candidates, sort_keys=True)),
-            "quoted_candidates": [
-                {"atom": c.get("atom"), "kind": c.get("kind"), "clause": c.get("clause"), "rationale": c.get("rationale")}
-                for c in candidates.get("candidates") or []
-                if isinstance(c, dict)
-            ],
-        }
+        entry = {}
+        if candidates_path is not None:
+            entry["artifact_ref"] = _evidence_ref(candidates_path, "spec-refinement-candidates.json")
+        entry["quoted_candidates"] = [
+            {"atom": c.get("atom"), "kind": c.get("kind"), "clause": c.get("clause"), "rationale": c.get("rationale")}
+            for c in candidates.get("candidates") or []
+            if isinstance(c, dict)
+        ]
+        entry["role"] = "quoted candidates are a prompt auxiliary — the artifact_ref bytes digest is the evidence"
+        evidence["refinement_candidates"] = entry
     if classification:
-        evidence["failure_classification"] = {
-            "sha256": _sha256_text(json.dumps(classification, sort_keys=True)),
-        }
+        entry = {}
+        if classification_path is not None:
+            entry["artifact_ref"] = _evidence_ref(classification_path, "failure-classification.json")
+        evidence["failure_classification"] = entry
 
     return {
         "schema": SCHEMA,

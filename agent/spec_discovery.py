@@ -435,6 +435,7 @@ def main(args) -> None:
             replacement_validation_path = None
             transitions = None
             replacement_input_path = None
+            replacement_source = "operator-supplied replacement draft"
             if args.generate_replacement_input or args.llm_replacement:
                 from agent.draft_replacement_input import (
                     build_replacement_input,
@@ -452,6 +453,9 @@ def main(args) -> None:
                     candidates=v0_candidates_doc,
                     classification=v0_classification_doc,
                     created_at=datetime.now(timezone.utc).isoformat(),
+                    validation_path=validation_path,
+                    candidates_path=candidates_path if candidates_path and candidates_path.exists() else None,
+                    classification_path=classification_path if classification_path and classification_path.exists() else None,
                 )
                 ri_problems = validate_replacement_input_artifact(replacement_input)
                 if ri_problems:
@@ -478,6 +482,10 @@ def main(args) -> None:
                             llm_bytes = request_replacement(provider, replacement_input, model=config.model)
                             if llm_bytes is not None:
                                 replacement_bytes = llm_bytes
+                                # provenance is recorded from the call path, never
+                                # inferred from byte content — even byte-identical
+                                # output stays untrusted LLM output
+                                replacement_source = "untrusted LLM output"
                             else:
                                 print("Note: LLM replacement output missing/malformed/schema-invalid — fails closed, no replacement bytes used", file=sys.stderr)
                     except Exception as exc:
@@ -565,8 +573,10 @@ def main(args) -> None:
                 replacement_draft_bytes=replacement_bytes,
                 replacement_validation_path=replacement_validation_path,
                 validation_transitions=transitions,
-                replacement_candidates=v1_candidates if args.replacement_draft else None,
-                replacement_candidates_path=(staging / "spec-refinement-candidates-v1.json") if args.replacement_draft else None,
+                replacement_candidates=v1_candidates if replacement_bytes is not None else None,
+                replacement_candidates_path=(staging / "spec-refinement-candidates-v1.json") if replacement_bytes is not None else None,
+                replacement_input_path=replacement_input_path,
+                replacement_source=replacement_source,
             )
             problems = validate_loop_report(report)
             if problems:

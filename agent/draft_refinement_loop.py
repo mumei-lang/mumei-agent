@@ -148,6 +148,8 @@ def build_loop_report(
     validation_transitions: dict | None = None,
     replacement_candidates: list[dict] | None = None,
     replacement_candidates_path: Path | None = None,
+    replacement_input_path: Path | None = None,
+    replacement_source: str = "operator-supplied replacement draft",
 ) -> tuple[dict, str | None]:
     """Build the terminal loop report. Returns (report, refusal_reason).
     When admission is refused the report is still emitted with
@@ -193,7 +195,7 @@ def build_loop_report(
     replacement_validation = None
     if replacement_draft_bytes is not None:
         # same hard-failure collision semantics for the replacement version
-        versions.append(store_draft_version(replacement_draft_bytes, staging / "drafts") | {"version": 1, "source": "operator-supplied replacement draft"})
+        versions.append(store_draft_version(replacement_draft_bytes, staging / "drafts") | {"version": 1, "source": replacement_source})
         iterations = 1
     if replacement_validation_path is not None:
         replacement_validation, _rv_raw = load_json(replacement_validation_path)
@@ -205,6 +207,11 @@ def build_loop_report(
         bound = bind(replacement_candidates_path, replacement_candidates_doc, "spec-refinement-candidates-v1.json") if replacement_candidates_doc is not None else None
         if bound:
             inputs["replacement_candidates"] = bound
+    if replacement_input_path is not None:
+        replacement_input_doc, _ri_raw = load_json(replacement_input_path)
+        bound = bind(replacement_input_path, replacement_input_doc, "replacement-input.json") if replacement_input_doc is not None else None
+        if bound:
+            inputs["replacement_input"] = bound
 
     missing_inputs = draft_raw is None or validation is None or traceability is None
     if not admitted:
@@ -212,7 +219,10 @@ def build_loop_report(
     elif missing_inputs:
         terminal, terminal_reason = "input_not_established", "draft, validation, or traceability input missing or malformed — iteration impossible"
     elif replacement_draft_bytes is not None and replacement_validation is None:
-        terminal, terminal_reason = "input_not_established", "operator-supplied replacement draft validation missing or malformed — the step cannot be evidenced honestly"
+        if replacement_source == "operator-supplied replacement draft":
+            terminal, terminal_reason = "input_not_established", "operator-supplied replacement draft validation missing or malformed — the step cannot be evidenced honestly"
+        else:
+            terminal, terminal_reason = "input_not_established", f"replacement draft validation missing or malformed (source: {replacement_source}) — the step cannot be evidenced honestly"
     else:
         if replacement_validation is not None:
             # v0 candidates/classification are version-scoped evidence about the
@@ -228,12 +238,20 @@ def build_loop_report(
                 candidates=terminal_candidates_input,
             )
             if terminal == "no_progress":
-                terminal_reason = (
-                    "v1 evidence still carries contradiction/vacuity signals and the single "
-                    "operator-supplied replacement step is already consumed — no further "
-                    "replacement input exists, so iteration cannot honestly progress; "
-                    "human review or another operator-supplied draft is required"
-                )
+                if replacement_source == "operator-supplied replacement draft":
+                    terminal_reason = (
+                        "v1 evidence still carries contradiction/vacuity signals and the single "
+                        "operator-supplied replacement step is already consumed — no further "
+                        "replacement input exists, so iteration cannot honestly progress; "
+                        "human review or another operator-supplied draft is required"
+                    )
+                else:
+                    terminal_reason = (
+                        "v1 evidence still carries contradiction/vacuity signals and the single "
+                        f"replacement step is already consumed (source: {replacement_source}) — no further "
+                        "replacement input exists, so iteration cannot honestly progress; "
+                        "human review is required"
+                    )
         else:
             terminal, terminal_reason = determine_terminal_state(
                 validation=validation,
@@ -241,11 +259,18 @@ def build_loop_report(
                 candidates=candidates,
             )
         if replacement_validation is not None and terminal == "draft_candidate_for_review":
-            terminal_reason = (
-                "operator-supplied replacement draft validated internally clean — candidate for human "
-                "review only; the replacement is an unapproved draft of exactly the same class as the "
-                "original, never adoption, correctness, or intent fidelity"
-            )
+            if replacement_source == "operator-supplied replacement draft":
+                terminal_reason = (
+                    "operator-supplied replacement draft validated internally clean — candidate for human "
+                    "review only; the replacement is an unapproved draft of exactly the same class as the "
+                    "original, never adoption, correctness, or intent fidelity"
+                )
+            else:
+                terminal_reason = (
+                    f"replacement draft validated internally clean (source: {replacement_source}) — candidate for human "
+                    "review only; the replacement is an unapproved draft of exactly the same class as the "
+                    "original, never adoption, correctness, or intent fidelity"
+                )
 
     report = {
         "schema": SCHEMA,
