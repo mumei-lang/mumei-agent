@@ -27,6 +27,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent.spec_validation import STATUSES as SPEC_VALIDATION_STATUSES
+from agent.spec_validation import validate_spec_validation_artifact
+
 SCHEMA_VERSION = "mumei-agent.spec-refinement-review/v1"
 
 CHANGE_TYPES = ("added", "dropped", "modified", "unchanged")
@@ -67,7 +70,7 @@ def _is_weakening(before: dict[str, Any], after: dict[str, Any]) -> bool:
 
 
 VALIDATION_COMPARISON_STATUSES = ("established", "not_established")
-VALIDATION_STATUSES = {"valid", "warning", "invalid", "unknown", "not_checkable"}
+VALIDATION_STATUSES = set(SPEC_VALIDATION_STATUSES)
 VALIDATION_CLASSIFICATIONS = {
     "contradiction_fixed",
     "contradiction_introduced",
@@ -92,8 +95,6 @@ def _validation_atom_index(artifact: object) -> tuple[dict[str, dict[str, Any]] 
         return None, "validation artifact not supplied"
     if not isinstance(artifact, dict):
         return None, "validation artifact is not a JSON object"
-    from agent.spec_validation import validate_spec_validation_artifact
-
     structural_problems = validate_spec_validation_artifact(artifact)
     if structural_problems:
         return None, "validation artifact malformed: " + "; ".join(structural_problems[:3])
