@@ -404,3 +404,149 @@ def test_independent_counterexample_does_not_hide_verifier_crash() -> None:
     from agent.audit_reporting import _verification_tool_failure_without_evidence
 
     assert _verification_tool_failure_without_evidence(foreign_result) is True
+
+
+# --- evidence tier separation ----------------------------------------------
+
+
+def _tiered_result(llm: bool):
+    from agent.audit_models import AuditResult
+
+    result = AuditResult(
+        success=False,
+        source_file="src/x.py",
+        language="python",
+        spec_extracted=True,
+        verification_violations=[
+            "counterexample {'x': 1}",
+            "native-replay: transfer violates contract",
+        ],
+        spec_health_issues=[
+            "encoding-gap: unsupported clause",
+            "malformed-extraction: bad json",
+            "ensures weaker than docstring",
+        ],
+        cross_validation_gaps=["spec claims logging"],
+        errors=["timeout expired"],
+        trusted_atoms=[{"atom": "a", "line": 2}],
+        spec_extraction_llm=llm,
+    )
+    return result
+
+
+def test_sarif_results_carry_per_result_evidence_tier() -> None:
+    from agent.audit_sarif import sarif_document
+
+    doc = sarif_document(_tiered_result(llm=False))
+    tiers = [
+        (r["ruleId"], r.get("properties", {}).get("mumei:evidence_tier"))
+        for r in doc["runs"][0]["results"]
+    ]
+    assert all(tier is not None for _, tier in tiers)
+
+
+def test_sarif_llm_lane_solver_rows_never_show_as_verified() -> None:
+    """The SARIF negative control: a consumer filtering on verified defect
+    evidence must never see an LLM-lane solver row."""
+    from agent.audit_sarif import sarif_document
+
+    doc = sarif_document(_tiered_result(llm=True))
+    violation_rows = [
+        r for r in doc["runs"][0]["results"]
+        if r["ruleId"] == "mumei.audit/verification-violation"
+    ]
+    tiers = {r["properties"]["mumei:evidence_tier"] for r in violation_rows}
+    assert "llm_hypothesis" in tiers
+    # native-replay executes the real code, so it stays verified even here —
+    # but the solver row must not join it.
+    assert tiers == {"llm_hypothesis", "verified_defect_evidence"}
+    solver_row = next(r for r in violation_rows if "counterexample" in r["message"]["text"])
+    assert solver_row["properties"]["mumei:evidence_tier"] == "llm_hypothesis"
+
+
+def test_sarif_channel_tier_mapping_matches_findings_projection() -> None:
+    from agent.audit_sarif import sarif_document
+
+    doc = sarif_document(_tiered_result(llm=False))
+    by_rule = {}
+    for r in doc["runs"][0]["results"]:
+        by_rule.setdefault(r["ruleId"], set()).add(
+            r["properties"]["mumei:evidence_tier"]
+        )
+    assert by_rule["mumei.audit/cross-validation-gap"] == {"spec_quality"}
+    assert by_rule["mumei.audit/trusted-atom"] == {"spec_quality"}
+    assert by_rule["mumei.audit/audit-error"] == {"environment"}
+    assert by_rule["mumei.audit/spec-health"] == {"spec_quality", "unsupported_extraction"}
+
+
+def test_sarif_run_properties_aggregate_tier_counts() -> None:
+    from agent.audit_sarif import sarif_document
+
+    doc = sarif_document(_tiered_result(llm=True))
+    counts = doc["runs"][0]["properties"]["mumei:evidence_tier_counts"]
+    assert counts["llm_hypothesis"] == 1
+    assert counts["verified_defect_evidence"] == 1
+    assert counts["environment"] == 2  # malformed-extraction + timeout
+    assert counts["unsupported_extraction"] == 1
+    assert counts["spec_quality"] == 3  # weak spec + gap + trusted atom
+    assert sum(counts.values()) == len(doc["runs"][0]["results"])
+
+
+def test_sarif_tier_does_not_alter_fingerprints_or_levels() -> None:
+    """Tier metadata is additive: the same message in either lane must keep
+    identical partialFingerprints and levels so baseline/dedup semantics
+    are undisturbed."""
+    from agent.audit_sarif import sarif_document
+
+    det = sarif_document(_tiered_result(llm=False))["runs"][0]["results"]
+    llm = sarif_document(_tiered_result(llm=True))["runs"][0]["results"]
+    key = lambda r: (r["ruleId"], r["message"]["text"])
+    det_map = {key(r): r for r in det}
+    llm_map = {key(r): r for r in llm}
+    assert det_map.keys() == llm_map.keys()
+    for k in det_map:
+        assert (
+            det_map[k]["partialFingerprints"] == llm_map[k]["partialFingerprints"]
+        )
+        assert det_map[k]["level"] == llm_map[k]["level"]
+
+
+def test_sarif_verification_violation_rule_documents_tier_span() -> None:
+    from agent.audit_sarif import sarif_document
+
+    doc = sarif_document(_tiered_result(llm=False))
+    rules = {r["id"]: r for r in doc["runs"][0]["tool"]["driver"]["rules"]}
+    assert "mumei:tier_note" in rules["mumei.audit/verification-violation"]["properties"]
+
+
+def test_sarif_directory_results_keep_per_file_llm_provenance() -> None:
+    """In a directory audit each file's extraction provenance decides its
+    own solver-row tiers — aggregation must not flatten lane provenance."""
+    from agent.audit_models import AuditDirectoryResult, AuditResult
+    from agent.audit_sarif import sarif_document
+
+    llm_file = _tiered_result(llm=True)
+    det_file = AuditResult(
+        success=False,
+        source_file="src/y.py",
+        language="python",
+        spec_extracted=True,
+        verification_violations=["counterexample {'y': 2}"],
+        spec_extraction_llm=False,
+    )
+    directory = AuditDirectoryResult(
+        success=False,
+        source_dir="src",
+        language="python",
+        file_results=[llm_file, det_file],
+    )
+
+    doc = sarif_document(directory)
+    rows = [
+        r for r in doc["runs"][0]["results"]
+        if r["ruleId"] == "mumei.audit/verification-violation"
+    ]
+    y_row = next(r for r in rows if "'y': 2" in r["message"]["text"])
+    x_row = next(r for r in rows if "'x': 1" in r["message"]["text"])
+    assert y_row["properties"]["mumei:evidence_tier"] == "verified_defect_evidence"
+    assert x_row["properties"]["mumei:evidence_tier"] == "llm_hypothesis"
