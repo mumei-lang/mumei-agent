@@ -58,9 +58,9 @@ After carrying the fixture's digest-pinned scalar struct definitions into extrac
 | proof-attempt reachable case-runs | 87/213 | **163/213** |
 | `spec_lowering_failed` | 91 | 26 |
 | capability-limited (`unverifiable`) | 11 | 0 as a separate lowering class |
-| struct-lowering failures converted to proof attempts | — | **65/91** |
+| digest-pinned struct-context lowering failures converted to proof attempts | — | **65/69** |
 
-The remaining non-reached cases are 26 `spec_lowering_failed`, 12 render failures, 11 syntactically unparseable/unknown-output cases, and 1 measurement error. This is a measurability improvement only: it does not make internal-consistency validation a correctness oracle.
+The remaining non-reached cases are 26 `spec_lowering_failed` (4 still have struct context but fail for other clause/render reasons; 22 never had struct context), 12 render failures, 11 syntactically unparseable/unknown-output cases, and 1 measurement error. This is a measurability improvement only: it does not make internal-consistency validation a correctness oracle.
 
 Corrected post-#1524 outcome tables:
 
