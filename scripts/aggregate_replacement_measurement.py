@@ -70,8 +70,11 @@ def _row_shape_valid(row: dict) -> bool:
     if terminal is not None and not isinstance(terminal, str):
         return False
     trans = row.get("validation_transitions")
-    if trans is not None and not isinstance(trans, dict):
-        return False
+    if trans is not None:
+        if not isinstance(trans, dict):
+            return False
+        if any(v is not None and not isinstance(v, str) for v in (trans.get("before"), trans.get("after"))):
+            return False
     return True
 
 
@@ -127,11 +130,14 @@ def aggregate_rows(rows: list) -> dict:
         # measurement row for iteration semantics, but the routing fields
         # are still honest evidence — count terminals/outcomes as unknown.
         if any(f not in row for f in REQUIRED_MEASUREMENT_FIELDS):
+            # a partially-specified measurement row contributes nothing to
+            # iteration/outcome aggregates — half-adopting evidence from a
+            # malformed row is fail-open
             outcome = "input_not_established"
         else:
             outcome = row["replacement_outcome"]
+            iterations_total += row["iterations"]
         outcome_dist[outcome] = outcome_dist.get(outcome, 0) + 1
-        iterations_total += row.get("iterations") or 0
 
         terminal = row.get("terminal_state")
         if terminal is None:
@@ -147,7 +153,8 @@ def aggregate_rows(rows: list) -> dict:
             reachability["not_applicable"] += 1
 
         trans = row.get("validation_transitions")
-        if trans is not None:
+        measurement_complete = all(f in row for f in REQUIRED_MEASUREMENT_FIELDS)
+        if trans is not None and measurement_complete:
             transitions_count += 1
             # copy only the transition semantics — row identity is
             # authoritative and must never be overwritten by input keys

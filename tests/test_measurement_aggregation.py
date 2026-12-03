@@ -274,3 +274,32 @@ class TestShapeValidation:
         row["validation_transitions"] = "not-a-dict"
         agg = aggregate_rows([row])
         assert agg["malformed_input_rows"] == 1  # shape-invalid, never crashes
+
+
+class TestPartialMeasurementRows:
+    def test_missing_outcome_positive_iterations_contribute_nothing(self) -> None:
+        """Rows missing one measurement field are fail-open if half-adopted."""
+        row = _row("a", iterations=3)
+        del row["replacement_outcome"]
+        agg = aggregate_rows([row])
+        assert agg["iterations_total"] == 0  # never half-adopted
+        assert agg["replacement_outcome_distribution"] == {"input_not_established": 1}
+        assert agg["replacement_outcome_distribution"].get("validated", 0) == 0
+
+    def test_missing_iterations_validated_contribute_nothing(self) -> None:
+        row = _row("a", replacement_outcome="validated")
+        del row["iterations"]
+        agg = aggregate_rows([row])
+        assert agg["iterations_total"] == 0
+        assert agg["replacement_outcome_distribution"] == {"input_not_established": 1}
+
+    def test_complete_rows_still_count(self) -> None:
+        agg = aggregate_rows([_row("a", iterations=2, replacement_outcome="validated")])
+        assert agg["iterations_total"] == 2
+        assert agg["replacement_outcome_distribution"]["validated"] == 1
+
+    def test_transitions_before_after_type_checked(self) -> None:
+        row = _row("a", validation_transitions={"before": 42, "after": "valid"})
+        assert aggregate_rows([row])["malformed_input_rows"] == 1
+        row = _row("a", validation_transitions={"before": "invalid", "after": ["valid"]})
+        assert aggregate_rows([row])["malformed_input_rows"] == 1
