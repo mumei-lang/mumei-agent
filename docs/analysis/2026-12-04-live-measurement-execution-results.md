@@ -46,11 +46,16 @@ Two runs exist; only the second is the measurement.
      `response_sha256` is null because there was no response body to
      digest. Error details are recorded only as the closed-vocabulary
      class; no response content, no credential material.
-   - 27 rows within the case cap were correctly classified
+   - Row accounting, exactly: the report's `rows` array contains the 29
+     rows processed up to the halt — ordinals 1–27 classified
      `not_applicable_no_iteration_justification` (no cost spent on them),
-     and 70 rows were not reached after the single-attempt cap halted
-     the run — they are disclosed as unreached, never as success or as
-     semantic outcomes.
+     ordinal 28 (`GO03-D06` run 1) the single `backend_failure` attempt,
+     ordinal 29 `not_attempted` (halted before it). The remaining 42
+     rows within the 71-case cap (ordinals 30–71) and all 142 rows
+     beyond the cap (ordinals 72–213 of the 213 pinned rows) are **not
+     individually enumerated in the report** — consumers must recompute
+     their existence and justification status from the pinned rows bytes.
+     None of them are success or semantic outcomes in any case.
 
 ## What this establishes
 
@@ -71,9 +76,21 @@ Two runs exist; only the second is the measurement.
   establishes only that this attempt failed at the backend boundary.
 - Nothing about correctness, quality, adoption readiness, approval, or
   semantic equivalence of anything.
-- Nothing about other rows: 8 rows within the cap were iteration-justified
-  but the approved single attempt covered only the first; the rest are
-  not measured.
+- Nothing about other rows: of the 213 pinned rows, 26 are
+  iteration-justified (8 within the 71-case cap); the approved single
+  attempt covered only the first justified row. The rest are not measured.
+
+## Known reporting limitation (not a measurement invalidation)
+
+The driver halts row enumeration at the stop point: rows after the halt
+are absent from the report rather than explicitly listed as `not_reached`.
+This is a reporting-completeness limitation of the driver/report schema,
+**not** an invalidation of the measurement — the verdict itself (one
+attempt, `backend_failure`, negative result, no capability conclusion) is
+unaffected, and the machine-generated report JSON is preserved
+byte-identical (never hand-edited). Follow-up defect: the driver should
+enumerate post-halt rows explicitly as `not_reached` so consumers need
+not recompute them from the pinned bytes.
 - The specific HTTP error cause is deliberately unrecorded (closed
   vocabulary only). Diagnosing it would require another backend call,
   which the approval does not permit.
