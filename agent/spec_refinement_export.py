@@ -333,11 +333,15 @@ def derive_transition_candidate(
         record["approval"] = approval_block
 
     validation = validate_spec_refinement(record)
-    if not validation.get("valid"):
+    # structural-validity consumption keyed on the problems list — the v0
+    # validation report's validity flag is exactly "no problems", and reading
+    # the problems directly keeps the fail-closed coupling explicit
+    validation_problems = validation.get("problems")
+    if not isinstance(validation_problems, list) or validation_problems:
         return _outcome(
             _NO_RECORD,
             ["derived record failed spec-refinement/v0 validation — publication fails closed, never published"]
-            + [f"validation: {problem}" for problem in validation.get("problems", [])],
+            + [f"validation: {problem}" for problem in validation_problems or ["validation output malformed"]],
             validation=validation,
         )
     return _outcome(_EMITTED, reasons, record=record, validation=validation)
