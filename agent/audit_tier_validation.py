@@ -26,6 +26,8 @@ TIER_VALIDATION_SCHEMA = "mumei.audit-tier-validation/v1"
 #   matrix cannot separate them by basis alone. What it CAN exclude: pure
 #   operational/spec bases laundered into defect tiers.
 # - spec_quality: spec-health, cross-validation and trusted-atom bases.
+#   ``z3-spec-health`` is the emitted basis for solver-backed spec-health
+#   diagnostics; accepting it does not promote those rows beyond spec_quality.
 # - unsupported_extraction: encoding-coverage bases.
 # - environment: operational/extraction-check bases.
 # - spec_refinement_candidate: refinement workflow bases (reserved).
@@ -36,7 +38,7 @@ TIER_BASIS_MATRIX: dict[str, frozenset[str]] = {
     "verified_defect_evidence": SOLVER_OR_DIRECT_BASES,
     "llm_hypothesis": SOLVER_OR_DIRECT_BASES,
     "spec_quality": frozenset(
-        {"spec-health", "cross-validation", "trusted-atom", "z3"}
+        {"spec-health", "z3-spec-health", "cross-validation", "trusted-atom"}
     ),
     "unsupported_extraction": frozenset(
         # coverage-limitation rows (#1601/#1604) are finite static syntax

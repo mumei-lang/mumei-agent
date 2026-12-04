@@ -68,6 +68,24 @@ severity or desirability.
 ## Boundaries
 
 No existing finding content changes; rows and fingerprints are unchanged.
-No real-lane behavior is modified: the policy block is a consumer default,
-not an enforcement mechanism. Validation never judges whether a finding is
-true — only whether the tier metadata is internally consistent.
+Validation never judges whether a finding is true — only whether the tier
+metadata is internally consistent.
+
+## Producer/consumer matrix alignment follow-up
+
+The initial validation matrix named the conceptual `spec-health` basis but
+omitted the producer's emitted `z3-spec-health` basis, so valid spec-quality
+rows failed closed as contradictory metadata. The matrix now pins the legacy
+conceptual basis and the emitted solver-backed spec-health basis under
+`spec_quality` only, and no longer accepts raw `z3` defect-evidence basis as
+spec quality. Solver-backed spec diagnostics must carry the explicit
+`z3-spec-health` basis. This does not promote spec diagnostics into defect
+evidence, does not alter row content or fingerprints, and is covered by a
+producer/consumer round-trip test plus deterministic validation-output coverage.
+
+The audit contract documentation is aligned with the merged tier-aware exit
+policy: `legacy` is the explicit pre-tier compatibility mode, while the
+default policy keeps hypotheses and diagnostics report-only rather than
+default CI failures. That policy documentation is descriptive of the existing
+implementation; this follow-up does not expand enforcement or change verdict,
+baseline, fingerprint, schema, or exit-code behavior.
