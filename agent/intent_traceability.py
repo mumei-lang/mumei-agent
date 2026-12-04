@@ -64,6 +64,25 @@ def _approval_shaped(key: str) -> bool:
     return any(fragment in lowered for fragment in APPROVAL_SHAPED_FRAGMENTS)
 
 
+
+def _approval_shaped_keys_deep(value, _depth: int = 0) -> list[str]:
+    """Recursively collect approval-shaped keys at ANY depth of a nested
+    object/list — a shallow scan is a laundering channel one level down.
+    Never raises: non-string keys are str-coerced for the fragment check,
+    depth-bounded so cyclic-shaped input cannot hang validation."""
+    found: list[str] = []
+    if _depth > 64:
+        return found
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if _approval_shaped(str(key)):
+                found.append(str(key))
+            found.extend(_approval_shaped_keys_deep(item, _depth + 1))
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            found.extend(_approval_shaped_keys_deep(item, _depth + 1))
+    return found
+
 def validate_intent_traceability(document) -> dict:
     """Validate one intent-traceability/v0 document. Fail-closed: returns a
     report whose ``problems`` list is empty only for a fully well-formed
@@ -171,10 +190,10 @@ def validate_intent_traceability(document) -> dict:
         if evidence is not None and not isinstance(evidence, dict):
             problems.append(f"{label}: implementation_evidence must be an object when present — fail closed")
         if isinstance(evidence, dict):
-            for key in sorted(k for k in evidence if _approval_shaped(str(k))):
+            for key in sorted(set(_approval_shaped_keys_deep(evidence))):
                 problems.append(
                     f"{label}: hidden approval-shaped key {key!r} inside implementation_evidence — "
-                    "approval lives only in provenance.human_approval, nested channels fail closed"
+                    "approval lives only in provenance.human_approval, nested channels fail closed at any depth"
                 )
         rows.append({"requirement_id": rid, "disposition": disposition} if _is_nonempty_str(rid) else {"disposition": disposition})
 

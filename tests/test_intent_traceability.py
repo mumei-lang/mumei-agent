@@ -431,3 +431,33 @@ class TestNeverRaises:
         assert r["schema"] == "mumei-agent.intent-traceability-validation/v0"
         assert isinstance(r["valid"], bool)
         assert isinstance(r["problems"], list)
+
+
+class TestRecursiveApprovalScan:
+    def test_nested_object_approval_key(self):
+        doc = golden()
+        doc["requirements"][0]["implementation_evidence"] = {"outer": {"approved": True}}
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("hidden approval-shaped" in p for p in r["problems"])
+
+    def test_deeply_nested_approval_key(self):
+        doc = golden()
+        doc["requirements"][0]["implementation_evidence"] = {"a": {"b": {"c": {"d": [{"signoff": "x"}]}}}}
+        assert validate(doc)["valid"] is False
+
+    def test_approval_key_inside_list_members(self):
+        doc = golden()
+        doc["requirements"][0]["implementation_evidence"] = {"runs": [{"id": 1}, {"lgtm": True}]}
+        assert validate(doc)["valid"] is False
+
+    def test_non_string_keys_in_nested_no_crash(self):
+        doc = golden()
+        doc["requirements"][0]["implementation_evidence"] = {42: {True: {"approval": 1}}, "fine": [b"x", {3.5: None}]}
+        r = validate(doc)
+        assert r["valid"] is False  # caught the deep approval key, no exception
+
+    def test_clean_nested_evidence_passes(self):
+        doc = golden()
+        doc["requirements"][0]["implementation_evidence"] = {"runs": [{"id": 1, "atoms": ["a"]}], "depth": {"x": [1, 2]}}
+        assert validate(doc)["valid"] is True
