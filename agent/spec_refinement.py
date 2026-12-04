@@ -71,6 +71,42 @@ TARGET_KINDS = ("requirement", "clause")
 
 
 
+_URI_SCHEME_RE = None  # lazily compiled
+
+
+def _valid_external_reference(value: object) -> bool:
+    """URI-shaped check for approval external_reference.
+
+    Shape only: an offline validator can never prove external existence —
+    re-fetching the reference is the consumer's responsibility. Rules:
+    http/https need a non-empty netloc; other schemes need scheme: plus a
+    non-empty path; scheme characters and whitespace fail closed.
+    """
+    import re as _re
+
+    global _URI_SCHEME_RE
+    if _URI_SCHEME_RE is None:
+        _URI_SCHEME_RE = _re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*$")
+    if not isinstance(value, str) or not value.strip():
+        return False
+    if any(c.isspace() for c in value):
+        return False
+    if ":" not in value:
+        return False
+    scheme, rest = value.split(":", 1)
+    if not _URI_SCHEME_RE.match(scheme):
+        return False
+    if scheme.lower() in ("http", "https"):
+        # netloc required: https://host/... — "//" then non-empty host
+        if not rest.startswith("//"):
+            return False
+        netloc = rest[2:].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+        return bool(netloc)
+    # custom scheme: non-empty path after the colon, e.g. review:gh/99
+    return bool(rest.strip("/"))
+
+
+
 def _scan_freeform(label: str, field: str, value, problems: list[str]) -> None:
     """Free-form detail/payload fields are approval-laundering channels at any
     depth — scan recursively, fail closed on hits and on unscanned depth."""
@@ -165,8 +201,12 @@ def validate_spec_refinement(document) -> dict:
             approval_state = approval.get("state")
             if approval_state not in APPROVAL_STATES:
                 problems.append(f"approval state {approval_state!r} outside {sorted(APPROVAL_STATES)}")
-            if not _is_nonempty_str(approval.get("external_reference")):
-                problems.append("approval without external reference — approval must be externally referenceable, absence is never approval")
+            if not _valid_external_reference(approval.get("external_reference")):
+                problems.append(
+                    "approval external reference is absent or not URI-shaped — approval must be externally "
+                    "referenceable when claimed; shape validation only, external existence is the consumer's "
+                    "re-fetch responsibility"
+                )
 
     evidence = document.get("evidence")
     evidence_count = 0

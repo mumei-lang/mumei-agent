@@ -417,3 +417,35 @@ class TestBindingIdentityOverlap:
         doc["prior_spec"] = {"artifact_id": "a"}
         doc["revised_spec"] = {"digest": "sha256:z"}
         assert validate(doc)["valid"] is True
+
+
+class TestExternalReferenceShape:
+    def _with_ref(self, ref):
+        doc = golden_strengthening()
+        doc["approval"] = {"state": "approved", "external_reference": ref}
+        return validate(doc)
+
+    def test_yes_rejected(self):
+        assert self._with_ref("yes")["valid"] is False
+
+    def test_schemeless_netloc_rejected(self):
+        assert self._with_ref("://x")["valid"] is False
+
+    def test_whitespace_inside_rejected(self):
+        assert self._with_ref("https://ex ample.com/x")["valid"] is False
+
+    def test_https_without_netloc_rejected(self):
+        assert self._with_ref("https://")["valid"] is False
+        assert self._with_ref("https:")["valid"] is False
+
+    def test_custom_scheme_empty_path_rejected(self):
+        assert self._with_ref("review:")["valid"] is False
+
+    def test_custom_scheme_valid(self):
+        assert self._with_ref("review:gh/99")["valid"] is True
+
+    def test_https_with_netloc_valid(self):
+        assert self._with_ref("https://github.com/o/r/pull/1")["valid"] is True
+
+    def test_numeric_scheme_rejected(self):
+        assert self._with_ref("1bad:x")["valid"] is False

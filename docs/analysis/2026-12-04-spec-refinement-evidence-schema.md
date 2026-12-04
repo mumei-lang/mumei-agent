@@ -66,3 +66,12 @@ claimed.
 - A fully consistent fabricated refinement passes validation. The schema
   makes specification evolution inspectable, never correct — consumer-side
   independent re-derivation remains necessary.
+
+## approval external_reference shape validation
+
+`approval.external_reference` must be URI-shaped: `http`/`https` require a
+non-empty netloc, custom schemes require `scheme:` plus a non-empty path
+(e.g. `review:gh/99`). Scheme character rules and whitespace fail closed.
+This validates **shape only** — an offline validator can never prove the
+reference exists or resolves; re-fetching and verifying the external
+reference remains the consumer's responsibility.
