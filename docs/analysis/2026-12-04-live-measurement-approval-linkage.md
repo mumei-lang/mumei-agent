@@ -1,0 +1,58 @@
+# Live measurement approval linkage and execution preparation (2026-12-04, #1623)
+
+## Approval verification chain
+
+The externally recorded approval is the GitHub issue comment
+`https://github.com/mumei-lang/mumei-agent/issues/1623#issuecomment-7406713419`
+by `AkiraTamai`. The exact artifact bytes are defined as the comment `body`
+string UTF-8 encoded with no added trailing newline; those bytes are vendored
+verbatim at `docs/approval/live-backend-measurement-approval.json`
+(sha256 `65a089b9f9b2d86f98634cdd5a63166d24d1a7d334219308dc47c9ad0be649bd` —
+independently re-fetched and digest-verified).
+
+Verified before execution, fail-closed, machine-checked:
+
+1. the approval artifact digest-matches the registered `approval_artifact_ref`;
+2. **registration linkage** (`verify_approval_linkage` hardening): the approval
+   JSON's `registration_sha256` equals the sha256 of the exact pre-approval
+   registration bytes (`621b59d0…`, vendored at
+   `docs/approval/live-backend-preregistration-exact-identity-pinned.json`),
+   and the approved registration differs from those bytes only in the three
+   transition keys (`registration_status` / `execution_permitted` /
+   `approval_artifact_ref`). An approval issued for a different or mutated
+   registration — changed cost controls, input digests, backend identity,
+   stop policy — can never be reused;
+3. cost envelope correspondence: the approval's `cost_limits` match the
+   registration exactly (ceiling $5.00, 1 attempt, 1 iteration per case,
+   ≤71 cases, 4096 max tokens per attempt, $0.05 conservative per-attempt
+   upper bound);
+4. backend identity correspondence: approval `openai` / `gpt-6-luna` matches
+   the registration exactly;
+5. input digests verify byte-for-byte before any network access (driver);
+6. deterministic fixture controls must match before interpretation (driver).
+
+## What the execution is
+
+One single-step measurement run, outside CI, within the approved envelope:
+at most 1 transport attempt total (the approved `max_attempts` is 1), worst-case
+cost bounded pre-attempt by the conservative upper bound. Only
+iteration-justified rows are replacement candidates — non-justified rows are
+never attempted. Raw prompts/responses/credentials are never persisted;
+responses are recorded as digests plus classification. Backend failure,
+malformed output, no-output and negative outcomes publish at full prominence.
+
+## What it never establishes
+
+Live output is untrusted draft bytes only — never evidence, approval,
+correctness, adequacy, defect proof, detection, rejection, or semantic
+equivalence. A validated replacement reaching the validation path is routing
+evidence at most; routing to review is not detection. There is no
+acceptance-rate target, and nothing is re-tuned after seeing results without
+a fresh pre-registration.
+
+## Credential handling
+
+The execution reads `OPENAI_API_KEY`/`LLM_API_KEY` from the environment at
+runtime; the value is never printed, logged, persisted, or written to any
+artifact — only whether a credential is set. Endpoint URLs are printed
+without userinfo/query/fragment.

@@ -1,0 +1,27 @@
+{
+  "schema": "mumei-agent.live-backend-measurement-approval/v0",
+  "registration_sha256": "621b59d0586165f84dcddb21b1eb5061c32e04c5b1244eefe4d5900bf6c365f9",
+  "approval": "approve_network_and_cost_use",
+  "scope": "one single-step live-backend measurement run outside CI for mumei-agent#1623",
+  "backend": {
+    "provider": "openai",
+    "model": "gpt-6-luna",
+    "network_used": true
+  },
+  "cost_limits": {
+    "estimated_cost_ceiling_usd": 5.0,
+    "max_attempts": 1,
+    "max_iterations_per_case": 1,
+    "max_total_cases": 71,
+    "max_tokens_per_attempt": 4096,
+    "conservative_cost_upper_bound_per_attempt_usd": 0.05
+  },
+  "constraints": [
+    "no CI execution",
+    "no credential values or raw prompts/responses in artifacts or logs",
+    "deterministic fixture controls required before interpretation",
+    "negative results published at full prominence",
+    "live output remains untrusted draft bytes only"
+  ],
+  "honesty_boundary": "live LLM output is untrusted draft bytes only — never evidence, approval, correctness, adequacy, defect proof, detection, rejection, or semantic equivalence; routing to review is not detection; no acceptance-rate target is a gate"
+}

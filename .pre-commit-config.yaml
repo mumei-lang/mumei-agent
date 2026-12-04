@@ -6,7 +6,9 @@ repos:
       - id: end-of-file-fixer
         # Generated artifacts (reports/, forge_log.json) are not hand-edited;
         # rewriting 1k+ report files on --all-files churns the tree.
-        exclude: '^(reports/|forge_log\.json$)'
+        # docs/approval/live-backend-measurement-approval.json is vendored exact
+        # digest-bound bytes — newline normalization would corrupt the pin.
+        exclude: '^(reports/|forge_log\.json$|docs/approval/live-backend-measurement-approval\.json$)'
       - id: trailing-whitespace
         exclude: '^reports/'
 

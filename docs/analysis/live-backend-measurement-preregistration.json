@@ -1,5 +1,8 @@
 {
-  "approval_artifact_ref": null,
+  "approval_artifact_ref": {
+    "path": "https://github.com/mumei-lang/mumei-agent/issues/1623#issuecomment-7406713419",
+    "sha256": "65a089b9f9b2d86f98634cdd5a63166d24d1a7d334219308dc47c9ad0be649bd"
+  },
   "backend": {
     "kind": "llm",
     "model": "gpt-6-luna",
@@ -22,7 +25,7 @@
     "max_tokens_per_attempt": 4096
   },
   "created_at": "2026-12-04T08:20:13Z",
-  "execution_permitted": false,
+  "execution_permitted": true,
   "go_no_go_prerequisites": [
     "witness/spec-only vacuity design blocker resolved \u2014 the measurement must exercise a meaningful production path rather than mostly failing at the known render wall",
     "explicit user approval of network access and cost use recorded in an external approval artifact referenced by digest-bound approval_artifact_ref",
@@ -57,7 +60,7 @@
     "backend responses are recorded as digests plus classification, never as raw text containing potentially sensitive content",
     "checkout-local paths are redacted from anything model-bound or published"
   ],
-  "registration_status": "exact_identity_pinned",
+  "registration_status": "approved_for_execution",
   "schema": "mumei-agent.live-backend-measurement-preregistration/v1",
   "stop_policy": "single_step"
 }

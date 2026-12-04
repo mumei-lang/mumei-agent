@@ -93,6 +93,77 @@ def check_execution_gates(registration: object, approval_artifact_bytes: bytes |
     return problems
 
 
+
+APPROVAL_SCHEMA = "mumei-agent.live-backend-measurement-approval/v0"
+
+# exact fields an approval transition may mutate — anything else changing
+# between the pre-approval and approved registrations means the approval is
+# being laundered into a different measurement
+APPROVAL_TRANSITION_KEYS = frozenset({"registration_status", "execution_permitted", "approval_artifact_ref"})
+
+
+def verify_approval_linkage(
+    *,
+    approval_artifact_bytes: bytes,
+    pre_approval_registration_bytes: bytes,
+    approved_registration: dict,
+) -> list[str]:
+    """Machine-verify that an approval artifact applies to THIS registration.
+
+    The driver core verifies only the approval artifact digest — without this
+    linkage check, an approval issued for one registration could be reused
+    for a mutated measurement. Fail-closed rules:
+
+    - approval bytes parse as a live-backend-measurement-approval/v0 object;
+    - its registration_sha256 is a well-formed lowercase sha256 and matches
+      the exact pre-approval registration bytes;
+    - the approved registration differs from the pre-approval registration
+      only in the three approval-transition keys (status/permission/ref) —
+      mutated measurement parameters, backend identity, cost controls, input
+      digests, or stop policy invalidate the linkage;
+    - the approved registration's approval_artifact_ref digest-matches the
+      presented approval bytes.
+    """
+    problems: list[str] = []
+    try:
+        approval = json.loads(approval_artifact_bytes)
+    except ValueError:
+        return ["approval artifact bytes are not valid JSON — linkage unverifiable"]
+    if not isinstance(approval, dict) or approval.get("schema") != APPROVAL_SCHEMA:
+        return [f"approval artifact schema must be {APPROVAL_SCHEMA}"]
+    reg_pin = approval.get("registration_sha256")
+    if not _pin_ok(reg_pin):
+        return ["approval registration_sha256 missing or malformed — the approved object is not machine-identifiable"]
+    actual_pre = sha256_hex(pre_approval_registration_bytes)
+    if reg_pin != actual_pre:
+        problems.append(
+            "approval registration_sha256 does not match the pre-approval registration bytes — "
+            "this approval was issued for a different registration and cannot be reused"
+        )
+    try:
+        pre_registration = json.loads(pre_approval_registration_bytes)
+    except ValueError:
+        return problems + ["pre-approval registration bytes are not valid JSON — linkage unverifiable"]
+    if isinstance(pre_registration, dict) and isinstance(approved_registration, dict):
+        keys = set(pre_registration) | set(approved_registration)
+        mutated = sorted(k for k in keys if pre_registration.get(k) != approved_registration.get(k))
+        unexpected = [k for k in mutated if k not in APPROVAL_TRANSITION_KEYS]
+        if unexpected:
+            problems.append(
+                f"approved registration mutates non-transition fields {unexpected} — "
+                "an approval never carries over to a changed measurement"
+            )
+        if approved_registration.get("registration_status") != "approved_for_execution":
+            problems.append("approved registration does not assert approved_for_execution")
+        ref = approved_registration.get("approval_artifact_ref")
+        if not isinstance(ref, dict) or ref.get("sha256") != sha256_hex(approval_artifact_bytes):
+            problems.append("approved registration approval_artifact_ref does not digest-bind the presented approval bytes")
+    else:
+        problems.append("registration objects malformed — linkage unverifiable")
+    return problems
+
+
+
 def load_control_entries(control_fixture_bytes: bytes) -> tuple[list[dict] | None, str | None]:
     """Fail-closed control fixture load: entries carry atoms plus expected
     validation statuses so a control mismatch is machine-detectable."""
@@ -254,6 +325,14 @@ def run_live_measurement(
             "attempts": [],
             "iterations": 0,
         }
+        if not row.get("iteration_justified"):
+            # the pre-registered measurement replaces only iteration-justified
+            # rows — a non-justified row is not a replacement candidate and
+            # attempting it would spend bounded cost outside the registered
+            # measurement semantics
+            entry["classification"] = "not_applicable_no_iteration_justification"
+            rows_out.append(entry)
+            continue
         for _iteration in range(max_iterations):
             if attempt_count >= max_attempts:
                 halted_reason = "max_attempts_reached"
