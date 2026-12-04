@@ -65,23 +65,30 @@ def _approval_shaped(key: str) -> bool:
 
 
 
-def _approval_shaped_keys_deep(value, _depth: int = 0) -> list[str]:
+def _approval_shaped_keys_deep(value, _depth: int = 0) -> tuple[list[str], bool]:
     """Recursively collect approval-shaped keys at ANY depth of a nested
     object/list — a shallow scan is a laundering channel one level down.
-    Never raises: non-string keys are str-coerced for the fragment check,
-    depth-bounded so cyclic-shaped input cannot hang validation."""
-    found: list[str] = []
+    Never raises: non-string keys are str-coerced for the fragment check.
+    Returns (keys, depth_cap_reached) — hitting the depth cap is never
+    silent: the caller must treat it as a validation problem, because
+    anything below the cap is unscanned."""
     if _depth > 64:
-        return found
+        return [], True
+    found: list[str] = []
+    capped = False
     if isinstance(value, dict):
         for key, item in value.items():
             if _approval_shaped(str(key)):
                 found.append(str(key))
-            found.extend(_approval_shaped_keys_deep(item, _depth + 1))
+            sub_keys, sub_capped = _approval_shaped_keys_deep(item, _depth + 1)
+            found.extend(sub_keys)
+            capped = capped or sub_capped
     elif isinstance(value, (list, tuple)):
         for item in value:
-            found.extend(_approval_shaped_keys_deep(item, _depth + 1))
-    return found
+            sub_keys, sub_capped = _approval_shaped_keys_deep(item, _depth + 1)
+            found.extend(sub_keys)
+            capped = capped or sub_capped
+    return found, capped
 
 def validate_intent_traceability(document) -> dict:
     """Validate one intent-traceability/v0 document. Fail-closed: returns a
@@ -190,10 +197,15 @@ def validate_intent_traceability(document) -> dict:
         if evidence is not None and not isinstance(evidence, dict):
             problems.append(f"{label}: implementation_evidence must be an object when present — fail closed")
         if isinstance(evidence, dict):
-            for key in sorted(set(_approval_shaped_keys_deep(evidence))):
+            deep_keys, depth_capped = _approval_shaped_keys_deep(evidence)
+            for key in sorted(set(deep_keys)):
                 problems.append(
                     f"{label}: hidden approval-shaped key {key!r} inside implementation_evidence — "
                     "approval lives only in provenance.human_approval, nested channels fail closed at any depth"
+                )
+            if depth_capped:
+                problems.append(
+                    f"{label}: implementation_evidence exceeds the scan depth bound — unscanned depth is never silent, fail closed"
                 )
         rows.append({"requirement_id": rid, "disposition": disposition} if _is_nonempty_str(rid) else {"disposition": disposition})
 

@@ -461,3 +461,39 @@ class TestRecursiveApprovalScan:
         doc = golden()
         doc["requirements"][0]["implementation_evidence"] = {"runs": [{"id": 1, "atoms": ["a"]}], "depth": {"x": [1, 2]}}
         assert validate(doc)["valid"] is True
+
+
+class TestDepthCapHonesty:
+    def _deeply_nested(self, depth: int, leaf_key: str = "approved") -> dict:
+        node = {leaf_key: True}
+        for _ in range(depth):
+            node = {"x": node}
+        return node
+
+    def test_depth_beyond_cap_is_fail_closed_not_silent(self):
+        doc = golden()
+        doc["requirements"][0]["implementation_evidence"] = self._deeply_nested(70)
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("scan depth bound" in p for p in r["problems"])
+
+    def test_depth_within_cap_scans_key(self):
+        doc = golden()
+        doc["requirements"][0]["implementation_evidence"] = self._deeply_nested(30)
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("hidden approval-shaped" in p for p in r["problems"])
+
+    def test_depth_cap_without_approval_key_still_fails(self):
+        # even with NO approval-shaped key anywhere, unscanned depth is a
+        # problem — the scan cannot vouch for what it did not reach
+        doc = golden()
+        doc["requirements"][0]["implementation_evidence"] = self._deeply_nested(70, leaf_key="benign")
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("scan depth bound" in p for p in r["problems"])
+
+    def test_deeply_nested_no_crash(self):
+        doc = golden()
+        doc["requirements"][0]["implementation_evidence"] = self._deeply_nested(500, leaf_key="benign")
+        validate(doc)  # must not raise
