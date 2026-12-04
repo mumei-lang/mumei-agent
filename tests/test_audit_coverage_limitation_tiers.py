@@ -147,3 +147,41 @@ class TestConsumerWordingHonesty:
     def test_row_message_names_pattern(self):
         row = coverage_rows(mk(findings_cov=[VALID_ROW]))[0]
         assert "python_eafp_exception_flow" in row["message"]
+
+
+class TestTierValidationBoundaryIntegration:
+    """blocking regression: projected rows must pass the #1600 pinned
+    tier/basis matrix — contradictory tier metadata never validates."""
+
+    def test_projected_row_passes_validate_finding_row(self):
+        from agent.audit_tier_validation import validate_finding_row
+
+        row = coverage_rows(mk(findings_cov=[VALID_ROW]))[0]
+        problems = validate_finding_row(row)
+        assert problems == [], problems
+
+    def test_malformed_projection_also_tier_valid(self):
+        from agent.audit_tier_validation import validate_finding_row
+
+        row = coverage_rows(mk(findings_cov=[{"schema": "wrong"}]))[0]
+        assert validate_finding_row(row) == []
+
+    def test_all_rows_validate_in_report(self):
+        from agent.audit_tier_validation import validate_finding_row
+
+        result = mk(findings_cov=[VALID_ROW], violations=["z3 contradiction"], status="refuted")
+        problems = [p for row in build_file_findings(result) for p in validate_finding_row(row)]
+        assert problems == [], problems
+
+
+class TestShapeCompleteness:
+    def test_string_line_invalid(self):
+        assert not _coverage_row_valid(dict(VALID_ROW, line="3"))
+
+    def test_missing_never_text_invalid(self):
+        row = dict(VALID_ROW)
+        row["never"] = 42
+        assert not _coverage_row_valid(row)
+
+    def test_null_line_valid(self):
+        assert _coverage_row_valid(dict(VALID_ROW, line=None))

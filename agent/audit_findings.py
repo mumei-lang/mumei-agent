@@ -93,7 +93,13 @@ def _coverage_row_valid(cov: object) -> bool:
         return False
     if cov.get("evidence_class") != "finite_static_observation":
         return False
-    return isinstance(cov.get("detail"), str) and isinstance(cov.get("not_established"), str)
+    if cov.get("line") is not None and not isinstance(cov.get("line"), int):
+        return False
+    return (
+        isinstance(cov.get("detail"), str)
+        and isinstance(cov.get("not_established"), str)
+        and isinstance(cov.get("never"), str)
+    )
 
 
 def build_file_findings(result: AuditResult) -> list[dict]:
