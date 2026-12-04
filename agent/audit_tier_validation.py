@@ -38,7 +38,12 @@ TIER_BASIS_MATRIX: dict[str, frozenset[str]] = {
     "spec_quality": frozenset(
         {"spec-health", "cross-validation", "trusted-atom", "z3"}
     ),
-    "unsupported_extraction": frozenset({"mumei-encoding"}),
+    "unsupported_extraction": frozenset(
+        # coverage-limitation rows (#1601/#1604) are finite static syntax
+        # observations whose extraction coverage is limited — honestly
+        # observed, never mumei-encoding artifacts
+        {"mumei-encoding", "finite-static-observation"}
+    ),
     "environment": frozenset(
         {"operational", "deterministic-extraction-check"}
     ),

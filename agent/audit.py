@@ -736,6 +736,11 @@ class AuditPipeline:
             native_replays=native_replays,
             scheduled_verification=scheduled_document,
             scheduled_verification_check=scheduled_check,
+            coverage_limitations=(
+                list(foreign_result.get("coverage_limitations") or [])
+                if isinstance(foreign_result, dict)
+                else []
+            ),
         )
         if auto_migrate or auto_heal:
             # #1508: discovery is no longer defect-triggered only. Defect-driven

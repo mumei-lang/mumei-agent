@@ -60,6 +60,10 @@ class AuditResult:
     finding_counts: dict[str, int] = field(default_factory=dict)
     # Additive machine-readable projections derived from the fixed audit keys.
     findings: list[dict] = field(default_factory=list, kw_only=True)
+    # additive report-only coverage limitation rows from adoption edge-pattern
+    # scanning (#1601/#1604): finite static observations of source syntax —
+    # never defects, never acceptance, never CI-failing evidence
+    coverage_limitations: list[dict] = field(default_factory=list, kw_only=True)
     triage: dict = field(default_factory=dict, kw_only=True)
     # at the time this result finalized — additive observability for consumer
     # cost estimation. Token counts only, never prices: consumers multiply by
