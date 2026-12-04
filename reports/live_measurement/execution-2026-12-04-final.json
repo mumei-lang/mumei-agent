@@ -1,0 +1,337 @@
+{
+  "boundary": "live backend output is untrusted draft bytes only \u2014 this report is never evidence, approval, correctness, adequacy, defect proof, detection, rejection, or semantic equivalence; negative and backend-failure outcomes are published at full prominence",
+  "executed": true,
+  "execution_window": {
+    "finished_at": "2026-12-04T09:59:26Z",
+    "started_at": "2026-12-04T09:59:26Z"
+  },
+  "measurement": {
+    "attempt_count": 1,
+    "backend": {
+      "model": "gpt-6-luna",
+      "provider": "openai"
+    },
+    "boundary": "live backend output is untrusted draft bytes only \u2014 these results are never evidence, approval, correctness, adequacy, defect proof, detection, rejection, or semantic equivalence; routing to review is not detection; negative results do not establish that replacement iteration does or does not work",
+    "classification_counts": {
+      "backend_failure": 1
+    },
+    "control": {
+      "control_integrity": "matched",
+      "entries": [
+        {
+          "control_matched": true,
+          "expected_statuses": [
+            "valid"
+          ],
+          "id": "GO03-D06",
+          "observed_statuses": [
+            "valid"
+          ],
+          "run": 1,
+          "timestamp": "2026-12-04T09:59:26Z"
+        },
+        {
+          "control_matched": true,
+          "expected_statuses": [
+            "valid"
+          ],
+          "id": "GO03-D06",
+          "observed_statuses": [
+            "valid"
+          ],
+          "run": 2,
+          "timestamp": "2026-12-04T09:59:26Z"
+        },
+        {
+          "control_matched": true,
+          "expected_statuses": [
+            "valid"
+          ],
+          "id": "GO03-D06",
+          "observed_statuses": [
+            "valid"
+          ],
+          "run": 3,
+          "timestamp": "2026-12-04T09:59:26Z"
+        }
+      ],
+      "mismatches": 0
+    },
+    "cost_ceiling_usd": 5.0,
+    "cumulative_cost_upper_bound_usd": 0.05,
+    "halted_reason": "max_attempts_reached",
+    "honesty_boundary": "live LLM output is untrusted draft bytes only \u2014 never evidence, approval, correctness, adequacy, defect proof, detection, rejection, or semantic equivalence; routing to review is not detection; no acceptance-rate target is a gate",
+    "negative_results": [
+      "zero rows produced a validated replacement \u2014 a negative measurement outcome published at full prominence",
+      "backend non-semantic outcomes: backend_failure=1, malformed_or_schema_invalid_output=0, backend_no_output=0 \u2014 published at full prominence, never hidden"
+    ],
+    "overall": "executed",
+    "provenance": {
+      "approval_artifact_ref": {
+        "path": "https://github.com/mumei-lang/mumei-agent/issues/1623#issuecomment-7406713419",
+        "sha256": "65a089b9f9b2d86f98634cdd5a63166d24d1a7d334219308dc47c9ad0be649bd"
+      },
+      "classification_meaning": "validated means schema-validatable output only (production extract_draft_bytes shape) \u2014 never semantic correctness, approval, adequacy, or evidence; validation statuses are recorded separately",
+      "input_digests": {
+        "benchmark_fixture": "5f32710cb40d5b99d404fa4922fc760759488d0e7d2acbbf75c00f36e975329e",
+        "control_fixture": "e3c297f511888571b924e3110aa7aef998ce5b9b30f95909f56ef7d89c1d35f7",
+        "rows": "811a397ed8a9c61cda3163e7f11c2ad948b4420906f9dd3db76d5152620fc9d2"
+      },
+      "model": "gpt-6-luna",
+      "provider": "openai",
+      "recording": "responses recorded as digests plus classification \u2014 raw responses and prompts are never persisted"
+    },
+    "rows": [
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D02",
+        "iterations": 0,
+        "run": 1
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D02",
+        "iterations": 0,
+        "run": 2
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D02",
+        "iterations": 0,
+        "run": 3
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D03",
+        "iterations": 0,
+        "run": 1
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D03",
+        "iterations": 0,
+        "run": 2
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D03",
+        "iterations": 0,
+        "run": 3
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D04",
+        "iterations": 0,
+        "run": 1
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D04",
+        "iterations": 0,
+        "run": 2
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D04",
+        "iterations": 0,
+        "run": 3
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D05",
+        "iterations": 0,
+        "run": 1
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D05",
+        "iterations": 0,
+        "run": 2
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D05",
+        "iterations": 0,
+        "run": 3
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D06",
+        "iterations": 0,
+        "run": 1
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D06",
+        "iterations": 0,
+        "run": 2
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D06",
+        "iterations": 0,
+        "run": 3
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D07",
+        "iterations": 0,
+        "run": 1
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D07",
+        "iterations": 0,
+        "run": 2
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO01-D07",
+        "iterations": 0,
+        "run": 3
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO02-D01",
+        "iterations": 0,
+        "run": 1
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO02-D01",
+        "iterations": 0,
+        "run": 2
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO02-D01",
+        "iterations": 0,
+        "run": 3
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO02-D02",
+        "iterations": 0,
+        "run": 1
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO02-D02",
+        "iterations": 0,
+        "run": 2
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO02-D02",
+        "iterations": 0,
+        "run": 3
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO02-D03",
+        "iterations": 0,
+        "run": 1
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO02-D03",
+        "iterations": 0,
+        "run": 2
+      },
+      {
+        "attempts": [],
+        "classification": "not_applicable_no_iteration_justification",
+        "id": "GO02-D03",
+        "iterations": 0,
+        "run": 3
+      },
+      {
+        "attempts": [
+          {
+            "classification": "backend_failure",
+            "conservative_cost_upper_bound_usd": 0.05,
+            "cumulative_cost_upper_bound_usd": 0.05,
+            "error_kind": "http_error",
+            "prompt_provenance": {
+              "construction": "agent.draft_replacement_input.build_replacement_input canonical artifact \u2014 production replacement-input path; draft atoms deterministically normalized to the production name-keyed schema (function copied to name verbatim)",
+              "content_note": "prompt content derives exclusively from committed public benchmark fixture and machine artifacts",
+              "draft_sha256": "4aee7bc9314f7f4413322f993e7391762793076681988820f7e97e711d16a021",
+              "draft_source": "digest-pinned benchmark fixture case",
+              "evidence": {
+                "spec_validation": {
+                  "path": "artifacts/replacement_measurement/validation_v0/GO03-D06_run1.json",
+                  "sha256": "f1d21bae71bf895837ba9746102eb25c2fd8930127d2ebc336ec1134e9105d18"
+                },
+                "v0_candidates": {
+                  "path": "candidates_v0/GO03-D06_run1.json",
+                  "sha256": "cbfce076b5474e8eeffa1537c5e5d9cee3ddc1c280e051ddd79fe06e98894d46"
+                }
+              },
+              "prompt_sha256": "a827a985082caa08396f7b659dc2819f4f98184d47b24f0d776187ce3e52f4c4"
+            },
+            "prompt_sha256": "a827a985082caa08396f7b659dc2819f4f98184d47b24f0d776187ce3e52f4c4",
+            "response_sha256": null,
+            "timestamp": "2026-12-04T09:59:26Z"
+          }
+        ],
+        "classification": "backend_failure",
+        "id": "GO03-D06",
+        "iterations": 0,
+        "run": 1
+      },
+      {
+        "attempts": [],
+        "classification": "not_attempted",
+        "id": "GO03-D06",
+        "iterations": 0,
+        "run": 2
+      }
+    ],
+    "rows_beyond_max_cases_cap": 142,
+    "rows_not_reached": 70,
+    "schema": "mumei-agent.live-backend-measurement/v1",
+    "transport_calls": 1,
+    "validated_rows": 0
+  },
+  "schema": "mumei-agent.live-backend-measurement-execution/v1",
+  "verification": {
+    "approval_artifact_sha256": "65a089b9f9b2d86f98634cdd5a63166d24d1a7d334219308dc47c9ad0be649bd",
+    "approval_registration_linkage": "verified",
+    "backend_identity_correspondence": "verified",
+    "cost_envelope_correspondence": "verified",
+    "credential_present": true,
+    "execution_provenance": {
+      "commit_sha": "2348203db19c44b9d58d5a2ca36a40c260588fe3",
+      "note": "content never recorded \u2014 state classification only; measurement semantics depend on the exact code revision",
+      "working_tree": "clean"
+    },
+    "pre_approval_registration_sha256": "621b59d0586165f84dcddb21b1eb5061c32e04c5b1244eefe4d5900bf6c365f9",
+    "registration_sha256": "ef5222d391814ca1ff21b3ec93716f053980d9cea0730aaa55729ef990232494"
+  }
+}
