@@ -259,24 +259,18 @@ def classify_guarded(token: str, line: str) -> tuple:
         return hit, CLASSIFICATION_REASONS.get(hit, "")
     if norm.startswith("#"):
         # pure comment line: the negation must live inside the comment text
-        # itself — word-boundary scoped, never substring collisions
+        # itself — word-boundary scoped, never substring collisions. Comments
+        # are documentation prose, not claim surfaces, so a visibly negated
+        # comment is legitimate context.
         if _word_boundary_marker_present(norm):
             return "negated_or_ceiling", "visibly negated comment line (word-boundary)"
         return "ambiguous", ""
-    code = _strip_comment(norm)
-    # key-position occurrences are claim surfaces — no fallback at all
-    if re.search(rf'["\']{re.escape(token)}["\']\s*:', code):
-        return "ambiguous", ""
-    # value-producing occurrences are claim surfaces: the token literal is
-    # being assigned, returned, yielded or emitted as a dict value, so a
-    # negation anywhere else in the line cannot scope over it — incidental
-    # negation must never launder a produced claim (mumei-agent#1612 review)
-    for m in re.finditer(rf'["\']{re.escape(token)}["\']', code):
-        prefix = code[: m.start()].rstrip()
-        if re.search(r"(?<![=!<>:])=(?!=)$", prefix) or re.search(r"(?:\breturn|\byield|:)$", prefix):
-            return "ambiguous", ""
-    if _word_boundary_marker_present(code):
-        return "negated_or_ceiling", "visibly negated / ceiling context (comment-stripped, word-boundary)"
+    # code lines never ride a negation fallback (mumei-agent#1612 review):
+    # line-based scanning cannot enumerate every value-producing position —
+    # nested conditionals, containers, call arguments and print/log emission
+    # all produce claim-shaped values that incidental negation elsewhere in
+    # the line can never scope over. exact reviewed classification is
+    # required for every code-line occurrence.
     return "ambiguous", ""
 
 

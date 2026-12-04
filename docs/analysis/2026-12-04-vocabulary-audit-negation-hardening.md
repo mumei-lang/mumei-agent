@@ -54,3 +54,22 @@ was producing claim-shaped literals through the fallback.
 Known pre-existing blind spots (unchanged by this work, separate candidates):
 keyword-argument positions, string concatenation building verdict text, and
 unquoted prose occurrences are outside the quoted-token scan entirely.
+
+
+## Final form (review round 3 — code-line fallback abolished)
+
+Positional analysis cannot enumerate value-producing positions on a
+line-based scanner: nested conditionals (`outcome = ("correct" if ...)`),
+containers (`return ["correct" if ...]`), emission (`print("correct")`),
+and call arguments (`str("correct")`) all produce claim-shaped values that
+incidental negation never scopes over. Rather than playing regex whack-a-mole
+against Python syntax, the code-line negation fallback is **abolished**:
+every code-line occurrence of a guarded token now requires an exact reviewed
+allowlist entry, or it is ambiguous and fails the audit.
+
+Verified zero fallout: the repo audit passes unchanged (262 modules, 111
+artifacts) because every live occurrence was already exactly reviewed or sits
+in negated comment prose — confirming the fallback was audit slack, not a
+load-bearing classification. Pure comment lines keep the word-boundary
+negated-prose classification: comments are documentation context, not claim
+surfaces.

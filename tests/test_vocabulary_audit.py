@@ -174,11 +174,14 @@ class TestTautologyResistance:
         cls2, _ = audit_vocabulary.classify_guarded("correctness", '"correctness",')
         assert cls2 == "ambiguous"
 
-    def test_negated_lines_still_classify_without_allowlist(self) -> None:
-        # genuinely negated reading positions still classify without an
-        # allowlist entry; value-producing positions never do (#1610)
+    def test_code_line_negation_fallback_abolished(self) -> None:
+        # code lines never ride a negation fallback — exact review is
+        # required even for genuinely negated reading positions (#1612);
+        # only pure comment prose negation classifies without the allowlist
         cls, _ = audit_vocabulary.classify_guarded("vacuous", 'if "vacuous" not in emitted_statuses:')
-        assert cls == "negated_or_ceiling"
+        assert cls == "ambiguous"
+        cls2, _ = audit_vocabulary.classify_guarded("vacuous", '# "vacuous" is never a positive verdict here')
+        assert cls2 == "negated_or_ceiling"
 
     def test_allowlist_has_no_tautological_keys(self) -> None:
         # every allowlist entry is an exact normalized line — no regex metacharacter patterns
@@ -198,6 +201,18 @@ class TestNegationFallbackHardening:
         sys.path.insert(0, str(P(__file__).resolve().parents[1] / "scripts"))
         import audit_vocabulary as av
         return av.classify_guarded(token, line)[0]
+
+    def test_attack_nested_conditional_production_fails(self):
+        assert self._cls("correct", 'outcome = ("correct" if not errors else "failed")') == "ambiguous"
+
+    def test_attack_container_return_production_fails(self):
+        assert self._cls("correct", 'return ["correct" if not errors else "failed"]') == "ambiguous"
+
+    def test_attack_print_emission_fails(self):
+        assert self._cls("correct", 'print("correct") if not errors else None') == "ambiguous"
+
+    def test_attack_call_argument_production_fails(self):
+        assert self._cls("correct", 'outcome = str("correct") if not errors else "failed"') == "ambiguous"
 
     def test_attack_never_comment_neutralization_fails(self):
         line = '"correctness": "established",  # never asserted by this pipeline'
@@ -225,9 +240,11 @@ class TestNegationFallbackHardening:
         line = '# "correctness" is never established by iteration evidence'
         assert self._cls("correctness", line) == "negated_or_ceiling"
 
-    def test_genuine_negated_code_line_passes(self):
+    def test_negated_code_string_still_needs_exact_review(self):
+        # even a sentence-string in code is a producing surface — prose
+        # negation inside a produced string never substitutes for review
         line = 'note = "correctness cannot be asserted here"'
-        assert self._cls("correctness", line) == "negated_or_ceiling"
+        assert self._cls("correctness", line) == "ambiguous"
 
     def test_exact_allowlist_hit_passes(self):
         line = '"correctness",  # prohibited claim — never assertable by iteration evidence'
@@ -276,9 +293,12 @@ class TestNegationFallbackHardening:
         line = 'entry = {"status": "correct", "note": "never wrong"}'
         assert self._cls("correct", line) == "ambiguous"
 
-    def test_reading_positions_still_pass_with_scoped_negation(self):
-        assert self._cls("verified", 'if result.verification_status not in {"refuted", "verified"}:') == "negated_or_ceiling"
-        assert self._cls("verified", 'if not result.get("verified") or not result.get("code"):') == "negated_or_ceiling"
+    def test_code_lines_never_fall_back_even_reading_positions(self):
+        # #1612 review round 2: nested/output positions made positional
+        # analysis unenumerable, so the code-line fallback is abolished —
+        # even membership-reading occurrences require exact review
+        assert self._cls("correct", 'if "correct" not in emitted_statuses:') == "ambiguous"
+        assert self._cls("correct", 'if not result.get("correct"):') == "ambiguous"
 
     def test_comparison_position_without_negation_needs_review(self):
         # a bare comparison read carries no negation scope — the fallback
@@ -287,9 +307,9 @@ class TestNegationFallbackHardening:
         assert self._cls("correct", 'if verdict != "correct":') == "ambiguous"
         assert self._cls("correct", 'if verdict != "correct":  # never final') == "ambiguous"
 
-    def test_enumeration_vocabulary_unaffected(self):
-        line = 'STATUSES = ("valid", "warning", "invalid", "unknown", "not_checkable")'
-        assert self._cls("valid", line) == "negated_or_ceiling"
+    def test_enumeration_vocabulary_needs_exact_review_too(self):
+        line = 'STATUSES = ("valid", "warning", "invalid", "unknown")'
+        assert self._cls("valid", line) == "ambiguous"
 
     def test_repo_audit_passes_post_hardening(self):
         import subprocess
