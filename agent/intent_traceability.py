@@ -21,6 +21,8 @@ Boundary discipline (pinned, fail-closed):
 """
 from __future__ import annotations
 
+import re as _re
+
 TRACEABILITY_SCHEMA = "mumei-agent.intent-traceability/v0"
 
 DISPOSITIONS = ("formalized", "unformalized", "rejected")
@@ -57,6 +59,39 @@ APPROVAL_SHAPED_FRAGMENTS = ("approv", "signoff", "sign_off", "accept", "lgtm", 
 
 def _is_nonempty_str(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
+
+
+_URI_SCHEME = _re.compile(r"^[a-z][a-z0-9+.-]*$")
+
+
+def _is_reference_shaped_uri(value) -> bool:
+    """URI-shaped external reference check (mumei-agent#1615). Reference-shape
+    validation only — never proof that the referenced event exists or that
+    any human produced it. Conservative:
+
+    - no whitespace anywhere; a scheme plus colon plus non-empty remainder;
+    - scheme characters are conservative lowercase uri-scheme characters;
+    - http/https require a non-empty network location;
+    - custom schemes require a non-empty path after the colon.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return False
+    if any(ch.isspace() for ch in value):
+        return False
+    if ":" not in value:
+        return False
+    scheme, _, rest = value.partition(":")
+    if not _URI_SCHEME.match(scheme):
+        return False
+    if not rest:
+        return False
+    if scheme in ("http", "https"):
+        # require //netloc with a non-empty network location
+        if not rest.startswith("//"):
+            return False
+        netloc = rest[2:].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+        return bool(netloc)
+    return bool(rest)
 
 
 def _approval_shaped(key: str) -> bool:
@@ -178,6 +213,11 @@ def validate_intent_traceability(document) -> dict:
                         problems.append(f"{label}: approval state {approval.get('state')!r} outside {sorted(APPROVAL_STATES)}")
                     if not _is_nonempty_str(approval.get("external_reference")):
                         problems.append(f"{label}: approval without external reference — approval must be externally referenceable, absence is never approval")
+                    elif not _is_reference_shaped_uri(approval.get("external_reference")):
+                        problems.append(
+                            f"{label}: approval external_reference is not URI-shaped — a claimed approval needs an inspectable "
+                            "reference shape (shape validation only, never proof the referenced event exists)"
+                        )
         links = row.get("clause_links")
         if links is None or not isinstance(links, list):
             problems.append(f"{label}: clause_links missing or not a list — missing links are never implied coverage")
