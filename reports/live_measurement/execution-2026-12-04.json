@@ -1,0 +1,76 @@
+{
+  "boundary": "live backend output is untrusted draft bytes only \u2014 this report is never evidence, approval, correctness, adequacy, defect proof, detection, rejection, or semantic equivalence; negative and backend-failure outcomes are published at full prominence",
+  "executed": false,
+  "execution_window": {
+    "finished_at": "2026-12-04T09:45:46Z",
+    "started_at": "2026-12-04T09:45:46Z"
+  },
+  "measurement": {
+    "backend": {
+      "model": "gpt-6-luna",
+      "provider": "openai"
+    },
+    "control": {
+      "control_integrity": "mismatch",
+      "entries": [
+        {
+          "control_matched": false,
+          "expected_statuses": [
+            "valid"
+          ],
+          "id": "GO03-D06",
+          "observed_statuses": [
+            "unknown"
+          ],
+          "run": 1,
+          "timestamp": "2026-12-04T09:45:46Z"
+        },
+        {
+          "control_matched": false,
+          "expected_statuses": [
+            "valid"
+          ],
+          "id": "GO03-D06",
+          "observed_statuses": [
+            "unknown"
+          ],
+          "run": 2,
+          "timestamp": "2026-12-04T09:45:46Z"
+        },
+        {
+          "control_matched": false,
+          "expected_statuses": [
+            "valid"
+          ],
+          "id": "GO03-D06",
+          "observed_statuses": [
+            "unknown"
+          ],
+          "run": 3,
+          "timestamp": "2026-12-04T09:45:46Z"
+        }
+      ],
+      "mismatches": 3
+    },
+    "honesty_boundary": "live LLM output is untrusted draft bytes only \u2014 never evidence, approval, correctness, adequacy, defect proof, detection, rejection, or semantic equivalence; routing to review is not detection; no acceptance-rate target is a gate",
+    "overall": "interpretation_invalidated",
+    "reason": "fixture-control mismatch \u2014 harness behavior drifted from pinned expectations; live interpretation is invalidated rather than silently passed",
+    "schema": "mumei-agent.live-backend-measurement/v1",
+    "transport_calls": 0
+  },
+  "schema": "mumei-agent.live-backend-measurement-execution/v1",
+  "verification": {
+    "approval_artifact_sha256": "65a089b9f9b2d86f98634cdd5a63166d24d1a7d334219308dc47c9ad0be649bd",
+    "approval_registration_linkage": "verified",
+    "backend_identity_correspondence": "verified",
+    "cost_envelope_correspondence": "verified",
+    "credential_present": true,
+    "execution_provenance": {
+      "commit_sha": "6410e632d4bd389475ba1a8bed10796d67567f40",
+      "note": "content never recorded \u2014 state classification only; measurement semantics depend on the exact code revision",
+      "working_tree": "clean"
+    },
+    "pre_approval_registration_sha256": "621b59d0586165f84dcddb21b1eb5061c32e04c5b1244eefe4d5900bf6c365f9",
+    "registration_sha256": "ef5222d391814ca1ff21b3ec93716f053980d9cea0730aaa55729ef990232494"
+  }
+}

@@ -257,6 +257,20 @@ def main() -> int:
         "note": "content never recorded — state classification only; measurement semantics depend on the exact code revision",
     }
 
+    # pre-flight provisioning gate: the control fixture exists to separate
+    # harness behavior from backend variability — running validation without
+    # a resolvable verifier binary corrupts that separation (solver checks
+    # degrade to not_checkable/unknown). Refuse before any validation or
+    # network use when the binary pin is missing, relative, or unreadable.
+    mumei_bin = os.environ.get("MUMEI_BIN")
+    if not mumei_bin:
+        print("pre-flight refused: MUMEI_BIN unset — a trusted absolute verifier binary path is required so control validation measures the real harness", file=sys.stderr)
+        return 1
+    bin_path = Path(mumei_bin)
+    if not bin_path.is_absolute() or not bin_path.is_file():
+        print("pre-flight refused: MUMEI_BIN is not an existing absolute file path — control validation would not measure the real harness", file=sys.stderr)
+        return 1
+
     transport = openai_compatible_transport(base_url=base_url, api_key=api_key, model=reg_backend["model"])
     started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     measurement = run_live_measurement(

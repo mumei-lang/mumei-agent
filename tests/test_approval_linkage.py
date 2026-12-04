@@ -7,6 +7,7 @@ only in the three transition keys. No network, no credentials.
 from __future__ import annotations
 
 import copy
+import os
 import hashlib
 import json
 from pathlib import Path
@@ -278,3 +279,42 @@ class TestTransportRedaction:
         from scripts.run_live_backend_measurement import _redact_url
 
         assert _redact_url("https://user:pw@example.com:8443/v1?key=x#frag") == "https://example.com:8443/v1"
+
+
+class TestMumeiBinPreflight:
+    """The pre-flight provisioning gate refuses execution before any
+    validation or network use when the verifier binary pin is missing or
+    unresolvable — control validation must measure the real harness."""
+
+    def _run_main(self, env_extra):
+        import subprocess
+        import sys as _sys
+        from pathlib import Path
+
+        repo = Path(__file__).resolve().parents[1]
+        env = dict(os.environ)
+        env.pop("MUMEI_BIN", None)
+        env.pop("LLM_BASE_URL", None)
+        env.update(env_extra)
+        env["PYTHONPATH"] = str(repo)
+        return subprocess.run(
+            [str(repo / ".venv" / "bin" / "python"), "scripts/run_live_backend_measurement.py", "--output", "/tmp/preflight-probe.json"],
+            capture_output=True, text=True, cwd=repo, env=env, timeout=120,
+        )
+
+    def test_unset_mumei_bin_refused_before_report(self):
+        import os
+        result = self._run_main({})
+        assert result.returncode == 1
+        assert "pre-flight refused: MUMEI_BIN unset" in result.stderr
+        assert not os.path.exists("/tmp/preflight-probe.json")
+
+    def test_relative_or_missing_path_refused(self):
+        result = self._run_main({"MUMEI_BIN": "relative/path/mumei"})
+        assert result.returncode == 1
+        assert "pre-flight refused" in result.stderr
+
+    def test_nonexistent_absolute_path_refused(self):
+        result = self._run_main({"MUMEI_BIN": "/nonexistent/definitely-not-here/mumei"})
+        assert result.returncode == 1
+        assert "pre-flight refused" in result.stderr
