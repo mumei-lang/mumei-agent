@@ -38,11 +38,16 @@ class TestRegistrationValidates:
     def test_committed_registration_validates_fail_closed_clean(self):
         assert validate_live_preregistration(load_registration()) == []
 
-    def test_stage_is_exact_identity_and_not_permitted(self):
+    def test_stage_is_approved_with_digest_bound_ref(self):
+        # the registration advanced to approved_for_execution on the externally
+        # recorded user approval (#1623) — the exact_identity_pinned stage
+        # semantics are preserved in the vendored pre-approval bytes at
+        # docs/approval/live-backend-preregistration-exact-identity-pinned.json
         reg = load_registration()
-        assert reg["registration_status"] == "exact_identity_pinned"
-        assert reg["execution_permitted"] is False
-        assert reg["approval_artifact_ref"] is None
+        assert reg["registration_status"] == "approved_for_execution"
+        assert reg["execution_permitted"] is True
+        ref = reg["approval_artifact_ref"]
+        assert isinstance(ref, dict) and len(ref.get("sha256", "")) == 64
 
     def test_exact_identity_not_placeholder(self):
         backend = load_registration()["backend"]
@@ -87,15 +92,25 @@ class TestNegativeStageViolations:
         reg["input_digests"]["rows"] = "0" * 64
         assert validate_live_preregistration(reg)
 
-    def test_approval_ref_at_exact_stage_rejected(self):
+    def test_approval_ref_removed_at_approved_stage_rejected(self):
         reg = load_registration()
-        reg["approval_artifact_ref"] = {"path": "docs/approval.json", "sha256": "a" * 64}
+        reg["approval_artifact_ref"] = None
         problems = validate_live_preregistration(reg)
         assert any("approval" in p for p in problems)
 
-    def test_execution_permitted_true_at_exact_stage_rejected(self):
+    def test_exact_identity_stage_rejects_execution_permitted_and_ref(self):
+        # the pre-approval stage semantics still hold for exact_identity_pinned
         reg = load_registration()
-        reg["execution_permitted"] = True
+        reg["registration_status"] = "exact_identity_pinned"
+        reg["execution_permitted"] = False
+        reg["approval_artifact_ref"] = None
+        assert validate_live_preregistration(reg) == []
+        reg["approval_artifact_ref"] = {"path": "docs/approval.json", "sha256": "a" * 64}
+        assert validate_live_preregistration(reg)
+
+    def test_execution_permitted_false_at_approved_stage_rejected(self):
+        reg = load_registration()
+        reg["execution_permitted"] = False
         assert validate_live_preregistration(reg)
 
     @pytest.mark.parametrize("bad", [
@@ -138,7 +153,7 @@ class TestDriverRefusalAtExactStage:
         assert report["overall"] == "not_established"
         assert report["transport_calls"] == 0
         assert calls == []
-        assert "approved_for_execution" in report["reason"]
+        assert "approval artifact" in report["reason"]
 
     def test_no_live_measurement_has_occurred(self):
         reg = load_registration()

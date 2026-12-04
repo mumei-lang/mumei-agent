@@ -93,6 +93,77 @@ def check_execution_gates(registration: object, approval_artifact_bytes: bytes |
     return problems
 
 
+
+APPROVAL_SCHEMA = "mumei-agent.live-backend-measurement-approval/v0"
+
+# exact fields an approval transition may mutate — anything else changing
+# between the pre-approval and approved registrations means the approval is
+# being laundered into a different measurement
+APPROVAL_TRANSITION_KEYS = frozenset({"registration_status", "execution_permitted", "approval_artifact_ref"})
+
+
+def verify_approval_linkage(
+    *,
+    approval_artifact_bytes: bytes,
+    pre_approval_registration_bytes: bytes,
+    approved_registration: dict,
+) -> list[str]:
+    """Machine-verify that an approval artifact applies to THIS registration.
+
+    The driver core verifies only the approval artifact digest — without this
+    linkage check, an approval issued for one registration could be reused
+    for a mutated measurement. Fail-closed rules:
+
+    - approval bytes parse as a live-backend-measurement-approval/v0 object;
+    - its registration_sha256 is a well-formed lowercase sha256 and matches
+      the exact pre-approval registration bytes;
+    - the approved registration differs from the pre-approval registration
+      only in the three approval-transition keys (status/permission/ref) —
+      mutated measurement parameters, backend identity, cost controls, input
+      digests, or stop policy invalidate the linkage;
+    - the approved registration's approval_artifact_ref digest-matches the
+      presented approval bytes.
+    """
+    problems: list[str] = []
+    try:
+        approval = json.loads(approval_artifact_bytes)
+    except ValueError:
+        return ["approval artifact bytes are not valid JSON — linkage unverifiable"]
+    if not isinstance(approval, dict) or approval.get("schema") != APPROVAL_SCHEMA:
+        return [f"approval artifact schema must be {APPROVAL_SCHEMA}"]
+    reg_pin = approval.get("registration_sha256")
+    if not _pin_ok(reg_pin):
+        return ["approval registration_sha256 missing or malformed — the approved object is not machine-identifiable"]
+    actual_pre = sha256_hex(pre_approval_registration_bytes)
+    if reg_pin != actual_pre:
+        problems.append(
+            "approval registration_sha256 does not match the pre-approval registration bytes — "
+            "this approval was issued for a different registration and cannot be reused"
+        )
+    try:
+        pre_registration = json.loads(pre_approval_registration_bytes)
+    except ValueError:
+        return problems + ["pre-approval registration bytes are not valid JSON — linkage unverifiable"]
+    if isinstance(pre_registration, dict) and isinstance(approved_registration, dict):
+        keys = set(pre_registration) | set(approved_registration)
+        mutated = sorted(k for k in keys if pre_registration.get(k) != approved_registration.get(k))
+        unexpected = [k for k in mutated if k not in APPROVAL_TRANSITION_KEYS]
+        if unexpected:
+            problems.append(
+                f"approved registration mutates non-transition fields {unexpected} — "
+                "an approval never carries over to a changed measurement"
+            )
+        if approved_registration.get("registration_status") != "approved_for_execution":
+            problems.append("approved registration does not assert approved_for_execution")
+        ref = approved_registration.get("approval_artifact_ref")
+        if not isinstance(ref, dict) or ref.get("sha256") != sha256_hex(approval_artifact_bytes):
+            problems.append("approved registration approval_artifact_ref does not digest-bind the presented approval bytes")
+    else:
+        problems.append("registration objects malformed — linkage unverifiable")
+    return problems
+
+
+
 def load_control_entries(control_fixture_bytes: bytes) -> tuple[list[dict] | None, str | None]:
     """Fail-closed control fixture load: entries carry atoms plus expected
     validation statuses so a control mismatch is machine-detectable."""
@@ -157,12 +228,140 @@ def classify_response(status: object, body: object) -> str:
         return "malformed_or_schema_invalid_output"
     raw = body if isinstance(body, bytes) else body.encode()
     try:
-        parsed = json.loads(raw)
-    except ValueError:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
         return "malformed_or_schema_invalid_output"
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("atoms"), list):
+    # the schema gate IS the production acceptance path — extract_draft_bytes
+    # semantics exactly (fence stripping, non-empty atoms, name-keyed identity,
+    # requires/ensures as string or string list), so output the production
+    # path would reject is malformed here too. "validated" means
+    # schema-validatable output only — never semantic correctness or approval
+    from agent.draft_replacement_input import extract_draft_bytes
+
+    if extract_draft_bytes(text) is None:
         return "malformed_or_schema_invalid_output"
     return "validated"
+
+
+def construct_row_prompt(*, row: dict, fixture_cases: list, evidence_files: dict) -> tuple[str | None, dict | None, str | None]:
+    """Construct the production-path replacement messages for one row.
+
+    Returns (prompt, provenance, None) or (None, None, reason). The prompt is
+    the canonical JSON of the same replacement-input artifact shape the
+    production path ``agent.draft_replacement_input.build_replacement_input``
+    produces — digest-pinned benchmark draft atoms plus quoted validation/
+    candidates machine evidence, prohibitions, boundary and the
+    output-only-JSON instruction. Every digest pinned in the row's
+    evidence_refs is re-verified against the supplied exact bytes before the
+    prompt exists at all; any mismatch or missing artifact fails closed
+    before cost is spent. Raw prompt text is never persisted by callers —
+    only its sha256 and the provenance digests."""
+    from agent.draft_replacement_input import build_messages, build_replacement_input, validate_replacement_input_artifact
+
+    refs = row.get("evidence_refs")
+    if not isinstance(refs, dict) or not refs:
+        return None, None, "row has no evidence_refs — replacement evidence binding not established"
+    bound = {}
+    for name, ref in refs.items():
+        if not isinstance(ref, dict) or not isinstance(ref.get("path"), str) or not _pin_ok(ref.get("sha256")):
+            return None, None, f"evidence ref {name!r} malformed — fail closed"
+        blob = evidence_files.get(ref["path"])
+        if blob is None:
+            return None, None, f"evidence artifact {ref['path']} not supplied — fail closed before cost"
+        if sha256_hex(blob) != ref["sha256"]:
+            return None, None, f"evidence artifact {ref['path']} digest mismatch — pinned evidence bytes do not match, fail closed before cost"
+        bound[name] = {"path": ref["path"], "sha256": ref["sha256"], "bytes": blob}
+
+    candidates_bytes = None
+    candidates_ref = refs.get("v0_candidates")
+    if candidates_ref is not None:
+        candidates_bytes = bound.get("v0_candidates", {}).get("bytes")
+    if candidates_bytes is None:
+        return None, None, "no digest-pinned v0 candidates evidence — replacement iteration input not established"
+    try:
+        candidates = json.loads(candidates_bytes)
+    except ValueError:
+        return None, None, "pinned candidates artifact is not valid JSON — malformed evidence fails closed"
+    if not isinstance(candidates, dict):
+        return None, None, "pinned candidates artifact malformed — not an object"
+
+    # validation evidence is bound through the candidates artifact's own
+    # digest-pinned evidence refs — recompute and verify before use
+    validation_bytes = None
+    validation_ref = None
+    seen = set()
+    for cand in candidates.get("candidates") or []:
+        if not isinstance(cand, dict):
+            continue
+        for ref in cand.get("evidence_refs") or []:
+            if isinstance(ref, dict) and ref.get("kind") == "spec_validation_evidence":
+                key = (ref.get("path"), ref.get("sha256"))
+                seen.add(key)
+    if len(seen) != 1:
+        return None, None, "validation evidence binding ambiguous or absent in candidates artifact — fail closed"
+    vpath, vdigest = next(iter(seen))
+    if not (isinstance(vpath, str) and _pin_ok(vdigest)):
+        return None, None, "validation evidence ref malformed — fail closed"
+    blob = evidence_files.get(vpath)
+    if blob is None or sha256_hex(blob) != vdigest:
+        return None, None, "validation artifact missing or digest mismatch — fail closed before cost"
+    validation_bytes = blob
+    validation_ref = {"path": vpath, "sha256": vdigest}
+    try:
+        validation = json.loads(validation_bytes)
+    except ValueError:
+        return None, None, "pinned validation artifact is not valid JSON — fail closed"
+
+    # draft atoms come from the digest-pinned benchmark fixture case matching
+    # this row — the same source the pre-registered measurement pinned
+    case = None
+    for c in fixture_cases:
+        if isinstance(c, dict) and c.get("id") == row.get("id") and c.get("run") == row.get("run"):
+            case = c
+            break
+    if case is None:
+        return None, None, "no digest-pinned benchmark case for row — draft atoms not established"
+    # copy every field the production validation path needs verbatim from the
+    # digest-pinned case — dropping params/struct_defs would strip the type
+    # and structure information the solver evidence presupposes
+    atom: dict = {}
+    for field in ("function", "requires", "ensures", "language", "params", "parameters", "struct_defs"):
+        if field in case:
+            atom[field] = case[field]
+    # production acceptance (extract_draft_bytes) requires a `name` key —
+    # normalize deterministically so the prompt round-trips the production
+    # replacement path; the original function key is preserved verbatim
+    if "function" in atom and "name" not in atom:
+        atom["name"] = atom["function"]
+    draft_atoms = [atom]
+    draft_bytes = json.dumps({"atoms": draft_atoms}, indent=2, sort_keys=True).encode("utf-8")
+
+    artifact = build_replacement_input(
+        draft_bytes=draft_bytes,
+        validation=validation,
+        candidates=candidates,
+        created_at="1970-01-01T00:00:00Z",
+    )
+    # artifact validity is verified before the prompt exists at all — an
+    # invalid artifact never reaches the backend, fail-closed before cost
+    artifact_problems = validate_replacement_input_artifact(artifact)
+    if artifact_problems:
+        return None, None, f"replacement-input artifact invalid: {artifact_problems[0]} — fail closed before cost"
+    # production message path: same system+user composition as the real
+    # replacement generation flow — never a bare artifact string
+    messages = build_messages(artifact)
+    provenance = {
+        "construction": "agent.draft_replacement_input.build_replacement_input canonical artifact — production replacement-input path; draft atoms deterministically normalized to the production name-keyed schema (function copied to name verbatim)",
+        "draft_sha256": artifact["draft_sha256"],
+        "draft_source": "digest-pinned benchmark fixture case",
+        "evidence": {
+            "v0_candidates": {"path": candidates_ref["path"], "sha256": candidates_ref["sha256"]},
+            "spec_validation": validation_ref,
+        },
+        "prompt_sha256": sha256_hex(json.dumps(messages, ensure_ascii=False, sort_keys=True).encode("utf-8")),
+        "content_note": "prompt content derives exclusively from committed public benchmark fixture and machine artifacts",
+    }
+    return messages, provenance, None
 
 
 def run_live_measurement(
@@ -172,14 +371,16 @@ def run_live_measurement(
     transport,
     validate_fn,
     approval_artifact_bytes: bytes | None,
+    evidence_files: dict | None = None,
     now=utc_now_iso,
 ) -> dict:
     """Execute the approval-gated live measurement driver.
 
     ``inputs`` maps pin names (``benchmark_fixture``/``rows``/``control_fixture``)
     to the exact input bytes — verified byte-for-byte against the registered
-    digests before any transport call. ``transport(prompt, *, max_tokens)``
-    is the injected backend channel: it must return a dict with ``status``
+    digests before any transport call. ``transport(messages, *, max_tokens)``
+    is the injected backend channel receiving the production-path system+user
+    message list: it must return a dict with ``status``
     ("ok"/"failure"), ``body`` (raw response bytes or None), optional
     ``error_kind`` from the closed vocabulary, and optional ``usage`` token
     counts. ``validate_fn(atoms, row)`` is the same validation path used for
@@ -222,11 +423,30 @@ def run_live_measurement(
         }
 
     try:
-        rows_source = json.loads(inputs["rows"])
+        rows_document = json.loads(inputs["rows"])
     except ValueError:
         return {**base, "overall": "not_established", "reason": "rows bytes are not valid JSON", "control": control, "transport_calls": 0}
-    if not isinstance(rows_source, list):
-        return {**base, "overall": "not_established", "reason": "measurement rows malformed — not a list", "control": control, "transport_calls": 0}
+    # the pinned rows input is the measurement-rows wrapper object, never a
+    # bare list — exact schema plus a non-empty rows list is required, and
+    # anything else fails closed before any network access
+    ROWS_WRAPPER_SCHEMA = "mumei-agent.replacement-iteration-measurement-rows/v1"
+    if isinstance(rows_document, dict) and rows_document.get("schema") == ROWS_WRAPPER_SCHEMA:
+        rows_source = rows_document.get("rows")
+    else:
+        rows_source = rows_document if isinstance(rows_document, list) else None
+    if rows_source is None:
+        return {**base, "overall": "not_established", "reason": f"measurement rows input is neither a bare list nor the {ROWS_WRAPPER_SCHEMA} wrapper — pinned input shape unrecognized", "control": control, "transport_calls": 0}
+    if not isinstance(rows_source, list) or not rows_source:
+        return {**base, "overall": "not_established", "reason": "measurement rows malformed or empty — not a non-empty list", "control": control, "transport_calls": 0}
+
+    try:
+        fixture_document = json.loads(inputs["benchmark_fixture"])
+        fixture_cases = fixture_document.get("cases") if isinstance(fixture_document, dict) else None
+    except ValueError:
+        fixture_cases = None
+    if not isinstance(fixture_cases, list):
+        return {**base, "overall": "not_established", "reason": "benchmark fixture cases malformed — prompt construction impossible, fail closed before any network access", "control": control, "transport_calls": 0}
+    evidence_files = evidence_files if isinstance(evidence_files, dict) else {}
 
     cost_controls = registration["cost_controls"]
     enforcement = registration["cost_enforcement"]
@@ -254,6 +474,14 @@ def run_live_measurement(
             "attempts": [],
             "iterations": 0,
         }
+        if not row.get("iteration_justified"):
+            # the pre-registered measurement replaces only iteration-justified
+            # rows — a non-justified row is not a replacement candidate and
+            # attempting it would spend bounded cost outside the registered
+            # measurement semantics
+            entry["classification"] = "not_applicable_no_iteration_justification"
+            rows_out.append(entry)
+            continue
         for _iteration in range(max_iterations):
             if attempt_count >= max_attempts:
                 halted_reason = "max_attempts_reached"
@@ -263,17 +491,25 @@ def run_live_measurement(
             if cumulative_cost + upper_bound > ceiling:
                 halted_reason = "cost_ceiling_reached"
                 break
-            prompt = json.dumps({"id": row["id"], "run": row.get("run")}, sort_keys=True)
+            messages, provenance, prompt_error = construct_row_prompt(row=row, fixture_cases=fixture_cases, evidence_files=evidence_files)
+            if messages is None:
+                # evidence binding or prompt construction failed closed — the
+                # row is input_not_established and no cost is ever spent on it
+                entry["classification"] = "input_not_established"
+                entry["detail"] = prompt_error
+                break
             cumulative_cost += upper_bound
             attempt_count += 1
             transport_calls += 1
             attempt: dict = {
                 "timestamp": now(),
+                "prompt_sha256": provenance["prompt_sha256"],
+                "prompt_provenance": provenance,
                 "conservative_cost_upper_bound_usd": upper_bound,
                 "cumulative_cost_upper_bound_usd": round(cumulative_cost, 10),
             }
             try:
-                response = transport(prompt, max_tokens=max_tokens)
+                response = transport(messages, max_tokens=max_tokens)
             except Exception:
                 response = {"status": "failure", "body": None, "error_kind": "unknown", "usage": None}
             if not isinstance(response, dict):
@@ -301,21 +537,33 @@ def run_live_measurement(
                 if recorded:
                     attempt["token_usage_disclosed"] = recorded
             if classification == "validated":
-                parsed = json.loads(raw)
-                atoms = parsed["atoms"]
-                attempt["draft_bytes_sha256"] = sha256_hex(raw)
-                validation = validate_fn(atoms, row)
+                from agent.draft_replacement_input import extract_draft_bytes
+
+                extracted = extract_draft_bytes(raw.decode("utf-8"))
+                atoms = json.loads(extracted)["atoms"]
+                attempt["draft_bytes_sha256"] = sha256_hex(extracted)
+                try:
+                    validation = validate_fn(atoms, row)
+                except Exception:
+                    # operational failure of the validation path must never
+                    # crash the one-shot run — the row is explicitly recorded
+                    # as validation_operational_error, not silently lost
+                    validation = None
+                    entry["validation_operational_error"] = True
                 statuses = [a.get("status", "unknown") for a in (validation or {}).get("atoms") or []]
                 entry["iterations"] += 1
                 entry["validation_statuses"] = statuses
-                entry["semantic_outcome"] = "validated_replacement"
+                if entry.get("validation_operational_error"):
+                    entry["semantic_outcome"] = "validation_operational_error"
+                else:
+                    entry["semantic_outcome"] = "validated_replacement"
             entry["attempts"].append(attempt)
             entry["classification"] = classification
             if classification in ("backend_failure", "malformed_or_schema_invalid_output", "backend_no_output"):
                 # failure/malformed classes are terminal for the row in this
                 # slice — separate from any semantic outcome
                 break
-        if not entry["attempts"]:
+        if not entry["attempts"] and "classification" not in entry:
             entry["classification"] = "not_attempted"
         rows_out.append(entry)
         if halted_reason:
@@ -357,6 +605,7 @@ def run_live_measurement(
             "input_digests": dict(digests),
             "approval_artifact_ref": dict(registration["approval_artifact_ref"]),
             "recording": "responses recorded as digests plus classification — raw responses and prompts are never persisted",
+            "classification_meaning": "validated means schema-validatable output only (production extract_draft_bytes shape) — never semantic correctness, approval, adequacy, or evidence; validation statuses are recorded separately",
         },
         "boundary": (
             "live backend output is untrusted draft bytes only — these results are never evidence, approval, "

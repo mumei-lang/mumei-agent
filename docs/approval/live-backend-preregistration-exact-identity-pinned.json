@@ -1,0 +1,63 @@
+{
+  "approval_artifact_ref": null,
+  "backend": {
+    "kind": "llm",
+    "model": "gpt-6-luna",
+    "network_used": true,
+    "provider": "openai"
+  },
+  "ci_execution": false,
+  "cost_controls": {
+    "estimated_cost_ceiling_usd": 5.0,
+    "max_attempts": 1,
+    "max_iterations_per_case": 1,
+    "max_total_cases": 71,
+    "requires_explicit_user_approval": true
+  },
+  "cost_enforcement": {
+    "ceiling_is": "hard cap \u2014 execution halts when estimated cumulative cost reaches the ceiling",
+    "conservative_cost_upper_bound_per_attempt_usd": 0.05,
+    "driver_rule": "before every attempt, verify cumulative_cost + conservative_cost_upper_bound_per_attempt_usd <= estimated_cost_ceiling_usd; abort the run otherwise",
+    "enforcement_owner": "the measurement driver process \u2014 it must check cumulative cost before every attempt and stop before exceeding; no enforcement happens inside CI because execution never happens inside CI",
+    "max_tokens_per_attempt": 4096
+  },
+  "created_at": "2026-12-04T08:20:13Z",
+  "execution_permitted": false,
+  "go_no_go_prerequisites": [
+    "witness/spec-only vacuity design blocker resolved \u2014 the measurement must exercise a meaningful production path rather than mostly failing at the known render wall",
+    "explicit user approval of network access and cost use recorded in an external approval artifact referenced by digest-bound approval_artifact_ref",
+    "deterministic fixture controls published alongside any live results so backend variability is separable from harness behavior",
+    "backend provider/model identity pinned to exact values before execution \u2014 placeholder identities are never executable"
+  ],
+  "honesty_boundary": "live LLM output is untrusted draft bytes only \u2014 never evidence, approval, correctness, adequacy, defect proof, detection, rejection, or semantic equivalence; routing to review is not detection; no acceptance-rate target is a gate",
+  "input_digests": {
+    "benchmark_fixture": "5f32710cb40d5b99d404fa4922fc760759488d0e7d2acbbf75c00f36e975329e",
+    "control_fixture": "e3c297f511888571b924e3110aa7aef998ce5b9b30f95909f56ef7d89c1d35f7",
+    "rows": "811a397ed8a9c61cda3163e7f11c2ad948b4420906f9dd3db76d5152620fc9d2"
+  },
+  "iteration_bound": 1,
+  "malformed_backend_classification": "separate_from_semantic_outcomes",
+  "negative_results_policy": {
+    "meaning": "negative results \u2014 zero discriminatory routing, backend failures dominating, malformed output dominating \u2014 are measurement outcomes about the production path, not defects in the measurement; they are published at full prominence and do not establish that replacement iteration does or does not work",
+    "publish_regardless_of_outcome": true
+  },
+  "output_provenance": {
+    "backend_response_recorded_as": "digest plus classification (validated/malformed_or_schema_invalid_output/backend_failure) \u2014 raw responses are never stored",
+    "cost_metadata": "attempt count and per-call token usage when disclosed by the backend, recorded numerically \u2014 never estimated silently",
+    "draft_bytes_recorded_as": "sha256 digest of exact untrusted draft bytes \u2014 never raw text in the report",
+    "input_digest_binding": "measurement rows and outputs carry the same digest pins as this registration \u2014 mismatched inputs invalidate the run",
+    "model_provider_identity": "copied verbatim from this registration's backend disclosure",
+    "raw_response_retention": "none \u2014 raw backend responses are never persisted in artifacts, logs, or reports",
+    "timestamp": "UTC instant per attempt"
+  },
+  "redaction_rules": [
+    "endpoint URLs are printed without userinfo, query, or fragment",
+    "no credential values appear in any artifact, log, prompt echo, report, or error message \u2014 only whether a credential is set",
+    "prompt contents are never logged verbatim unless the run is explicitly designated inspectable and the inputs contain no secrets",
+    "backend responses are recorded as digests plus classification, never as raw text containing potentially sensitive content",
+    "checkout-local paths are redacted from anything model-bound or published"
+  ],
+  "registration_status": "exact_identity_pinned",
+  "schema": "mumei-agent.live-backend-measurement-preregistration/v1",
+  "stop_policy": "single_step"
+}
