@@ -1,0 +1,95 @@
+{
+  "created_at": "2026-12-04T08:20:13Z",
+  "entries": [
+    {
+      "atoms": [
+        {
+          "ensures": "result.epoch == epoch && result.sessions == 0 && (sessions == 0 => result.sessions == sessions)",
+          "name": "rotateHandler",
+          "params": [
+            {
+              "name": "epoch",
+              "type": "i64"
+            },
+            {
+              "name": "sessions",
+              "type": "i64"
+            }
+          ],
+          "requires": "epoch >= (0 - 2147483648) && epoch <= 2147483647 && sessions >= (0 - 2147483648) && sessions <= 2147483647 && sessions >= 0",
+          "struct_defs": [
+            "struct Rotation {\n    epoch: i64,\n    sessions: i64,\n}"
+          ],
+          "witness_body": "Rotation { epoch: epoch, sessions: 0 }"
+        }
+      ],
+      "expected_statuses": [
+        "valid"
+      ],
+      "id": "GO03-D06",
+      "run": 1
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "result.epoch == epoch && result.sessions == 0 && (sessions == 0 => result.sessions == sessions)",
+          "name": "rotateHandler",
+          "params": [
+            {
+              "name": "epoch",
+              "type": "i64"
+            },
+            {
+              "name": "sessions",
+              "type": "i64"
+            }
+          ],
+          "requires": "epoch >= (0 - 2147483648) && epoch <= 2147483647 && sessions >= (0 - 2147483648) && sessions <= 2147483647 && sessions >= 0",
+          "struct_defs": [
+            "struct Rotation {\n    epoch: i64,\n    sessions: i64,\n}"
+          ],
+          "witness_body": "Rotation { epoch: epoch, sessions: 0 }"
+        }
+      ],
+      "expected_statuses": [
+        "valid"
+      ],
+      "id": "GO03-D06",
+      "run": 2
+    },
+    {
+      "atoms": [
+        {
+          "ensures": "result.epoch == epoch && result.sessions == 0 && (sessions == 0 => result.sessions == sessions)",
+          "name": "rotateHandler",
+          "params": [
+            {
+              "name": "epoch",
+              "type": "i64"
+            },
+            {
+              "name": "sessions",
+              "type": "i64"
+            }
+          ],
+          "requires": "epoch >= (0 - 2147483648) && epoch <= 2147483647 && sessions >= (0 - 2147483648) && sessions <= 2147483647 && sessions >= 0",
+          "struct_defs": [
+            "struct Rotation {\n    epoch: i64,\n    sessions: i64,\n}"
+          ],
+          "witness_body": "Rotation { epoch: epoch, sessions: 0 }"
+        }
+      ],
+      "expected_statuses": [
+        "valid"
+      ],
+      "id": "GO03-D06",
+      "run": 3
+    }
+  ],
+  "provenance": {
+    "derivation": "deterministic \u2014 atoms copied verbatim from artifacts/replacement_measurement/replacement_fixture.json, expected statuses copied verbatim from artifacts/replacement_measurement/validation_v1/; never re-measured, never hand-written",
+    "purpose": "deterministic fixture control \u2014 separates backend variability from harness behavior; a control mismatch invalidates interpretation fail-closed",
+    "replacement_fixture_sha256": "7f056f3b97027d6b9d318806b80c6ce2b9ee5f339bfb72072f39f7af2cbf36d7"
+  },
+  "schema": "mumei-agent.live-measurement-control-fixture/v1"
+}
