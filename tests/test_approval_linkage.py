@@ -7,6 +7,7 @@ only in the three transition keys. No network, no credentials.
 from __future__ import annotations
 
 import copy
+import os
 import hashlib
 import json
 from pathlib import Path
@@ -278,3 +279,48 @@ class TestTransportRedaction:
         from scripts.run_live_backend_measurement import _redact_url
 
         assert _redact_url("https://user:pw@example.com:8443/v1?key=x#frag") == "https://example.com:8443/v1"
+
+
+class TestMumeiBinPreflight:
+    """The pre-flight provisioning gate refuses execution before any
+    validation or network use when the verifier binary pin is missing or
+    unresolvable — control validation must measure the real harness."""
+
+    def _run_main(self, env_extra, output_path):
+        import subprocess
+        from pathlib import Path
+
+        repo = Path(__file__).resolve().parents[1]
+        env = dict(os.environ)
+        env.pop("MUMEI_BIN", None)
+        env.pop("LLM_BASE_URL", None)
+        # environment independence: the preflight gate must fire regardless of
+        # credential presence — a fake sentinel proves ordering, and since the
+        # run refuses before any transport it never reaches the network
+        env["OPENAI_API_KEY"] = "fake-sentinel-not-a-real-credential"
+        env.update(env_extra)
+        env["PYTHONPATH"] = str(repo)
+        return subprocess.run(
+            [str(repo / ".venv" / "bin" / "python"), "scripts/run_live_backend_measurement.py", "--output", str(output_path)],
+            capture_output=True, text=True, cwd=repo, env=env, timeout=120,
+        )
+
+    def test_unset_mumei_bin_refused_before_report(self, tmp_path):
+        out = tmp_path / "probe.json"
+        result = self._run_main({}, out)
+        assert result.returncode == 1
+        assert "pre-flight refused: MUMEI_BIN unset" in result.stderr
+        # refusal happens before any network use — no report is ever written
+        assert not out.exists()
+        # the fake sentinel credential never appears in any output
+        assert "fake-sentinel-not-a-real-credential" not in result.stderr + result.stdout
+
+    def test_relative_or_missing_path_refused(self, tmp_path):
+        result = self._run_main({"MUMEI_BIN": "relative/path/mumei"}, tmp_path / "p.json")
+        assert result.returncode == 1
+        assert "pre-flight refused" in result.stderr
+
+    def test_nonexistent_absolute_path_refused(self, tmp_path):
+        result = self._run_main({"MUMEI_BIN": "/nonexistent/definitely-not-here/mumei"}, tmp_path / "p.json")
+        assert result.returncode == 1
+        assert "pre-flight refused" in result.stderr

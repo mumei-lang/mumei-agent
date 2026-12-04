@@ -191,6 +191,20 @@ def main() -> int:
         print(json.dumps(verification_record, indent=2, sort_keys=True))
         return 0
 
+    # pre-flight provisioning gate: the control fixture exists to separate
+    # harness behavior from backend variability — running validation without
+    # a resolvable verifier binary corrupts that separation (solver checks
+    # degrade to not_checkable/unknown). Refuse before any validation or
+    # network use when the binary pin is missing, relative, or unreadable.
+    mumei_bin = os.environ.get("MUMEI_BIN")
+    if not mumei_bin:
+        print("pre-flight refused: MUMEI_BIN unset — a trusted absolute verifier binary path is required so control validation measures the real harness", file=sys.stderr)
+        return 1
+    bin_path = Path(mumei_bin)
+    if not bin_path.is_absolute() or not bin_path.is_file():
+        print("pre-flight refused: MUMEI_BIN is not an existing absolute file path — control validation would not measure the real harness", file=sys.stderr)
+        return 1
+
     api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY")
     if not api_key:
         print("no API credential available in environment — execution impossible", file=sys.stderr)
