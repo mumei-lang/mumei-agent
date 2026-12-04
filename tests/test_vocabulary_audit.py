@@ -175,7 +175,9 @@ class TestTautologyResistance:
         assert cls2 == "ambiguous"
 
     def test_negated_lines_still_classify_without_allowlist(self) -> None:
-        cls, _ = audit_vocabulary.classify_guarded("vacuous", 'note = "vacuous" is never a positive verdict here')
+        # genuinely negated reading positions still classify without an
+        # allowlist entry; value-producing positions never do (#1610)
+        cls, _ = audit_vocabulary.classify_guarded("vacuous", 'if "vacuous" not in emitted_statuses:')
         assert cls == "negated_or_ceiling"
 
     def test_allowlist_has_no_tautological_keys(self) -> None:
@@ -249,6 +251,45 @@ class TestNegationFallbackHardening:
         import audit_vocabulary as av
         assert "#" in av._strip_comment('x = "a#b"')
         assert av._strip_comment('x = 1  # trailing').strip() == "x = 1"
+
+    def test_attack_value_producing_assignment_fails(self):
+        line = 'outcome = "correctness" if not broken else "unknown"'
+        assert self._cls("correctness", line) == "ambiguous"
+
+    def test_attack_value_producing_assignment_correct_fails(self):
+        line = 'verdict = "correct" if not errors else "failed"'
+        assert self._cls("correct", line) == "ambiguous"
+
+    def test_attack_return_position_fails(self):
+        line = 'return "correct" if not validated else "unknown"'
+        assert self._cls("correct", line) == "ambiguous"
+
+    def test_attack_incidental_assert_negation_fails(self):
+        line = 'result = "correct"; assert not disabled'
+        assert self._cls("correct", line) == "ambiguous"
+
+    def test_attack_unrelated_literal_negation_fails(self):
+        line = 'x = "correct"; note = "never give up"'
+        assert self._cls("correct", line) == "ambiguous"
+
+    def test_attack_dict_value_position_fails(self):
+        line = 'entry = {"status": "correct", "note": "never wrong"}'
+        assert self._cls("correct", line) == "ambiguous"
+
+    def test_reading_positions_still_pass_with_scoped_negation(self):
+        assert self._cls("verified", 'if result.verification_status not in {"refuted", "verified"}:') == "negated_or_ceiling"
+        assert self._cls("verified", 'if not result.get("verified") or not result.get("code"):') == "negated_or_ceiling"
+
+    def test_comparison_position_without_negation_needs_review(self):
+        # a bare comparison read carries no negation scope — the fallback
+        # never applied even before hardening; unreviewed occurrences are
+        # ambiguous by design
+        assert self._cls("correct", 'if verdict != "correct":') == "ambiguous"
+        assert self._cls("correct", 'if verdict != "correct":  # never final') == "ambiguous"
+
+    def test_enumeration_vocabulary_unaffected(self):
+        line = 'STATUSES = ("valid", "warning", "invalid", "unknown", "not_checkable")'
+        assert self._cls("valid", line) == "negated_or_ceiling"
 
     def test_repo_audit_passes_post_hardening(self):
         import subprocess

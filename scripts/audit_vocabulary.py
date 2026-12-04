@@ -267,6 +267,14 @@ def classify_guarded(token: str, line: str) -> tuple:
     # key-position occurrences are claim surfaces — no fallback at all
     if re.search(rf'["\']{re.escape(token)}["\']\s*:', code):
         return "ambiguous", ""
+    # value-producing occurrences are claim surfaces: the token literal is
+    # being assigned, returned, yielded or emitted as a dict value, so a
+    # negation anywhere else in the line cannot scope over it — incidental
+    # negation must never launder a produced claim (mumei-agent#1612 review)
+    for m in re.finditer(rf'["\']{re.escape(token)}["\']', code):
+        prefix = code[: m.start()].rstrip()
+        if re.search(r"(?<![=!<>:])=(?!=)$", prefix) or re.search(r"(?:\breturn|\byield|:)$", prefix):
+            return "ambiguous", ""
     if _word_boundary_marker_present(code):
         return "negated_or_ceiling", "visibly negated / ceiling context (comment-stripped, word-boundary)"
     return "ambiguous", ""
