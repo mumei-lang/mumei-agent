@@ -32,6 +32,13 @@ claimed.
   as unapproved for the visibility flag.
 - **Empty coverage is `not_established`, never zero.** Empty or missing
   evidence/impact lists yield explicit `not_established` coverage fields.
+- **The boundary field is documentation text, never a payload channel.**
+  `boundary` must be a non-empty string; object-shaped boundaries are
+  rejected outright rather than scanned, because a free-form object position
+  would be an ever-expanding attack surface.
+- **Weakening visibility is derived, not declared.** The summary flags come
+  from BOTH the disposition AND impact effects — a `clarification`
+  disposition over weakened targets is still visible weakening.
 - **Approval channels are closed at any depth.** Free-form payloads and
   detail fields (evidence payload, trigger detail, impact detail) are
   recursively scanned for approval-shaped keys; hits and even scan-depth

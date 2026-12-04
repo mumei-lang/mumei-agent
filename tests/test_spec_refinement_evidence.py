@@ -334,3 +334,51 @@ class TestSelfReviewPasses:
         doc = golden_strengthening()
         doc["impact"].append(dict(doc["impact"][0]))
         assert validate(doc)["valid"] is False
+
+
+class TestBlockingFixes:
+    def test_object_boundary_rejected(self):
+        doc = golden_strengthening()
+        doc["boundary"] = {"nested": {"signoff": "x"}}
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("boundary" in p and "not a string" in p for p in r["problems"])
+
+    def test_missing_or_empty_boundary_rejected(self):
+        for bad in [None, "", "   ", 42, ["text"]]:
+            doc = golden_strengthening()
+            if bad is None:
+                del doc["boundary"]
+            else:
+                doc["boundary"] = bad
+            assert validate(doc)["valid"] is False, repr(bad)
+
+    def test_impact_weakening_not_maskable_by_disposition(self):
+        doc = golden_strengthening()
+        doc["disposition"] = "clarification"
+        doc["impact"] = [{"target_id": "R1", "target_kind": "requirement", "effect": "weakened"}]
+        del doc["approval"]
+        r = validate(doc)
+        # weakening must be visible even when the disposition claims clarification
+        assert r["summary"]["weakening_declared"] is True
+        assert r["summary"]["unapproved_weakening"] is True
+        assert r["summary"]["weakened_impact_targets"] == ["R1"]
+
+    def test_impact_weakening_with_approval_not_unapproved(self):
+        doc = golden_strengthening()
+        doc["disposition"] = "clarification"
+        doc["impact"] = [{"target_id": "R1", "target_kind": "requirement", "effect": "weakened"}]
+        r = validate(doc)
+        assert r["summary"]["weakening_declared"] is True
+        assert r["summary"]["unapproved_weakening"] is False
+
+    def test_no_weakening_anywhere_stays_false(self):
+        r = validate(golden_clarification())
+        assert r["summary"]["weakening_declared"] is False
+        assert r["summary"]["unapproved_weakening"] is False
+
+    def test_boundary_nested_approval_object_never_scanned_but_rejected(self):
+        # the fix is rejection, not scanning — free-form objects never enter
+        doc = golden_strengthening()
+        doc["boundary"] = {"approval": {"state": "approved"}}
+        assert validate(doc)["valid"] is False

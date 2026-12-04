@@ -133,6 +133,13 @@ def validate_spec_refinement(document) -> dict:
     if not _is_nonempty_str(document.get("rationale")):
         problems.append("rationale missing or empty — a refinement without rationale is never inspectable")
 
+    boundary = document.get("boundary")
+    if not isinstance(boundary, str) or not boundary.strip():
+        problems.append(
+            "boundary missing, empty or not a string — it is boundary documentation text, "
+            "never a free-form object; object-shaped boundaries could smuggle unscanned payload channels"
+        )
+
     approval = document.get("approval")
     approval_state = None
     if approval is not None:
@@ -204,12 +211,16 @@ def validate_spec_refinement(document) -> dict:
             elif effect == "weakened" and _is_nonempty_str(entry.get("target_id")):
                 weakened_targets.append(str(entry["target_id"]))
 
+    # weakening is never maskable: the flags derive from BOTH the declared
+    # disposition AND any impact effect — a 'clarification' disposition over
+    # weakened targets is still weakening, visibly
+    weakening_present = (disposition == "weakening") or bool(weakened_targets)
     return _report(
         problems,
         document,
         evidence_count=evidence_count,
         impact_count=impact_count,
-        weakening=(disposition == "weakening"),
+        weakening=weakening_present,
         weakened_targets=sorted(set(weakened_targets)),
         approval_state=approval_state,
     )
