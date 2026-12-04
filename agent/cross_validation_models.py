@@ -104,6 +104,11 @@ class ForeignCodeValidationResult:
     source_line_map: dict[str, int] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    # additive, report-only coverage limitation rows for cataloged recurring
+    # real-OSS adoption edge patterns (agent/adoption_edge_patterns.py) — these
+    # rows never alter verdicts, never suppress findings, and are empty when no
+    # cataloged pattern is present or the language has no cataloged patterns
+    coverage_limitations: list[dict[str, object]] = field(default_factory=list)
 
 @dataclass(frozen=True)
 class SpecCodeAlignmentResult:

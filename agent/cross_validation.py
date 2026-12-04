@@ -50,6 +50,7 @@ from agent.cross_validation_models import (
     SpecDriftResult,
     SUPPORTED_FOREIGN_CODE_LANGUAGES,
 )
+from agent.adoption_edge_patterns import scan_source
 from agent.cross_validation_foreign import (
     _absolute_value_param,
     _balanced_brace_body,
@@ -958,6 +959,7 @@ def validate_foreign_code(
         source_line_map=source_line_map,
         warnings=warnings,
         errors=errors,
+        coverage_limitations=scan_source(code, normalized_language),
     )
 
 
