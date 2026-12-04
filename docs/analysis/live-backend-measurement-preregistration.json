@@ -2,9 +2,9 @@
   "approval_artifact_ref": null,
   "backend": {
     "kind": "llm",
-    "model": "to-be-pinned-at-execution-time",
+    "model": "gpt-6-luna",
     "network_used": true,
-    "provider": "openai-compatible"
+    "provider": "openai"
   },
   "ci_execution": false,
   "cost_controls": {
@@ -21,7 +21,7 @@
     "enforcement_owner": "the measurement driver process \u2014 it must check cumulative cost before every attempt and stop before exceeding; no enforcement happens inside CI because execution never happens inside CI",
     "max_tokens_per_attempt": 4096
   },
-  "created_at": "2026-12-03T19:58:03Z",
+  "created_at": "2026-12-04T08:20:13Z",
   "execution_permitted": false,
   "go_no_go_prerequisites": [
     "witness/spec-only vacuity design blocker resolved \u2014 the measurement must exercise a meaningful production path rather than mostly failing at the known render wall",
@@ -32,7 +32,7 @@
   "honesty_boundary": "live LLM output is untrusted draft bytes only \u2014 never evidence, approval, correctness, adequacy, defect proof, detection, rejection, or semantic equivalence; routing to review is not detection; no acceptance-rate target is a gate",
   "input_digests": {
     "benchmark_fixture": "5f32710cb40d5b99d404fa4922fc760759488d0e7d2acbbf75c00f36e975329e",
-    "control_fixture": "7f056f3b97027d6b9d318806b80c6ce2b9ee5f339bfb72072f39f7af2cbf36d7",
+    "control_fixture": "e3c297f511888571b924e3110aa7aef998ce5b9b30f95909f56ef7d89c1d35f7",
     "rows": "811a397ed8a9c61cda3163e7f11c2ad948b4420906f9dd3db76d5152620fc9d2"
   },
   "iteration_bound": 1,
@@ -57,7 +57,7 @@
     "backend responses are recorded as digests plus classification, never as raw text containing potentially sensitive content",
     "checkout-local paths are redacted from anything model-bound or published"
   ],
-  "registration_status": "template_not_executable",
+  "registration_status": "exact_identity_pinned",
   "schema": "mumei-agent.live-backend-measurement-preregistration/v1",
   "stop_policy": "single_step"
 }
