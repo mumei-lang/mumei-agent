@@ -29,8 +29,12 @@ from __future__ import annotations
 
 from typing import Any
 
+import hashlib
+import json
+
 from agent.intent_traceability import _is_nonempty_str
 from agent.requirement_traceability import artifact_digest
+from agent.failure_classification import validate_classification_artifact
 from agent.spec_refinement import REFINEMENT_SCHEMA, _valid_external_reference, validate_spec_refinement
 
 EXPORT_SCHEMA = "mumei-agent.spec-refinement-export/v0"
@@ -83,11 +87,72 @@ def _traceability_digest(artifact: object) -> str | None:
         return None
 
 
+def _linkage_entries(review: dict) -> dict[str, str]:
+    """Exact digest pins from the real `failure_classification_evidence`
+    linkage shape: `{before: {status, sha256, ...}, after: {...}}` as emitted
+    by the discovery pipeline. Anything outside that shape (missing,
+    malformed, legacy flat forms) yields no pins — absence is never binding."""
+    out: dict[str, str] = {}
+    fce = review.get("failure_classification_evidence")
+    if not isinstance(fce, dict):
+        return out
+    for side in ("before", "after"):
+        entry = fce.get(side)
+        if (
+            isinstance(entry, dict)
+            and entry.get("status") == "linked"
+            and _is_nonempty_str(entry.get("sha256"))
+        ):
+            out[side] = str(entry["sha256"])
+    return out
+
+
+def _bind_classification_blobs(
+    linkages: dict[str, str], blobs: list | None
+) -> tuple[list[tuple[str, str, dict]], list[str]]:
+    """Byte-exact binding of caller-supplied classification artifact bytes to
+    digest-pinned linkage entries. Returns (bound, notes) where each bound
+    entry is (side, digest, parsed artifact). A blob is usable only when:
+    its exact bytes sha256-match a pinned linkage digest, it parses as JSON,
+    and it passes `validate_classification_artifact` — malformed, mismatched,
+    or unlinked input never narrows anything and is recorded, never silent."""
+    bound: list[tuple[str, str, dict]] = []
+    notes: list[str] = []
+    claimed: set[str] = set()
+    for index, blob in enumerate(blobs or []):
+        if not isinstance(blob, (bytes, bytearray)):
+            notes.append(f"classification blob[{index}] is not bytes — exact-digest binding impossible, excluded")
+            continue
+        digest = hashlib.sha256(bytes(blob)).hexdigest()
+        side = next((name for name, pinned in linkages.items() if pinned == digest and name not in claimed), None)
+        if side is None:
+            side = next((name for name, pinned in linkages.items() if pinned == digest), None)
+        if side is None:
+            notes.append(
+                f"classification blob[{index}] digest {digest[:16]}… matches no pinned linkage entry — "
+                "digest-mismatched or unlinked evidence never narrows trigger classification, excluded"
+            )
+            continue
+        try:
+            parsed = json.loads(bytes(blob))
+        except ValueError:
+            notes.append(f"classification blob[{index}] pinned as {side} is malformed JSON — excluded, never degraded silently")
+            continue
+        problems = validate_classification_artifact(parsed)
+        if problems:
+            notes.append(
+                f"classification blob[{index}] pinned as {side} fails artifact validation "
+                f"({len(problems)} problems) — malformed evidence never narrows, excluded"
+            )
+            continue
+        bound.append((side, digest, parsed))
+        claimed.add(side)
+    return bound, notes
+
+
 def _classification_categories(payload: object) -> list[tuple[str, list[str]]]:
-    """(category, evidence ref kinds) pairs from one caller-supplied parsed
-    failure-classification artifact. Returns [] for wrong/missing schema —
-    the linkage block itself only binds digests and never embeds content,
-    so derivation consumes the parsed artifact, not the linkage."""
+    """(category, evidence ref kinds) pairs from one exactly-bound parsed
+    failure-classification artifact. Returns [] for wrong/missing schema."""
     if not isinstance(payload, dict) or payload.get("schema") != "mumei-agent.failure-classification/v1":
         return []
     entries = payload.get("classifications")
@@ -108,14 +173,14 @@ def _classification_categories(payload: object) -> list[tuple[str, list[str]]]:
     return out
 
 
-def _derive_trigger(review: dict, classification_artifacts: list | None = None) -> tuple[str, str, str]:
+def _derive_trigger(review: dict, bound_classifications: list | None = None) -> tuple[str, str, str]:
     """Conservative trigger derivation. Returns (classification, reference, detail).
 
     Only machine-readable classification evidence may narrow the trigger;
     anything else is ``not_established`` or ``other`` with explicit rationale."""
     reference = "spec-refinement-review/v1"
     categories: list[tuple[str, list[str]]] = []
-    for artifact in classification_artifacts or []:
+    for _side, _digest, artifact in bound_classifications or []:
         categories.extend(_classification_categories(artifact))
 
     if not categories:
@@ -229,13 +294,22 @@ def derive_transition_candidate(
     revised_binding: dict | None = None,
     refinement_id: object = None,
     approval: dict | None = None,
-    failure_classifications: list | None = None,
+    classification_blobs: list | None = None,
 ) -> dict[str, Any]:
     """Derive one spec-refinement/v0 transition candidate from a review artifact.
 
     Never raises. Never fabricates ids, digests, impact targets, approval, or
     external references. Returns an export outcome envelope; ``status`` is
-    ``emitted`` only when a fully validated record was produced."""
+    ``emitted`` only when a fully validated record was produced.
+
+    ``classification_blobs`` are the exact bytes of failure-classification
+    artifacts. A blob narrows trigger classification only when its exact
+    sha256 matches a digest pinned in the review artifact's real
+    ``failure_classification_evidence.before/after`` linkage shape AND the
+    parsed artifact passes validation — malformed, digest-mismatched, or
+    unlinked input never narrows anything, and a pinned-but-unbindable
+    linkage degrades the trigger to not_established rather than emitting
+    an unverifiable narrowing."""
     reasons: list[str] = []
     if not isinstance(review_artifact, dict) or review_artifact.get("schema") != "mumei-agent.spec-refinement-review/v1":
         return _outcome(
@@ -274,7 +348,19 @@ def derive_transition_candidate(
         )
 
     # --- trigger / disposition / impact derivation ---
-    trigger_class, trigger_ref, trigger_detail = _derive_trigger(review_artifact, failure_classifications)
+    linkages = _linkage_entries(review_artifact)
+    bound, binding_notes = _bind_classification_blobs(linkages, classification_blobs)
+    trigger_class, trigger_ref, trigger_detail = _derive_trigger(review_artifact, bound or None)
+    if (linkages or classification_blobs) and not bound:
+        trigger_class, trigger_ref = "not_established", "spec-refinement-review/v1"
+        trigger_detail = (
+            "failure-classification linkage is pinned or classification bytes were supplied, but no exact "
+            "byte-digest binding to a validated artifact could be established — the narrowing is unverifiable "
+            "and is never emitted as if bound; "
+            + ("; ".join(binding_notes) if binding_notes else "no classification bytes were supplied for the pinned linkage")
+        )
+    elif binding_notes:
+        trigger_detail = trigger_detail + " | binding exclusions: " + "; ".join(binding_notes)
     if trigger_class == "solver_limitation":
         return _outcome(
             _NO_RECORD,
@@ -320,9 +406,13 @@ def derive_transition_candidate(
         evidence.append({"evidence_id": "prior-traceability", "reference": f"sha256:{before_digest}"})
     if after_digest:
         evidence.append({"evidence_id": "revised-traceability", "reference": f"sha256:{after_digest}"})
-    fce = review_artifact.get("failure_classification_evidence")
-    if isinstance(fce, dict) and fce.get("status") == "linked" and _is_nonempty_str(fce.get("sha256")):
-        evidence.append({"evidence_id": "failure-classification", "reference": f"sha256:{fce['sha256']}"})
+    emitted_fc_ids: set[str] = set()
+    for side, digest, _parsed in bound:
+        evidence_id = f"failure-classification:{side}"
+        if evidence_id in emitted_fc_ids:
+            continue  # duplicate bindings never duplicate evidence entries
+        emitted_fc_ids.add(evidence_id)
+        evidence.append({"evidence_id": evidence_id, "reference": f"sha256:{digest}"})
 
     record = {
         "schema": REFINEMENT_SCHEMA,

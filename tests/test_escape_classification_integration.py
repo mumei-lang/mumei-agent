@@ -6,6 +6,7 @@ Report-only integration: no spec edit, no adoption, no approval upgrade.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 
 from agent.failure_classification import (
@@ -186,12 +187,19 @@ def classification_artifact(category, ref_kind):
 
 
 def export_with(classification):
+    """Export with the classification artifact bound byte-exactly through the
+    real before/after linkage shape — the only path that may narrow triggers."""
+    blob = json.dumps(classification, sort_keys=True).encode()
+    review = minimal_review()
+    review["failure_classification_evidence"] = {
+        "before": {"status": "linked", "path": "fc-before.json", "sha256": hashlib.sha256(blob).hexdigest()},
+    }
     return derive_transition_candidate(
-        minimal_review(),
+        review,
         prior_binding={"digest": "sha256:" + "c" * 64},
         revised_binding={"digest": "sha256:" + "d" * 64},
         refinement_id="ref-1",
-        failure_classifications=[classification],
+        classification_blobs=[blob],
     )
 
 
@@ -237,12 +245,17 @@ class TestTriggerChainIntegration:
     def test_internal_human_reviewed_state_is_not_approval(self):
         review = minimal_review()
         review["refinements"][0]["approval"] = {"state": "human_reviewed"}
+        artifact = classification_artifact("weak_or_vacuous_specification", "vacuity_or_weakness_evidence")
+        blob = json.dumps(artifact, sort_keys=True).encode()
+        review["failure_classification_evidence"] = {
+            "before": {"status": "linked", "path": "fc-before.json", "sha256": hashlib.sha256(blob).hexdigest()},
+        }
         outcome = derive_transition_candidate(
             review,
             prior_binding={"digest": "sha256:" + "c" * 64},
             revised_binding={"digest": "sha256:" + "d" * 64},
             refinement_id="ref-1",
-            failure_classifications=[classification_artifact("weak_or_vacuous_specification", "vacuity_or_weakness_evidence")],
+            classification_blobs=[blob],
         )
         if outcome["status"] == "emitted":
             blob = json.dumps(outcome["record"])
