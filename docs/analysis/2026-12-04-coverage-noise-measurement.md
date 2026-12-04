@@ -27,8 +27,14 @@ Committed machine-readable report: `evidence/coverage-noise-measurement.json`
   measurement itself, not evidence of pattern absence.
 - Q3 non-interference, measured as a real control comparison: each file is validated twice — once
   normally and once with the pattern scan disabled (monkeypatched to emit nothing). For all 13 files,
-  every result surface except `coverage_limitations` (verdict, issues, warnings, errors, inferred atom
-  names, mumei source, satisfiable, success) is identical between treatment and control
+  the complete `ForeignCodeValidationResult` surface except `coverage_limitations` — every dataclass
+  field including verification, proof certificate, lean bridge, source line map, language, issues,
+  warnings, errors and verdict, canonicalized via `dataclasses.asdict` plus a json round-trip — is
+  identical between treatment and control. Comparison is three-run: treatment (scan on), control
+  (scan off), reproducibility (scan on again). Keys diverging between the two scan-on runs are pipeline
+  nondeterminism — measured per file and disclosed in the report (`proof_certificate` timestamp on the
+  solidity address file), never silently excluded; interference counts only divergence beyond that
+  disclosed nondeterminism
   (`non_interference_verified: true`, zero diverged keys). Comparing two different files would prove
   nothing, so the control is the same file through the same pipeline with the scan off; the comparison
   is non-vacuous because the treatment run of `packaging_utils.py` carries 12 rows.

@@ -8,7 +8,9 @@
       "lines": 34,
       "non_interference_control": {
         "diverged_keys": [],
-        "identical_except_coverage_rows": true
+        "identical_except_coverage_rows": true,
+        "interference_keys": [],
+        "nondeterministic_keys_disclosed": []
       },
       "path": "python/requests_hooks.py",
       "pattern_counts": {},
@@ -25,7 +27,9 @@
       "lines": 175,
       "non_interference_control": {
         "diverged_keys": [],
-        "identical_except_coverage_rows": true
+        "identical_except_coverage_rows": true,
+        "interference_keys": [],
+        "nondeterministic_keys_disclosed": []
       },
       "path": "python/packaging_utils.py",
       "pattern_counts": {
@@ -47,7 +51,9 @@
       "lines": 108,
       "non_interference_control": {
         "diverged_keys": [],
-        "identical_except_coverage_rows": true
+        "identical_except_coverage_rows": true,
+        "interference_keys": [],
+        "nondeterministic_keys_disclosed": []
       },
       "path": "rust/memchr_cow.rs",
       "pattern_counts": {},
@@ -64,7 +70,9 @@
       "lines": 69,
       "non_interference_control": {
         "diverged_keys": [],
-        "identical_except_coverage_rows": true
+        "identical_except_coverage_rows": true,
+        "interference_keys": [],
+        "nondeterministic_keys_disclosed": []
       },
       "path": "rust/ripgrep_complete_fish.rs",
       "pattern_counts": {},
@@ -81,7 +89,9 @@
       "lines": 99,
       "non_interference_control": {
         "diverged_keys": [],
-        "identical_except_coverage_rows": true
+        "identical_except_coverage_rows": true,
+        "interference_keys": [],
+        "nondeterministic_keys_disclosed": []
       },
       "path": "typescript/vscode_numbers.ts",
       "pattern_counts": {},
@@ -98,7 +108,9 @@
       "lines": 82,
       "non_interference_control": {
         "diverged_keys": [],
-        "identical_except_coverage_rows": true
+        "identical_except_coverage_rows": true,
+        "interference_keys": [],
+        "nondeterministic_keys_disclosed": []
       },
       "path": "typescript/vscode_uuid.ts",
       "pattern_counts": {},
@@ -115,7 +127,9 @@
       "lines": 101,
       "non_interference_control": {
         "diverged_keys": [],
-        "identical_except_coverage_rows": true
+        "identical_except_coverage_rows": true,
+        "interference_keys": [],
+        "nondeterministic_keys_disclosed": []
       },
       "path": "go/go_math_dim.go",
       "pattern_counts": {},
@@ -132,7 +146,9 @@
       "lines": 29,
       "non_interference_control": {
         "diverged_keys": [],
-        "identical_except_coverage_rows": true
+        "identical_except_coverage_rows": true,
+        "interference_keys": [],
+        "nondeterministic_keys_disclosed": []
       },
       "path": "go/go_strings_compare.go",
       "pattern_counts": {},
@@ -149,7 +165,9 @@
       "lines": 44,
       "non_interference_control": {
         "diverged_keys": [],
-        "identical_except_coverage_rows": true
+        "identical_except_coverage_rows": true,
+        "interference_keys": [],
+        "nondeterministic_keys_disclosed": []
       },
       "path": "solidity/openzeppelin_signed_math.sol",
       "pattern_counts": {},
@@ -165,8 +183,14 @@
       "language": "solidity",
       "lines": 160,
       "non_interference_control": {
-        "diverged_keys": [],
-        "identical_except_coverage_rows": true
+        "diverged_keys": [
+          "proof_certificate"
+        ],
+        "identical_except_coverage_rows": true,
+        "interference_keys": [],
+        "nondeterministic_keys_disclosed": [
+          "proof_certificate"
+        ]
       },
       "path": "solidity/openzeppelin_address.sol",
       "pattern_counts": {},
@@ -183,7 +207,9 @@
       "lines": 55,
       "non_interference_control": {
         "diverged_keys": [],
-        "identical_except_coverage_rows": true
+        "identical_except_coverage_rows": true,
+        "interference_keys": [],
+        "nondeterministic_keys_disclosed": []
       },
       "path": "rust/memchr_ext.rs",
       "pattern_counts": {},
@@ -200,7 +226,9 @@
       "lines": 72,
       "non_interference_control": {
         "diverged_keys": [],
-        "identical_except_coverage_rows": true
+        "identical_except_coverage_rows": true,
+        "interference_keys": [],
+        "nondeterministic_keys_disclosed": []
       },
       "path": "go/go_cmp_ordered.go",
       "pattern_counts": {},
@@ -217,7 +245,9 @@
       "lines": 124,
       "non_interference_control": {
         "diverged_keys": [],
-        "identical_except_coverage_rows": true
+        "identical_except_coverage_rows": true,
+        "interference_keys": [],
+        "nondeterministic_keys_disclosed": []
       },
       "path": "solidity/openzeppelin_short_strings.sol",
       "pattern_counts": {},

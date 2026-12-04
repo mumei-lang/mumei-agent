@@ -97,6 +97,30 @@ class TestNegativeControls:
         assert packaging["non_interference_control"]["identical_except_coverage_rows"] is True
         assert packaging["total_rows"] > 0  # the control is non-vacuous: rows exist in the treatment run
 
+    def test_comparison_covers_full_result_surface(self):
+        """blocking regression: the comparison must cover every dataclass field
+        (verification/proof_certificate/lean_bridge/source_line_map/language
+        included), not a hand-picked subset."""
+        import dataclasses
+        from agent.cross_validation import validate_foreign_code
+
+        probe = validate_foreign_code("def f(xs):\n    return xs[-1]\n", "python", use_llm=False, run_mumei=False)
+        full_keys = set(dataclasses.asdict(probe)) - {"coverage_limitations"}
+        # the surface dict must contain every field — enforced by construction;
+        # guard against regression to a subset implementation
+        from measure_coverage_noise_explanation import _surface_dict
+
+        surface = _surface_dict(probe)
+        assert full_keys <= set(surface.keys()), sorted(full_keys - set(surface.keys()))
+
+    def test_nondeterminism_disclosed_never_hidden(self):
+        r = meas.measure()
+        for f in r["files"]:
+            ctrl = f["non_interference_control"]
+            assert "nondeterministic_keys_disclosed" in ctrl
+        sol = next(f for f in r["files"] if "openzeppelin_address" in f["path"])
+        assert "proof_certificate" in sol["non_interference_control"]["nondeterministic_keys_disclosed"]
+
     def test_control_is_nonvacuous_rows_present_only_in_treatment(self):
         """if the control comparison compared nothing, it could not catch
         interference — verify the treatment file actually carries rows."""

@@ -48,26 +48,35 @@ REPORT_SCHEMA = "mumei-agent.coverage-noise-measurement/v0"
 
 
 def _surface_dict(result) -> dict:
-    """Everything validate_foreign_code exposes except coverage_limitations."""
+    """The full ForeignCodeValidationResult surface except coverage_limitations
+    — every dataclass field, canonicalized through dataclasses.asdict plus a
+    json round-trip so comparisons are exact and order-sensitive surfaces
+    (issues, warnings, errors) compare in emission order."""
+    import dataclasses
+
+    full = dataclasses.asdict(result)
+    full.pop("coverage_limitations", None)
+    return json.loads(json.dumps(full, sort_keys=True, default=str))
+
+
+def _compare_surfaces(with_rows, control, reproducibility) -> dict:
+    """Three-run comparison. treatment=scan on, control=scan off,
+    reproducibility=scan on again. Keys diverging between the two scan-on runs
+    are pipeline nondeterminism and are disclosed; interference is what diverges
+    between treatment and control BEYOND that nondeterminism."""
+    treatment = _surface_dict(with_rows)
+    ctrl = _surface_dict(control)
+    repro = _surface_dict(reproducibility)
+    all_keys = sorted(set(treatment) | set(ctrl) | set(repro))
+    nondeterministic = sorted(k for k in all_keys if treatment.get(k) != repro.get(k))
+    diverged_tc = sorted(k for k in all_keys if treatment.get(k) != ctrl.get(k))
+    interference = sorted(k for k in diverged_tc if k not in nondeterministic)
     return {
-        "success": result.success,
-        "verdict": result.verdict,
-        "satisfiable": result.satisfiable,
-        "issues": [str(i) for i in (result.issues or [])],
-        "warnings": list(result.warnings or []),
-        "errors": list(result.errors or []),
-        "inferred_atom_names": sorted(a.name for a in (result.inferred_atoms or [])),
-        "mumei_source": result.mumei_source,
+        "identical_except_coverage_rows": not interference,
+        "interference_keys": interference,
+        "diverged_keys": diverged_tc,
+        "nondeterministic_keys_disclosed": nondeterministic,
     }
-
-
-def _compare_surfaces(with_rows, control) -> dict:
-    a = _surface_dict(with_rows)
-    b = _surface_dict(control)
-    if a == b:
-        return {"identical_except_coverage_rows": True, "diverged_keys": []}
-    diverged = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
-    return {"identical_except_coverage_rows": False, "diverged_keys": diverged}
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -139,7 +148,12 @@ def measure(corpus: Path = CORPUS_DIR, manifest_path: Path = MANIFEST_PATH) -> d
             control = validate_foreign_code(code, language, use_llm=False, run_mumei=False)
         finally:
             cv_module.scan_source = original_scan
-        non_interference = _compare_surfaces(result, control)
+        # baseline reproducibility: run the treatment pipeline a second time
+        # with the scan ON. Keys that diverge between two identical scan-on
+        # runs are pipeline nondeterminism (e.g. proof-certificate timestamps),
+        # never scan interference — they are measured and disclosed, not hidden.
+        reproducibility = validate_foreign_code(code, language, use_llm=False, run_mumei=False)
+        non_interference = _compare_surfaces(result, control, reproducibility)
         files_report.append(
             {
                 "path": rel,
@@ -167,7 +181,7 @@ def measure(corpus: Path = CORPUS_DIR, manifest_path: Path = MANIFEST_PATH) -> d
             f["non_interference_control"]["identical_except_coverage_rows"] for f in measured
         ),
         "non_interference_failures": [
-            {"path": f["path"], "diverged_keys": f["non_interference_control"]["diverged_keys"]}
+            {"path": f["path"], "interference_keys": f["non_interference_control"]["interference_keys"]}
             for f in measured
             if not f["non_interference_control"]["identical_except_coverage_rows"]
         ],
