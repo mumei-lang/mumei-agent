@@ -41,6 +41,20 @@ Non-justified and unreached rows are explicitly classified
 (`not_applicable_no_iteration_justification` / `not_attempted`) — never
 counted as success or as semantic outcomes.
 
+Prompt construction (production-path conformance): the prompt sent to the
+backend is the canonical JSON of the same replacement-input artifact shape
+`agent.draft_replacement_input.build_replacement_input` produces —
+digest-pinned benchmark draft atoms, quoted validation findings and
+refinement candidates as prompt auxiliaries, prohibitions, the honesty
+boundary, and the output-only-JSON instruction. Every digest pinned in the
+row's evidence_refs (and in the candidates artifact's validation refs) is
+re-verified against the supplied exact bytes before the prompt exists; any
+missing artifact, digest mismatch, or ambiguous binding fails the row closed
+as `input_not_established` before any cost is spent. Reports record the
+prompt sha256 plus construction provenance — never raw prompt text. All
+prompt content derives exclusively from the committed public benchmark
+fixture and machine artifacts.
+
 One single-step measurement run, outside CI, within the approved envelope:
 at most 1 transport attempt total (the approved `max_attempts` is 1), worst-case
 cost bounded pre-attempt by the conservative upper bound. Only

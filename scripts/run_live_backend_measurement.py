@@ -204,6 +204,22 @@ def main() -> int:
         "control_fixture": CONTROL.read_bytes(),
     }
 
+    # evidence artifacts are bound per-row through digest pins inside the
+    # pinned rows bytes and the candidates artifacts themselves — supplied
+    # exact bytes are re-verified by the driver before any cost is spent;
+    # keys cover both the output-relative row refs and the repo-relative
+    # validation refs embedded in candidates artifacts
+    evidence_files: dict[str, bytes] = {}
+    evidence_root = REPO / "artifacts" / "replacement_measurement"
+    for sub in ("candidates_v0", "validation_v0"):
+        directory = evidence_root / sub
+        if directory.is_dir():
+            for artifact in sorted(directory.iterdir()):
+                blob = artifact.read_bytes()
+                evidence_files[f"{sub}/{artifact.name}"] = blob
+                evidence_files[f"artifacts/replacement_measurement/{sub}/{artifact.name}"] = blob
+    print(f"evidence artifacts loaded for digest verification: {len(evidence_files)} keys")
+
     def validate_fn(atoms, row):
         from agent.spec_validation import validate_extracted_atoms
 
@@ -223,6 +239,7 @@ def main() -> int:
         transport=transport,
         validate_fn=validate_fn,
         approval_artifact_bytes=approval_bytes,
+        evidence_files=evidence_files,
     )
     finished = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 

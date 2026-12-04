@@ -236,6 +236,115 @@ def classify_response(status: object, body: object) -> str:
     return "validated"
 
 
+def construct_row_prompt(*, row: dict, fixture_cases: list, evidence_files: dict) -> tuple[str | None, dict | None, str | None]:
+    """Construct the production-path replacement prompt for one row.
+
+    Returns (prompt, provenance, None) or (None, None, reason). The prompt is
+    the canonical JSON of the same replacement-input artifact shape the
+    production path ``agent.draft_replacement_input.build_replacement_input``
+    produces — digest-pinned benchmark draft atoms plus quoted validation/
+    candidates machine evidence, prohibitions, boundary and the
+    output-only-JSON instruction. Every digest pinned in the row's
+    evidence_refs is re-verified against the supplied exact bytes before the
+    prompt exists at all; any mismatch or missing artifact fails closed
+    before cost is spent. Raw prompt text is never persisted by callers —
+    only its sha256 and the provenance digests."""
+    from agent.draft_replacement_input import build_replacement_input
+
+    refs = row.get("evidence_refs")
+    if not isinstance(refs, dict) or not refs:
+        return None, None, "row has no evidence_refs — replacement evidence binding not established"
+    bound = {}
+    for name, ref in refs.items():
+        if not isinstance(ref, dict) or not isinstance(ref.get("path"), str) or not _pin_ok(ref.get("sha256")):
+            return None, None, f"evidence ref {name!r} malformed — fail closed"
+        blob = evidence_files.get(ref["path"])
+        if blob is None:
+            return None, None, f"evidence artifact {ref['path']} not supplied — fail closed before cost"
+        if sha256_hex(blob) != ref["sha256"]:
+            return None, None, f"evidence artifact {ref['path']} digest mismatch — pinned evidence bytes do not match, fail closed before cost"
+        bound[name] = {"path": ref["path"], "sha256": ref["sha256"], "bytes": blob}
+
+    candidates_bytes = None
+    candidates_ref = refs.get("v0_candidates")
+    if candidates_ref is not None:
+        candidates_bytes = bound.get("v0_candidates", {}).get("bytes")
+    if candidates_bytes is None:
+        return None, None, "no digest-pinned v0 candidates evidence — replacement iteration input not established"
+    try:
+        candidates = json.loads(candidates_bytes)
+    except ValueError:
+        return None, None, "pinned candidates artifact is not valid JSON — malformed evidence fails closed"
+    if not isinstance(candidates, dict):
+        return None, None, "pinned candidates artifact malformed — not an object"
+
+    # validation evidence is bound through the candidates artifact's own
+    # digest-pinned evidence refs — recompute and verify before use
+    validation_bytes = None
+    validation_ref = None
+    seen = set()
+    for cand in candidates.get("candidates") or []:
+        if not isinstance(cand, dict):
+            continue
+        for ref in cand.get("evidence_refs") or []:
+            if isinstance(ref, dict) and ref.get("kind") == "spec_validation_evidence":
+                key = (ref.get("path"), ref.get("sha256"))
+                seen.add(key)
+    if len(seen) != 1:
+        return None, None, "validation evidence binding ambiguous or absent in candidates artifact — fail closed"
+    vpath, vdigest = next(iter(seen))
+    if not (isinstance(vpath, str) and _pin_ok(vdigest)):
+        return None, None, "validation evidence ref malformed — fail closed"
+    blob = evidence_files.get(vpath)
+    if blob is None or sha256_hex(blob) != vdigest:
+        return None, None, "validation artifact missing or digest mismatch — fail closed before cost"
+    validation_bytes = blob
+    validation_ref = {"path": vpath, "sha256": vdigest}
+    try:
+        validation = json.loads(validation_bytes)
+    except ValueError:
+        return None, None, "pinned validation artifact is not valid JSON — fail closed"
+
+    # draft atoms come from the digest-pinned benchmark fixture case matching
+    # this row — the same source the pre-registered measurement pinned
+    case = None
+    for c in fixture_cases:
+        if isinstance(c, dict) and c.get("id") == row.get("id") and c.get("run") == row.get("run"):
+            case = c
+            break
+    if case is None:
+        return None, None, "no digest-pinned benchmark case for row — draft atoms not established"
+    draft_atoms = [
+        {
+            "atom": case.get("function"),
+            "requires": case.get("requires"),
+            "ensures": case.get("ensures"),
+            "language": case.get("language"),
+        }
+    ]
+    draft_bytes = json.dumps({"atoms": draft_atoms}, indent=2, sort_keys=True).encode("utf-8")
+
+    artifact = build_replacement_input(
+        draft_bytes=draft_bytes,
+        validation=validation,
+        candidates=candidates,
+        created_at="1970-01-01T00:00:00Z",
+    )
+    prompt = json.dumps(artifact, sort_keys=True)
+    provenance = {
+        "construction": "agent.draft_replacement_input.build_replacement_input canonical artifact — production replacement-input path",
+        "draft_sha256": artifact["draft_sha256"],
+        "draft_source": "digest-pinned benchmark fixture case",
+        "evidence": {
+            "v0_candidates": {"path": candidates_ref["path"], "sha256": candidates_ref["sha256"]},
+            "spec_validation": validation_ref,
+        },
+        "prompt_sha256": sha256_hex(prompt.encode("utf-8")),
+        "content_note": "prompt content derives exclusively from committed public benchmark fixture and machine artifacts",
+    }
+    return prompt, provenance, None
+
+
 def run_live_measurement(
     *,
     registration: dict,
@@ -243,6 +352,7 @@ def run_live_measurement(
     transport,
     validate_fn,
     approval_artifact_bytes: bytes | None,
+    evidence_files: dict | None = None,
     now=utc_now_iso,
 ) -> dict:
     """Execute the approval-gated live measurement driver.
@@ -309,6 +419,15 @@ def run_live_measurement(
     if not isinstance(rows_source, list) or not rows_source:
         return {**base, "overall": "not_established", "reason": "measurement rows malformed or empty — not a non-empty list", "control": control, "transport_calls": 0}
 
+    try:
+        fixture_document = json.loads(inputs["benchmark_fixture"])
+        fixture_cases = fixture_document.get("cases") if isinstance(fixture_document, dict) else None
+    except ValueError:
+        fixture_cases = None
+    if not isinstance(fixture_cases, list):
+        return {**base, "overall": "not_established", "reason": "benchmark fixture cases malformed — prompt construction impossible, fail closed before any network access", "control": control, "transport_calls": 0}
+    evidence_files = evidence_files if isinstance(evidence_files, dict) else {}
+
     cost_controls = registration["cost_controls"]
     enforcement = registration["cost_enforcement"]
     ceiling = float(cost_controls["estimated_cost_ceiling_usd"])
@@ -352,12 +471,20 @@ def run_live_measurement(
             if cumulative_cost + upper_bound > ceiling:
                 halted_reason = "cost_ceiling_reached"
                 break
-            prompt = json.dumps({"id": row["id"], "run": row.get("run")}, sort_keys=True)
+            prompt, provenance, prompt_error = construct_row_prompt(row=row, fixture_cases=fixture_cases, evidence_files=evidence_files)
+            if prompt is None:
+                # evidence binding or prompt construction failed closed — the
+                # row is input_not_established and no cost is ever spent on it
+                entry["classification"] = "input_not_established"
+                entry["detail"] = prompt_error
+                break
             cumulative_cost += upper_bound
             attempt_count += 1
             transport_calls += 1
             attempt: dict = {
                 "timestamp": now(),
+                "prompt_sha256": provenance["prompt_sha256"],
+                "prompt_provenance": provenance,
                 "conservative_cost_upper_bound_usd": upper_bound,
                 "cumulative_cost_upper_bound_usd": round(cumulative_cost, 10),
             }
@@ -404,7 +531,7 @@ def run_live_measurement(
                 # failure/malformed classes are terminal for the row in this
                 # slice — separate from any semantic outcome
                 break
-        if not entry["attempts"]:
+        if not entry["attempts"] and "classification" not in entry:
             entry["classification"] = "not_attempted"
         rows_out.append(entry)
         if halted_reason:

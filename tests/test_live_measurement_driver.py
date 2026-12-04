@@ -23,16 +23,42 @@ def _pin(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def make_inputs() -> dict:
+def make_inputs(row_extra=None) -> dict:
     control = json.dumps({
         "schema": CONTROL_SCHEMA,
         "entries": [
             {"id": "ctrl1", "run": 1, "atoms": [{"atom": "x"}], "expected_statuses": ["proven"]},
         ],
     }).encode()
-    rows = json.dumps([{"id": "case1", "run": 1, "iteration_justified": True}]).encode()
-    benchmark = b"benchmark-fixture-bytes"
-    return {"benchmark_fixture": benchmark, "rows": rows, "control_fixture": control}
+    row = {"id": "case1", "run": 1, "iteration_justified": True}
+    if row_extra:
+        row.update(row_extra)
+    benchmark = json.dumps({
+        "schema": "mumei-agent.spec-validation-benchmark-fixture/v1",
+        "cases": [{"id": f"case{i}", "run": 1, "function": "f", "requires": "r", "ensures": "e", "language": "python"} for i in range(8)],
+    }).encode()
+    # self-consistent synthetic evidence chain: row evidence_refs pin the
+    # candidates artifact bytes, which pin the validation artifact bytes
+    validation_bytes = json.dumps({"schema": "v", "atoms": [{"atom": "f", "checks": {"x": {"status": "fail", "findings": ["finding-one"]}}}]}).encode()
+    validation_pin = sha256_hex(validation_bytes)
+    candidates_bytes = json.dumps({
+        "schema": "c",
+        "candidates": [{
+            "atom": "f", "kind": "resolve_contradiction", "clause": "ensures", "rationale": "contradiction",
+            "evidence_refs": [{"kind": "spec_validation_evidence", "path": "validation_v0/case1_run1.json", "sha256": validation_pin}],
+        }],
+    }).encode()
+    if row.get("iteration_justified"):
+        row["evidence_refs"] = {"v0_candidates": {"path": "candidates_v0/case1_run1.json", "sha256": sha256_hex(candidates_bytes)}}
+    rows = json.dumps([row]).encode()
+    inputs = {"benchmark_fixture": benchmark, "rows": rows, "control_fixture": control}
+    inputs["_evidence"] = {
+        "candidates_v0/case1_run1.json": candidates_bytes,
+        "validation_v0/case1_run1.json": validation_bytes,
+    }
+    return inputs
+
+
 
 
 def make_registration(inputs: dict, **overrides) -> dict:
@@ -72,13 +98,16 @@ def ok_transport(prompt, *, max_tokens):
     }
 
 
-def run(reg, inputs, transport=ok_transport):
+def run(reg, inputs, transport=ok_transport, evidence_files=None):
+    if evidence_files is None:
+        evidence_files = inputs.get("_evidence", {})
     return run_live_measurement(
         registration=reg,
         inputs=inputs,
         transport=transport,
         validate_fn=fake_validate,
         approval_artifact_bytes=APPROVAL,
+        evidence_files=evidence_files,
         now=lambda: NOW,
     )
 
@@ -194,8 +223,9 @@ class TestCostEnforcement:
             return ok_transport(prompt, max_tokens=max_tokens)
 
         inputs2 = make_inputs()
-        # more rows to attempt
-        rows = json.dumps([{"id": f"case{i}", "run": 1, "iteration_justified": True} for i in range(4)]).encode()
+        # more rows to attempt — same evidence chain binding as case1
+        base_row = json.loads(inputs2["rows"])[0]
+        rows = json.dumps([dict(base_row, id=f"case{i}") for i in range(4)]).encode()
         inputs2["rows"] = rows
         reg = make_registration(inputs2, ceiling=0.06, upper=0.05, max_attempts=10)
         report = run(reg, inputs2, transport=counting)
@@ -205,7 +235,8 @@ class TestCostEnforcement:
 
     def test_max_attempts_cap(self):
         inputs = make_inputs()
-        rows = json.dumps([{"id": f"case{i}", "run": 1, "iteration_justified": True} for i in range(5)]).encode()
+        base_row = json.loads(inputs["rows"])[0]
+        rows = json.dumps([dict(base_row, id=f"case{i}") for i in range(5)]).encode()
         inputs["rows"] = rows
         reg = make_registration(inputs, max_attempts=2, ceiling=100.0)
         report = run(reg, inputs)
@@ -379,7 +410,8 @@ class TestHonestyDisclosure:
 
     def test_rows_not_reached_after_halt_disclosed(self):
         inputs = make_inputs()
-        rows = json.dumps([{"id": f"case{i}", "run": 1, "iteration_justified": True} for i in range(3)]).encode()
+        base_row = json.loads(inputs["rows"])[0]
+        rows = json.dumps([dict(base_row, id=f"case{i}") for i in range(3)]).encode()
         inputs["rows"] = rows
         reg = make_registration(inputs, max_attempts=1, ceiling=100.0)
         report = run(reg, inputs)
@@ -397,11 +429,21 @@ class TestRealPinnedRowsShape:
         from pathlib import Path
 
         repo = Path(__file__).resolve().parents[1]
-        return {
+        inputs = {
             "benchmark_fixture": (repo / "tests" / "fixtures" / "spec_validation_benchmark" / "llm_contract_benchmark.json").read_bytes(),
             "rows": (repo / "artifacts" / "replacement_measurement" / "measurement_rows.json").read_bytes(),
             "control_fixture": (repo / "artifacts" / "replacement_measurement" / "control_fixture.json").read_bytes(),
         }
+        evidence = {}
+        for sub in ("candidates_v0", "validation_v0"):
+            for f in (repo / "artifacts" / "replacement_measurement" / sub).iterdir():
+                # row refs use output-relative paths; candidates artifacts embed
+                # repo-relative validation refs — evidence bytes are keyed
+                # exactly as referenced, and only the digest binding is evidence
+                evidence[f"{sub}/{f.name}"] = f.read_bytes()
+                evidence[f"artifacts/replacement_measurement/{sub}/{f.name}"] = f.read_bytes()
+        inputs["_evidence"] = evidence
+        return inputs
 
     def _registration_for(self, inputs, **overrides):
         return make_registration(inputs, max_attempts=3, ceiling=100.0, max_total_cases=71, **overrides)
@@ -421,12 +463,24 @@ class TestRealPinnedRowsShape:
 
         report = run_live_measurement(
             registration=reg, inputs=inputs, transport=probe,
-            validate_fn=self._control_matching_validate, approval_artifact_bytes=APPROVAL, now=lambda: NOW,
+            validate_fn=self._control_matching_validate, approval_artifact_bytes=APPROVAL,
+            evidence_files=inputs["_evidence"], now=lambda: NOW,
         )
         assert report["overall"] == "executed"
         # first justified row is GO03-D06 run 1 (index 27 in the pinned rows)
         assert attempted, "no transport attempts — wrapper unwrap failed"
-        assert attempted[0]["id"] == "GO03-D06" and attempted[0]["run"] == 1
+        prompt = attempted[0]
+        # production-path replacement-input artifact shape — never a bare id/run probe
+        assert "draft_sha256" in prompt and "prohibitions" in prompt and "boundary" in prompt
+        assert "draft_text" in prompt and "rotateHandler" in prompt["draft_text"]
+        assert prompt["machine_evidence"]["refinement_candidates"]["quoted_candidates"], "quoted candidates evidence missing"
+        assert prompt["machine_evidence"]["validation"]["quoted_findings"], "quoted validation findings missing"
+        assert "output only the JSON" in prompt["instructions"]
+        # per-attempt provenance records prompt digest — never the raw prompt text
+        attempt_rec = next(r for r in report["rows"] if r.get("attempts"))["attempts"][0]
+        assert attempt_rec["prompt_sha256"]
+        assert attempt_rec["prompt_provenance"]["draft_sha256"] == prompt["draft_sha256"]
+        assert "prompt" not in json.dumps(attempt_rec.get("prompt_provenance", {})).lower() or "prompt_sha256" in json.dumps(attempt_rec["prompt_provenance"])
 
     def test_non_justified_rows_spend_no_cost(self):
         inputs = self._real_inputs()
@@ -434,7 +488,8 @@ class TestRealPinnedRowsShape:
         report = run_live_measurement(
             registration=reg, inputs=inputs,
             transport=lambda p, *, max_tokens: {"status": "ok", "body": json.dumps({"atoms": [{"a": 1}]}).encode(), "usage": None},
-            validate_fn=self._control_matching_validate, approval_artifact_bytes=APPROVAL, now=lambda: NOW,
+            validate_fn=self._control_matching_validate, approval_artifact_bytes=APPROVAL,
+            evidence_files=inputs["_evidence"], now=lambda: NOW,
         )
         skipped = [r for r in report["rows"] if r.get("classification") == "not_applicable_no_iteration_justification"]
         assert skipped, "non-justified rows must be explicitly classified, not attempted"
@@ -463,3 +518,77 @@ class TestRealPinnedRowsShape:
         report2 = run(reg2, tampered)
         assert report2["overall"] == "not_established"
         assert report2["transport_calls"] == 0
+
+
+class TestEvidenceBindingFailClosed:
+    """Prompt construction fails closed before cost when the digest-pinned
+    evidence chain is missing, mismatched or ambiguous."""
+
+    def _report_with(self, mutate):
+        inputs = make_inputs()
+        reg = make_registration(inputs, ceiling=100.0)
+        evidence = dict(inputs["_evidence"])
+        mutate(inputs, evidence)
+        calls = []
+        def counting(prompt, *, max_tokens):
+            calls.append(1)
+            return ok_transport(prompt, max_tokens=max_tokens)
+        report = run(reg, inputs, transport=counting, evidence_files=evidence)
+        row = report["rows"][0]
+        return report, row, calls
+
+    def test_missing_candidates_artifact_no_cost(self):
+        report, row, calls = self._report_with(lambda i, e: e.pop("candidates_v0/case1_run1.json"))
+        assert row["classification"] == "input_not_established"
+        assert not calls and report["transport_calls"] == 0
+
+    def test_candidates_digest_mismatch_no_cost(self):
+        def mut(i, e):
+            e["candidates_v0/case1_run1.json"] = b"tampered"
+        report, row, calls = self._report_with(mut)
+        assert row["classification"] == "input_not_established"
+        assert "digest mismatch" in row["detail"]
+        assert not calls
+
+    def test_missing_validation_artifact_no_cost(self):
+        report, row, calls = self._report_with(lambda i, e: e.pop("validation_v0/case1_run1.json"))
+        assert row["classification"] == "input_not_established"
+        assert not calls
+
+    def test_ambiguous_validation_refs_fail_closed(self):
+        def mut(i, e):
+            cand = json.loads(e["candidates_v0/case1_run1.json"])
+            cand["candidates"].append(dict(cand["candidates"][0]))
+            cand["candidates"][1]["evidence_refs"] = [{"kind": "spec_validation_evidence", "path": "other.json", "sha256": sha256_hex(b"x")}]
+            new = json.dumps(cand).encode()
+            e["candidates_v0/case1_run1.json"] = new
+            rows_doc = json.loads(i["rows"])
+            rows_doc[0]["evidence_refs"]["v0_candidates"]["sha256"] = sha256_hex(new)
+            i["rows"] = json.dumps(rows_doc).encode()
+        inputs = make_inputs()
+        evidence = dict(inputs["_evidence"])
+        mut(inputs, evidence)
+        reg = make_registration(inputs, ceiling=100.0)
+        report = run(reg, inputs, evidence_files=evidence)
+        assert report["rows"][0]["classification"] == "input_not_established"
+        assert report["transport_calls"] == 0
+
+    def test_no_evidence_refs_row_no_cost(self):
+        inputs = make_inputs()
+        rows_doc = json.loads(inputs["rows"])
+        del rows_doc[0]["evidence_refs"]
+        inputs["rows"] = json.dumps(rows_doc).encode()
+        reg = make_registration(inputs, ceiling=100.0)
+        report = run(reg, inputs)
+        assert report["rows"][0]["classification"] == "input_not_established"
+        assert report["transport_calls"] == 0
+
+    def test_no_matching_fixture_case_no_cost(self):
+        inputs = make_inputs()
+        rows_doc = json.loads(inputs["rows"])
+        rows_doc[0]["run"] = 99
+        inputs["rows"] = json.dumps(rows_doc).encode()
+        reg = make_registration(inputs, ceiling=100.0)
+        report = run(reg, inputs)
+        assert report["rows"][0]["classification"] == "input_not_established"
+        assert report["transport_calls"] == 0

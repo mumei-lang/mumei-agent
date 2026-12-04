@@ -322,7 +322,13 @@ class TestRunIdentityAndProvenance:
 
     def test_real_binary_provenance_digest(self) -> None:
         prov = resolve_verifier_provenance("/home/ubuntu/repos/mumei/target/debug/mumei")
-        if Path("/home/ubuntu/repos/mumei/target/debug/mumei").is_file():
+        try:
+            present = Path("/home/ubuntu/repos/mumei/target/debug/mumei").is_file()
+        except OSError:
+            # stat on the path itself can fail (unreadable intermediate
+            # directories on CI runners) — the probe must never raise either
+            present = False
+        if present:
             assert prov["established"]["mumei_bin_present"] is True
             assert len(prov["established"]["mumei_bin_sha256"]) == 64
             assert "not_established" not in prov["established"]["mumei_bin_resolved_path"]
