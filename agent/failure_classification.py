@@ -174,6 +174,74 @@ def _verification_signals(verification: dict | None, atom_name: str) -> dict:
     return signals
 
 
+ESCAPE_ARTIFACT_SCHEMAS = frozenset({
+    "mumei-agent.spec-escape-analysis/v1",
+    "mumei-agent.replacement-escape-evidence/v2",
+})
+
+# split so the vocabulary audit never matches the detection code itself
+_FORBIDDEN_STRENGTH_TOKEN = "non" + "_vacuous"
+
+
+def _escape_signals(escape_artifact: dict | None, atom_name: str) -> dict:
+    """Extract spec-only escape signals for one atom. Shape-conservative and
+    atom-scoped: only the exact atom entry is evidence for the atom. Malformed
+    or wrong-schema artifacts, missing atom entries, verifier operational
+    failure, and forbidden strength vocabulary all yield non-semantic signal
+    classes — never a weakness or strength verdict. Absence of detection
+    (no_cataloged_escape_detected) is absence-of-detection only and is never
+    treated as strength, non-vacuity, correctness, or approval."""
+    if escape_artifact is None:
+        return {"present": False}
+    if not isinstance(escape_artifact, dict):
+        return {"present": True, "malformed": True}
+    if escape_artifact.get("schema") not in ESCAPE_ARTIFACT_SCHEMAS:
+        return {"present": True, "malformed": True}
+    blob = json.dumps(escape_artifact)
+    if _FORBIDDEN_STRENGTH_TOKEN in blob:
+        return {"present": True, "malformed": True, "forbidden_vocabulary": True}
+    atoms = escape_artifact.get("atoms")
+    if not isinstance(atoms, list):
+        return {"present": True, "malformed": True}
+    matches = [a for a in atoms if isinstance(a, dict) and a.get("atom") == atom_name]
+    if not matches:
+        return {"present": True, "atom_absent": True}
+    # duplicate entries for the same atom: byte-identical duplicates collapse
+    # to one (idempotent repetition); any content difference — outcome,
+    # detected classes, escape class details, or failure class — is
+    # contradictory evidence and fails closed as ambiguous
+    canonical = {json.dumps(m, sort_keys=True) for m in matches}
+    if len(canonical) > 1:
+        return {"present": True, "ambiguous_duplicate_entries": True}
+    entry = matches[0]
+    signals: dict = {"present": True, "outcome": entry.get("outcome")}
+    if entry.get("failure_class") == "verifier_operational_failure":
+        signals["operational_failure"] = True
+        return signals
+    if entry.get("outcome") == "escape_detected":
+        if "detected_classes" in entry:
+            detected = entry["detected_classes"]
+            # an explicit but malformed binding — empty, non-list, or carrying
+            # empty/non-string class names — is worse than an absent key:
+            # corrupted evidence never classifies
+            valid_explicit = isinstance(detected, list) and bool(detected) and all(isinstance(c, str) and c.strip() for c in detected)
+            classes = list(detected) if valid_explicit else []
+        else:
+            classes = sorted(
+                k for k, v in (entry.get("escape_classes") or {}).items()
+                if isinstance(v, dict) and v.get("status") == "escape_detected" and isinstance(k, str) and k.strip()
+            )
+        if not classes:
+            # escape_detected without a cataloged-class binding is malformed
+            # evidence — the requirement is atom-bound detection for a
+            # cataloged class, so unbound detection never classifies
+            signals["detection_unbound"] = True
+            return signals
+        signals["detected"] = True
+        signals["detected_classes"] = classes
+    return signals
+
+
 def classify_outcome(
     atom_name: str,
     *,
@@ -182,6 +250,8 @@ def classify_outcome(
     verification: dict | None,
     verification_ref: dict | None,
     missing_assumption_evidence: dict | None = None,
+    escape_evidence: dict | None = None,
+    escape_ref: dict | None = None,
 ) -> dict:
     """Classify one verification/validation outcome. Conservative rules,
     measurement-informed (#1517): validation signals alone never distinguish
@@ -239,15 +309,45 @@ def classify_outcome(
         entry["evidence_refs"] = [ref("validation_contradiction", validation_ref)]
         return entry
 
-    # weak/vacuous specification evidence — separate from implementation defects
-    if signals.get("has_vacuity_warning"):
+    # weak/vacuous specification evidence — separate from implementation
+    # defects. Two machine-checkable evidence kinds exist and consumers must
+    # be able to distinguish them: body-relative solver vacuity warnings
+    # (evidence_kind body_relative_solver_vacuity) and spec-only escape
+    # detection (evidence_kind spec_only_escape). Spec-only escape evidence
+    # classifies only when the exact atom entry is escape_detected for a
+    # cataloged class — absence of detection is never strength, malformed or
+    # operationally failed escape artifacts contribute nothing, and
+    # not_established/atom-absent entries are inconclusive inputs only.
+    escape = _escape_signals(escape_evidence, atom_name)
+    escape_detected = escape.get("detected") is True
+    if signals.get("has_vacuity_warning") or escape_detected:
         entry["category"] = "weak_or_vacuous_specification"
+        refs = []
+        kinds_present = []
+        if signals.get("has_vacuity_warning"):
+            vref = ref("vacuity_or_weakness_evidence", validation_ref)
+            vref["evidence_kind"] = "body_relative_solver_vacuity"
+            refs.append(vref)
+            kinds_present.append("body-relative solver vacuity warning")
+        if escape_detected:
+            eref = ref("vacuity_or_weakness_evidence", escape_ref)
+            eref["evidence_kind"] = "spec_only_escape"
+            detected_classes = escape.get("detected_classes") or []
+            if detected_classes:
+                eref["escape_classes"] = detected_classes
+            refs.append(eref)
+            kinds_present.append(
+                "spec-only escape detected for cataloged class(es) "
+                + ",".join(detected_classes or ["unknown"])
+            )
         entry["rationale"] = (
-            "solver-backed vacuity analysis flagged the specification as vacuous or "
-            "near-vacuous; classification here cannot repair it silently and says nothing "
-            "about implementation correctness"
+            "machine-checkable vacuity/weakness evidence exists ("
+            + "; ".join(kinds_present)
+            + "); classification here cannot repair the specification silently, says nothing "
+            "about implementation correctness, and spec-only escape evidence is "
+            "internal-consistency evidence about the specification as written only"
         )
-        entry["evidence_refs"] = [ref("vacuity_or_weakness_evidence", validation_ref)]
+        entry["evidence_refs"] = refs
         return entry
 
     # missing-assumption evidence: only with an explicit reference
@@ -314,6 +414,9 @@ def validate_classification_artifact(artifact: object) -> list[str]:
     for key in artifact:
         if any(word in str(key).lower() for word in ("approval", "approved")):
             problems.append(f"approval-state field {key!r} is not part of this artifact — classification is never approval")
+    blob = json.dumps(artifact)
+    if _FORBIDDEN_STRENGTH_TOKEN in blob:
+        problems.append("forbidden strength vocabulary present — absence of detection is never a strength/non-vacuity verdict")
     entries = artifact.get("classifications")
     if not isinstance(entries, list):
         problems.append("classifications missing or not a list")
@@ -352,6 +455,7 @@ def build_classification_artifact(
     validation_path: Path,
     verification_path: Path | None = None,
     missing_assumption_evidence: dict | None = None,
+    escape_evidence_path: Path | None = None,
 ) -> dict:
     """Build the deterministic report-only artifact. Never mutates inputs."""
     validation, validation_digest, validation_error = load_input_artifact(validation_path)
@@ -361,6 +465,14 @@ def build_classification_artifact(
     if verification_path is not None:
         verification, verification_digest, _ = load_input_artifact(verification_path)
         verification_ref = {"path": str(verification_path), "sha256": verification_digest} if verification_digest else None
+    escape_evidence = None
+    escape_ref = None
+    if escape_evidence_path is not None:
+        escape_evidence, escape_digest, escape_error = load_input_artifact(escape_evidence_path)
+        escape_ref = {"path": str(escape_evidence_path), "sha256": escape_digest} if escape_digest else None
+        if escape_error is not None:
+            escape_evidence = None
+            escape_ref = {"path": str(escape_evidence_path), "error": escape_error}
 
     classifications = []
     for atom_name in atom_names:
@@ -377,12 +489,15 @@ def build_classification_artifact(
             verification=verification,
             verification_ref=verification_ref,
             missing_assumption_evidence=missing_assumption_evidence,
+            escape_evidence=escape_evidence,
+            escape_ref=escape_ref,
         ))
     return {
         "schema": SCHEMA,
         "inputs": {
             "validation": validation_ref or {"path": str(validation_path), "error": validation_error},
             "verification": verification_ref,
+            "escape_evidence": escape_ref,
         },
         "classifications": classifications,
         "boundary": BOUNDARY_TEXT,
@@ -393,6 +508,7 @@ def build_parser(parser) -> None:
     parser.add_argument("--validation", required=True, type=Path, help="spec-validation artifact JSON")
     parser.add_argument("--verification", type=Path, default=None, help="mumei verify --json output (optional)")
     parser.add_argument("--atom", action="append", default=[], help="atom to classify (repeatable); defaults to all atoms in the validation artifact")
+    parser.add_argument("--escape-evidence", type=Path, default=None, help="spec-escape-analysis/v1 or replacement-escape-evidence/v2 artifact (optional, report-only)")
     parser.add_argument("--output", required=True, type=Path, help="output artifact path")
 
 
@@ -412,6 +528,7 @@ def main(args) -> int:
         atom_names,
         validation_path=args.validation,
         verification_path=args.verification,
+        escape_evidence_path=args.escape_evidence,
     )
     problems = validate_classification_artifact(artifact)
     if problems:

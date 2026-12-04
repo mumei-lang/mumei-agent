@@ -38,7 +38,9 @@ EXPORT_SCHEMA = "mumei-agent.spec-refinement-export/v0"
 # failure-classification categories that map exactly onto trigger classes
 _SOLVER_LIMITATION = "solver_limitation"
 _DEFECT_CANDIDATE = "specification_defect_candidate"
+_WEAK_OR_VACUOUS = "weak_or_vacuous_specification"
 _CONTRADICTION_REF_KIND = "validation_contradiction"
+_VACUITY_REF_KIND = "vacuity_or_weakness_evidence"
 
 _NO_RECORD = "not_established"
 _EMITTED = "emitted"
@@ -133,6 +135,18 @@ def _derive_trigger(review: dict, classification_artifacts: list | None = None) 
             reference,
             "solver-backed validation contradiction evidence exists in the linked "
             "failure-classification artifact — machine-readable classification evidence only",
+        )
+    vacuity_hits = [
+        category for category, kinds in categories
+        if category == _WEAK_OR_VACUOUS and _VACUITY_REF_KIND in kinds
+    ]
+    if vacuity_hits:
+        return (
+            "vacuity",
+            reference,
+            "machine-checkable vacuity/weakness evidence (including spec-only escape detection "
+            "where linked) exists in the linked failure-classification artifact — evidence-kind "
+            "bound, never a strength or approval claim",
         )
     real_signals = [category for category, _kinds in categories if category != "not_established"]
     if not real_signals:
