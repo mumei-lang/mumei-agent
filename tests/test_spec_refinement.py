@@ -1,391 +1,336 @@
-"""Tests for P6-C: Specification Refinement Loop."""
-import json
-from unittest.mock import MagicMock
+"""Validator tests for spec-refinement/v0 — fail-closed, attack-shaped."""
+import copy
+import sys
+from pathlib import Path
 
-import pytest
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from agent.metrics import Metrics
-from agent.config import AgentConfig
-from agent.strategies.spec_refinement import (
-    _load_contract_manifest,
-    check_contract_integrity,
-    refine_spec,
-    run_refinement_loop,
-)
+from agent.spec_refinement import REFINEMENT_SCHEMA, validate_spec_refinement
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-def _make_response(text: str) -> MagicMock:
-    """Create a mock completion response."""
-    message = MagicMock()
-    message.content = text
-    choice = MagicMock()
-    choice.message = message
-    response = MagicMock()
-    response.choices = [choice]
-    return response
-
-
-def _mock_client(response_text: str) -> MagicMock:
-    """Create a mock OpenAI client that returns the given text."""
-    client = MagicMock()
-    client.chat.completions.create.return_value = _make_response(response_text)
-    return client
-
-
-ORIGINAL_SPEC = {
-    "name": "bounded_add",
-    "params": [{"name": "a", "type": "i64"}, {"name": "b", "type": "i64"}],
-    "requires": "a >= 0 && b >= 0",
-    "ensures": "result == a + b && result < 100",
-}
-
-REPORT = {
-    "status": "failed",
-    "failure_type": "postcondition_violated",
-    "atom": "bounded_add",
-    "counterexample": {"a": "50", "b": "60"},
-    "suggestion": "Weaken ensures or strengthen requires",
-}
-
-
-# ---------------------------------------------------------------------------
-# refine_spec tests
-# ---------------------------------------------------------------------------
-
-def test_refine_spec_returns_refined_json():
-    """Test that refine_spec returns a new spec dict from LLM output."""
-    refined = {
-        "name": "bounded_add",
-        "params": [{"name": "a", "type": "i64"}, {"name": "b", "type": "i64"}],
-        "requires": "a >= 0 && b >= 0 && a + b < 100",
-        "ensures": "result == a + b",
+def golden_strengthening():
+    return {
+        "schema": REFINEMENT_SCHEMA,
+        "refinement_id": "ref-0001",
+        "prior_spec": {"artifact_id": "spec-a", "digest": "sha256:aaa"},
+        "revised_spec": {"artifact_id": "spec-b", "digest": "sha256:bbb"},
+        "trigger": {"classification": "counterexample", "reference": "run:z3/42"},
+        "disposition": "strengthening",
+        "rationale": "counterexample showed the precondition admitted zero divisors",
+        "evidence": [
+            {"evidence_id": "ev-1", "reference": "run:z3/42", "payload": {"cex": {"x": 0}}},
+        ],
+        "impact": [
+            {"target_id": "R1", "target_kind": "requirement", "effect": "strengthened"},
+        ],
+        "approval": {"state": "approved", "external_reference": "review:gh/99"},
+        "boundary": "shape honesty only — never correctness of the refinement",
     }
-    client = _mock_client(f"```json\n{json.dumps(refined)}\n```")
-
-    result, intent_drift = refine_spec(client, "m", ORIGINAL_SPEC, REPORT)
-
-    assert result["requires"] == "a >= 0 && b >= 0 && a + b < 100"
-    assert result["ensures"] == "result == a + b"
-    assert intent_drift is not None
 
 
-def test_refine_spec_returns_original_on_invalid_json():
-    """Test that refine_spec returns the original spec if LLM returns invalid JSON."""
-    client = _mock_client("This is not valid JSON at all")
-
-    result, intent_drift = refine_spec(client, "m", ORIGINAL_SPEC, REPORT)
-
-    assert result == ORIGINAL_SPEC
-    assert intent_drift is None
+def golden_clarification():
+    doc = golden_strengthening()
+    doc["trigger"] = {"classification": "contradiction", "reference": "analysis:2026-12-01"}
+    doc["disposition"] = "clarification"
+    del doc["approval"]
+    return doc
 
 
-def test_refine_spec_returns_original_on_non_dict():
-    """Test that refine_spec returns the original spec if LLM returns non-dict JSON."""
-    client = _mock_client("[1, 2, 3]")
-
-    result, intent_drift = refine_spec(client, "m", ORIGINAL_SPEC, REPORT)
-
-    assert result == ORIGINAL_SPEC
-    assert intent_drift is None
+def validate(doc):
+    return validate_spec_refinement(doc)
 
 
-def test_refine_spec_handles_raw_json_without_fences():
-    """Test that refine_spec handles raw JSON without markdown fences."""
-    refined = {"name": "bounded_add", "requires": "a >= 0 && b >= 0 && a < 50 && b < 50"}
-    client = _mock_client(json.dumps(refined))
+class TestGoldenPaths:
+    def test_strengthening_validates(self):
+        r = validate(golden_strengthening())
+        assert r["valid"] is True, r["problems"]
 
-    result, intent_drift = refine_spec(client, "m", ORIGINAL_SPEC, REPORT)
+    def test_clarification_without_approval_validates(self):
+        r = validate(golden_clarification())
+        assert r["valid"] is True, r["problems"]
 
-    assert result["requires"] == "a >= 0 && b >= 0 && a < 50 && b < 50"
-    assert intent_drift is not None
-
-
-def test_refine_spec_includes_error_log():
-    """Test that refine_spec passes error_log to the LLM prompt."""
-    refined = {"name": "test"}
-    client = _mock_client(json.dumps(refined))
-
-    result, intent_drift = refine_spec(
-        client,
-        "m",
-        ORIGINAL_SPEC,
-        REPORT,
-        error_log="Z3 timed out",
-    )
-
-    prompt = client.chat.completions.create.call_args.kwargs["messages"][1]["content"]
-    assert result == refined
-    assert intent_drift is not None
-    assert "Z3 timed out" in prompt
+    def test_summary_honest_for_positive(self):
+        r = validate(golden_strengthening())
+        assert r["summary"]["weakening_declared"] is False
+        assert r["summary"]["unapproved_weakening"] is False
+        assert r["summary"]["evidence_coverage"] == "partially_observable"
+        assert r["summary"]["impact_coverage"] == "partially_observable"
 
 
-def test_refine_spec_returns_intent_tracking_tuple_when_enabled():
-    """Test that refine_spec can return intent drift analysis."""
-    refined = dict(ORIGINAL_SPEC, requires="a >= 0")
-    client = _mock_client(json.dumps(refined))
+class TestWeakeningVisibility:
+    def test_unapproved_weakening_visible_not_silent(self):
+        doc = golden_strengthening()
+        doc["disposition"] = "weakening"
+        del doc["approval"]
+        r = validate(doc)
+        # visible in the machine-readable summary — absence never approval
+        assert r["summary"]["weakening_declared"] is True
+        assert r["summary"]["unapproved_weakening"] is True
 
-    result, intent_drift = refine_spec(
-        client,
-        "m",
-        ORIGINAL_SPEC,
-        REPORT,
-        enable_intent_tracking=True,
-    )
+    def test_approved_weakening_not_flagged_unapproved(self):
+        doc = golden_strengthening()
+        doc["disposition"] = "weakening"
+        r = validate(doc)
+        assert r["summary"]["unapproved_weakening"] is False
 
-    assert result["requires"] == "a >= 0"
-    assert intent_drift is not None
-    assert intent_drift.drift_score < 1.0
+    def test_rejected_approval_weakening_is_unapproved(self):
+        doc = golden_strengthening()
+        doc["disposition"] = "weakening"
+        doc["approval"] = {"state": "rejected", "external_reference": "review:gh/5"}
+        assert validate(doc)["summary"]["unapproved_weakening"] is True
 
-
-def test_check_contract_integrity_detects_top_level_contract_change():
-    refined = dict(ORIGINAL_SPEC, ensures="result >= a")
-
-    is_valid, error = check_contract_integrity(ORIGINAL_SPEC, refined, manifest={})
-
-    assert not is_valid
-    assert "field 'ensures' changed" in error
-
-
-def test_check_contract_integrity_allows_body_only_change():
-    original = dict(ORIGINAL_SPEC, body="a + b")
-    refined = dict(original, body="b + a")
-
-    is_valid, error = check_contract_integrity(original, refined, manifest={})
-
-    assert is_valid
-    assert error == ""
-
-
-def test_check_contract_integrity_detects_atom_contract_change():
-    original = {"atoms": [{"name": "safe_add", "requires": "a >= 0", "ensures": "result >= a"}]}
-    refined = {"atoms": [{"name": "safe_add", "requires": "true", "ensures": "result >= a"}]}
-
-    is_valid, error = check_contract_integrity(original, refined, manifest={})
-
-    assert not is_valid
-    assert "atom 'safe_add'" in error
-
-
-def test_check_contract_integrity_detects_invariant_change():
-    original = dict(ORIGINAL_SPEC, invariant="i >= 0")
-    refined = dict(original, invariant="i > 0")
-
-    is_valid, error = check_contract_integrity(original, refined, manifest={})
-
-    assert not is_valid
-    assert "field 'invariant' changed" in error
-
-
-def test_check_contract_integrity_detects_effect_state_contract_change():
-    original = {
-        "atoms": [
-            {
-                "name": "process_order",
-                "requires": "true",
-                "ensures": "result >= 0",
-                "effects": ["Order"],
-                "effect_pre": {"Order": "Created"},
-                "effect_post": {"Order": "Shipped"},
-            }
+    def test_weakened_impact_targets_listed(self):
+        doc = golden_strengthening()
+        doc["impact"] = [
+            {"target_id": "R1", "target_kind": "requirement", "effect": "weakened"},
+            {"target_id": "C2", "target_kind": "clause", "effect": "weakened"},
+            {"target_id": "R3", "target_kind": "requirement", "effect": "strengthened"},
         ]
-    }
-    refined = {
-        "atoms": [
-            {
-                "name": "process_order",
-                "requires": "true",
-                "ensures": "result >= 0",
-                "effects": ["Order"],
-                "effect_pre": {"Order": "Created"},
-                "effect_post": {"Order": "Cancelled"},
-            }
+        r = validate(doc)
+        assert r["summary"]["weakened_impact_targets"] == ["C2", "R1"]
+
+
+class TestBindings:
+    def test_identical_bindings_rejected(self):
+        doc = golden_strengthening()
+        doc["revised_spec"] = dict(doc["prior_spec"])
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("not a refinement" in p for p in r["problems"])
+
+    def test_missing_prior_binding(self):
+        doc = golden_strengthening()
+        del doc["prior_spec"]
+        assert validate(doc)["valid"] is False
+
+    def test_binding_without_id_or_digest(self):
+        doc = golden_strengthening()
+        doc["prior_spec"] = {}
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("neither artifact_id nor digest" in p for p in r["problems"])
+
+    def test_binding_id_only_ok(self):
+        doc = golden_strengthening()
+        doc["prior_spec"] = {"artifact_id": "spec-a"}
+        assert validate(doc)["valid"] is True
+
+    def test_binding_digest_only_ok(self):
+        doc = golden_strengthening()
+        doc["prior_spec"] = {"digest": "sha256:aaa"}
+        assert validate(doc)["valid"] is True
+
+    def test_binding_unknown_keys_fail(self):
+        doc = golden_strengthening()
+        doc["prior_spec"]["url"] = "http://x"
+        assert validate(doc)["valid"] is False
+
+
+class TestTriggerAndDisposition:
+    def test_unknown_trigger_class(self):
+        for bad in ["bug_found", "regression", "", None, 42]:
+            doc = golden_strengthening()
+            doc["trigger"]["classification"] = bad
+            assert validate(doc)["valid"] is False, bad
+
+    def test_all_trigger_classes_accepted(self):
+        for cls in ["counterexample", "contradiction", "vacuity", "missing_assumption", "reachability", "solver_limitation", "external_evidence", "not_established", "other"]:
+            doc = golden_strengthening()
+            doc["trigger"]["classification"] = cls
+            assert validate(doc)["valid"] is True, cls
+
+    def test_trigger_without_reference_fails(self):
+        doc = golden_strengthening()
+        doc["trigger"]["reference"] = ""
+        assert validate(doc)["valid"] is False
+
+    def test_trigger_missing_fails(self):
+        doc = golden_strengthening()
+        del doc["trigger"]
+        assert validate(doc)["valid"] is False
+
+    def test_unknown_disposition(self):
+        for bad in ["improvement", "fix", "", None]:
+            doc = golden_strengthening()
+            doc["disposition"] = bad
+            assert validate(doc)["valid"] is False, bad
+
+    def test_all_dispositions_accepted(self):
+        for disp in ["strengthening", "weakening", "narrowing", "broadening", "clarification", "correction", "mixed", "unknown"]:
+            doc = golden_strengthening()
+            doc["disposition"] = disp
+            assert validate(doc)["valid"] is True, disp
+
+    def test_missing_rationale_fails(self):
+        doc = golden_strengthening()
+        doc["rationale"] = "  "
+        assert validate(doc)["valid"] is False
+
+
+class TestApproval:
+    def test_absent_approval_not_a_problem(self):
+        doc = golden_strengthening()
+        del doc["approval"]
+        assert validate(doc)["valid"] is True
+
+    def test_partial_approval_shape_fails(self):
+        doc = golden_strengthening()
+        doc["approval"] = {"state": "approved"}
+        assert validate(doc)["valid"] is False
+
+    def test_approval_without_reference_fails(self):
+        doc = golden_strengthening()
+        doc["approval"] = {"state": "approved", "external_reference": " "}
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("externally referenceable" in p for p in r["problems"])
+
+    def test_hidden_approval_document_key(self):
+        doc = golden_strengthening()
+        doc["approved_by"] = "someone"
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("hidden approval-shaped" in p for p in r["problems"])
+
+
+class TestEvidence:
+    def test_dangling_evidence_reference(self):
+        doc = golden_strengthening()
+        doc["evidence"][0]["reference"] = ""
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("dangling evidence reference" in p for p in r["problems"])
+
+    def test_duplicate_evidence_ids(self):
+        doc = golden_strengthening()
+        doc["evidence"].append(copy.deepcopy(doc["evidence"][0]))
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("duplicate evidence id" in p for p in r["problems"])
+
+    def test_hidden_approval_nested_in_payload(self):
+        doc = golden_strengthening()
+        doc["evidence"][0]["payload"] = {"outer": {"deep": [{"signoff": True}]}}
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("hidden approval-shaped" in p for p in r["problems"])
+
+    def test_payload_depth_cap_fail_closed(self):
+        node = {"approved": True}
+        for _ in range(70):
+            node = {"x": node}
+        doc = golden_strengthening()
+        doc["evidence"][0]["payload"] = node
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("scan depth bound" in p for p in r["problems"])
+
+    def test_empty_evidence_not_established(self):
+        doc = golden_strengthening()
+        doc["evidence"] = []
+        r = validate(doc)
+        assert r["summary"]["evidence_coverage"] == "not_established"
+
+    def test_missing_evidence_is_problem(self):
+        doc = golden_strengthening()
+        del doc["evidence"]
+        r = validate(doc)
+        assert r["valid"] is False
+        assert r["summary"]["evidence_coverage"] == "not_established"
+
+
+class TestImpact:
+    def test_empty_impact_not_established(self):
+        doc = golden_strengthening()
+        doc["impact"] = []
+        r = validate(doc)
+        assert r["summary"]["impact_coverage"] == "not_established"
+
+    def test_unknown_effect(self):
+        doc = golden_strengthening()
+        doc["impact"][0]["effect"] = "improved"
+        assert validate(doc)["valid"] is False
+
+    def test_unknown_target_kind(self):
+        doc = golden_strengthening()
+        doc["impact"][0]["target_kind"] = "atom"
+        assert validate(doc)["valid"] is False
+
+    def test_missing_target_id(self):
+        doc = golden_strengthening()
+        doc["impact"][0]["target_id"] = ""
+        assert validate(doc)["valid"] is False
+
+
+class TestMalformedNeverRaises:
+    def test_non_dict_document(self):
+        for bad in [[], "x", None, 42]:
+            assert validate(bad)["valid"] is False
+
+    def test_schema_drift(self):
+        doc = golden_strengthening()
+        doc["schema"] = "mumei-agent.spec-refinement/v1"
+        assert validate(doc)["valid"] is False
+
+    def test_mixed_type_keys_no_crash(self):
+        doc = golden_strengthening()
+        doc[42] = "x"
+        doc["zzz"] = 1
+        doc["evidence"][0][7] = True
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("unknown" in p for p in r["problems"])
+
+    def test_report_shape(self):
+        r = validate(golden_strengthening())
+        assert r["schema"] == "mumei-agent.spec-refinement-validation/v0"
+        assert isinstance(r["problems"], list)
+        assert "never" in r["summary"]["coverage_meaning"]
+
+    def test_missing_refinement_id(self):
+        doc = golden_strengthening()
+        doc["refinement_id"] = ""
+        assert validate(doc)["valid"] is False
+
+
+class TestSelfReviewPasses:
+    def test_approval_key_inside_trigger_detail(self):
+        doc = golden_strengthening()
+        doc["trigger"]["detail"] = {"note": "x", "approved": True}
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("hidden approval-shaped" in p for p in r["problems"])
+
+    def test_approval_key_nested_in_impact_detail(self):
+        doc = golden_strengthening()
+        doc["impact"][0]["detail"] = {"nested": {"signoff": 1}}
+        assert validate(doc)["valid"] is False
+
+    def test_string_details_pass(self):
+        doc = golden_strengthening()
+        doc["trigger"]["detail"] = "free text is fine"
+        doc["impact"][0]["detail"] = "also fine"
+        assert validate(doc)["valid"] is True
+
+    def test_contradictory_duplicate_impact_targets(self):
+        doc = golden_strengthening()
+        doc["impact"] = [
+            {"target_id": "R1", "target_kind": "requirement", "effect": "weakened"},
+            {"target_id": "R1", "target_kind": "requirement", "effect": "strengthened"},
         ]
-    }
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("duplicate impact entries" in p for p in r["problems"])
 
-    is_valid, error = check_contract_integrity(original, refined, manifest={})
+    def test_same_id_different_kind_not_duplicate(self):
+        doc = golden_strengthening()
+        doc["impact"] = [
+            {"target_id": "R1", "target_kind": "requirement", "effect": "strengthened"},
+            {"target_id": "R1", "target_kind": "clause", "effect": "clarified"},
+        ]
+        assert validate(doc)["valid"] is True
 
-    assert not is_valid
-    assert "field 'effect_post' changed" in error
-
-
-def test_check_contract_integrity_detects_atom_shape_change():
-    original = {"atoms": [{"name": "safe_add", "requires": "true", "ensures": "true"}]}
-    refined = {"atoms": ["safe_add"]}
-
-    is_valid, error = check_contract_integrity(original, refined, manifest={})
-
-    assert not is_valid
-    assert "atom entry shape changed" in error
-
-
-def test_load_contract_manifest_raises_for_missing_manifest(tmp_path):
-    missing_path = tmp_path / "missing-contract-manifest.json"
-
-    with pytest.raises(ValueError, match="Failed to load contract manifest"):
-        _load_contract_manifest(str(missing_path))
-
-
-def test_refine_spec_rejects_contract_mutation_when_manifest_enabled():
-    refined = dict(ORIGINAL_SPEC, ensures="result >= a")
-    client = _mock_client(json.dumps(refined))
-    config = AgentConfig(
-        enable_contract_isolation=True,
-        contract_manifest_path="contract-manifest.json",
-    )
-
-    original_loader = refine_spec.__globals__["_load_contract_manifest"]
-    refine_spec.__globals__["_load_contract_manifest"] = lambda path: {}
-    try:
-        with pytest.raises(ValueError, match="Contract mutation detected"):
-            refine_spec(client, "m", ORIGINAL_SPEC, REPORT, config=config)
-    finally:
-        refine_spec.__globals__["_load_contract_manifest"] = original_loader
-
-
-# ---------------------------------------------------------------------------
-# run_refinement_loop tests
-# ---------------------------------------------------------------------------
-
-def test_refinement_loop_succeeds_on_first_try():
-    """Test that the loop returns immediately if generation succeeds."""
-    client = _mock_client("")  # Not used directly by mock generate_fn
-    metrics = Metrics()
-
-    def mock_generate(c, m, spec, config_max_retries=5, mumei_client=None, metrics=None):
-        return "atom bounded_add() body: a + b;", True
-
-    code, verified, final_spec = run_refinement_loop(
-        client, "m", ORIGINAL_SPEC, mock_generate,
-        max_refinements=3, metrics=metrics,
-        enable_intent_tracking=False,
-    )
-
-    assert verified is True
-    assert final_spec == ORIGINAL_SPEC
-
-
-def test_refinement_loop_refines_and_succeeds():
-    """Test that the loop refines the spec and succeeds on a subsequent attempt."""
-    refined_spec = dict(ORIGINAL_SPEC, requires="a >= 0 && b >= 0 && a + b < 100")
-
-    # Client for refine_spec call
-    client = _mock_client(json.dumps(refined_spec))
-
-    call_count = 0
-
-    def mock_generate(c, m, spec, config_max_retries=5, mumei_client=None, metrics=None):
-        nonlocal call_count
-        call_count += 1
-        if call_count == 1:
-            return "bad code", False
-        return "good code", True
-
-    code, verified, final_spec = run_refinement_loop(
-        client, "m", ORIGINAL_SPEC, mock_generate,
-        max_refinements=3,
-        enable_intent_tracking=False,
-    )
-
-    assert verified is True
-    assert code == "good code"
-    assert final_spec["requires"] == "a >= 0 && b >= 0 && a + b < 100"
-
-
-def test_refinement_loop_exhausts_refinements():
-    """Test that the loop returns verified=False after exhausting refinements."""
-    refined_spec = dict(ORIGINAL_SPEC, requires="a >= 0 && b >= 0 && a + b < 100")
-    client = _mock_client(json.dumps(refined_spec))
-
-    def mock_generate(c, m, spec, config_max_retries=5, mumei_client=None, metrics=None):
-        return "still bad", False
-
-    code, verified, final_spec = run_refinement_loop(
-        client, "m", ORIGINAL_SPEC, mock_generate,
-        max_refinements=2,
-        enable_intent_tracking=False,
-    )
-
-    assert verified is False
-
-
-def test_refinement_loop_uses_report_from_generate_fn():
-    """Test that the loop forwards the report from generate_fn to refine_spec."""
-    failure_report = {
-        "status": "failed",
-        "failure_type": "postcondition_violated",
-        "counterexample": {"a": "50", "b": "60"},
-    }
-    refined_spec = dict(ORIGINAL_SPEC, requires="a >= 0 && b >= 0 && a + b < 100")
-    client = _mock_client(json.dumps(refined_spec))
-
-    call_count = 0
-
-    def mock_generate(c, m, spec, config_max_retries=5, mumei_client=None, metrics=None):
-        nonlocal call_count
-        call_count += 1
-        if call_count == 1:
-            # Return 3-tuple with report
-            return "bad code", False, failure_report
-        return "good code", True, {}
-
-    code, verified, final_spec = run_refinement_loop(
-        client, "m", ORIGINAL_SPEC, mock_generate,
-        max_refinements=3,
-        enable_intent_tracking=False,
-    )
-
-    assert verified is True
-    assert code == "good code"
-
-    # Verify that the report was passed to refine_spec (appears in the LLM prompt)
-    refine_call = client.chat.completions.create.call_args
-    prompt = refine_call.kwargs["messages"][1]["content"]
-    assert "postcondition_violated" in prompt
-    assert "50" in prompt  # counterexample value
-
-
-def test_refinement_loop_stops_when_spec_unchanged():
-    """Test that the loop stops early if refinement produces no changes."""
-    # LLM returns the exact same spec
-    client = _mock_client(json.dumps(ORIGINAL_SPEC))
-
-    call_count = 0
-
-    def mock_generate(c, m, spec, config_max_retries=5, mumei_client=None, metrics=None):
-        nonlocal call_count
-        call_count += 1
-        return "bad code", False
-
-    code, verified, final_spec = run_refinement_loop(
-        client, "m", ORIGINAL_SPEC, mock_generate,
-        max_refinements=5,
-        enable_intent_tracking=False,
-    )
-
-    assert verified is False
-    # Should stop after first generate + one refinement attempt
-    assert call_count == 1
-
-
-def test_refinement_loop_logs_intent_drift(caplog):
-    """Test that drift warnings are logged when refinement weakens intent."""
-    refined_spec = dict(ORIGINAL_SPEC, requires="a >= 0")
-    client = _mock_client(json.dumps(refined_spec))
-
-    def mock_generate(c, m, spec, config_max_retries=5, mumei_client=None, metrics=None):
-        return "bad code", False
-
-    run_refinement_loop(
-        client,
-        "m",
-        ORIGINAL_SPEC,
-        mock_generate,
-        max_refinements=1,
-        enable_intent_tracking=True,
-    )
-
-    assert "Spec refinement may have drifted from original intent" in caplog.text
+    def test_exact_duplicate_impact_also_caught(self):
+        doc = golden_strengthening()
+        doc["impact"].append(dict(doc["impact"][0]))
+        assert validate(doc)["valid"] is False
