@@ -34,7 +34,10 @@ Committed machine-readable report: `evidence/coverage-noise-measurement.json`
   (scan off), reproducibility (scan on again). Keys diverging between the two scan-on runs are pipeline
   nondeterminism — measured per file and disclosed in the report (`proof_certificate` timestamp on the
   solidity address file), never silently excluded; interference counts only divergence beyond that
-  disclosed nondeterminism
+  disclosed nondeterminism.
+  Limitation: scan interference ON a nondeterministic key is undetectable in principle by this three-run
+  comparison — for those keys, non-interference is not measured at all and remains an assumption resting
+  on code structure (the scan only writes into coverage_limitations), not on measurement
   (`non_interference_verified: true`, zero diverged keys). Comparing two different files would prove
   nothing, so the control is the same file through the same pipeline with the scan off; the comparison
   is non-vacuous because the treatment run of `packaging_utils.py` carries 12 rows.
