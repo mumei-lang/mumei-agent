@@ -55,6 +55,47 @@ _RATE_LIMIT_MARKERS = (
 )
 
 
+_COVERAGE_ROW_REQUIRED_KEYS = {
+    "schema",
+    "pattern",
+    "classification",
+    "evidence_class",
+    "line",
+    "detail",
+    "not_established",
+    "never",
+}
+_COVERAGE_ROW_SCHEMA = "mumei-agent.adoption-coverage-limitation/v0"
+_COVERAGE_CLASSIFICATIONS = frozenset(
+    {
+        "modelable",
+        "deliberate_domain_narrowing",
+        "unsupported_extraction",
+        "environment_limitation",
+        "coverage_limitation",
+    }
+)
+
+
+def _coverage_row_valid(cov: object) -> bool:
+    """Shape validation boundary for coverage-limitation rows. Malformed rows
+    are never valid coverage evidence — they surface as loud malformed-row
+    findings instead of silently vanishing or silently passing."""
+    if not isinstance(cov, dict):
+        return False
+    if set(cov.keys()) != _COVERAGE_ROW_REQUIRED_KEYS:
+        return False
+    if cov.get("schema") != _COVERAGE_ROW_SCHEMA:
+        return False
+    if cov.get("classification") not in _COVERAGE_CLASSIFICATIONS:
+        return False
+    if not isinstance(cov.get("pattern"), str) or not cov.get("pattern"):
+        return False
+    if cov.get("evidence_class") != "finite_static_observation":
+        return False
+    return isinstance(cov.get("detail"), str) and isinstance(cov.get("not_established"), str)
+
+
 def build_file_findings(result: AuditResult) -> list[dict]:
     llm_extraction = getattr(result, "spec_extraction_llm", False)
     rows: list[dict] = []
@@ -124,6 +165,32 @@ def build_file_findings(result: AuditResult) -> list[dict]:
         )
         for message in result.errors
     )
+
+    # adoption edge-pattern coverage limitations (#1601/#1604): additive
+    # report-only rows classified ``unsupported_extraction`` — static syntax
+    # observation of an edge pattern means coverage there is limited, never
+    # that a defect is present or absent. Category ``coverage`` keeps them out
+    # of every code-finding lane; the tier keeps them report-only under every
+    # fail_on mode. Rows never suppress, rewrite or downweight defect findings.
+    for cov in getattr(result, "coverage_limitations", None) or []:
+        valid = _coverage_row_valid(cov)
+        rows.append(
+            _finding(
+                result.source_file,
+                category="coverage",
+                severity="info",
+                confidence="high" if valid else "low",
+                verification_basis="finite-static-observation",
+                evidence_tier="unsupported_extraction",
+                message=(
+                    f"coverage limitation ({cov.get('pattern')}): {cov.get('detail')}"
+                    if valid
+                    else f"malformed coverage-limitation row fails closed at the validation boundary — shape invalid, never treated as coverage evidence: {str(cov)[:120]}"
+                ) if isinstance(cov, dict) else "malformed coverage-limitation row fails closed at the validation boundary — non-object row, never treated as coverage evidence",
+                triage_bucket="informational",
+                line=(cov.get("line") if isinstance(cov, dict) and isinstance(cov.get("line"), int) else None),
+            )
+        )
     return rows
 
 
