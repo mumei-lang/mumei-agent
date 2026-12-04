@@ -29,6 +29,9 @@ from __future__ import annotations
 
 from typing import Any
 
+import hashlib
+import json
+
 from agent.intent_traceability import _is_nonempty_str
 from agent.requirement_traceability import artifact_digest
 from agent.failure_classification import validate_classification_artifact
@@ -113,17 +116,17 @@ def _bind_classification_blobs(
     its exact bytes sha256-match a pinned linkage digest, it parses as JSON,
     and it passes `validate_classification_artifact` — malformed, mismatched,
     or unlinked input never narrows anything and is recorded, never silent."""
-    import hashlib as _hashlib
-    import json as _json
-
     bound: list[tuple[str, str, dict]] = []
     notes: list[str] = []
+    claimed: set[str] = set()
     for index, blob in enumerate(blobs or []):
         if not isinstance(blob, (bytes, bytearray)):
             notes.append(f"classification blob[{index}] is not bytes — exact-digest binding impossible, excluded")
             continue
-        digest = _hashlib.sha256(bytes(blob)).hexdigest()
-        side = next((name for name, pinned in linkages.items() if pinned == digest), None)
+        digest = hashlib.sha256(bytes(blob)).hexdigest()
+        side = next((name for name, pinned in linkages.items() if pinned == digest and name not in claimed), None)
+        if side is None:
+            side = next((name for name, pinned in linkages.items() if pinned == digest), None)
         if side is None:
             notes.append(
                 f"classification blob[{index}] digest {digest[:16]}… matches no pinned linkage entry — "
@@ -131,7 +134,7 @@ def _bind_classification_blobs(
             )
             continue
         try:
-            parsed = _json.loads(bytes(blob))
+            parsed = json.loads(bytes(blob))
         except ValueError:
             notes.append(f"classification blob[{index}] pinned as {side} is malformed JSON — excluded, never degraded silently")
             continue
@@ -143,6 +146,7 @@ def _bind_classification_blobs(
             )
             continue
         bound.append((side, digest, parsed))
+        claimed.add(side)
     return bound, notes
 
 
@@ -402,8 +406,13 @@ def derive_transition_candidate(
         evidence.append({"evidence_id": "prior-traceability", "reference": f"sha256:{before_digest}"})
     if after_digest:
         evidence.append({"evidence_id": "revised-traceability", "reference": f"sha256:{after_digest}"})
+    emitted_fc_ids: set[str] = set()
     for side, digest, _parsed in bound:
-        evidence.append({"evidence_id": f"failure-classification:{side}", "reference": f"sha256:{digest}"})
+        evidence_id = f"failure-classification:{side}"
+        if evidence_id in emitted_fc_ids:
+            continue  # duplicate bindings never duplicate evidence entries
+        emitted_fc_ids.add(evidence_id)
+        evidence.append({"evidence_id": evidence_id, "reference": f"sha256:{digest}"})
 
     record = {
         "schema": REFINEMENT_SCHEMA,

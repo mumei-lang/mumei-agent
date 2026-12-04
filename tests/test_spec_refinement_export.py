@@ -542,6 +542,18 @@ class TestExactDigestBinding:
         assert outcome["status"] == "emitted"
         assert outcome["record"]["trigger"]["classification"] == "not_established"
 
+
+    def test_same_digest_both_sides_binds_distinctly_and_dedupes(self):
+        # before/after pinned to the same digest: one blob satisfies both
+        # sides exactly, but evidence ids never duplicate
+        blob = _classification_blob([("inconclusive", ["verification_counterexample"])])
+        pin = {"status": "linked", "path": "fc.json", "sha256": hashlib.sha256(blob).hexdigest()}
+        review = _review([_modified_entry("R1")], fce={"before": dict(pin), "after": dict(pin)})
+        outcome = derive_transition_candidate(review, classification_blobs=[blob, blob], **_bound_kwargs())
+        ids = [e["evidence_id"] for e in outcome["record"]["evidence"]]
+        assert len(ids) == len(set(ids))
+        assert "failure-classification:before" in ids
+
     def test_non_bytes_blob_excluded_never_raises(self):
         blob = _classification_blob([("specification_defect_candidate", ["validation_contradiction"])])
         review = _review([_modified_entry("R1")], fce=_fce_for(blob))
