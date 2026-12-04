@@ -80,8 +80,19 @@ conceptual basis and the emitted solver-backed spec-health basis under
 `spec_quality` only, and no longer accepts raw `z3` defect-evidence basis as
 spec quality. Solver-backed spec diagnostics must carry the explicit
 `z3-spec-health` basis. This does not promote spec diagnostics into defect
-evidence, does not alter row content or fingerprints, and is covered by a
-producer/consumer round-trip test plus deterministic validation-output coverage.
+evidence and is covered by producer/consumer round-trip tests plus
+deterministic validation-output coverage.
+
+The same round-trip review exposed one producer inconsistency in the other
+direction: explicit `mumei verify failed to start` violation rows tiered as
+`environment` while their basis fell through to `deterministic-static-analysis`.
+They now carry `verification_basis="operational"`. That corrects metadata for
+an operational row which previously could not validate; it is not a verdict or
+exit-policy change. Because `verification_basis` participates in the legacy
+fingerprint, this correction can rekey that specific already-misclassified
+startup-failure row in a hand-maintained baseline. Normal baseline generation
+and suppression semantics are unchanged, and no other finding rows or
+fingerprints change.
 
 The audit contract documentation is aligned with the merged tier-aware exit
 policy: `legacy` is the explicit pre-tier compatibility mode, while the

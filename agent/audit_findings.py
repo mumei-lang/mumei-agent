@@ -455,6 +455,8 @@ def _violation_tier(message: str, llm_extraction: bool) -> str:
 
 def _violation_basis(message: str) -> str:
     lowered = message.lower()
+    if lowered.startswith("mumei verify failed to start"):
+        return "operational"
     if "native-replay:" in lowered:
         return "native-replay"
     if lowered.startswith("body-port:"):

@@ -122,6 +122,22 @@ class TestProducerConsumerContract:
         report = self._validated(result)
         assert report["status"] == "validated", report["problems"]
 
+    def test_emitted_environment_rows_validate(self):
+        result = _finalize_audit_result(
+            AuditResult(
+                success=False,
+                source_file="src/example.py",
+                language="python",
+                spec_extracted=True,
+                verification_status="unverifiable",
+                verification_violations=["mumei verify failed to start: missing executable"],
+            )
+        )
+
+        assert [row["evidence_tier"] for row in result.findings] == ["environment"]
+        report = self._validated(result)
+        assert report["status"] == "validated", report["problems"]
+
     def test_validation_output_is_deterministic(self):
         rows = [_row("llm_hypothesis", "z3")]
         summary = build_finding_summary(rows, not_established_files=0)
