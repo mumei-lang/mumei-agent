@@ -387,3 +387,79 @@ class TestHonestyDisclosure:
         assert report["rows_not_reached"] >= 1
         unreached = [r for r in report["rows"] if not r.get("attempts")]
         assert all(r["classification"] == "not_attempted" for r in unreached)
+
+
+class TestRealPinnedRowsShape:
+    """The pinned rows input is the measurement-rows wrapper object — the
+    driver must unwrap it fail-closed and reach justified rows only."""
+
+    def _real_inputs(self):
+        from pathlib import Path
+
+        repo = Path(__file__).resolve().parents[1]
+        return {
+            "benchmark_fixture": (repo / "tests" / "fixtures" / "spec_validation_benchmark" / "llm_contract_benchmark.json").read_bytes(),
+            "rows": (repo / "artifacts" / "replacement_measurement" / "measurement_rows.json").read_bytes(),
+            "control_fixture": (repo / "artifacts" / "replacement_measurement" / "control_fixture.json").read_bytes(),
+        }
+
+    def _registration_for(self, inputs, **overrides):
+        return make_registration(inputs, max_attempts=3, ceiling=100.0, max_total_cases=71, **overrides)
+
+    def _control_matching_validate(self, atoms, row):
+        # control fixture expectations are ['valid'] per atom
+        return {"atoms": [{"status": "valid"} for _ in atoms]}
+
+    def test_real_wrapper_rows_unwrap_and_reach_first_justified(self):
+        inputs = self._real_inputs()
+        reg = self._registration_for(inputs)
+        attempted = []
+
+        def probe(prompt, *, max_tokens):
+            attempted.append(json.loads(prompt))
+            return {"status": "ok", "body": json.dumps({"atoms": [{"a": 1}]}).encode(), "usage": None}
+
+        report = run_live_measurement(
+            registration=reg, inputs=inputs, transport=probe,
+            validate_fn=self._control_matching_validate, approval_artifact_bytes=APPROVAL, now=lambda: NOW,
+        )
+        assert report["overall"] == "executed"
+        # first justified row is GO03-D06 run 1 (index 27 in the pinned rows)
+        assert attempted, "no transport attempts — wrapper unwrap failed"
+        assert attempted[0]["id"] == "GO03-D06" and attempted[0]["run"] == 1
+
+    def test_non_justified_rows_spend_no_cost(self):
+        inputs = self._real_inputs()
+        reg = self._registration_for(inputs)
+        report = run_live_measurement(
+            registration=reg, inputs=inputs,
+            transport=lambda p, *, max_tokens: {"status": "ok", "body": json.dumps({"atoms": [{"a": 1}]}).encode(), "usage": None},
+            validate_fn=self._control_matching_validate, approval_artifact_bytes=APPROVAL, now=lambda: NOW,
+        )
+        skipped = [r for r in report["rows"] if r.get("classification") == "not_applicable_no_iteration_justification"]
+        assert skipped, "non-justified rows must be explicitly classified, not attempted"
+        assert all(not r.get("attempts") for r in skipped)
+        # exactly the justified rows within the case cap received attempts
+        import json as _json
+        rows_doc = _json.loads(inputs["rows"])
+        justified_in_cap = sum(1 for r in rows_doc["rows"][:71] if r.get("iteration_justified"))
+        assert justified_in_cap == 8
+        attempted_rows = [r for r in report["rows"] if r.get("attempts")]
+        assert len(attempted_rows) <= justified_in_cap
+        assert all(r["id"] in {row["id"] for row in rows_doc["rows"] if row.get("iteration_justified")} for r in attempted_rows)
+
+    def test_bare_list_still_accepted_and_object_without_schema_rejected(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+        # bare list remains valid input shape
+        report = run(reg, inputs)
+        assert report["overall"] == "executed"
+        # wrapper-less object input fails closed before network
+        tampered = dict(inputs)
+        obj_bytes = json.dumps({"rows": json.loads(inputs["rows"])}).encode()
+        tampered["rows"] = obj_bytes
+        reg2 = make_registration(inputs)
+        reg2["input_digests"]["rows"] = sha256_hex(obj_bytes)
+        report2 = run(reg2, tampered)
+        assert report2["overall"] == "not_established"
+        assert report2["transport_calls"] == 0

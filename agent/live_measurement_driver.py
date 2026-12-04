@@ -293,11 +293,21 @@ def run_live_measurement(
         }
 
     try:
-        rows_source = json.loads(inputs["rows"])
+        rows_document = json.loads(inputs["rows"])
     except ValueError:
         return {**base, "overall": "not_established", "reason": "rows bytes are not valid JSON", "control": control, "transport_calls": 0}
-    if not isinstance(rows_source, list):
-        return {**base, "overall": "not_established", "reason": "measurement rows malformed — not a list", "control": control, "transport_calls": 0}
+    # the pinned rows input is the measurement-rows wrapper object, never a
+    # bare list — exact schema plus a non-empty rows list is required, and
+    # anything else fails closed before any network access
+    ROWS_WRAPPER_SCHEMA = "mumei-agent.replacement-iteration-measurement-rows/v1"
+    if isinstance(rows_document, dict) and rows_document.get("schema") == ROWS_WRAPPER_SCHEMA:
+        rows_source = rows_document.get("rows")
+    else:
+        rows_source = rows_document if isinstance(rows_document, list) else None
+    if rows_source is None:
+        return {**base, "overall": "not_established", "reason": f"measurement rows input is neither a bare list nor the {ROWS_WRAPPER_SCHEMA} wrapper — pinned input shape unrecognized", "control": control, "transport_calls": 0}
+    if not isinstance(rows_source, list) or not rows_source:
+        return {**base, "overall": "not_established", "reason": "measurement rows malformed or empty — not a non-empty list", "control": control, "transport_calls": 0}
 
     cost_controls = registration["cost_controls"]
     enforcement = registration["cost_enforcement"]

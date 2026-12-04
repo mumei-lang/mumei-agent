@@ -33,6 +33,14 @@ Verified before execution, fail-closed, machine-checked:
 
 ## What the execution is
 
+Case-cap honesty: the pinned measurement-rows input is the
+`replacement-iteration-measurement-rows/v1` wrapper (213 rows); within the
+approved `max_total_cases: 71` exactly **8 rows are iteration-justified**, and
+the approved `max_attempts: 1` means at most one of them is attempted.
+Non-justified and unreached rows are explicitly classified
+(`not_applicable_no_iteration_justification` / `not_attempted`) — never
+counted as success or as semantic outcomes.
+
 One single-step measurement run, outside CI, within the approved envelope:
 at most 1 transport attempt total (the approved `max_attempts` is 1), worst-case
 cost bounded pre-attempt by the conservative upper bound. Only
