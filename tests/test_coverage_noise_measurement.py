@@ -87,11 +87,22 @@ class TestMeasurementHonesty:
 
 
 class TestNegativeControls:
-    def test_verdicts_unchanged_with_rows(self):
-        # every corpus file verdict recorded — rows never flip verdicts
+    def test_non_interference_measured_per_file_with_scan_off_control(self):
+        """blocking regression: the control is the SAME file with scanning
+        disabled — comparing different files proves nothing."""
         r = meas.measure()
-        verdicts = r["summary"]["verdicts"]
-        assert verdicts["python/packaging_utils.py"] == verdicts["python/requests_hooks.py"] == "verified"
+        assert r["summary"]["non_interference_verified"] is True
+        assert r["summary"]["non_interference_failures"] == []
+        packaging = next(f for f in r["files"] if "packaging" in f["path"])
+        assert packaging["non_interference_control"]["identical_except_coverage_rows"] is True
+        assert packaging["total_rows"] > 0  # the control is non-vacuous: rows exist in the treatment run
+
+    def test_control_is_nonvacuous_rows_present_only_in_treatment(self):
+        """if the control comparison compared nothing, it could not catch
+        interference — verify the treatment file actually carries rows."""
+        r = meas.measure()
+        with_rows = [f for f in r["files"] if f["total_rows"] > 0]
+        assert with_rows, "control comparison vacuous without any row-carrying file"
 
     def test_scanner_not_tuned_to_corpus(self):
         # the packaging file having rows is an outcome, not a target: the

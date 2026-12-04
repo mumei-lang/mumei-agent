@@ -46,6 +46,29 @@ MANIFEST_PATH = CORPUS_DIR / "MANIFEST.json"
 REPORT_SCHEMA = "mumei-agent.coverage-noise-measurement/v0"
 
 
+
+def _surface_dict(result) -> dict:
+    """Everything validate_foreign_code exposes except coverage_limitations."""
+    return {
+        "success": result.success,
+        "verdict": result.verdict,
+        "satisfiable": result.satisfiable,
+        "issues": [str(i) for i in (result.issues or [])],
+        "warnings": list(result.warnings or []),
+        "errors": list(result.errors or []),
+        "inferred_atom_names": sorted(a.name for a in (result.inferred_atoms or [])),
+        "mumei_source": result.mumei_source,
+    }
+
+
+def _compare_surfaces(with_rows, control) -> dict:
+    a = _surface_dict(with_rows)
+    b = _surface_dict(control)
+    if a == b:
+        return {"identical_except_coverage_rows": True, "diverged_keys": []}
+    diverged = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+    return {"identical_except_coverage_rows": False, "diverged_keys": diverged}
+
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -102,6 +125,21 @@ def measure(corpus: Path = CORPUS_DIR, manifest_path: Path = MANIFEST_PATH) -> d
         # and we verify it explicitly rather than assuming it.
         result = validate_foreign_code(code, language, use_llm=False, run_mumei=False)
         rows_on_result = len(result.coverage_limitations or [])
+
+        # Q3 non-interference, measured as an actual control comparison: run
+        # the same file with the scan disabled (monkeypatched to emit nothing)
+        # and require every surface except coverage_limitations to be identical.
+        # Comparing two different files would prove nothing — the control is the
+        # same file, same pipeline, scan off.
+        import agent.cross_validation as cv_module
+
+        original_scan = cv_module.scan_source
+        try:
+            cv_module.scan_source = lambda c, l: []
+            control = validate_foreign_code(code, language, use_llm=False, run_mumei=False)
+        finally:
+            cv_module.scan_source = original_scan
+        non_interference = _compare_surfaces(result, control)
         files_report.append(
             {
                 "path": rel,
@@ -115,6 +153,7 @@ def measure(corpus: Path = CORPUS_DIR, manifest_path: Path = MANIFEST_PATH) -> d
                 "verdict": result.verdict,
                 "issue_count": len(result.issues or []),
                 "has_pattern_rows": bool(rows),
+                "non_interference_control": non_interference,
             }
         )
 
@@ -124,6 +163,14 @@ def measure(corpus: Path = CORPUS_DIR, manifest_path: Path = MANIFEST_PATH) -> d
         "files_with_pattern_rows": sum(1 for f in measured if f["has_pattern_rows"]),
         "pattern_frequency": _frequency(measured),
         "rows_surface_integrity": all(f["rows_match_result_surface"] for f in measured),
+        "non_interference_verified": all(
+            f["non_interference_control"]["identical_except_coverage_rows"] for f in measured
+        ),
+        "non_interference_failures": [
+            {"path": f["path"], "diverged_keys": f["non_interference_control"]["diverged_keys"]}
+            for f in measured
+            if not f["non_interference_control"]["identical_except_coverage_rows"]
+        ],
         "verdicts": {f["path"]: f["verdict"] for f in measured},
     }
     status = "measured" if measured and not problems else "not_established"

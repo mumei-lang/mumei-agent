@@ -7,7 +7,8 @@
   pattern row makes a previously silent unmodeled region explicitly not_established — never when
   a defect disappears (rows never remove defects).
 - Q3 non-interference: defect findings, verdicts and solver evidence must be structurally unchanged
-  by rows; rows are additive, so equality of everything else is the pass condition.
+  by rows. The pass condition is a per-file control comparison: the same file validated with the scan
+  enabled vs disabled must differ only in `coverage_limitations` — never a cross-file comparison.
 - Q4 residual scanner error: false positives/negatives of the scanner itself, assessed by documented
   spot-inspection limits; nothing independently unjustified leaves hypothesis-level.
 
@@ -24,9 +25,13 @@ Committed machine-readable report: `evidence/coverage-noise-measurement.json`
   12 of 13 files are pattern-free **or non-Python** — for non-Python files the scanner emits no rows
   because no patterns are cataloged for those languages; that is a coverage limitation of this
   measurement itself, not evidence of pattern absence.
-- Q3 non-interference: every file's verdict is `verified` with rows present; rows_match_result_surface
-  is true for all 13 files (scan rows equal result-surface rows exactly). No defect rows exist in the
-  deterministic offline lane, so nothing could be suppressed — and nothing was.
+- Q3 non-interference, measured as a real control comparison: each file is validated twice — once
+  normally and once with the pattern scan disabled (monkeypatched to emit nothing). For all 13 files,
+  every result surface except `coverage_limitations` (verdict, issues, warnings, errors, inferred atom
+  names, mumei source, satisfiable, success) is identical between treatment and control
+  (`non_interference_verified: true`, zero diverged keys). Comparing two different files would prove
+  nothing, so the control is the same file through the same pipeline with the scan off; the comparison
+  is non-vacuous because the treatment run of `packaging_utils.py` carries 12 rows.
 - Q4 residual scanner error: not_established beyond spot inspection — the scanner over-approximates
   dynamic subscripts (mapping vs sequence indistinguishable) by design; precision/recall against a
   hand-labeled corpus was not measured and stays not_established rather than claimed.
