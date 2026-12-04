@@ -27,6 +27,7 @@ never a correctness or adequacy claim. Conservative derivation rules:
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from agent.intent_traceability import _is_nonempty_str
@@ -108,22 +109,108 @@ def _classification_categories(payload: object) -> list[tuple[str, list[str]]]:
     return out
 
 
+def _fce_linked_digests(review: object) -> dict[str, str]:
+    """Digest -> side ("before"/"after") for linked failure-classification
+    evidence entries in the real review linkage shape. The linkage is the
+    only independently inspectable exact binding a consumer can verify —
+    caller-supplied parsed artifacts without a matching linked digest are
+    unbound inputs, never evidence."""
+    out: dict[str, str] = {}
+    if not isinstance(review, dict):
+        return out
+    fce = review.get("failure_classification_evidence")
+    if not isinstance(fce, dict):
+        return out
+    for side in ("before", "after"):
+        entry = fce.get(side)
+        if (
+            isinstance(entry, dict)
+            and entry.get("status") == "linked"
+            and isinstance(entry.get("sha256"), str)
+            and len(entry["sha256"]) == 64
+            and entry["sha256"] == entry["sha256"].lower()
+            and all(c in "0123456789abcdef" for c in entry["sha256"])
+        ):
+            out[str(entry["sha256"])] = side
+    return out
+
+
+def _bind_classification_inputs(review: object, inputs: list | None) -> tuple[list[dict], list[str]]:
+    """Parse, validate and digest-bind caller-supplied classification inputs.
+
+    Inputs must be the exact artifact bytes — the export digests them
+    internally, so the binding can never diverge from what is consumed.
+    A parsed artifact may narrow trigger derivation only when all hold:
+    exact bytes parse as a failure-classification/v1 artifact; the artifact
+    validates clean under validate_classification_artifact; and its exact
+    sha256 matches a linked entry in the review's before/after linkage.
+    Anything else is excluded with an explicit degradation reason — never
+    silently trusted, never silently dropped."""
+    import hashlib as _hashlib
+
+    from agent.failure_classification import validate_classification_artifact
+
+    linked = _fce_linked_digests(review)
+    bound: list[dict] = []
+    degraded: list[str] = []
+    for index, item in enumerate(inputs or []):
+        if isinstance(item, (bytes, bytearray)):
+            raw = bytes(item)
+        else:
+            degraded.append(
+                f"classification input {index} is not exact artifact bytes — parsed-but-unverifiable "
+                "objects never narrow trigger derivation"
+            )
+            continue
+        digest = _hashlib.sha256(raw).hexdigest()
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            degraded.append(f"classification input {index} is malformed JSON — never narrows trigger derivation")
+            continue
+        if not isinstance(parsed, dict) or parsed.get("schema") != "mumei-agent.failure-classification/v1":
+            degraded.append(f"classification input {index} has wrong or missing schema — never narrows trigger derivation")
+            continue
+        problems = validate_classification_artifact(parsed)
+        if problems:
+            degraded.append(
+                f"classification input {index} failed artifact validation ({problems[0]}) — never narrows trigger derivation"
+            )
+            continue
+        side = linked.get(digest)
+        if side is None:
+            degraded.append(
+                f"classification input {index} digest does not match any linked before/after evidence entry — "
+                "unbound artifacts never narrow trigger derivation"
+            )
+            continue
+        bound.append({"payload": parsed, "sha256": digest, "side": side})
+    return bound, degraded
+
+
 def _derive_trigger(review: dict, classification_artifacts: list | None = None) -> tuple[str, str, str]:
     """Conservative trigger derivation. Returns (classification, reference, detail).
 
     Only machine-readable classification evidence may narrow the trigger;
     anything else is ``not_established`` or ``other`` with explicit rationale."""
     reference = "spec-refinement-review/v1"
+    bound, degraded = _bind_classification_inputs(review, classification_artifacts)
     categories: list[tuple[str, list[str]]] = []
-    for artifact in classification_artifacts or []:
-        categories.extend(_classification_categories(artifact))
+    for entry in bound:
+        categories.extend(_classification_categories(entry["payload"]))
 
     if not categories:
+        detail = "no machine-readable failure-classification evidence is linked — the trigger class is never guessed from free text"
+        if degraded:
+            detail = (
+                "caller-supplied classification evidence could not be exactly bound or validated ("
+                + degraded[0]
+                + ") — trigger derivation degrades fail-closed rather than trusting unverifiable input"
+            )
         return (
             "not_established",
             reference,
-            "no machine-readable failure-classification evidence is linked — "
-            "the trigger class is never guessed from free text",
+            detail,
         )
     contradiction_hits = [
         category for category, kinds in categories
@@ -321,8 +408,15 @@ def derive_transition_candidate(
     if after_digest:
         evidence.append({"evidence_id": "revised-traceability", "reference": f"sha256:{after_digest}"})
     fce = review_artifact.get("failure_classification_evidence")
-    if isinstance(fce, dict) and fce.get("status") == "linked" and _is_nonempty_str(fce.get("sha256")):
-        evidence.append({"evidence_id": "failure-classification", "reference": f"sha256:{fce['sha256']}"})
+
+    def _wellformed_digest(value: object) -> bool:
+        return isinstance(value, str) and len(value) == 64 and value == value.lower() and all(c in "0123456789abcdef" for c in value)
+
+    if isinstance(fce, dict):
+        for side in ("before", "after"):
+            entry = fce.get(side)
+            if isinstance(entry, dict) and entry.get("status") == "linked" and _wellformed_digest(entry.get("sha256")):
+                evidence.append({"evidence_id": f"failure-classification-{side}", "reference": f"sha256:{entry['sha256']}"})
 
     record = {
         "schema": REFINEMENT_SCHEMA,

@@ -7,6 +7,8 @@ record that fails validation.
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 
 from agent.spec_refinement_export import derive_transition_candidate
 
@@ -75,6 +77,18 @@ def _classification_artifact(categories):
             for i, (category, kinds) in enumerate(categories)
         ],
     }
+
+
+def _bind_fc(classifications, *, side="before"):
+    """Serialize a classification artifact to exact bytes and build the review
+    linkage that digest-binds it — the only shape the export trusts."""
+    raw = json.dumps(classifications, indent=1, sort_keys=True).encode()
+    digest = hashlib.sha256(raw).hexdigest()
+    fce = {
+        side: {"status": "linked", "path": "fc.json", "sha256": digest},
+        ("after" if side == "before" else "before"): {"status": "not_established", "reason": "none recorded"},
+    }
+    return raw, fce
 
 
 class TestMissingBindings:
@@ -234,18 +248,20 @@ class TestTriggerDerivation:
 
     def test_contradiction_evidence_maps_to_contradiction(self):
         classifications = _classification_artifact([("specification_defect_candidate", ["validation_contradiction"])])
-        review = _review([_modified_entry("R1")])
+        raw, fce = _bind_fc(classifications)
+        review = _review([_modified_entry("R1")], fce=fce)
         outcome = derive_transition_candidate(
-            review, failure_classifications=[classifications], **_bound_kwargs()
+            review, failure_classifications=[raw], **_bound_kwargs()
         )
         assert outcome["status"] == "emitted"
         assert outcome["record"]["trigger"]["classification"] == "contradiction"
 
     def test_solver_limitation_only_never_emits_transition(self):
         classifications = _classification_artifact([("solver_limitation", ["solver_capability_evidence"])])
-        review = _review([_modified_entry("R1")])
+        raw, fce = _bind_fc(classifications)
+        review = _review([_modified_entry("R1")], fce=fce)
         outcome = derive_transition_candidate(
-            review, failure_classifications=[classifications], **_bound_kwargs()
+            review, failure_classifications=[raw], **_bound_kwargs()
         )
         assert outcome["status"] == "not_established"
         assert outcome["record"] is None
@@ -253,9 +269,10 @@ class TestTriggerDerivation:
 
     def test_unmapped_categories_become_other_with_rationale(self):
         classifications = _classification_artifact([("inconclusive", ["verification_counterexample"])])
-        review = _review([_modified_entry("R1")])
+        raw, fce = _bind_fc(classifications)
+        review = _review([_modified_entry("R1")], fce=fce)
         outcome = derive_transition_candidate(
-            review, failure_classifications=[classifications], **_bound_kwargs()
+            review, failure_classifications=[raw], **_bound_kwargs()
         )
         assert outcome["status"] == "emitted"
         assert outcome["record"]["trigger"]["classification"] == "other"
@@ -271,11 +288,15 @@ class TestTriggerDerivation:
 
     def test_defect_candidate_without_contradiction_ref_is_other(self):
         classifications = _classification_artifact([("specification_defect_candidate", ["verification_counterexample"])])
-        review = _review([_modified_entry("R1")])
+        raw, fce = _bind_fc(classifications)
+        review = _review([_modified_entry("R1")], fce=fce)
         outcome = derive_transition_candidate(
-            review, failure_classifications=[classifications], **_bound_kwargs()
+            review, failure_classifications=[raw], **_bound_kwargs()
         )
-        assert outcome["record"]["trigger"]["classification"] == "other"
+        # the artifact is structurally invalid — specification_defect_candidate
+        # requires validation_contradiction evidence — so validation fails and
+        # it never narrows the trigger, even exactly digest-bound
+        assert outcome["record"]["trigger"]["classification"] == "not_established"
 
 
 class TestImpactDerivation:
@@ -340,10 +361,11 @@ class TestMalformedInputs:
 class TestPositivePaths:
     def test_fully_bound_contradiction_refinement_emits(self):
         classifications = _classification_artifact([("specification_defect_candidate", ["validation_contradiction"])])
+        raw, fce = _bind_fc(classifications)
         entries = [_modified_entry("R1", weakening=True)]
-        review = _review(entries)
+        review = _review(entries, fce=fce)
         outcome = derive_transition_candidate(
-            review, failure_classifications=[classifications], **_bound_kwargs()
+            review, failure_classifications=[raw], **_bound_kwargs()
         )
         assert outcome["status"] == "emitted"
         record = outcome["record"]
@@ -372,13 +394,17 @@ class TestPositivePaths:
         assert outcome["record"]["refinement_id"] == "explicit-id-1"
 
     def test_failure_classification_evidence_reference_included(self):
+        linked_digest = hashlib.sha256(b"exact artifact bytes").hexdigest()
         review = _review(
             [_modified_entry("R1")],
-            fce={"status": "linked", "path": "fc.json", "sha256": "abc123"},
+            fce={
+                "before": {"status": "linked", "path": "fc.json", "sha256": linked_digest},
+                "after": {"status": "not_established", "reason": "none recorded"},
+            },
         )
         outcome = derive_transition_candidate(review, **_bound_kwargs())
-        evidence_ids = [e["evidence_id"] for e in outcome["record"]["evidence"]]
-        assert "failure-classification" in evidence_ids
+        evidence_entries = {e["evidence_id"]: e["reference"] for e in outcome["record"]["evidence"]}
+        assert evidence_entries.get("failure-classification-before") == f"sha256:{linked_digest}"
 
 
 class TestExistingArtifactsUnchanged:
@@ -416,9 +442,10 @@ class TestTriggerEdgeCases:
             ("solver_limitation", ["solver_capability_evidence"]),
             ("inconclusive", ["verification_counterexample"]),
         ])
-        review = _review([_modified_entry("R1")])
+        raw, fce = _bind_fc(classifications)
+        review = _review([_modified_entry("R1")], fce=fce)
         outcome = derive_transition_candidate(
-            review, failure_classifications=[classifications], **_bound_kwargs()
+            review, failure_classifications=[raw], **_bound_kwargs()
         )
         # mixed machine signals never narrow to solver_limitation refusal nor to a pinned class
         assert outcome["status"] == "emitted"

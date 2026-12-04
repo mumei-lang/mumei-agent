@@ -6,6 +6,7 @@ Report-only integration: no spec edit, no adoption, no approval upgrade.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 
 from agent.failure_classification import (
@@ -186,12 +187,19 @@ def classification_artifact(category, ref_kind):
 
 
 def export_with(classification):
+    raw = json.dumps(classification, indent=1, sort_keys=True).encode()
+    digest = hashlib.sha256(raw).hexdigest()
+    review = minimal_review()
+    review["failure_classification_evidence"] = {
+        "before": {"status": "linked", "path": "fc.json", "sha256": digest},
+        "after": {"status": "not_established", "reason": "none recorded"},
+    }
     return derive_transition_candidate(
-        minimal_review(),
+        review,
         prior_binding={"digest": "sha256:" + "c" * 64},
         revised_binding={"digest": "sha256:" + "d" * 64},
         refinement_id="ref-1",
-        failure_classifications=[classification],
+        failure_classifications=[raw],
     )
 
 
