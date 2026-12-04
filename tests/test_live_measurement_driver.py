@@ -339,7 +339,9 @@ class TestPositivePath:
         assert row["classification"] == "validated"
         assert row["semantic_outcome"] == "validated_replacement"
         attempt = row["attempts"][0]
-        assert attempt["draft_bytes_sha256"] == sha256_hex(json.dumps({"atoms": [{"name": "y", "requires": "r", "ensures": "e"}]}).encode())
+        from agent.draft_replacement_input import extract_draft_bytes
+        expected = extract_draft_bytes(json.dumps({"atoms": [{"name": "y", "requires": "r", "ensures": "e"}]}))
+        assert attempt["draft_bytes_sha256"] == sha256_hex(expected)
         assert attempt["token_usage_disclosed"] == {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
         assert report["provenance"]["provider"] == "openai-compatible"
         assert report["provenance"]["model"] == "test-model-exact"
@@ -378,8 +380,10 @@ class TestRedaction:
         report = run(reg, inputs, transport=leaky)
         blob = json.dumps(report)
         assert "sk-testsecretvalue123" not in blob
-        # body was not valid json overall → malformed; still never raw
-        assert captured["prompt"] not in blob
+        # body was not valid json overall → malformed; still never raw —
+        # the user-message artifact text must never appear in the report
+        user_content = captured["prompt"][1]["content"]
+        assert user_content not in blob
 
     def test_usage_not_disclosed_is_absent_never_estimated(self):
         inputs = make_inputs()
@@ -463,8 +467,12 @@ class TestRealPinnedRowsShape:
         reg = self._registration_for(inputs)
         attempted = []
 
-        def probe(prompt, *, max_tokens):
-            attempted.append(json.loads(prompt))
+        def probe(messages, *, max_tokens):
+            # production message path: system + user canonical artifact
+            assert isinstance(messages, list) and len(messages) == 2
+            assert messages[0]["role"] == "system" and "replacement specification drafts" in messages[0]["content"]
+            assert messages[1]["role"] == "user"
+            attempted.append(json.loads(messages[1]["content"]))
             return {"status": "ok", "body": json.dumps({"atoms": [{"name": "a", "requires": "r", "ensures": "e"}]}).encode(), "usage": None}
 
         report = run_live_measurement(
@@ -633,3 +641,49 @@ class TestValidateFnReceivesFullAtomShape:
         atom = received[-1][0]
         assert atom["params"] == [{"name": "epoch", "type": "i64"}]
         assert "struct Rotation" in atom["struct_defs"][0]
+
+
+class TestOperationalRobustness:
+    def test_validate_fn_exception_recorded_not_crash(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+
+        def raising_validate(atoms, row):
+            if row.get("id") == "ctrl1":
+                return {"atoms": [{"status": "proven"}]}
+            raise RuntimeError("solver exploded")
+
+        report = run_live_measurement(
+            registration=reg, inputs=inputs, transport=ok_transport, validate_fn=raising_validate,
+            approval_artifact_bytes=APPROVAL, evidence_files=inputs["_evidence"], now=lambda: NOW,
+        )
+        # the run completes and records the operational error explicitly —
+        # negative evidence is never lost to a crash
+        assert report["overall"] == "executed"
+        row = report["rows"][0]
+        assert row["classification"] == "validated"
+        assert row["semantic_outcome"] == "validation_operational_error"
+        assert row["validation_operational_error"] is True
+
+    def test_artifact_validity_gate_present(self):
+        # construct_row_prompt passes the artifact through production
+        # validation — a well-formed real-artifact chain yields messages
+        from pathlib import Path
+
+        repo = Path(__file__).resolve().parents[1]
+        rows = json.loads((repo / "artifacts" / "replacement_measurement" / "measurement_rows.json").read_bytes())["rows"]
+        fx = json.loads((repo / "tests" / "fixtures" / "spec_validation_benchmark" / "llm_contract_benchmark.json").read_bytes())
+        evidence = {}
+        for sub in ("candidates_v0", "validation_v0"):
+            for f in (repo / "artifacts" / "replacement_measurement" / sub).iterdir():
+                evidence[f"{sub}/{f.name}"] = f.read_bytes()
+                evidence[f"artifacts/replacement_measurement/{sub}/{f.name}"] = f.read_bytes()
+        row = next(r for r in rows if r.get("iteration_justified"))
+        from agent.live_measurement_driver import construct_row_prompt
+        messages, provenance, err = construct_row_prompt(row=row, fixture_cases=fx["cases"], evidence_files=evidence)
+        assert err is None
+        assert messages[0]["role"] == "system"
+        # user artifact passes production validation shape (validated inside construction)
+        artifact = json.loads(messages[1]["content"])
+        from agent.draft_replacement_input import validate_replacement_input_artifact
+        assert validate_replacement_input_artifact(artifact) == []

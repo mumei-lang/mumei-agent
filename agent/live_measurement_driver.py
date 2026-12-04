@@ -228,41 +228,23 @@ def classify_response(status: object, body: object) -> str:
         return "malformed_or_schema_invalid_output"
     raw = body if isinstance(body, bytes) else body.encode()
     try:
-        parsed = json.loads(raw)
-    except ValueError:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
         return "malformed_or_schema_invalid_output"
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("atoms"), list):
-        return "malformed_or_schema_invalid_output"
-    atoms = parsed["atoms"]
-    # minimal schema gate mirroring production extract_draft_bytes before the
-    # output may be classified validated: non-empty atoms list of objects,
-    # each carrying a non-empty string identity key (name or function — the
-    # vocabulary the implementation validator can identify) and requires/
-    # ensures present as string or list of strings. "validated" means
+    # the schema gate IS the production acceptance path — extract_draft_bytes
+    # semantics exactly (fence stripping, non-empty atoms, name-keyed identity,
+    # requires/ensures as string or string list), so output the production
+    # path would reject is malformed here too. "validated" means
     # schema-validatable output only — never semantic correctness or approval
-    if not atoms:
+    from agent.draft_replacement_input import extract_draft_bytes
+
+    if extract_draft_bytes(text) is None:
         return "malformed_or_schema_invalid_output"
-    for atom in atoms:
-        if not isinstance(atom, dict):
-            return "malformed_or_schema_invalid_output"
-        # production extract_draft_bytes requires `name` — output that only
-        # carries function/atom keys would never pass the production
-        # acceptance path, so it is schema-invalid here too
-        identity = atom.get("name")
-        if not isinstance(identity, str) or not identity.strip():
-            return "malformed_or_schema_invalid_output"
-        for clause in ("requires", "ensures"):
-            value = atom.get(clause)
-            if isinstance(value, str):
-                continue
-            if isinstance(value, list) and all(isinstance(v, str) for v in value):
-                continue
-            return "malformed_or_schema_invalid_output"
     return "validated"
 
 
 def construct_row_prompt(*, row: dict, fixture_cases: list, evidence_files: dict) -> tuple[str | None, dict | None, str | None]:
-    """Construct the production-path replacement prompt for one row.
+    """Construct the production-path replacement messages for one row.
 
     Returns (prompt, provenance, None) or (None, None, reason). The prompt is
     the canonical JSON of the same replacement-input artifact shape the
@@ -274,7 +256,7 @@ def construct_row_prompt(*, row: dict, fixture_cases: list, evidence_files: dict
     prompt exists at all; any mismatch or missing artifact fails closed
     before cost is spent. Raw prompt text is never persisted by callers —
     only its sha256 and the provenance digests."""
-    from agent.draft_replacement_input import build_replacement_input
+    from agent.draft_replacement_input import build_messages, build_replacement_input, validate_replacement_input_artifact
 
     refs = row.get("evidence_refs")
     if not isinstance(refs, dict) or not refs:
@@ -360,7 +342,14 @@ def construct_row_prompt(*, row: dict, fixture_cases: list, evidence_files: dict
         candidates=candidates,
         created_at="1970-01-01T00:00:00Z",
     )
-    prompt = json.dumps(artifact, sort_keys=True)
+    # artifact validity is verified before the prompt exists at all — an
+    # invalid artifact never reaches the backend, fail-closed before cost
+    artifact_problems = validate_replacement_input_artifact(artifact)
+    if artifact_problems:
+        return None, None, f"replacement-input artifact invalid: {artifact_problems[0]} — fail closed before cost"
+    # production message path: same system+user composition as the real
+    # replacement generation flow — never a bare artifact string
+    messages = build_messages(artifact)
     provenance = {
         "construction": "agent.draft_replacement_input.build_replacement_input canonical artifact — production replacement-input path; draft atoms deterministically normalized to the production name-keyed schema (function copied to name verbatim)",
         "draft_sha256": artifact["draft_sha256"],
@@ -369,10 +358,10 @@ def construct_row_prompt(*, row: dict, fixture_cases: list, evidence_files: dict
             "v0_candidates": {"path": candidates_ref["path"], "sha256": candidates_ref["sha256"]},
             "spec_validation": validation_ref,
         },
-        "prompt_sha256": sha256_hex(prompt.encode("utf-8")),
+        "prompt_sha256": sha256_hex(json.dumps(messages, ensure_ascii=False, sort_keys=True).encode("utf-8")),
         "content_note": "prompt content derives exclusively from committed public benchmark fixture and machine artifacts",
     }
-    return prompt, provenance, None
+    return messages, provenance, None
 
 
 def run_live_measurement(
@@ -389,8 +378,9 @@ def run_live_measurement(
 
     ``inputs`` maps pin names (``benchmark_fixture``/``rows``/``control_fixture``)
     to the exact input bytes — verified byte-for-byte against the registered
-    digests before any transport call. ``transport(prompt, *, max_tokens)``
-    is the injected backend channel: it must return a dict with ``status``
+    digests before any transport call. ``transport(messages, *, max_tokens)``
+    is the injected backend channel receiving the production-path system+user
+    message list: it must return a dict with ``status``
     ("ok"/"failure"), ``body`` (raw response bytes or None), optional
     ``error_kind`` from the closed vocabulary, and optional ``usage`` token
     counts. ``validate_fn(atoms, row)`` is the same validation path used for
@@ -501,8 +491,8 @@ def run_live_measurement(
             if cumulative_cost + upper_bound > ceiling:
                 halted_reason = "cost_ceiling_reached"
                 break
-            prompt, provenance, prompt_error = construct_row_prompt(row=row, fixture_cases=fixture_cases, evidence_files=evidence_files)
-            if prompt is None:
+            messages, provenance, prompt_error = construct_row_prompt(row=row, fixture_cases=fixture_cases, evidence_files=evidence_files)
+            if messages is None:
                 # evidence binding or prompt construction failed closed — the
                 # row is input_not_established and no cost is ever spent on it
                 entry["classification"] = "input_not_established"
@@ -519,7 +509,7 @@ def run_live_measurement(
                 "cumulative_cost_upper_bound_usd": round(cumulative_cost, 10),
             }
             try:
-                response = transport(prompt, max_tokens=max_tokens)
+                response = transport(messages, max_tokens=max_tokens)
             except Exception:
                 response = {"status": "failure", "body": None, "error_kind": "unknown", "usage": None}
             if not isinstance(response, dict):
@@ -547,14 +537,26 @@ def run_live_measurement(
                 if recorded:
                     attempt["token_usage_disclosed"] = recorded
             if classification == "validated":
-                parsed = json.loads(raw)
-                atoms = parsed["atoms"]
-                attempt["draft_bytes_sha256"] = sha256_hex(raw)
-                validation = validate_fn(atoms, row)
+                from agent.draft_replacement_input import extract_draft_bytes
+
+                extracted = extract_draft_bytes(raw.decode("utf-8"))
+                atoms = json.loads(extracted)["atoms"]
+                attempt["draft_bytes_sha256"] = sha256_hex(extracted)
+                try:
+                    validation = validate_fn(atoms, row)
+                except Exception:
+                    # operational failure of the validation path must never
+                    # crash the one-shot run — the row is explicitly recorded
+                    # as validation_operational_error, not silently lost
+                    validation = None
+                    entry["validation_operational_error"] = True
                 statuses = [a.get("status", "unknown") for a in (validation or {}).get("atoms") or []]
                 entry["iterations"] += 1
                 entry["validation_statuses"] = statuses
-                entry["semantic_outcome"] = "validated_replacement"
+                if entry.get("validation_operational_error"):
+                    entry["semantic_outcome"] = "validation_operational_error"
+                else:
+                    entry["semantic_outcome"] = "validated_replacement"
             entry["attempts"].append(attempt)
             entry["classification"] = classification
             if classification in ("backend_failure", "malformed_or_schema_invalid_output", "backend_no_output"):

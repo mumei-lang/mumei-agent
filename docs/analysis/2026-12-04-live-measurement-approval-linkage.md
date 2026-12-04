@@ -71,6 +71,25 @@ For this approved run the endpoint is fixed to `https://api.openai.com/v1`
 and any `LLM_BASE_URL` override is refused — an override could redirect the
 prompt to a host outside the approved scope.
 
+Production-path conformance of the measurement channel: the transport
+receives the exact production `build_messages(artifact)` composition — the
+same system text plus the canonical user artifact — because measurement of
+the production replacement generation path requires the production message
+composition (backend behavior is message-composition dependent). The
+artifact passes `validate_replacement_input_artifact` before the prompt
+exists; invalid artifacts fail closed before cost. Output classification
+delegates its schema gate to production `extract_draft_bytes` itself, so
+the measurement schema IS the production acceptance schema.
+
+Operational robustness: a validation-path exception never crashes the
+one-shot run — the row is explicitly recorded as
+`validation_operational_error`, preserving negative evidence.
+
+Execution provenance: the report records the exact merged commit SHA and
+whether the working tree was clean or dirty (state classification only —
+never content), because measurement semantics depend on the exact code
+revision beyond the input/registration digests.
+
 One single-step measurement run, outside CI, within the approved envelope:
 at most 1 transport attempt total (the approved `max_attempts` is 1), worst-case
 cost bounded pre-attempt by the conservative upper bound. Only

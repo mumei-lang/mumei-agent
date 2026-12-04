@@ -60,10 +60,10 @@ def openai_compatible_transport(*, base_url: str, api_key: str, model: str, time
     closure and never appears in any returned object, error string, or log —
     error details are classified into closed vocabulary only."""
 
-    def transport(prompt: str, *, max_tokens: int) -> dict:
+    def transport(messages: list, *, max_tokens: int) -> dict:
         body = json.dumps({
             "model": model,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": messages,
             "max_tokens": max_tokens,
         }).encode()
         request = urllib.request.Request(
@@ -237,6 +237,25 @@ def main() -> int:
             mumei_bin=os.environ.get("MUMEI_BIN"),
             solver=True,
         )
+
+    # execution provenance: measurement semantics are code-dependent, so the
+    # input/registration digests alone do not pin reproducibility — record the
+    # exact commit and whether the tree was clean (status only, never content)
+    import subprocess as _sp
+
+    try:
+        commit = _sp.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=REPO).stdout.strip()
+    except OSError:
+        commit = "not_established"
+    try:
+        dirty = bool(_sp.run(["git", "status", "--porcelain"], capture_output=True, text=True, cwd=REPO).stdout.strip())
+    except OSError:
+        dirty = None
+    verification_record["execution_provenance"] = {
+        "commit_sha": commit,
+        "working_tree": "dirty" if dirty else ("clean" if dirty is False else "not_established"),
+        "note": "content never recorded — state classification only; measurement semantics depend on the exact code revision",
+    }
 
     transport = openai_compatible_transport(base_url=base_url, api_key=api_key, model=reg_backend["model"])
     started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
