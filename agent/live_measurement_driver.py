@@ -233,6 +233,31 @@ def classify_response(status: object, body: object) -> str:
         return "malformed_or_schema_invalid_output"
     if not isinstance(parsed, dict) or not isinstance(parsed.get("atoms"), list):
         return "malformed_or_schema_invalid_output"
+    atoms = parsed["atoms"]
+    # minimal schema gate mirroring production extract_draft_bytes before the
+    # output may be classified validated: non-empty atoms list of objects,
+    # each carrying a non-empty string identity key (name or function — the
+    # vocabulary the implementation validator can identify) and requires/
+    # ensures present as string or list of strings. "validated" means
+    # schema-validatable output only — never semantic correctness or approval
+    if not atoms:
+        return "malformed_or_schema_invalid_output"
+    for atom in atoms:
+        if not isinstance(atom, dict):
+            return "malformed_or_schema_invalid_output"
+        # production extract_draft_bytes requires `name` — output that only
+        # carries function/atom keys would never pass the production
+        # acceptance path, so it is schema-invalid here too
+        identity = atom.get("name")
+        if not isinstance(identity, str) or not identity.strip():
+            return "malformed_or_schema_invalid_output"
+        for clause in ("requires", "ensures"):
+            value = atom.get(clause)
+            if isinstance(value, str):
+                continue
+            if isinstance(value, list) and all(isinstance(v, str) for v in value):
+                continue
+            return "malformed_or_schema_invalid_output"
     return "validated"
 
 
@@ -321,8 +346,11 @@ def construct_row_prompt(*, row: dict, fixture_cases: list, evidence_files: dict
     for field in ("function", "requires", "ensures", "language", "params", "parameters", "struct_defs"):
         if field in case:
             atom[field] = case[field]
-    if "function" in atom:
-        atom["atom"] = atom["function"]
+    # production acceptance (extract_draft_bytes) requires a `name` key —
+    # normalize deterministically so the prompt round-trips the production
+    # replacement path; the original function key is preserved verbatim
+    if "function" in atom and "name" not in atom:
+        atom["name"] = atom["function"]
     draft_atoms = [atom]
     draft_bytes = json.dumps({"atoms": draft_atoms}, indent=2, sort_keys=True).encode("utf-8")
 
@@ -334,7 +362,7 @@ def construct_row_prompt(*, row: dict, fixture_cases: list, evidence_files: dict
     )
     prompt = json.dumps(artifact, sort_keys=True)
     provenance = {
-        "construction": "agent.draft_replacement_input.build_replacement_input canonical artifact — production replacement-input path",
+        "construction": "agent.draft_replacement_input.build_replacement_input canonical artifact — production replacement-input path; draft atoms deterministically normalized to the production name-keyed schema (function copied to name verbatim)",
         "draft_sha256": artifact["draft_sha256"],
         "draft_source": "digest-pinned benchmark fixture case",
         "evidence": {
@@ -575,6 +603,7 @@ def run_live_measurement(
             "input_digests": dict(digests),
             "approval_artifact_ref": dict(registration["approval_artifact_ref"]),
             "recording": "responses recorded as digests plus classification — raw responses and prompts are never persisted",
+            "classification_meaning": "validated means schema-validatable output only (production extract_draft_bytes shape) — never semantic correctness, approval, adequacy, or evidence; validation statuses are recorded separately",
         },
         "boundary": (
             "live backend output is untrusted draft bytes only — these results are never evidence, approval, "

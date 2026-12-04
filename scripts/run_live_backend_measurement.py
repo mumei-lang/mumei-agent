@@ -195,7 +195,14 @@ def main() -> int:
     if not api_key:
         print("no API credential available in environment — execution impossible", file=sys.stderr)
         return 1
-    base_url = os.environ.get("LLM_BASE_URL") or "https://api.openai.com/v1"
+    # the approval pins provider openai but no endpoint — for this approved
+    # run the endpoint is fixed to the provider default; an env override
+    # could redirect the prompt to a host outside the approved scope, which
+    # is refused rather than silently honored
+    if os.environ.get("LLM_BASE_URL"):
+        print("LLM_BASE_URL override present — refused: the approved run pins the endpoint to the provider default; unset it to execute", file=sys.stderr)
+        return 1
+    base_url = "https://api.openai.com/v1"
     print(f"executing pre-registered measurement once — endpoint {_redact_url(base_url)}, credential set: yes")
 
     inputs = {

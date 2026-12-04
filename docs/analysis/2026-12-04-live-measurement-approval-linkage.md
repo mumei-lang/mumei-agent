@@ -55,6 +55,22 @@ prompt sha256 plus construction provenance — never raw prompt text. All
 prompt content derives exclusively from the committed public benchmark
 fixture and machine artifacts.
 
+Output classification honesty: `validated` means schema-validatable output
+only — the production `extract_draft_bytes` shape (top-level object,
+non-empty atoms list of objects, each with a non-empty `name` string and
+requires/ensures present as string or string list). Empty atoms, missing or
+non-string identity, and malformed clauses classify as
+`malformed_or_schema_invalid_output`, never as validated. Validated output
+is never semantic correctness, approval, adequacy, or evidence — validation
+statuses are recorded separately. Draft atoms in the prompt are
+deterministically normalized to the production `name`-keyed schema so the
+backend output can round-trip the production acceptance path.
+
+Endpoint pinning: the approval pins provider `openai` without an endpoint.
+For this approved run the endpoint is fixed to `https://api.openai.com/v1`
+and any `LLM_BASE_URL` override is refused — an override could redirect the
+prompt to a host outside the approved scope.
+
 One single-step measurement run, outside CI, within the approved envelope:
 at most 1 transport attempt total (the approved `max_attempts` is 1), worst-case
 cost bounded pre-attempt by the conservative upper bound. Only

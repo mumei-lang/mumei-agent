@@ -93,7 +93,7 @@ def fake_validate(atoms, row):
 def ok_transport(prompt, *, max_tokens):
     return {
         "status": "ok",
-        "body": json.dumps({"atoms": [{"atom": "y"}]}).encode(),
+        "body": json.dumps({"atoms": [{"name": "y", "requires": "r", "ensures": "e"}]}).encode(),
         "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
     }
 
@@ -319,7 +319,13 @@ class TestClassification:
         assert classify_response("failure", b"{}") == "backend_failure"
         assert classify_response("ok", None) == "backend_no_output"
         assert classify_response("ok", b"garbage") == "malformed_or_schema_invalid_output"
-        assert classify_response("ok", json.dumps({"atoms": []}).encode()) == "validated"
+        assert classify_response("ok", json.dumps({"atoms": []}).encode()) == "malformed_or_schema_invalid_output"
+        # atoms missing identity or clauses are schema-invalid — never validated
+        assert classify_response("ok", json.dumps({"atoms": [{"atom": "y"}]}).encode()) == "malformed_or_schema_invalid_output"
+        assert classify_response("ok", json.dumps({"atoms": [{"name": "y"}]}).encode()) == "malformed_or_schema_invalid_output"
+        assert classify_response("ok", json.dumps({"atoms": [{"name": "y", "requires": 1, "ensures": "e"}]}).encode()) == "malformed_or_schema_invalid_output"
+        assert classify_response("ok", json.dumps({"atoms": [{"name": "y", "requires": "r", "ensures": ["e", "e2"]}]}).encode()) == "validated"
+        assert classify_response("ok", json.dumps({"atoms": [{"name": "y", "requires": "r", "ensures": "e"}]}).encode()) == "validated"
         assert classify_response("ok", 42) == "malformed_or_schema_invalid_output"
 
 
@@ -333,7 +339,7 @@ class TestPositivePath:
         assert row["classification"] == "validated"
         assert row["semantic_outcome"] == "validated_replacement"
         attempt = row["attempts"][0]
-        assert attempt["draft_bytes_sha256"] == sha256_hex(json.dumps({"atoms": [{"atom": "y"}]}).encode())
+        assert attempt["draft_bytes_sha256"] == sha256_hex(json.dumps({"atoms": [{"name": "y", "requires": "r", "ensures": "e"}]}).encode())
         assert attempt["token_usage_disclosed"] == {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
         assert report["provenance"]["provider"] == "openai-compatible"
         assert report["provenance"]["model"] == "test-model-exact"
@@ -380,7 +386,7 @@ class TestRedaction:
         reg = make_registration(inputs)
 
         def silent(prompt, *, max_tokens):
-            return {"status": "ok", "body": json.dumps({"atoms": [{"a": 1}]}).encode(), "usage": None}
+            return {"status": "ok", "body": json.dumps({"atoms": [{"name": "a", "requires": "r", "ensures": "e"}]}).encode(), "usage": None}
 
         report = run(reg, inputs, transport=silent)
         assert "token_usage_disclosed" not in report["rows"][0]["attempts"][0]
@@ -459,7 +465,7 @@ class TestRealPinnedRowsShape:
 
         def probe(prompt, *, max_tokens):
             attempted.append(json.loads(prompt))
-            return {"status": "ok", "body": json.dumps({"atoms": [{"a": 1}]}).encode(), "usage": None}
+            return {"status": "ok", "body": json.dumps({"atoms": [{"name": "a", "requires": "r", "ensures": "e"}]}).encode(), "usage": None}
 
         report = run_live_measurement(
             registration=reg, inputs=inputs, transport=probe,
@@ -491,7 +497,7 @@ class TestRealPinnedRowsShape:
         reg = self._registration_for(inputs)
         report = run_live_measurement(
             registration=reg, inputs=inputs,
-            transport=lambda p, *, max_tokens: {"status": "ok", "body": json.dumps({"atoms": [{"a": 1}]}).encode(), "usage": None},
+            transport=lambda p, *, max_tokens: {"status": "ok", "body": json.dumps({"atoms": [{"name": "a", "requires": "r", "ensures": "e"}]}).encode(), "usage": None},
             validate_fn=self._control_matching_validate, approval_artifact_bytes=APPROVAL,
             evidence_files=inputs["_evidence"], now=lambda: NOW,
         )
@@ -609,7 +615,7 @@ class TestValidateFnReceivesFullAtomShape:
             return {"atoms": [{"status": "proven"} for _ in atoms]}
 
         body = json.dumps({"atoms": [{
-            "atom": "f", "requires": "r", "ensures": "e",
+            "name": "f", "requires": "r", "ensures": "e",
             "params": [{"name": "epoch", "type": "i64"}],
             "struct_defs": ["struct Rotation {\n    epoch: i64,\n}"],
         }]}).encode()
