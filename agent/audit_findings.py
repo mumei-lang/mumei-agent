@@ -14,6 +14,7 @@ from pathlib import Path
 from agent.audit_models import AuditDirectoryResult, AuditResult
 
 FINDINGS_SCHEMA = "mumei.audit-findings/v1"
+SUMMARY_SCHEMA = "mumei.audit-finding-summary/v1"
 TRIAGE_SCHEMA = "mumei.audit-triage/v1"
 
 # Evidence tiers for the additive ``evidence_tier`` finding field. The tier
@@ -201,7 +202,7 @@ def build_directory_findings(result: AuditDirectoryResult) -> list[dict]:
 _ACTIONABLE_BUCKETS = frozenset({"code_review", "spec_review"})
 
 
-def build_finding_summary(rows: list[dict]) -> dict:
+def build_finding_summary(rows: list[dict], *, not_established_files: int = 0) -> dict:
     """Aggregate findings rows into an actionable/non-actionable projection.
 
     ``actionable`` rows (``code_review``/``spec_review``) are evidence a
@@ -222,7 +223,7 @@ def build_finding_summary(rows: list[dict]) -> dict:
         tier = str(row.get("evidence_tier") or "unknown")
         by_tier[tier] = by_tier.get(tier, 0) + 1
     return {
-        "schema": "mumei.audit-finding-summary/v1",
+        "schema": SUMMARY_SCHEMA,
         "total": len(rows),
         "actionable": actionable,
         "non_actionable": len(rows) - actionable,
@@ -234,6 +235,27 @@ def build_finding_summary(rows: list[dict]) -> dict:
         "by_tier": {
             tier: by_tier.get(tier, 0)
             for tier in sorted(set(EVIDENCE_TIERS) | set(by_tier))
+        },
+        # Files where extraction or environment failures prevented evidence
+        # production. Absence of evidence is not_established, never zero
+        # coverage — consumers must see the count explicitly.
+        "not_established_files": not_established_files,
+        # Machine-readable default CI policy: only verifier-backed defect
+        # evidence may fail CI by default; hypotheses, spec-quality signals,
+        # extraction limitations and environment rows are report-only. This
+        # is a default-policy statement, never an approval verdict.
+        "tier_policy": {
+            "schema": "mumei.audit-tier-policy/v1",
+            "default_fail_tiers": ["verified_defect_evidence"],
+            "report_only_tiers": [
+                tier for tier in EVIDENCE_TIERS if tier != "verified_defect_evidence"
+            ],
+            "boundary": (
+                "an llm_hypothesis is never verified evidence without independent "
+                "verifier-backed proof; spec diagnostics are not defects; absence of "
+                "evidence is not_established, never zero coverage; this policy is a "
+                "consumer default, not an approval or correctness verdict"
+            ),
         },
     }
 

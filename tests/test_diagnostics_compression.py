@@ -47,6 +47,8 @@ def test_finding_summary_empty_rows():
             "unsupported_extraction": 0,
             "verified_defect_evidence": 0,
         },
+        "not_established_files": 0,
+        "tier_policy": summary["tier_policy"],
     }
 
 
