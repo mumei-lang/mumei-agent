@@ -497,3 +497,68 @@ class TestDepthCapHonesty:
         doc = golden()
         doc["requirements"][0]["implementation_evidence"] = self._deeply_nested(500, leaf_key="benign")
         validate(doc)  # must not raise
+
+
+class TestExternalReferenceShape:
+    """mumei-agent#1615: approval external_reference must be URI-shaped —
+    reference-shape validation only, never proof the event exists."""
+
+    def _with_ref(self, ref):
+        doc = golden()
+        doc["requirements"][0]["provenance"]["human_approval"] = {
+            "state": "approved", "external_reference": ref}
+        return validate_intent_traceability(doc)
+
+    def test_https_reference_validates(self):
+        r = self._with_ref("https://github.com/mumei-lang/mumei-agent/issues/99#issuecomment-1")
+        assert not any("URI-shaped" in p for p in r["problems"])
+
+    def test_custom_scheme_reference_validates(self):
+        r = self._with_ref("review:gh/99")
+        assert not any("URI-shaped" in p for p in r["problems"])
+
+    def test_bare_word_fails_closed(self):
+        r = self._with_ref("yes")
+        assert any("URI-shaped" in p for p in r["problems"])
+        assert not r["valid"]
+
+    def test_schemeless_colon_fails(self):
+        r = self._with_ref("://x")
+        assert any("URI-shaped" in p for p in r["problems"])
+
+    def test_whitespace_bearing_fails(self):
+        r = self._with_ref("https://github.com/x y")
+        assert any("URI-shaped" in p for p in r["problems"])
+
+    def test_empty_netloc_http_fails(self):
+        r = self._with_ref("https://")
+        assert any("URI-shaped" in p for p in r["problems"])
+
+    def test_missing_slashes_http_fails(self):
+        r = self._with_ref("https:github.com/x")
+        assert any("URI-shaped" in p for p in r["problems"])
+
+    def test_empty_custom_path_fails(self):
+        r = self._with_ref("review:")
+        assert any("URI-shaped" in p for p in r["problems"])
+
+    def test_uppercase_scheme_fails(self):
+        # conservative lowercase scheme characters only
+        r = self._with_ref("HTTPS://github.com/x")
+        assert any("URI-shaped" in p for p in r["problems"])
+
+    def test_absent_approval_remains_valid_nonapproval(self):
+        r = validate_intent_traceability(golden())
+        assert not any("approval" in p.lower() for p in r["problems"] if "URI" in p)
+
+    def test_malformed_approval_never_raises(self):
+        doc = golden()
+        doc["requirements"][0]["provenance"]["human_approval"] = {"state": "approved", "external_reference": 42}
+        r = validate_intent_traceability(doc)
+        assert isinstance(r["problems"], list)
+
+    def test_hidden_approval_at_depth_still_fail_closed(self):
+        doc = golden()
+        doc["requirements"][0]["implementation_evidence"] = {"a": {"b": {"approved": True}}}
+        r = validate_intent_traceability(doc)
+        assert any("approved" in p for p in r["problems"])
