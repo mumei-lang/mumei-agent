@@ -57,6 +57,9 @@ REVIEWED_ALLOWLIST = {
     'adequacy|"adequacy": _adequacy_block(extraction_provenance),': 'explicit_not_checkable_block',
     'adequacy|adequacy = artifact.get("adequacy")': 'explicit_not_checkable_block',
     'approved|APPROVAL_STATES = ("unreviewed", "approved", "rejected")': 'approval_state_machine',
+    'approved|APPROVAL_STATES = ("approved", "rejected")': 'approval_state_machine',
+    'adequacy|EVIDENCE_CLASSES = ("consistency", "non_vacuity", "reachability", "traceability", "adequacy")': 'adequacy_ceiling_enforcement',
+    'adequacy|if cls == "adequacy":': 'adequacy_ceiling_enforcement',
     'approved|APPROVED = "approved"': 'approval_state_machine',
     'approved|_FORBIDDEN = ("approval", "approved", "business_adequacy", "semantic_equivalence", "implementation_correctness")': 'negated_or_ceiling',
     'approved|elif approval["state"] in ("approved", "rejected") and not approval.get("actor"):': 'negated_or_ceiling',
@@ -194,6 +197,7 @@ CLASSIFICATION_REASONS = {
     "operational_profile_resolution": "lexical profile resolution — operational binding machinery",
     "review_state_machine": "review state machine — marks review required/present/absent, never granted approval",
     "extraction_heuristic_keyword": "spec-extraction heuristic keyword lists — text matching inputs, never emitted verdicts",
+    "adequacy_ceiling_enforcement": "intent-traceability evidence-class vocabulary pin and its enforcement point — adequacy is named only to bound it (artifact-internal establishment is rejected), never to assert it",
     "negated_or_ceiling": "visibly negated / ceiling context",
 }
 
