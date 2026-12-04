@@ -570,8 +570,28 @@ def run_live_measurement(
             break
 
     measured_rows = len(rows_source[:max_cases])
-    not_reached = measured_rows - sum(1 for r in rows_out if r.get("attempts"))
+    # reporting completeness: every in-cap row the halt never reached is
+    # enumerated explicitly — consumers never recompute row existence or
+    # justification from the pinned input bytes. The row loop appends exactly
+    # one entry per processed row, so rows_out length is the exact count of
+    # reached rows and the remainder is precisely the unreached suffix.
+    unreached_rows = rows_source[:max_cases][len(rows_out):]
+    for row in unreached_rows:
+        rows_out.append({
+            "id": row["id"] if isinstance(row, dict) and isinstance(row.get("id"), str) else "unknown",
+            "run": row.get("run") if isinstance(row, dict) else None,
+            "attempts": [],
+            "iterations": 0,
+            "classification": "not_reached",
+        })
+    # honest field semantics: rows_not_reached counts exactly the rows never
+    # reached because of the halt — rows classified not_applicable /
+    # input_not_established / not_attempted were reached and are never
+    # counted here (the pre-#1630 reading conflated them)
+    not_reached = len(unreached_rows)
     rows_beyond_cap = max(0, len(rows_source) - max_cases)
+    rows_attempted = sum(1 for r in rows_out if r.get("attempts"))
+    rows_classified_without_attempt = measured_rows - not_reached - rows_attempted
 
     measured = sum(1 for r in rows_out if r.get("classification") == "validated")
     failures = classification_counts.get("backend_failure", 0)
@@ -596,8 +616,22 @@ def run_live_measurement(
         "halted_reason": halted_reason,
         "classification_counts": classification_counts,
         "validated_rows": measured,
-        "rows_not_reached": max(0, not_reached),
+        "rows_not_reached": not_reached,
         "rows_beyond_max_cases_cap": rows_beyond_cap,
+        "coverage": {
+            "in_cap_rows": measured_rows,
+            "beyond_cap_rows": rows_beyond_cap,
+            "rows_enumerated": len(rows_out),
+            "enumeration_complete": len(rows_out) == measured_rows,
+            "rows_attempted": rows_attempted,
+            "rows_classified_without_attempt": rows_classified_without_attempt,
+            "rows_not_reached": not_reached,
+            "semantics": (
+                "the rows array enumerates every in-cap row exactly once; not_reached means the row was "
+                "never reached because processing halted (max_attempts or cost ceiling) — never attempted, "
+                "never justified or unjustified by the measurement; rows_not_reached counts exactly those rows"
+            ),
+        },
         "negative_results": negative_notes,
         "provenance": {
             "provider": registration["backend"]["provider"],

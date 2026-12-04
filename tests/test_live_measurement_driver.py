@@ -427,8 +427,11 @@ class TestHonestyDisclosure:
         report = run(reg, inputs)
         assert report["halted_reason"] == "max_attempts_reached"
         assert report["rows_not_reached"] >= 1
-        unreached = [r for r in report["rows"] if not r.get("attempts")]
-        assert all(r["classification"] == "not_attempted" for r in unreached)
+        # every row after the halt is enumerated explicitly as not_reached —
+        # consumers never recompute row existence from the pinned input bytes
+        unreached = [r for r in report["rows"] if r["classification"] == "not_reached"]
+        assert len(unreached) == report["rows_not_reached"] >= 1
+        assert all(not r.get("attempts") for r in unreached)
 
 
 class TestRealPinnedRowsShape:
@@ -687,3 +690,109 @@ class TestOperationalRobustness:
         artifact = json.loads(messages[1]["content"])
         from agent.draft_replacement_input import validate_replacement_input_artifact
         assert validate_replacement_input_artifact(artifact) == []
+
+
+class TestCoverageEnumeration:
+    """#1630: reporting completeness — halt/cap/non-justified coverage must be
+    explicit in the machine report, never recomputed by consumers."""
+
+    def _multi_row_inputs(self, rows):
+        inputs = make_inputs()
+        base_row = json.loads(make_inputs()["rows"])[0]
+        built = []
+        for spec in rows:
+            row = dict(base_row)
+            row.update(spec)
+            if not spec.get("iteration_justified", True):
+                row.pop("evidence_refs", None)
+                row["iteration_justified"] = False
+            built.append(row)
+        inputs["rows"] = json.dumps(built).encode()
+        return inputs
+
+    def test_max_attempts_halt_enumerates_all_remaining_rows_exactly(self):
+        inputs = self._multi_row_inputs([{"id": f"case{i}"} for i in range(5)])
+        reg = make_registration(inputs, max_attempts=1, ceiling=100.0)
+        report = run(reg, inputs)
+        assert report["halted_reason"] == "max_attempts_reached"
+        ids = [r["id"] for r in report["rows"]]
+        # all 5 in-cap rows enumerated exactly once, in order
+        assert ids == [f"case{i}" for i in range(5)]
+        not_reached = [r for r in report["rows"] if r["classification"] == "not_reached"]
+        # case0 attempted; case1 entered but halted before first attempt
+        # (not_attempted); case2..4 never reached
+        assert [r["id"] for r in not_reached] == ["case2", "case3", "case4"]
+        assert report["rows_not_reached"] == 3
+        cov = report["coverage"]
+        assert cov["enumeration_complete"] is True
+        assert cov["rows_enumerated"] == cov["in_cap_rows"] == 5
+        assert cov["rows_attempted"] == 1
+        assert cov["rows_not_reached"] == 3
+
+    def test_cost_ceiling_halt_enumerates_not_reached(self):
+        inputs = self._multi_row_inputs([{"id": f"case{i}"} for i in range(4)])
+        reg = make_registration(inputs, max_attempts=10, ceiling=0.05, upper=0.05)
+        report = run(reg, inputs)
+        assert report["halted_reason"] == "cost_ceiling_reached"
+        assert report["rows_not_reached"] >= 1
+        assert all(
+            r["classification"] == "not_reached" or r.get("attempts") or r["classification"] in ("not_attempted", "input_not_established")
+            for r in report["rows"]
+        )
+        assert report["coverage"]["enumeration_complete"] is True
+
+    def test_max_cases_cap_rows_enumerated_only_within_cap(self):
+        inputs = self._multi_row_inputs([{"id": f"case{i}"} for i in range(6)])
+        reg = make_registration(inputs, max_total_cases=2, max_attempts=10, ceiling=100.0)
+        report = run(reg, inputs)
+        ids = [r["id"] for r in report["rows"]]
+        assert ids == ["case0", "case1"]
+        assert report["rows_beyond_max_cases_cap"] == 4
+        assert report["coverage"]["in_cap_rows"] == 2
+        assert report["coverage"]["beyond_cap_rows"] == 4
+        assert report["coverage"]["enumeration_complete"] is True
+        # no halt inside the cap — nothing is not_reached
+        assert report["rows_not_reached"] == 0
+
+    def test_non_justified_rows_are_reached_and_never_counted_not_reached(self):
+        inputs = self._multi_row_inputs([
+            {"id": "case0", "iteration_justified": False},
+            {"id": "case1"},
+            {"id": "case2"},
+            {"id": "case3"},
+        ])
+        reg = make_registration(inputs, max_attempts=1, ceiling=100.0)
+        report = run(reg, inputs)
+        by_id = {r["id"]: r for r in report["rows"]}
+        # the non-justified row is reached and classified by design — never
+        # conflated with halt-driven non-coverage. case2 is where the halt
+        # fires (entered, never attempted); case3 is genuinely never reached
+        assert by_id["case0"]["classification"] == "not_applicable_no_iteration_justification"
+        assert by_id["case2"]["classification"] == "not_attempted"
+        assert by_id["case3"]["classification"] == "not_reached"
+        assert report["rows_not_reached"] == 1
+        cov = report["coverage"]
+        assert cov["rows_classified_without_attempt"] >= 1
+        assert cov["enumeration_complete"] is True
+
+    def test_no_halt_zero_not_reached_and_complete_enumeration(self):
+        inputs = self._multi_row_inputs([{"id": f"case{i}"} for i in range(3)])
+        reg = make_registration(inputs, max_attempts=10, ceiling=100.0)
+        report = run(reg, inputs)
+        assert report["halted_reason"] is None
+        assert report["rows_not_reached"] == 0
+        assert not any(r["classification"] == "not_reached" for r in report["rows"])
+        assert report["coverage"]["enumeration_complete"] is True
+        assert report["coverage"]["rows_enumerated"] == 3
+
+    def test_malformed_row_in_unreached_suffix_enumerated_not_reached(self):
+        inputs = self._multi_row_inputs([{"id": "case0"}, {"id": "case1"}, {"id": "case2"}])
+        rows_list = json.loads(inputs["rows"])
+        rows_list[2] = {"no_id": True}  # malformed shape in the unreached region
+        inputs["rows"] = json.dumps(rows_list).encode()
+        reg = make_registration(inputs, max_attempts=1, ceiling=100.0)
+        report = run(reg, inputs)
+        last = report["rows"][-1]
+        assert last["classification"] == "not_reached"
+        assert last["id"] == "unknown"
+        assert report["coverage"]["enumeration_complete"] is True
