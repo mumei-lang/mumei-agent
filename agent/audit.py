@@ -1273,11 +1273,14 @@ def build_parser(parser: argparse.ArgumentParser | None = None) -> argparse.Argu
     )
     parser.add_argument(
         "--fail-on",
-        choices=["refuted", "error", "high-confidence", "never"],
+        choices=["refuted", "error", "high-confidence", "never", "legacy"],
         default="refuted",
         help=(
             "CI failure policy for non-suppressed findings (default: refuted). "
-            "Operational/extraction errors still exit 2."
+            "Default semantics are tier-aware: only verified-defect evidence "
+            "fails — LLM hypotheses and spec diagnostics are report-only. "
+            "'legacy' reproduces the pre-tier behavior as an explicit "
+            "compatibility mode. Operational/extraction errors still exit 2."
         ),
     )
     parser.add_argument(

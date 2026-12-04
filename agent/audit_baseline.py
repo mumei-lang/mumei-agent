@@ -8,7 +8,7 @@ from pathlib import Path
 from agent.audit_models import AuditDirectoryResult, AuditResult
 
 BASELINE_SCHEMA = "mumei.audit-baseline/v1"
-FAIL_ON_CHOICES = ("refuted", "error", "high-confidence", "never")
+FAIL_ON_CHOICES = ("refuted", "error", "high-confidence", "never", "legacy")
 
 
 def load_baseline(path: str | os.PathLike[str]) -> set[str]:

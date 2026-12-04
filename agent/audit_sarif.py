@@ -69,6 +69,31 @@ _RULES = {
 }
 
 
+def _tier_fail_eligible(row: dict) -> bool:
+    """Whether a finding row may fail CI under the default tier-aware policy.
+
+    Only ``verified_defect_evidence`` rows fail by default — hypotheses,
+    spec-quality signals, extraction limitations and environment rows are
+    report-only evidence a reviewer sees, never an automatic gate. Rows with
+    missing or out-of-vocabulary tier metadata fail conservatively: dropping
+    unclassifiable rows would silently weaken the gate, which is the
+    acceptance-rate-favorable direction and therefore never the default.
+    """
+    tier = row.get("evidence_tier")
+    if tier == "verified_defect_evidence":
+        return True
+    if tier in {
+        "llm_hypothesis",
+        "spec_quality",
+        "unsupported_extraction",
+        "environment",
+        "spec_refinement_candidate",
+    }:
+        return False
+    # missing/unknown tier: conservative fail-closed, never silent acceptance
+    return True
+
+
 def audit_exit_code(
     result: AuditResult | AuditDirectoryResult, *, fail_on: str = "refuted"
 ) -> int:
@@ -80,6 +105,15 @@ def audit_exit_code(
     ``unverifiable`` do not fail by default. ``fail_on`` then selects whether
     non-suppressed findings fail on any refuted/code evidence, any error-level
     finding, only high-confidence code evidence, or never.
+
+    Default semantics are tier-aware: only ``verified_defect_evidence`` rows
+    fail — an LLM hypothesis is never verified defect evidence, so
+    solver-backed rows about an LLM-influenced extraction do not fail CI by
+    default. Refuted/unprojected evidence from an LLM-influenced extraction
+    is likewise hypothesis-level and does not fail. ``fail_on="legacy"``
+    reproduces the pre-tier behavior exactly — every code row fails as
+    before — as an explicit, honestly-named compatibility mode; it is not
+    the default because it launders hypotheses into defect evidence.
     """
     files = (
         result.file_results
@@ -98,14 +132,42 @@ def audit_exit_code(
     if fail_on == "never":
         return 0
 
-    active_code = active_code_findings(result)
-    unbaselined_refuted = has_unbaselined_refuted_without_findings(result)
+    legacy = fail_on == "legacy"
+    all_active_code = active_code_findings(result)
+    active_code = (
+        all_active_code if legacy
+        else [row for row in all_active_code if _tier_fail_eligible(row)]
+    )
+    # refuted evidence whose extraction chain passed through an LLM is
+    # hypothesis-level: correct or not, it never launders into verified
+    # defect evidence, so it cannot fail CI under the default policy.
+    llm_influenced = {
+        id(file_result)
+        for file_result in files
+        if getattr(file_result, "spec_extraction_llm", False)
+    }
+    if legacy:
+        unbaselined_refuted = has_unbaselined_refuted_without_findings(result)
+    else:
+        # per-file chain check: only refuted files whose extraction chain is
+        # deterministic count as verified defect evidence
+        unbaselined_refuted = any(
+            file_result.verification_status == "refuted"
+            and id(file_result) not in llm_influenced
+            and not [
+                row
+                for row in (file_result.findings or [])
+                if row.get("category") == "code"
+            ]
+            for file_result in files
+        )
     unprojected_code_evidence = any(
         not (file_result.findings or [])
         and (
             file_result.verification_status == "refuted"
             or bool(file_result.verification_violations)
         )
+        and (legacy or id(file_result) not in llm_influenced)
         for file_result in files
     )
     if fail_on == "high-confidence":
@@ -122,7 +184,11 @@ def audit_exit_code(
             if unbaselined_refuted
             or unprojected_code_evidence
             or any(
-                row.get("severity") == "error" for row in active_findings(result)
+                row.get("severity") == "error"
+                for row in (
+                    active_findings(result) if legacy
+                    else [r for r in active_findings(result) if _tier_fail_eligible(r)]
+                )
             )
             else 0
         )

@@ -934,6 +934,16 @@ def _spec_diagnostic_count(counts: dict[str, int]) -> int:
     return counts.get("spec", 0) + counts.get("model_limitations", 0)
 
 
+def _unverifiable_file_count(triage: dict) -> int:
+    """Files whose evidence production was prevented or never applicable —
+    extraction gaps, timeouts, rate limiting, empty inputs. Absence of
+    evidence is not_established, never zero coverage."""
+    unverifiable = triage.get("unverifiable") if isinstance(triage, dict) else None
+    if not isinstance(unverifiable, dict):
+        return 0
+    return sum(len(files) for files in unverifiable.values() if isinstance(files, list))
+
+
 def _finalize_audit_result(
     result: AuditResult,
     ambiguities: Sequence[SpecAmbiguity] = (),
@@ -945,8 +955,11 @@ def _finalize_audit_result(
         result.errors,
     )
     result.findings = build_file_findings(result)
-    result.finding_summary = build_finding_summary(result.findings)
     result.triage = build_file_triage(result)
+    result.finding_summary = build_finding_summary(
+        result.findings,
+        not_established_files=_unverifiable_file_count(result.triage),
+    )
     result.next_steps = _generate_next_steps(result)
     # Before the report is rendered, so every output format carries the same
     # clarification requests.
@@ -1233,8 +1246,11 @@ def _aggregate_directory_fixed_keys(result: AuditDirectoryResult) -> None:
         [*result.errors, *(e for fr in result.file_results for e in fr.errors)],
     )
     result.findings = build_directory_findings(result)
-    result.finding_summary = build_finding_summary(result.findings)
     result.triage = build_directory_triage(result)
+    result.finding_summary = build_finding_summary(
+        result.findings,
+        not_established_files=_unverifiable_file_count(result.triage),
+    )
 
 def _build_directory_report(result: AuditDirectoryResult) -> str:
     lines = [f"Audit directory: {result.source_dir}"]
