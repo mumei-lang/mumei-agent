@@ -60,6 +60,8 @@ REVIEWED_ALLOWLIST = {
     'approved|APPROVAL_STATES = ("approved", "rejected")': 'approval_state_machine',
     'adequacy|EVIDENCE_CLASSES = ("consistency", "non_vacuity", "reachability", "traceability", "adequacy")': 'adequacy_ceiling_enforcement',
     'adequacy|if cls == "adequacy":': 'adequacy_ceiling_enforcement',
+    'approved|unapproved_weakening = bool(weakening and approval_state != "approved")': 'approval_state_machine',
+    'vacuity|"vacuity",  # trigger class enum label — classification vocabulary, never a verdict': 'refinement_classification_vocabulary',
     'approved|APPROVED = "approved"': 'approval_state_machine',
     'approved|_FORBIDDEN = ("approval", "approved", "business_adequacy", "semantic_equivalence", "implementation_correctness")': 'negated_or_ceiling',
     'approved|elif approval["state"] in ("approved", "rejected") and not approval.get("actor"):': 'negated_or_ceiling',
@@ -197,6 +199,7 @@ CLASSIFICATION_REASONS = {
     "operational_profile_resolution": "lexical profile resolution — operational binding machinery",
     "review_state_machine": "review state machine — marks review required/present/absent, never granted approval",
     "extraction_heuristic_keyword": "spec-extraction heuristic keyword lists — text matching inputs, never emitted verdicts",
+    "refinement_classification_vocabulary": "pinned refinement trigger/disposition classification labels — enum vocabulary for machine-readable classification, never verdicts on specification strength",
     "adequacy_ceiling_enforcement": "intent-traceability evidence-class vocabulary pin and its enforcement point — adequacy is named only to bound it (artifact-internal establishment is rejected), never to assert it",
     "negated_or_ceiling": "visibly negated / ceiling context",
 }
