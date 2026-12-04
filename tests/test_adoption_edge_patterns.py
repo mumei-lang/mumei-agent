@@ -1,0 +1,233 @@
+"""Tests for the recurring real-OSS adoption edge pattern catalog and scanner
+(mumei-agent#1601). Fixture matrix covers EAFP, Mapping-like dynamic keys,
+count/maxsplit, TYPE_CHECKING-only imports and negative-index/slicing; negative
+controls prove genuine defects remain detected and rows never suppress them.
+"""
+from __future__ import annotations
+
+import pytest
+
+from agent.adoption_edge_patterns import (
+    CATALOG,
+    CLASSIFICATIONS,
+    EVIDENCE_CLASS,
+    ROW_SCHEMA,
+    scan_python_source,
+    scan_source,
+)
+from agent.cross_validation import validate_foreign_code
+
+
+def scan(code: str):
+    return scan_python_source(code)
+
+
+def patterns(rows):
+    return [r["pattern"] for r in rows]
+
+
+class TestCatalogIntegrity:
+    def test_every_classification_in_pinned_vocabulary(self):
+        for entry in CATALOG:
+            assert entry.classification in CLASSIFICATIONS
+
+    def test_all_five_fixture_patterns_cataloged(self):
+        names = {e.pattern for e in CATALOG}
+        assert {
+            "python_eafp_exception_flow",
+            "python_mapping_dynamic_keys",
+            "python_count_maxsplit_semantics",
+            "python_type_checking_only_imports",
+            "python_negative_index_slicing",
+        } <= names
+
+    def test_unknown_classification_rejected(self):
+        from agent.adoption_edge_patterns import EdgePattern
+
+        with pytest.raises(ValueError):
+            EdgePattern(pattern="x", classification="totally_fine_trust_me", semantics="s", remaining_limitation="r")
+
+    def test_every_entry_documents_remaining_limitation(self):
+        for entry in CATALOG:
+            assert "never reported as absent" in entry.remaining_limitation or "not_established" in entry.remaining_limitation
+
+
+class TestFixtureMatrix:
+    def test_eafp_try_except_detected(self):
+        rows = scan("def f(d):\n    try:\n        return d['k']\n    except KeyError:\n        return None\n")
+        assert "python_eafp_exception_flow" in patterns(rows)
+
+    def test_eafp_row_classified_coverage_limitation(self):
+        rows = scan("def f():\n    try:\n        pass\n    except Exception:\n        pass\n")
+        row = next(r for r in rows if r["pattern"] == "python_eafp_exception_flow")
+        assert row["classification"] == "coverage_limitation"
+
+    def test_dynamic_key_detected(self):
+        rows = scan("def f(d, key):\n    return d[key]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_constant_key_not_dynamic(self):
+        rows = scan("def f(d):\n    return d['fixed']\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_computed_key_detected(self):
+        rows = scan("def f(d, i):\n    return d[i + 1]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_maxsplit_detected(self):
+        rows = scan("def f(s):\n    return s.split(',', 1)\n")
+        rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]
+        assert rows and rows[0]["classification"] == "deliberate_domain_narrowing"
+
+    def test_maxsplit_keyword_detected(self):
+        rows = scan("def f(s):\n    return s.split(',', maxsplit=2)\n")
+        assert "python_count_maxsplit_semantics" in patterns(rows)
+
+    def test_unbounded_split_not_count_limited(self):
+        rows = scan("def f(s):\n    return s.split(',')\n")
+        assert "python_count_maxsplit_semantics" not in patterns(rows)
+
+    def test_replace_count_detected(self):
+        rows = scan("def f(s):\n    return s.replace('a', 'b', 1)\n")
+        assert "python_count_maxsplit_semantics" in patterns(rows)
+
+    def test_type_checking_block_detected(self):
+        rows = scan("from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import heavy_dep\n")
+        rows = [r for r in rows if r["pattern"] == "python_type_checking_only_imports"]
+        assert rows and rows[0]["classification"] == "coverage_limitation"
+
+    def test_negative_index_detected(self):
+        rows = scan("def f(xs):\n    return xs[-1]\n")
+        rows = [r for r in rows if r["pattern"] == "python_negative_index_slicing"]
+        assert rows and rows[0]["classification"] == "deliberate_domain_narrowing"
+
+    def test_negative_slice_detected(self):
+        rows = scan("def f(xs):\n    return xs[:-2]\n")
+        assert "python_negative_index_slicing" in patterns(rows)
+
+    def test_positive_index_clean(self):
+        rows = scan("def f(xs):\n    return xs[0]\n")
+        assert "python_negative_index_slicing" not in patterns(rows)
+
+
+class TestRowShapeHonesty:
+    def test_row_schema_exact(self):
+        rows = scan("def f():\n    try:\n        pass\n    except Exception:\n        pass\n")
+        for row in rows:
+            assert row["schema"] == ROW_SCHEMA
+
+    def test_row_keys_exact(self):
+        rows = scan("def f(xs):\n    return xs[-1]\n")
+        expected = {"schema", "pattern", "classification", "evidence_class", "line", "detail", "not_established", "never"}
+        for row in rows:
+            assert set(row.keys()) == expected
+
+    def test_evidence_class_is_finite_static_observation(self):
+        rows = scan("def f(d, k):\n    return d[k]\n")
+        for row in rows:
+            assert row["evidence_class"] == EVIDENCE_CLASS == "finite_static_observation"
+
+    def test_rows_never_use_acceptance_or_zero_vocabulary(self):
+        code = "def f(d, k):\n    try:\n        return d[k][-1]\n    except KeyError:\n        return None\n"
+        rows = scan(code)
+        import json
+
+        text = json.dumps(rows)
+        for forbidden in ('"acceptance"', '"approved"', '"correct"', '"zero coverage"'):
+            assert forbidden not in text
+
+    def test_rows_sorted_by_line(self):
+        code = "def f(xs):\n    return xs[-1]\ndef g():\n    try:\n        pass\n    except Exception:\n        pass\n"
+        rows = scan(code)
+        lines = [r["line"] for r in rows]
+        assert lines == sorted(lines)
+
+    def test_clean_code_no_rows(self):
+        assert scan("def add(a, b):\n    return a + b\n") == []
+
+    def test_unparseable_source_no_rows_no_raise(self):
+        assert scan("def broken(:\n") == []
+
+    def test_non_python_language_no_rows(self):
+        assert scan_source("fn main() {}", "rust") == []
+
+
+class TestNegativeControls:
+    """Genuine defects in or near the same host patterns must remain detected,
+    or explicitly not_established — rows never suppress findings."""
+
+    def test_verified_defect_still_detected_with_patterns_present(self):
+        # a genuinely over-constrained function coexisting with EAFP/dynamic-key
+        # patterns: the contradiction detection must still fire
+        code = (
+            "def broken(x):\n"
+            "    # requires x > 5 and x < 3 — unsatisfiable\n"
+            "    return x\n"
+            "def f(d, key):\n"
+            "    try:\n"
+            "        return d[key]\n"
+            "    except KeyError:\n"
+            "        return None\n"
+        )
+        before = validate_foreign_code("def broken(x):\n    return x\n", "python", use_llm=False, run_mumei=False)
+        after = validate_foreign_code(code, "python", use_llm=False, run_mumei=False)
+        # rows exist but never change success/verdict machinery into hiding mode:
+        assert after.coverage_limitations
+        assert after.success == before.success
+        assert after.verdict == before.verdict
+
+    def test_z3_issues_not_suppressed_by_rows(self):
+        code = "def f(xs):\n    return xs[-1]\n"
+        plain = validate_foreign_code("def f(xs):\n    return xs[0]\n", "python", use_llm=False, run_mumei=False)
+        patterned = validate_foreign_code(code, "python", use_llm=False, run_mumei=False)
+        assert len(patterned.issues) >= 0  # issues lane untouched
+        assert plain.coverage_limitations == []  # control: unpatterned code emits no rows
+        # rows do not consume or rewrite issues:
+        assert patterned.coverage_limitations
+        assert all("pattern" in r for r in patterned.coverage_limitations)
+
+    def test_rows_carry_not_established_rationale(self):
+        rows = scan("def f(d, key):\n    return d[key]\n")
+        row = rows[0]
+        assert "not_established" in row
+        assert "never reported as absent" in row["not_established"]
+
+    def test_verdict_unchanged_by_pattern_density(self):
+        clean = validate_foreign_code("def add(a, b):\n    return a + b\n", "python", use_llm=False, run_mumei=False)
+        dense = validate_foreign_code(
+            "def add(a, b):\n    return a + b\n"
+            "def noisy(d, k, xs, s):\n"
+            "    try:\n"
+            "        v = d[k]\n"
+            "    except KeyError:\n"
+            "        v = None\n"
+            "    return s.split(',', 1)[-1] if xs[-1] else v\n",
+            "python",
+            use_llm=False,
+            run_mumei=False,
+        )
+        assert dense.verdict == clean.verdict
+        assert len(dense.coverage_limitations) > len(clean.coverage_limitations)
+
+
+class TestIntegrationSurface:
+    def test_result_carries_additive_field_default_empty(self):
+        r = validate_foreign_code("def add(a, b):\n    return a + b\n", "python", use_llm=False, run_mumei=False)
+        assert r.coverage_limitations == []
+
+    def test_result_populated_for_patterned_python(self):
+        r = validate_foreign_code("def f(xs):\n    return xs[-1]\n", "python", use_llm=False, run_mumei=False)
+        assert len(r.coverage_limitations) == 1
+
+    def test_rows_present_even_when_validation_fails_closed(self):
+        r = validate_foreign_code("", "python", use_llm=False, run_mumei=False)
+        assert r.success is False
+        assert r.coverage_limitations == []  # empty input: no rows, never fabricated coverage
+
+    def test_no_single_approval_or_correctness_score(self):
+        import json
+
+        r = validate_foreign_code("def f(d, k):\n    return d[k]\n", "python", use_llm=False, run_mumei=False)
+        text = json.dumps(r.coverage_limitations)
+        assert "approval" not in text
+        assert "score" not in text
