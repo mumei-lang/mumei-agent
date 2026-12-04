@@ -183,3 +183,78 @@ class TestTautologyResistance:
         for key in audit_vocabulary.REVIEWED_ALLOWLIST:
             assert "|" in key
             assert not key.endswith("|")
+
+
+class TestNegationFallbackHardening:
+    """mumei-agent#1610: the negation fallback must never be a smuggling
+    channel — comments never neutralize code occurrences, substring
+    collisions never count as negation, key-position claims need exact review."""
+
+    def _cls(self, token, line):
+        import sys
+        from pathlib import Path as P
+        sys.path.insert(0, str(P(__file__).resolve().parents[1] / "scripts"))
+        import audit_vocabulary as av
+        return av.classify_guarded(token, line)[0]
+
+    def test_attack_never_comment_neutralization_fails(self):
+        line = '"correctness": "established",  # never asserted by this pipeline'
+        assert self._cls("correctness", line) == "ambiguous"
+
+    def test_attack_nevertheless_substring_fails(self):
+        line = '"correctness": "strong",  # nevertheless we ship it'
+        assert self._cls("correctness", line) == "ambiguous"
+
+    def test_attack_caps_marker_in_comment_fails(self):
+        line = '"correctness": "established"  # NEVER mind'
+        assert self._cls("correctness", line) == "ambiguous"
+
+    def test_bare_positive_key_position_ambiguous(self):
+        assert self._cls("correctness", '"correctness": "established",') == "ambiguous"
+
+    def test_key_position_never_falls_back(self):
+        # even with a genuine in-code negation word, a key-position claim
+        # surface never rides the fallback — the negation cannot scope over
+        # the produced value
+        line = '"correctness": compute() if not skip else None'
+        assert self._cls("correctness", line) == "ambiguous"
+
+    def test_genuine_negated_comment_line_passes(self):
+        line = '# "correctness" is never established by iteration evidence'
+        assert self._cls("correctness", line) == "negated_or_ceiling"
+
+    def test_genuine_negated_code_line_passes(self):
+        line = 'note = "correctness cannot be asserted here"'
+        assert self._cls("correctness", line) == "negated_or_ceiling"
+
+    def test_exact_allowlist_hit_passes(self):
+        line = '"correctness",  # prohibited claim — never assertable by iteration evidence'
+        assert self._cls("correctness", line) == "prohibited_claims_list"
+
+    def test_comment_without_negation_is_ambiguous(self):
+        assert self._cls("correctness", '# correctness of the extraction') == "ambiguous"
+
+    def test_negation_marker_word_boundary(self):
+        import sys
+        from pathlib import Path as P
+        sys.path.insert(0, str(P(__file__).resolve().parents[1] / "scripts"))
+        import audit_vocabulary as av
+        assert av._word_boundary_marker_present("this is never a claim") is True
+        assert av._word_boundary_marker_present("nevertheless we ship") is False
+
+    def test_comment_stripper_preserves_hash_in_strings(self):
+        import sys
+        from pathlib import Path as P
+        sys.path.insert(0, str(P(__file__).resolve().parents[1] / "scripts"))
+        import audit_vocabulary as av
+        assert "#" in av._strip_comment('x = "a#b"')
+        assert av._strip_comment('x = 1  # trailing').strip() == "x = 1"
+
+    def test_repo_audit_passes_post_hardening(self):
+        import subprocess
+        from pathlib import Path as P
+        root = P(__file__).resolve().parents[1]
+        r = subprocess.run(
+            [sys.executable, "scripts/audit_vocabulary.py"], cwd=root,
+            capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout[-300:] + r.stderr[-300:]

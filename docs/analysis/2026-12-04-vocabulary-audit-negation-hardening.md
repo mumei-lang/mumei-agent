@@ -1,0 +1,33 @@
+# Vocabulary audit negation hardening — mumei-agent#1610
+
+## Problem reproduced in review
+
+`classify_guarded` fell back to `negated_or_ceiling` on any substring match
+of negation markers anywhere in the line. Positive-looking verdict claims
+passed the audit by appending a comment containing `never`, or through
+unrelated words like `nevertheless`. This contradicted the documented
+exact/reviewed boundary.
+
+## Hardening (no audit weakening — strictly narrower)
+
+1. **Comment stripping before fallback evaluation**: the negation fallback
+   only inspects the code part of a line; trailing comments can no longer
+   neutralize a positive code occurrence. Pure comment lines are evaluated
+   on their own text — prose negation stays legitimate there.
+2. **Word-boundary marker matching**: `nevertheless` and other substring
+   collisions never count as negation.
+3. **Key-position exclusion**: a guarded token in dict-key position
+   (`"token": ...`) is a claim surface — the fallback never applies there
+   because a negation elsewhere in the line cannot scope over the produced
+   value. Exact reviewed classification is required instead.
+
+## Consequence
+
+One previously passing line (`"valid": not problems,` in intent
+traceability) no longer rode the fallback — it is a key-position boolean
+well-formedness flag, reviewed individually into the exact allowlist as
+`structural_validity_flag`. All other reviewed classifications unchanged;
+the audit passes fail-closed post-hardening (262 modules, 111 artifacts).
+
+Attack strings from the review (never-comment, nevertheless, caps variants,
+key-position-with-negation) are regression-tested as ambiguous/fail.
