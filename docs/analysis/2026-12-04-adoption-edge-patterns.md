@@ -13,7 +13,7 @@ defects, unsupported extraction, or false specification coverage.
 |---|---|---|
 | python_eafp_exception_flow | coverage_limitation | exception-type-dependent control flow has no bounded contract representation; modeling only the happy path would be silent narrowing, so the gap is explicit |
 | python_mapping_dynamic_keys | coverage_limitation | data-dependent keys have no finite enumerable universe; statically, mapping vs sequence access is indistinguishable, so detection honestly over-approximates both |
-| python_count_maxsplit_semantics | deliberate_domain_narrowing | the unbounded contract is a sound over-approximation of content claims but says nothing about operation counts — narrowing is deliberate and documented, not a spec weakening for acceptance |
+| python_count_maxsplit_semantics | coverage_limitation | neither the count-bounded nor the unbounded operation is modeled by extraction — there is no unbounded model to narrow toward, so this is an honest coverage limitation, reclassified from the initial draft after review |
 | python_type_checking_only_imports | coverage_limitation | TYPE_CHECKING names never exist at runtime; annotation-only constraints are not runtime coverage |
 | python_negative_index_slicing | deliberate_domain_narrowing | wraparound indexing diverges from the contract integer model, mirroring the documented `//`/`%` narrowing |
 

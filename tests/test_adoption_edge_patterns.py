@@ -77,7 +77,7 @@ class TestFixtureMatrix:
     def test_maxsplit_detected(self):
         rows = scan("def f(s):\n    return s.split(',', 1)\n")
         rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]
-        assert rows and rows[0]["classification"] == "deliberate_domain_narrowing"
+        assert rows and rows[0]["classification"] == "coverage_limitation"
 
     def test_maxsplit_keyword_detected(self):
         rows = scan("def f(s):\n    return s.split(',', maxsplit=2)\n")
@@ -104,6 +104,37 @@ class TestFixtureMatrix:
     def test_negative_slice_detected(self):
         rows = scan("def f(xs):\n    return xs[:-2]\n")
         assert "python_negative_index_slicing" in patterns(rows)
+
+    def test_replace_count_keyword_detected(self):
+        rows = scan("def f(s):\n    return s.replace('a', 'b', count=1)\n")
+        assert "python_count_maxsplit_semantics" in patterns(rows)
+
+    def test_maxsplit_none_is_unbounded_no_row(self):
+        rows = scan("def f(s):\n    return s.split(',', maxsplit=None)\n")
+        assert "python_count_maxsplit_semantics" not in patterns(rows)
+
+    def test_replace_count_none_positional_no_row(self):
+        rows = scan("def f(s):\n    return s.replace('a', 'b', None)\n")
+        assert "python_count_maxsplit_semantics" not in patterns(rows)
+
+    def test_maxsplit_keyword_int_detected(self):
+        rows = scan("def f(s):\n    return s.split(',', maxsplit=1)\n")
+        assert "python_count_maxsplit_semantics" in patterns(rows)
+
+    def test_dynamic_count_row_honest_detail(self):
+        rows = scan("def f(s, n):\n    return s.replace('a', 'b', n)\n")
+        rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]
+        assert rows and "data-dependent" in rows[0]["detail"]
+
+    def test_dynamic_maxsplit_row_honest_detail(self):
+        rows = scan("def f(s, n):\n    return s.split(',', n)\n")
+        rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]
+        assert rows and "data-dependent" in rows[0]["detail"]
+
+    def test_static_count_detail_is_explicit(self):
+        rows = scan("def f(s):\n    return s.replace('a', 'b', 2)\n")
+        rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]
+        assert rows and "explicit count/maxsplit" in rows[0]["detail"]
 
     def test_positive_index_clean(self):
         rows = scan("def f(xs):\n    return xs[0]\n")

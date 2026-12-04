@@ -97,13 +97,12 @@ CATALOG: tuple[EdgePattern, ...] = (
     ),
     EdgePattern(
         pattern="python_count_maxsplit_semantics",
-        classification="deliberate_domain_narrowing",
+        classification="coverage_limitation",
         semantics=(
             "str.split/rsplit with an explicit maxsplit and str.replace with an explicit count bind "
-            "the number of operations. The contract model reasons about the unbounded operation only; "
-            "the count-bounded variant is deliberately narrowed to the unbounded contract, which is a "
-            "sound over-approximation for coverage claims about the split/replaced content but says "
-            "nothing about how many operations occurred."
+            "the number of operations. Neither the count-bounded nor the unbounded operation is modeled "
+            "by contract extraction today — there is no unbounded model to narrow toward, so this is an "
+            "honest coverage limitation rather than a deliberate domain narrowing."
         ),
         remaining_limitation=(
             "operation-count-dependent behavior is not_established — a defect that depends on the "
@@ -249,16 +248,39 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
                 )
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             attr = node.func.attr
-            bounded_split = attr in {"split", "rsplit"} and (
-                len(node.args) >= 2 or any(kw.arg == "maxsplit" for kw in node.keywords)
-            )
-            bounded_replace = attr == "replace" and len(node.args) >= 3
-            if bounded_split or bounded_replace:
+            bound_arg: ast.expr | None = None
+            if attr in {"split", "rsplit"}:
+                if len(node.args) >= 2:
+                    bound_arg = node.args[1]
+                else:
+                    for kw in node.keywords:
+                        if kw.arg == "maxsplit":
+                            bound_arg = kw.value
+            elif attr == "replace":
+                if len(node.args) >= 3:
+                    bound_arg = node.args[2]
+                else:
+                    for kw in node.keywords:
+                        if kw.arg == "count":
+                            bound_arg = kw.value
+            # None is the unbounded default — no row, never noise. An explicit
+            # integer or any dynamic non-None expression means operation-count-
+            # dependent behavior exists (or may exist) and the limitation applies;
+            # the detail distinguishes statically known from data-dependent bounds
+            if bound_arg is not None and not (
+                isinstance(bound_arg, ast.Constant) and bound_arg.value is None
+            ):
+                static_bound = isinstance(bound_arg, ast.Constant) and isinstance(bound_arg.value, int)
+                detail = (
+                    f"{attr} with explicit count/maxsplit — operation-count-dependent behavior is outside the model"
+                    if static_bound
+                    else f"{attr} with data-dependent count/maxsplit — behavior may depend on the count and is outside the model"
+                )
                 rows.append(
                     _row(
                         "python_count_maxsplit_semantics",
                         line=node.lineno,
-                        detail=f"{attr} with explicit count/maxsplit — operation-count behavior deliberately narrowed",
+                        detail=detail,
                     )
                 )
 
