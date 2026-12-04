@@ -1,0 +1,367 @@
+"""Approval-gated live-backend measurement driver (#1616).
+
+Executes an ``approved_for_execution`` live-backend pre-registration while
+enforcing the pinned cost, provenance, digest, redaction and honesty
+boundaries. This module never performs network execution itself: the
+transport is injected, so CI tests run only against fake transports and
+fixtures. Live network use additionally requires the externally recorded
+user approval artifact — the driver only verifies its digest binding.
+
+Honesty invariants:
+
+- backend output is untrusted draft bytes only — never evidence, approval,
+  correctness, adequacy, defect proof, detection, rejection, or semantic
+  equivalence; routing to review is not detection
+- execution gates are fail-closed: wrong stage, placeholder identity, zero
+  or mismatched digest pins, or a missing/mismatched approval artifact stop
+  the run before any transport call
+- cost enforcement is worst-case pre-attempt verification with the pinned
+  conservative per-attempt upper bound — never disclosed-usage accounting
+- raw responses, prompt contents and credentials are never persisted —
+  responses are recorded as digests plus classification, token usage only
+  when disclosed by the backend, never estimated silently
+- deterministic fixture-control results are emitted before any live attempt;
+  a control mismatch invalidates interpretation fail-closed rather than
+  silently passing
+- negative results are measurement outcomes published at full prominence
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timezone
+
+from scripts.validate_live_backend_preregistration import validate_live_preregistration
+
+REPORT_SCHEMA = "mumei-agent.live-backend-measurement/v1"
+
+CONTROL_SCHEMA = "mumei-agent.live-measurement-control-fixture/v1"
+
+TRANSPORT_ERROR_KINDS = frozenset({"timeout", "connection", "http_error", "rate_limited", "unknown"})
+
+ZERO_PIN = "0" * 64
+
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _pin_ok(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and value == value.lower()
+        and all(c in "0123456789abcdef" for c in value)
+    )
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def check_execution_gates(registration: object, approval_artifact_bytes: bytes | None) -> list[str]:
+    """Fail-closed execution gating — every problem stops the run before any
+    transport call. These checks go beyond design-time validation: the
+    approval artifact must actually exist and digest-match, and exact
+    identity must be pinned."""
+    problems = validate_live_preregistration(registration)
+    if problems:
+        return [f"pre-registration invalid: {p}" for p in problems]
+    assert isinstance(registration, dict)
+    if registration.get("registration_status") != "approved_for_execution":
+        return ["registration_status is not approved_for_execution — execution refused"]
+    if registration.get("execution_permitted") is not True:
+        return ["execution_permitted is not true — execution refused"]
+    backend = registration.get("backend") or {}
+    for field in ("provider", "model"):
+        value = backend.get(field)
+        if not isinstance(value, str) or not value.strip() or "to-be-pinned" in value:
+            problems.append(f"backend.{field} exact identity not pinned — placeholder identity is never executable")
+    digests = registration.get("input_digests") or {}
+    for field in ("benchmark_fixture", "rows", "control_fixture"):
+        pin = digests.get(field)
+        if not _pin_ok(pin) or pin == ZERO_PIN:
+            problems.append(f"input_digests.{field} is missing, malformed, or the zero placeholder — real pins required")
+    approval_ref = registration.get("approval_artifact_ref")
+    if not isinstance(approval_ref, dict):
+        problems.append("approval_artifact_ref missing — externally recorded approval evidence is required")
+    else:
+        if approval_artifact_bytes is None:
+            problems.append("approval artifact bytes not supplied — the externally recorded approval artifact must be presented for digest verification")
+        elif sha256_hex(approval_artifact_bytes) != approval_ref.get("sha256"):
+            problems.append("approval artifact bytes do not match the registered digest — the presented approval evidence is not the registered one")
+    return problems
+
+
+def load_control_entries(control_fixture_bytes: bytes) -> tuple[list[dict] | None, str | None]:
+    """Fail-closed control fixture load: entries carry atoms plus expected
+    validation statuses so a control mismatch is machine-detectable."""
+    try:
+        data = json.loads(control_fixture_bytes)
+    except ValueError:
+        return None, "control fixture bytes are not valid JSON"
+    if not isinstance(data, dict) or data.get("schema") != CONTROL_SCHEMA:
+        return None, f"control fixture schema must be {CONTROL_SCHEMA}"
+    entries = data.get("entries")
+    if not isinstance(entries, list) or not entries:
+        return None, "control fixture entries missing — empty controls cannot separate backend variability from harness behavior"
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            return None, f"control entry {index} is not an object"
+        if not isinstance(entry.get("atoms"), list):
+            return None, f"control entry {index} atoms malformed"
+        if not isinstance(entry.get("expected_statuses"), list) or not entry["expected_statuses"]:
+            return None, f"control entry {index} expected_statuses missing — controls without expectations cannot detect harness drift"
+    return entries, None
+
+
+def run_control(
+    *,
+    entries: list[dict],
+    validate_fn,
+    now,
+) -> dict:
+    """Deterministic fixture-control execution — no network, same validation
+    path as untrusted draft bytes. A mismatch invalidates interpretation."""
+    results = []
+    mismatches = 0
+    for entry in entries:
+        artifact = validate_fn(entry["atoms"], entry)
+        statuses = [a.get("status", "unknown") for a in (artifact or {}).get("atoms") or []]
+        matched = statuses == entry["expected_statuses"]
+        if not matched:
+            mismatches += 1
+        results.append({
+            "id": entry.get("id"),
+            "run": entry.get("run"),
+            "observed_statuses": statuses,
+            "expected_statuses": entry["expected_statuses"],
+            "control_matched": matched,
+            "timestamp": now(),
+        })
+    return {
+        "entries": results,
+        "mismatches": mismatches,
+        "control_integrity": "matched" if mismatches == 0 else "mismatch",
+    }
+
+
+def classify_response(status: object, body: object) -> str:
+    """Backend failure, malformed output and semantic outcomes are separate
+    classes — conflation is structural failure."""
+    if status == "failure":
+        return "backend_failure"
+    if body is None:
+        return "backend_no_output"
+    if not isinstance(body, (bytes, str)):
+        return "malformed_or_schema_invalid_output"
+    raw = body if isinstance(body, bytes) else body.encode()
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return "malformed_or_schema_invalid_output"
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("atoms"), list):
+        return "malformed_or_schema_invalid_output"
+    return "validated"
+
+
+def run_live_measurement(
+    *,
+    registration: dict,
+    inputs: dict,
+    transport,
+    validate_fn,
+    approval_artifact_bytes: bytes | None,
+    now=utc_now_iso,
+) -> dict:
+    """Execute the approval-gated live measurement driver.
+
+    ``inputs`` maps pin names (``benchmark_fixture``/``rows``/``control_fixture``)
+    to the exact input bytes — verified byte-for-byte against the registered
+    digests before any transport call. ``transport(prompt, *, max_tokens)``
+    is the injected backend channel: it must return a dict with ``status``
+    ("ok"/"failure"), ``body`` (raw response bytes or None), optional
+    ``error_kind`` from the closed vocabulary, and optional ``usage`` token
+    counts. ``validate_fn(atoms, row)`` is the same validation path used for
+    fixture-backed untrusted drafts. The driver never performs network I/O
+    itself and never persists raw prompts or responses."""
+    base = {
+        "schema": REPORT_SCHEMA,
+        "honesty_boundary": registration.get("honesty_boundary") if isinstance(registration, dict) else None,
+        "backend": {
+            "provider": (registration.get("backend") or {}).get("provider") if isinstance(registration, dict) else None,
+            "model": (registration.get("backend") or {}).get("model") if isinstance(registration, dict) else None,
+        },
+    }
+    gates = check_execution_gates(registration, approval_artifact_bytes)
+    if gates:
+        return {**base, "overall": "not_established", "reason": f"execution refused at gate: {gates[0]}", "gate_problems": gates, "transport_calls": 0}
+
+    digests = registration["input_digests"]
+    for field in ("benchmark_fixture", "rows", "control_fixture"):
+        supplied = inputs.get(field) if isinstance(inputs, dict) else None
+        if not isinstance(supplied, bytes):
+            return {**base, "overall": "not_established", "reason": f"input bytes for {field} not supplied — verification before any network access fails closed", "transport_calls": 0}
+        if sha256_hex(supplied) != digests[field]:
+            return {**base, "overall": "not_established", "reason": f"input bytes for {field} do not match the pre-registered digest pin — verification fails before any network access", "transport_calls": 0}
+
+    # deterministic fixture controls FIRST — backend variability is separable
+    # from harness behavior only when the harness demonstrably reproduces the
+    # control expectations; a mismatch invalidates interpretation fail-closed
+    control_entries, control_error = load_control_entries(inputs["control_fixture"])
+    if control_error is not None:
+        return {**base, "overall": "not_established", "reason": f"control fixture invalid: {control_error}", "transport_calls": 0}
+    control = run_control(entries=control_entries, validate_fn=validate_fn, now=now)
+    if control["control_integrity"] != "matched":
+        return {
+            **base,
+            "overall": "interpretation_invalidated",
+            "reason": "fixture-control mismatch — harness behavior drifted from pinned expectations; live interpretation is invalidated rather than silently passed",
+            "control": control,
+            "transport_calls": 0,
+        }
+
+    try:
+        rows_source = json.loads(inputs["rows"])
+    except ValueError:
+        return {**base, "overall": "not_established", "reason": "rows bytes are not valid JSON", "control": control, "transport_calls": 0}
+    if not isinstance(rows_source, list):
+        return {**base, "overall": "not_established", "reason": "measurement rows malformed — not a list", "control": control, "transport_calls": 0}
+
+    cost_controls = registration["cost_controls"]
+    enforcement = registration["cost_enforcement"]
+    ceiling = float(cost_controls["estimated_cost_ceiling_usd"])
+    upper_bound = float(enforcement["conservative_cost_upper_bound_per_attempt_usd"])
+    max_tokens = int(enforcement["max_tokens_per_attempt"])
+    max_attempts = int(cost_controls["max_attempts"])
+    max_iterations = int(cost_controls["max_iterations_per_case"])
+    max_cases = int(cost_controls["max_total_cases"])
+
+    cumulative_cost = 0.0
+    attempt_count = 0
+    transport_calls = 0
+    rows_out = []
+    classification_counts: dict[str, int] = {}
+    halted_reason = None
+
+    for row in rows_source[:max_cases]:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+            rows_out.append({"id": "unknown", "input_not_established": True, "classification": "input_not_established"})
+            continue
+        entry: dict = {
+            "id": row["id"],
+            "run": row.get("run"),
+            "attempts": [],
+            "iterations": 0,
+        }
+        for _iteration in range(max_iterations):
+            if attempt_count >= max_attempts:
+                halted_reason = "max_attempts_reached"
+                break
+            # hard-cap enforcement: worst-case pre-attempt verification with
+            # the pinned conservative upper bound — never exceeded
+            if cumulative_cost + upper_bound > ceiling:
+                halted_reason = "cost_ceiling_reached"
+                break
+            prompt = json.dumps({"id": row["id"], "run": row.get("run")}, sort_keys=True)
+            cumulative_cost += upper_bound
+            attempt_count += 1
+            transport_calls += 1
+            attempt: dict = {
+                "timestamp": now(),
+                "conservative_cost_upper_bound_usd": upper_bound,
+                "cumulative_cost_upper_bound_usd": round(cumulative_cost, 10),
+            }
+            try:
+                response = transport(prompt, max_tokens=max_tokens)
+            except Exception:
+                response = {"status": "failure", "body": None, "error_kind": "unknown", "usage": None}
+            if not isinstance(response, dict):
+                response = {"status": "failure", "body": None, "error_kind": "unknown", "usage": None}
+            status = response.get("status")
+            body = response.get("body")
+            classification = classify_response(status, body)
+            classification_counts[classification] = classification_counts.get(classification, 0) + 1
+            error_kind = response.get("error_kind")
+            if error_kind not in TRANSPORT_ERROR_KINDS:
+                error_kind = None
+            raw = body if isinstance(body, bytes) else (body.encode() if isinstance(body, str) else b"")
+            attempt["classification"] = classification
+            attempt["response_sha256"] = sha256_hex(raw) if raw else None
+            attempt["error_kind"] = error_kind
+            usage = response.get("usage")
+            if isinstance(usage, dict):
+                recorded = {}
+                for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                    value = usage.get(key)
+                    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                        recorded[key] = value
+                # token usage is recorded only when actually disclosed by the
+                # backend — never estimated silently
+                if recorded:
+                    attempt["token_usage_disclosed"] = recorded
+            if classification == "validated":
+                parsed = json.loads(raw)
+                atoms = parsed["atoms"]
+                attempt["draft_bytes_sha256"] = sha256_hex(raw)
+                validation = validate_fn(atoms, row)
+                statuses = [a.get("status", "unknown") for a in (validation or {}).get("atoms") or []]
+                entry["iterations"] += 1
+                entry["validation_statuses"] = statuses
+                entry["semantic_outcome"] = "validated_replacement"
+            entry["attempts"].append(attempt)
+            entry["classification"] = classification
+            if classification in ("backend_failure", "malformed_or_schema_invalid_output", "backend_no_output"):
+                # failure/malformed classes are terminal for the row in this
+                # slice — separate from any semantic outcome
+                break
+        if not entry["attempts"]:
+            entry["classification"] = "not_attempted"
+        rows_out.append(entry)
+        if halted_reason:
+            break
+
+    measured_rows = len(rows_source[:max_cases])
+    not_reached = measured_rows - sum(1 for r in rows_out if r.get("attempts"))
+    rows_beyond_cap = max(0, len(rows_source) - max_cases)
+
+    measured = sum(1 for r in rows_out if r.get("classification") == "validated")
+    failures = classification_counts.get("backend_failure", 0)
+    malformed = classification_counts.get("malformed_or_schema_invalid_output", 0)
+    no_output = classification_counts.get("backend_no_output", 0)
+    negative_notes = []
+    if measured == 0 and rows_out:
+        negative_notes.append("zero rows produced a validated replacement — a negative measurement outcome published at full prominence")
+    if failures or malformed or no_output:
+        negative_notes.append(
+            f"backend non-semantic outcomes: backend_failure={failures}, malformed_or_schema_invalid_output={malformed}, backend_no_output={no_output} — published at full prominence, never hidden"
+        )
+    report = {
+        **base,
+        "overall": "executed",
+        "control": control,
+        "rows": rows_out,
+        "attempt_count": attempt_count,
+        "transport_calls": transport_calls,
+        "cumulative_cost_upper_bound_usd": round(cumulative_cost, 10),
+        "cost_ceiling_usd": ceiling,
+        "halted_reason": halted_reason,
+        "classification_counts": classification_counts,
+        "validated_rows": measured,
+        "rows_not_reached": max(0, not_reached),
+        "rows_beyond_max_cases_cap": rows_beyond_cap,
+        "negative_results": negative_notes,
+        "provenance": {
+            "provider": registration["backend"]["provider"],
+            "model": registration["backend"]["model"],
+            "input_digests": dict(digests),
+            "approval_artifact_ref": dict(registration["approval_artifact_ref"]),
+            "recording": "responses recorded as digests plus classification — raw responses and prompts are never persisted",
+        },
+        "boundary": (
+            "live backend output is untrusted draft bytes only — these results are never evidence, approval, "
+            "correctness, adequacy, defect proof, detection, rejection, or semantic equivalence; routing to "
+            "review is not detection; negative results do not establish that replacement iteration does or does not work"
+        ),
+    }
+    return report

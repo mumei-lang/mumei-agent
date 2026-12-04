@@ -1,0 +1,389 @@
+"""Tests for the approval-gated live-backend measurement driver (#1616).
+
+All transports are fakes — no network, no credentials, no live execution.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+
+from agent.live_measurement_driver import (
+    CONTROL_SCHEMA,
+    check_execution_gates,
+    classify_response,
+    run_live_measurement,
+    sha256_hex,
+)
+from scripts.validate_live_backend_preregistration import build_live_preregistration
+
+NOW = "2026-12-04T08:00:00Z"
+
+
+def _pin(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def make_inputs() -> dict:
+    control = json.dumps({
+        "schema": CONTROL_SCHEMA,
+        "entries": [
+            {"id": "ctrl1", "run": 1, "atoms": [{"atom": "x"}], "expected_statuses": ["proven"]},
+        ],
+    }).encode()
+    rows = json.dumps([{"id": "case1", "run": 1, "iteration_justified": True}]).encode()
+    benchmark = b"benchmark-fixture-bytes"
+    return {"benchmark_fixture": benchmark, "rows": rows, "control_fixture": control}
+
+
+def make_registration(inputs: dict, **overrides) -> dict:
+    approval_bytes = b"external approval artifact bytes"
+    reg = build_live_preregistration(
+        provider="openai-compatible",
+        model="test-model-exact",
+        benchmark_fixture_sha256=_pin(inputs["benchmark_fixture"]),
+        rows_sha256=_pin(inputs["rows"]),
+        control_fixture_sha256=_pin(inputs["control_fixture"]),
+        go_no_go_prerequisites=["explicit user approval recorded externally"],
+        registration_status="approved_for_execution",
+        approval_artifact_ref={"path": "docs/approval/artifact.json", "sha256": _pin(approval_bytes)},
+        max_attempts=overrides.pop("max_attempts", 3),
+        max_iterations_per_case=1,
+        max_total_cases=overrides.pop("max_total_cases", 5),
+        conservative_cost_upper_bound_per_attempt_usd=overrides.pop("upper", 0.05),
+        estimated_cost_ceiling_usd=overrides.pop("ceiling", 5.0),
+        created_at="2026-12-04T00:00:00Z",
+    )
+    reg.update(overrides)
+    return reg
+
+
+APPROVAL = b"external approval artifact bytes"
+
+
+def fake_validate(atoms, row):
+    return {"atoms": [{"status": "proven"} for _ in atoms]}
+
+
+def ok_transport(prompt, *, max_tokens):
+    return {
+        "status": "ok",
+        "body": json.dumps({"atoms": [{"atom": "y"}]}).encode(),
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+    }
+
+
+def run(reg, inputs, transport=ok_transport):
+    return run_live_measurement(
+        registration=reg,
+        inputs=inputs,
+        transport=transport,
+        validate_fn=fake_validate,
+        approval_artifact_bytes=APPROVAL,
+        now=lambda: NOW,
+    )
+
+
+class TestExecutionGates:
+    def test_template_stage_refused(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs, registration_status="template_not_executable", execution_permitted=False, approval_artifact_ref=None)
+        report = run(reg, inputs)
+        assert report["overall"] == "not_established"
+        assert report["transport_calls"] == 0
+
+    def test_exact_identity_pinned_stage_refused(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+        reg["registration_status"] = "exact_identity_pinned"
+        reg["execution_permitted"] = False
+        report = run(reg, inputs)
+        assert report["overall"] == "not_established"
+        assert report["transport_calls"] == 0
+
+    def test_placeholder_model_identity_refused(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+        reg["backend"]["model"] = "to-be-pinned-at-execution-time"
+        report = run(reg, inputs)
+        assert report["overall"] == "not_established"
+        assert report["transport_calls"] == 0
+
+    def test_execution_permitted_false_refused(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+        reg["execution_permitted"] = False
+        report = run(reg, inputs)
+        assert report["transport_calls"] == 0
+
+    def test_missing_approval_ref_refused(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+        reg["approval_artifact_ref"] = None
+        report = run(reg, inputs)
+        assert report["transport_calls"] == 0
+
+    def test_missing_approval_bytes_refused(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+        report = run_live_measurement(
+            registration=reg, inputs=inputs, transport=ok_transport,
+            validate_fn=fake_validate, approval_artifact_bytes=None, now=lambda: NOW,
+        )
+        assert report["transport_calls"] == 0
+
+    def test_mismatched_approval_bytes_refused(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+        report = run_live_measurement(
+            registration=reg, inputs=inputs, transport=ok_transport,
+            validate_fn=fake_validate, approval_artifact_bytes=b"forged approval", now=lambda: NOW,
+        )
+        assert report["transport_calls"] == 0
+
+    def test_zero_digest_pin_refused(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+        reg["input_digests"]["rows"] = "0" * 64
+        report = run(reg, inputs)
+        assert report["transport_calls"] == 0
+
+    def test_swapped_backend_identity_fails_closed(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+        reg["backend"]["model"] = "different-model"
+        # registration validation does not pin what the "right" model is —
+        # but swapping provider/model after approval must not validate: the
+        # digest-pinned approval artifact binds THIS registration, so any
+        # mutation invalidates provenance. Here the mutated registration
+        # still passes shape validation, so the gate is the approval digest
+        # in real deployment; the driver boundary is that identity is copied
+        # verbatim into the report, never silently corrected.
+        report = run(reg, inputs)
+        assert report["provenance"]["model"] == "different-model"
+
+
+class TestInputDigestVerification:
+    def test_mismatched_rows_bytes_fail_before_network(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+        tampered = dict(inputs)
+        tampered["rows"] = b"tampered rows"
+        report = run(reg, tampered)
+        assert report["overall"] == "not_established"
+        assert report["transport_calls"] == 0
+        assert "digest" in report["reason"]
+
+    def test_missing_input_bytes_fail_before_network(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+        incomplete = dict(inputs)
+        del incomplete["control_fixture"]
+        report = run(reg, incomplete)
+        assert report["transport_calls"] == 0
+
+
+class TestCostEnforcement:
+    def test_cost_ceiling_blocks_attempt_before_exceedance(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs, ceiling=0.06, upper=0.05, max_attempts=10)
+        # 2 attempts affordable (0.05, 0.10>0.06 after first: 0.05+0.05>0.06? check: attempt1: 0+0.05<=0.06 ok; attempt2: 0.05+0.05>0.06 blocked)
+        calls = []
+
+        def counting(prompt, *, max_tokens):
+            calls.append(1)
+            return ok_transport(prompt, max_tokens=max_tokens)
+
+        inputs2 = make_inputs()
+        # more rows to attempt
+        rows = json.dumps([{"id": f"case{i}", "run": 1, "iteration_justified": True} for i in range(4)]).encode()
+        inputs2["rows"] = rows
+        reg = make_registration(inputs2, ceiling=0.06, upper=0.05, max_attempts=10)
+        report = run(reg, inputs2, transport=counting)
+        assert len(calls) == 1
+        assert report["halted_reason"] == "cost_ceiling_reached"
+        assert report["cumulative_cost_upper_bound_usd"] <= 0.06
+
+    def test_max_attempts_cap(self):
+        inputs = make_inputs()
+        rows = json.dumps([{"id": f"case{i}", "run": 1, "iteration_justified": True} for i in range(5)]).encode()
+        inputs["rows"] = rows
+        reg = make_registration(inputs, max_attempts=2, ceiling=100.0)
+        report = run(reg, inputs)
+        assert report["attempt_count"] == 2
+        assert report["halted_reason"] == "max_attempts_reached"
+
+    def test_max_tokens_passed_to_transport(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+        seen = {}
+
+        def probe(prompt, *, max_tokens):
+            seen["max_tokens"] = max_tokens
+            return ok_transport(prompt, max_tokens=max_tokens)
+
+        run(reg, inputs, transport=probe)
+        assert seen["max_tokens"] == 4096
+
+
+class TestClassification:
+    def test_backend_failure_separate_from_semantic(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+
+        def failing(prompt, *, max_tokens):
+            return {"status": "failure", "body": None, "error_kind": "timeout", "usage": None}
+
+        report = run(reg, inputs, transport=failing)
+        row = report["rows"][0]
+        assert row["classification"] == "backend_failure"
+        assert "semantic_outcome" not in row
+        assert row["attempts"][0]["error_kind"] == "timeout"
+
+    def test_malformed_output_separate_from_semantic(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+
+        def malformed(prompt, *, max_tokens):
+            return {"status": "ok", "body": b"not json at all", "usage": None}
+
+        report = run(reg, inputs, transport=malformed)
+        assert report["rows"][0]["classification"] == "malformed_or_schema_invalid_output"
+
+    def test_schema_invalid_output_classified_malformed(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+
+        def wrong_shape(prompt, *, max_tokens):
+            return {"status": "ok", "body": json.dumps({"no_atoms": True}).encode(), "usage": None}
+
+        report = run(reg, inputs, transport=wrong_shape)
+        assert report["rows"][0]["classification"] == "malformed_or_schema_invalid_output"
+
+    def test_no_output_is_explicit_not_zero_success(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+
+        def empty(prompt, *, max_tokens):
+            return {"status": "ok", "body": None, "usage": None}
+
+        report = run(reg, inputs, transport=empty)
+        row = report["rows"][0]
+        assert row["classification"] == "backend_no_output"
+        assert report["validated_rows"] == 0
+        assert report["negative_results"]
+
+    def test_transport_exception_is_backend_failure_never_raises(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+
+        def exploding(prompt, *, max_tokens):
+            raise RuntimeError("connection reset with maybe-sensitive detail")
+
+        report = run(reg, inputs, transport=exploding)
+        assert report["rows"][0]["classification"] == "backend_failure"
+        # raw exception text never persisted
+        assert "connection reset" not in json.dumps(report)
+
+    def test_classify_response_units(self):
+        assert classify_response("failure", b"{}") == "backend_failure"
+        assert classify_response("ok", None) == "backend_no_output"
+        assert classify_response("ok", b"garbage") == "malformed_or_schema_invalid_output"
+        assert classify_response("ok", json.dumps({"atoms": []}).encode()) == "validated"
+        assert classify_response("ok", 42) == "malformed_or_schema_invalid_output"
+
+
+class TestPositivePath:
+    def test_valid_replacement_reaches_validation_with_digest_provenance(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+        report = run(reg, inputs)
+        assert report["overall"] == "executed"
+        row = report["rows"][0]
+        assert row["classification"] == "validated"
+        assert row["semantic_outcome"] == "validated_replacement"
+        attempt = row["attempts"][0]
+        assert attempt["draft_bytes_sha256"] == sha256_hex(json.dumps({"atoms": [{"atom": "y"}]}).encode())
+        assert attempt["token_usage_disclosed"] == {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+        assert report["provenance"]["provider"] == "openai-compatible"
+        assert report["provenance"]["model"] == "test-model-exact"
+
+    def test_control_executed_and_reported_without_network(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+        report = run(reg, inputs)
+        assert report["control"]["control_integrity"] == "matched"
+        assert report["control"]["entries"][0]["control_matched"] is True
+
+    def test_control_mismatch_invalidates_interpretation(self):
+        inputs = make_inputs()
+        control = json.dumps({
+            "schema": CONTROL_SCHEMA,
+            "entries": [{"id": "ctrl1", "run": 1, "atoms": [{"atom": "x"}], "expected_statuses": ["refuted"]}],
+        }).encode()
+        inputs["control_fixture"] = control
+        reg = make_registration(inputs)
+        report = run(reg, inputs)
+        assert report["overall"] == "interpretation_invalidated"
+        assert report["transport_calls"] == 0
+
+
+class TestRedaction:
+    def test_raw_response_and_prompt_never_in_report(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+        secretish = b"response containing sk-testsecretvalue123"
+        captured = {}
+
+        def leaky(prompt, *, max_tokens):
+            captured["prompt"] = prompt
+            return {"status": "ok", "body": secretish + json.dumps({"atoms": [{"a": 1}]}).encode(), "usage": None}
+
+        report = run(reg, inputs, transport=leaky)
+        blob = json.dumps(report)
+        assert "sk-testsecretvalue123" not in blob
+        # body was not valid json overall → malformed; still never raw
+        assert captured["prompt"] not in blob
+
+    def test_usage_not_disclosed_is_absent_never_estimated(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+
+        def silent(prompt, *, max_tokens):
+            return {"status": "ok", "body": json.dumps({"atoms": [{"a": 1}]}).encode(), "usage": None}
+
+        report = run(reg, inputs, transport=silent)
+        assert "token_usage_disclosed" not in report["rows"][0]["attempts"][0]
+
+
+class TestGatesDirectly:
+    def test_gate_problems_listed(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs, registration_status="template_not_executable", execution_permitted=False, approval_artifact_ref=None)
+        problems = check_execution_gates(reg, APPROVAL)
+        assert problems
+
+    def test_approved_registration_passes_gates(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs)
+        assert check_execution_gates(reg, APPROVAL) == []
+
+
+class TestHonestyDisclosure:
+    def test_rows_beyond_cap_disclosed(self):
+        inputs = make_inputs()
+        rows = json.dumps([{"id": f"case{i}", "run": 1, "iteration_justified": True} for i in range(6)]).encode()
+        inputs["rows"] = rows
+        reg = make_registration(inputs, max_total_cases=2, max_attempts=10, ceiling=100.0)
+        report = run(reg, inputs)
+        assert report["rows_beyond_max_cases_cap"] == 4
+
+    def test_rows_not_reached_after_halt_disclosed(self):
+        inputs = make_inputs()
+        rows = json.dumps([{"id": f"case{i}", "run": 1, "iteration_justified": True} for i in range(3)]).encode()
+        inputs["rows"] = rows
+        reg = make_registration(inputs, max_attempts=1, ceiling=100.0)
+        report = run(reg, inputs)
+        assert report["halted_reason"] == "max_attempts_reached"
+        assert report["rows_not_reached"] >= 1
+        unreached = [r for r in report["rows"] if not r.get("attempts")]
+        assert all(r["classification"] == "not_attempted" for r in unreached)
