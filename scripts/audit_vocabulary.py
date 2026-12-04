@@ -69,6 +69,7 @@ REVIEWED_ALLOWLIST = {
     'approved|if any(w in str(key).lower() for w in ("approval", "approved")) and key != "candidates":': 'prohibition_scan_token',
     'approved|if any(word in str(key).lower() for word in ("approval", "approved")):': 'prohibition_scan_token',
     'approved|if req.approval_state in ("approved", "rejected"):': 'approval_state_machine',
+    'approved|if state in ("approved", "rejected") and _valid_external_reference(external_reference):': 'approval_state_machine',
     'candidate|report["candidate"] = (': 'evidence_data_key',
     'candidate|report["candidate"] = candidate.to_dict()': 'evidence_data_key',
     'candidate|report["candidate"] = published.evidence_candidate().to_dict()': 'evidence_data_key',
