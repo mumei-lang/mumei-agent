@@ -111,8 +111,24 @@ def validate_spec_refinement(document) -> dict:
             problems.append(f"{binding_name} carries neither artifact_id nor digest — bindings are machine-readable or absent")
     prior = document.get("prior_spec") if isinstance(document.get("prior_spec"), dict) else {}
     revised = document.get("revised_spec") if isinstance(document.get("revised_spec"), dict) else {}
-    if prior and revised and prior == revised:
-        problems.append("prior_spec and revised_spec are identical — a no-op binding is not a refinement transition")
+    if prior and revised:
+        # machine-readable identity overlap, not just exact dict equality:
+        # same digest means same bytes — never a transition; same artifact_id
+        # is either a no-op or a contradictory binding (id same, digest
+        # different) — neither is a valid refinement transition
+        prior_id = prior.get("artifact_id")
+        revised_id = revised.get("artifact_id")
+        prior_digest = prior.get("digest")
+        revised_digest = revised.get("digest")
+        if _is_nonempty_str(prior_digest) and _is_nonempty_str(revised_digest) and prior_digest == revised_digest:
+            problems.append(
+                "prior_spec and revised_spec share one digest — identical bytes are a no-op, never a refinement transition"
+            )
+        if _is_nonempty_str(prior_id) and _is_nonempty_str(revised_id) and prior_id == revised_id:
+            problems.append(
+                "prior_spec and revised_spec share one artifact_id — a transition never binds one artifact to itself; "
+                "same id with differing digests is a contradictory binding"
+            )
 
     trigger = document.get("trigger")
     if not isinstance(trigger, dict):

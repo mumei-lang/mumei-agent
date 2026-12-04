@@ -96,7 +96,7 @@ class TestBindings:
         doc["revised_spec"] = dict(doc["prior_spec"])
         r = validate(doc)
         assert r["valid"] is False
-        assert any("not a refinement" in p for p in r["problems"])
+        assert any("artifact_id" in p or "no-op" in p for p in r["problems"])
 
     def test_missing_prior_binding(self):
         doc = golden_strengthening()
@@ -382,3 +382,38 @@ class TestBlockingFixes:
         doc = golden_strengthening()
         doc["boundary"] = {"approval": {"state": "approved"}}
         assert validate(doc)["valid"] is False
+
+
+class TestBindingIdentityOverlap:
+    def test_same_id_digest_added_evasion_fails(self):
+        doc = golden_strengthening()
+        doc["prior_spec"] = {"artifact_id": "a"}
+        doc["revised_spec"] = {"artifact_id": "a", "digest": "sha256:ddd"}
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("share one artifact_id" in p for p in r["problems"])
+
+    def test_same_digest_id_added_evasion_fails(self):
+        doc = golden_strengthening()
+        doc["prior_spec"] = {"digest": "sha256:d"}
+        doc["revised_spec"] = {"artifact_id": "x", "digest": "sha256:d"}
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("identical bytes are a no-op" in p for p in r["problems"])
+
+    def test_same_id_different_digest_is_contradictory(self):
+        doc = golden_strengthening()
+        doc["prior_spec"] = {"artifact_id": "a", "digest": "sha256:1"}
+        doc["revised_spec"] = {"artifact_id": "a", "digest": "sha256:2"}
+        r = validate(doc)
+        assert r["valid"] is False
+        assert any("contradictory binding" in p or "share one artifact_id" in p for p in r["problems"])
+
+    def test_distinct_id_and_digest_valid(self):
+        assert validate(golden_strengthening())["valid"] is True
+
+    def test_id_only_vs_digest_only_distinct_valid(self):
+        doc = golden_strengthening()
+        doc["prior_spec"] = {"artifact_id": "a"}
+        doc["revised_spec"] = {"digest": "sha256:z"}
+        assert validate(doc)["valid"] is True
