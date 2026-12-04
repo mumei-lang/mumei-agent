@@ -174,12 +174,148 @@ class TestTautologyResistance:
         cls2, _ = audit_vocabulary.classify_guarded("correctness", '"correctness",')
         assert cls2 == "ambiguous"
 
-    def test_negated_lines_still_classify_without_allowlist(self) -> None:
-        cls, _ = audit_vocabulary.classify_guarded("vacuous", 'note = "vacuous" is never a positive verdict here')
-        assert cls == "negated_or_ceiling"
+    def test_code_line_negation_fallback_abolished(self) -> None:
+        # code lines never ride a negation fallback — exact review is
+        # required even for genuinely negated reading positions (#1612);
+        # only pure comment prose negation classifies without the allowlist
+        cls, _ = audit_vocabulary.classify_guarded("vacuous", 'if "vacuous" not in emitted_statuses:')
+        assert cls == "ambiguous"
+        cls2, _ = audit_vocabulary.classify_guarded("vacuous", '# "vacuous" is never a positive verdict here')
+        assert cls2 == "negated_or_ceiling"
 
     def test_allowlist_has_no_tautological_keys(self) -> None:
         # every allowlist entry is an exact normalized line — no regex metacharacter patterns
         for key in audit_vocabulary.REVIEWED_ALLOWLIST:
             assert "|" in key
             assert not key.endswith("|")
+
+
+class TestNegationFallbackHardening:
+    """mumei-agent#1610: the negation fallback must never be a smuggling
+    channel — comments never neutralize code occurrences, substring
+    collisions never count as negation, key-position claims need exact review."""
+
+    def _cls(self, token, line):
+        import sys
+        from pathlib import Path as P
+        sys.path.insert(0, str(P(__file__).resolve().parents[1] / "scripts"))
+        import audit_vocabulary as av
+        return av.classify_guarded(token, line)[0]
+
+    def test_attack_nested_conditional_production_fails(self):
+        assert self._cls("correct", 'outcome = ("correct" if not errors else "failed")') == "ambiguous"
+
+    def test_attack_container_return_production_fails(self):
+        assert self._cls("correct", 'return ["correct" if not errors else "failed"]') == "ambiguous"
+
+    def test_attack_print_emission_fails(self):
+        assert self._cls("correct", 'print("correct") if not errors else None') == "ambiguous"
+
+    def test_attack_call_argument_production_fails(self):
+        assert self._cls("correct", 'outcome = str("correct") if not errors else "failed"') == "ambiguous"
+
+    def test_attack_never_comment_neutralization_fails(self):
+        line = '"correctness": "established",  # never asserted by this pipeline'
+        assert self._cls("correctness", line) == "ambiguous"
+
+    def test_attack_nevertheless_substring_fails(self):
+        line = '"correctness": "strong",  # nevertheless we ship it'
+        assert self._cls("correctness", line) == "ambiguous"
+
+    def test_attack_caps_marker_in_comment_fails(self):
+        line = '"correctness": "established"  # NEVER mind'
+        assert self._cls("correctness", line) == "ambiguous"
+
+    def test_bare_positive_key_position_ambiguous(self):
+        assert self._cls("correctness", '"correctness": "established",') == "ambiguous"
+
+    def test_key_position_never_falls_back(self):
+        # even with a genuine in-code negation word, a key-position claim
+        # surface never rides the fallback — the negation cannot scope over
+        # the produced value
+        line = '"correctness": compute() if not skip else None'
+        assert self._cls("correctness", line) == "ambiguous"
+
+    def test_genuine_negated_comment_line_passes(self):
+        line = '# "correctness" is never established by iteration evidence'
+        assert self._cls("correctness", line) == "negated_or_ceiling"
+
+    def test_negated_code_string_still_needs_exact_review(self):
+        # even a sentence-string in code is a producing surface — prose
+        # negation inside a produced string never substitutes for review
+        line = 'note = "correctness cannot be asserted here"'
+        assert self._cls("correctness", line) == "ambiguous"
+
+    def test_exact_allowlist_hit_passes(self):
+        line = '"correctness",  # prohibited claim — never assertable by iteration evidence'
+        assert self._cls("correctness", line) == "prohibited_claims_list"
+
+    def test_comment_without_negation_is_ambiguous(self):
+        assert self._cls("correctness", '# correctness of the extraction') == "ambiguous"
+
+    def test_negation_marker_word_boundary(self):
+        import sys
+        from pathlib import Path as P
+        sys.path.insert(0, str(P(__file__).resolve().parents[1] / "scripts"))
+        import audit_vocabulary as av
+        assert av._word_boundary_marker_present("this is never a claim") is True
+        assert av._word_boundary_marker_present("nevertheless we ship") is False
+
+    def test_comment_stripper_preserves_hash_in_strings(self):
+        import sys
+        from pathlib import Path as P
+        sys.path.insert(0, str(P(__file__).resolve().parents[1] / "scripts"))
+        import audit_vocabulary as av
+        assert "#" in av._strip_comment('x = "a#b"')
+        assert av._strip_comment('x = 1  # trailing').strip() == "x = 1"
+
+    def test_attack_value_producing_assignment_fails(self):
+        line = 'outcome = "correctness" if not broken else "unknown"'
+        assert self._cls("correctness", line) == "ambiguous"
+
+    def test_attack_value_producing_assignment_correct_fails(self):
+        line = 'verdict = "correct" if not errors else "failed"'
+        assert self._cls("correct", line) == "ambiguous"
+
+    def test_attack_return_position_fails(self):
+        line = 'return "correct" if not validated else "unknown"'
+        assert self._cls("correct", line) == "ambiguous"
+
+    def test_attack_incidental_assert_negation_fails(self):
+        line = 'result = "correct"; assert not disabled'
+        assert self._cls("correct", line) == "ambiguous"
+
+    def test_attack_unrelated_literal_negation_fails(self):
+        line = 'x = "correct"; note = "never give up"'
+        assert self._cls("correct", line) == "ambiguous"
+
+    def test_attack_dict_value_position_fails(self):
+        line = 'entry = {"status": "correct", "note": "never wrong"}'
+        assert self._cls("correct", line) == "ambiguous"
+
+    def test_code_lines_never_fall_back_even_reading_positions(self):
+        # #1612 review round 2: nested/output positions made positional
+        # analysis unenumerable, so the code-line fallback is abolished —
+        # even membership-reading occurrences require exact review
+        assert self._cls("correct", 'if "correct" not in emitted_statuses:') == "ambiguous"
+        assert self._cls("correct", 'if not result.get("correct"):') == "ambiguous"
+
+    def test_comparison_position_without_negation_needs_review(self):
+        # a bare comparison read carries no negation scope — the fallback
+        # never applied even before hardening; unreviewed occurrences are
+        # ambiguous by design
+        assert self._cls("correct", 'if verdict != "correct":') == "ambiguous"
+        assert self._cls("correct", 'if verdict != "correct":  # never final') == "ambiguous"
+
+    def test_enumeration_vocabulary_needs_exact_review_too(self):
+        line = 'STATUSES = ("valid", "warning", "invalid", "unknown")'
+        assert self._cls("valid", line) == "ambiguous"
+
+    def test_repo_audit_passes_post_hardening(self):
+        import subprocess
+        from pathlib import Path as P
+        root = P(__file__).resolve().parents[1]
+        r = subprocess.run(
+            [sys.executable, "scripts/audit_vocabulary.py"], cwd=root,
+            capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout[-300:] + r.stderr[-300:]

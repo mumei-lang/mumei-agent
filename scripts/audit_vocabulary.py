@@ -51,6 +51,7 @@ def _rel(path: Path) -> str:
 # pattern matching is involved at all. Extending coverage requires reviewing the new
 # line and writing its classification here explicitly.
 REVIEWED_ALLOWLIST = {
+    'valid|"valid": not problems,': 'structural_validity_flag',
     'adoption|"adoption",  # prohibited claim — never assertable by iteration evidence': 'prohibited_claims_list',
     'correctness|"correctness",  # prohibited claim — never assertable by iteration evidence': 'prohibited_claims_list',
     'adequacy|"adequacy": _adequacy_block("none"),': 'explicit_not_checkable_block',
@@ -201,24 +202,78 @@ CLASSIFICATION_REASONS = {
     "extraction_heuristic_keyword": "spec-extraction heuristic keyword lists — text matching inputs, never emitted verdicts",
     "refinement_classification_vocabulary": "pinned refinement trigger/disposition classification labels — enum vocabulary for machine-readable classification, never verdicts on specification strength",
     "adequacy_ceiling_enforcement": "intent-traceability evidence-class vocabulary pin and its enforcement point — adequacy is named only to bound it (artifact-internal establishment is rejected), never to assert it",
+    "structural_validity_flag": "boolean well-formedness flag derived from the problems list — structural validation bookkeeping, never a correctness or adequacy claim",
     "negated_or_ceiling": "visibly negated / ceiling context",
 }
 
 GUARDED_EXACT_TOKENS = tuple(sorted({k.split("|", 1)[0] for k in REVIEWED_ALLOWLIST} | {"correct", "correctness", "sensitivity", "adoption", "sound", "detection"}))
 
 
-def classify_guarded(token: str, line: str) -> tuple:
-    """Exact-context classification: allowlist hit, else visibly-negated line, else ambiguous.
+def _strip_comment(line: str) -> str:
+    """Remove the trailing comment portion of a Python source line. Comments
+    must never neutralize a positive code occurrence — a '#' inside a string
+    literal is preserved (approximate scanning of quote state, sufficient for
+    single-line audit contexts)."""
+    out = []
+    quote = None
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote is None and ch == "#":
+            break
+        if quote is None and ch in ("'", '"'):
+            quote = ch
+        elif quote == ch and (i == 0 or line[i - 1] != "\\"):
+            quote = None
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
-    Comment lines get no automatic pass — a comment without an explicit negation marker
-    is as capable of smuggling a positive-looking claim as code is."""
+
+def _word_boundary_marker_present(text: str) -> bool:
+    """Negation markers as word-boundary matches only — 'nevertheless' or
+    other substring collisions never count as negation."""
+    low = text.lower()
+    for marker in NEGATION_MARKERS:
+        if re.search(r"(?<![a-z_])" + re.escape(marker.strip()) + r"(?![a-z_])", low):
+            return True
+    return False
+
+
+def classify_guarded(token: str, line: str) -> tuple:
+    """Exact-context classification: allowlist hit, else structurally-scoped
+    negation, else ambiguous. Hardened per mumei-agent#1610:
+
+    - comments never neutralize a positive code occurrence — the negation
+      fallback only inspects the comment-stripped code part;
+    - negation markers match at word boundaries only — 'nevertheless' and
+      case/casefold substring collisions are not negation;
+    - a guarded token in dict-key position producing a value
+      (``"token": ...``) is a claim surface: the negation fallback never
+      applies there, because a negation elsewhere in the line cannot scope
+      over the produced value — exact review is required.
+
+    Comment lines get no automatic pass — a comment without an explicit
+    negation marker is as capable of smuggling a positive-looking claim as
+    code is."""
     norm = line.strip()
     hit = REVIEWED_ALLOWLIST.get(f"{token}|{norm}")
     if hit is not None:
         return hit, CLASSIFICATION_REASONS.get(hit, "")
-    low = norm.lower()
-    if any(m in low for m in NEGATION_MARKERS):
-        return "negated_or_ceiling", "visibly negated / ceiling context"
+    if norm.startswith("#"):
+        # pure comment line: the negation must live inside the comment text
+        # itself — word-boundary scoped, never substring collisions. Comments
+        # are documentation prose, not claim surfaces, so a visibly negated
+        # comment is legitimate context.
+        if _word_boundary_marker_present(norm):
+            return "negated_or_ceiling", "visibly negated comment line (word-boundary)"
+        return "ambiguous", ""
+    # code lines never ride a negation fallback (mumei-agent#1612 review):
+    # line-based scanning cannot enumerate every value-producing position —
+    # nested conditionals, containers, call arguments and print/log emission
+    # all produce claim-shaped values that incidental negation elsewhere in
+    # the line can never scope over. exact reviewed classification is
+    # required for every code-line occurrence.
     return "ambiguous", ""
 
 
