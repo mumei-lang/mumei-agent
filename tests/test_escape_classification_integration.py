@@ -247,3 +247,66 @@ class TestTriggerChainIntegration:
         if outcome["status"] == "emitted":
             blob = json.dumps(outcome["record"])
             assert '"external_reference"' not in blob or "human_reviewed" not in blob
+
+
+class TestDetectionBindingFailClosed:
+    def test_empty_detected_classes_never_classifies(self):
+        artifact = escape_artifact()
+        artifact["atoms"][0]["detected_classes"] = []
+        artifact["atoms"][0]["escape_classes"] = {}
+        entry = classify(escape=artifact)
+        assert entry["category"] != "weak_or_vacuous_specification"
+
+    def test_missing_detected_classes_without_escape_class_detail_never_classifies(self):
+        artifact = escape_artifact()
+        del artifact["atoms"][0]["detected_classes"]
+        artifact["atoms"][0]["escape_classes"] = {}
+        entry = classify(escape=artifact)
+        assert entry["category"] != "weak_or_vacuous_specification"
+
+    def test_non_list_detected_classes_never_classifies(self):
+        artifact = escape_artifact()
+        artifact["atoms"][0]["detected_classes"] = "never_success"
+        entry = classify(escape=artifact)
+        assert entry["category"] != "weak_or_vacuous_specification"
+
+    def test_non_string_class_entry_never_classifies(self):
+        artifact = escape_artifact()
+        artifact["atoms"][0]["detected_classes"] = [42]
+        entry = classify(escape=artifact)
+        assert entry["category"] != "weak_or_vacuous_specification"
+
+    def test_empty_string_class_entry_never_classifies(self):
+        artifact = escape_artifact()
+        artifact["atoms"][0]["detected_classes"] = ["  "]
+        entry = classify(escape=artifact)
+        assert entry["category"] != "weak_or_vacuous_specification"
+
+    def test_absent_key_derives_from_escape_classes_detail(self):
+        artifact = escape_artifact()
+        del artifact["atoms"][0]["detected_classes"]
+        artifact["atoms"][0]["escape_classes"] = {"never_success": {"status": "escape_detected"}}
+        entry = classify(escape=artifact)
+        assert entry["category"] == "weak_or_vacuous_specification"
+
+    def test_conflicting_duplicate_same_outcome_different_classes_ambiguous(self):
+        artifact = escape_artifact()
+        dup = dict(artifact["atoms"][0])
+        dup["detected_classes"] = ["constant_output"]
+        artifact["atoms"].append(dup)
+        entry = classify(escape=artifact)
+        assert entry["category"] != "weak_or_vacuous_specification"
+
+    def test_conflicting_duplicate_failure_class_ambiguous(self):
+        artifact = escape_artifact()
+        dup = dict(artifact["atoms"][0])
+        dup["failure_class"] = "verifier_operational_failure"
+        artifact["atoms"].append(dup)
+        entry = classify(escape=artifact)
+        assert entry["category"] != "weak_or_vacuous_specification"
+
+    def test_identical_duplicate_collapses_and_classifies(self):
+        artifact = escape_artifact()
+        artifact["atoms"].append(dict(artifact["atoms"][0]))
+        entry = classify(escape=artifact)
+        assert entry["category"] == "weak_or_vacuous_specification"

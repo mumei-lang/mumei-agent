@@ -206,8 +206,12 @@ def _escape_signals(escape_artifact: dict | None, atom_name: str) -> dict:
     matches = [a for a in atoms if isinstance(a, dict) and a.get("atom") == atom_name]
     if not matches:
         return {"present": True, "atom_absent": True}
-    outcomes = {m.get("outcome") for m in matches}
-    if len(matches) > 1 and len(outcomes) > 1:
+    # duplicate entries for the same atom: byte-identical duplicates collapse
+    # to one (idempotent repetition); any content difference — outcome,
+    # detected classes, escape class details, or failure class — is
+    # contradictory evidence and fails closed as ambiguous
+    canonical = {json.dumps(m, sort_keys=True) for m in matches}
+    if len(canonical) > 1:
         return {"present": True, "ambiguous_duplicate_entries": True}
     entry = matches[0]
     signals: dict = {"present": True, "outcome": entry.get("outcome")}
@@ -215,12 +219,26 @@ def _escape_signals(escape_artifact: dict | None, atom_name: str) -> dict:
         signals["operational_failure"] = True
         return signals
     if entry.get("outcome") == "escape_detected":
-        detected = entry.get("detected_classes")
+        if "detected_classes" in entry:
+            detected = entry["detected_classes"]
+            # an explicit but malformed binding — empty, non-list, or carrying
+            # empty/non-string class names — is worse than an absent key:
+            # corrupted evidence never classifies
+            valid_explicit = isinstance(detected, list) and bool(detected) and all(isinstance(c, str) and c.strip() for c in detected)
+            classes = list(detected) if valid_explicit else []
+        else:
+            classes = sorted(
+                k for k, v in (entry.get("escape_classes") or {}).items()
+                if isinstance(v, dict) and v.get("status") == "escape_detected" and isinstance(k, str) and k.strip()
+            )
+        if not classes:
+            # escape_detected without a cataloged-class binding is malformed
+            # evidence — the requirement is atom-bound detection for a
+            # cataloged class, so unbound detection never classifies
+            signals["detection_unbound"] = True
+            return signals
         signals["detected"] = True
-        signals["detected_classes"] = list(detected) if isinstance(detected, list) else sorted(
-            k for k, v in (entry.get("escape_classes") or {}).items()
-            if isinstance(v, dict) and v.get("status") == "escape_detected"
-        )
+        signals["detected_classes"] = classes
     return signals
 
 
