@@ -314,14 +314,16 @@ def construct_row_prompt(*, row: dict, fixture_cases: list, evidence_files: dict
             break
     if case is None:
         return None, None, "no digest-pinned benchmark case for row — draft atoms not established"
-    draft_atoms = [
-        {
-            "atom": case.get("function"),
-            "requires": case.get("requires"),
-            "ensures": case.get("ensures"),
-            "language": case.get("language"),
-        }
-    ]
+    # copy every field the production validation path needs verbatim from the
+    # digest-pinned case — dropping params/struct_defs would strip the type
+    # and structure information the solver evidence presupposes
+    atom: dict = {}
+    for field in ("function", "requires", "ensures", "language", "params", "parameters", "struct_defs"):
+        if field in case:
+            atom[field] = case[field]
+    if "function" in atom:
+        atom["atom"] = atom["function"]
+    draft_atoms = [atom]
     draft_bytes = json.dumps({"atoms": draft_atoms}, indent=2, sort_keys=True).encode("utf-8")
 
     artifact = build_replacement_input(

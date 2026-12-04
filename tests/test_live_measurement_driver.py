@@ -473,6 +473,10 @@ class TestRealPinnedRowsShape:
         # production-path replacement-input artifact shape — never a bare id/run probe
         assert "draft_sha256" in prompt and "prohibitions" in prompt and "boundary" in prompt
         assert "draft_text" in prompt and "rotateHandler" in prompt["draft_text"]
+        # production validation inputs are never dropped — params and struct_defs
+        # from the digest-pinned benchmark case reach the prompt verbatim
+        assert '"name": "epoch"' in prompt["draft_text"] and '"name": "sessions"' in prompt["draft_text"]
+        assert "struct Rotation" in prompt["draft_text"]
         assert prompt["machine_evidence"]["refinement_candidates"]["quoted_candidates"], "quoted candidates evidence missing"
         assert prompt["machine_evidence"]["validation"]["quoted_findings"], "quoted validation findings missing"
         assert "output only the JSON" in prompt["instructions"]
@@ -592,3 +596,34 @@ class TestEvidenceBindingFailClosed:
         report = run(reg, inputs)
         assert report["rows"][0]["classification"] == "input_not_established"
         assert report["transport_calls"] == 0
+
+
+class TestValidateFnReceivesFullAtomShape:
+    def test_backend_atoms_with_params_struct_defs_reach_validate_fn(self):
+        inputs = make_inputs()
+        reg = make_registration(inputs, ceiling=100.0)
+        received = []
+
+        def capturing_validate(atoms, row):
+            received.append(atoms)
+            return {"atoms": [{"status": "proven"} for _ in atoms]}
+
+        body = json.dumps({"atoms": [{
+            "atom": "f", "requires": "r", "ensures": "e",
+            "params": [{"name": "epoch", "type": "i64"}],
+            "struct_defs": ["struct Rotation {\n    epoch: i64,\n}"],
+        }]}).encode()
+
+        def shaped(prompt, *, max_tokens):
+            return {"status": "ok", "body": body, "usage": None}
+
+        report = run_live_measurement(
+            registration=reg, inputs=inputs, transport=shaped, validate_fn=capturing_validate,
+            approval_artifact_bytes=APPROVAL, evidence_files=inputs["_evidence"], now=lambda: NOW,
+        )
+        assert report["rows"][0]["classification"] == "validated"
+        assert received, "validate_fn never received atoms"
+        # first call is control-fixture validation; the row atoms are the last
+        atom = received[-1][0]
+        assert atom["params"] == [{"name": "epoch", "type": "i64"}]
+        assert "struct Rotation" in atom["struct_defs"][0]
