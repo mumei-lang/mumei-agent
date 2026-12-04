@@ -7,6 +7,8 @@ record that fails validation.
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 
 from agent.spec_refinement_export import derive_transition_candidate
 
@@ -75,6 +77,23 @@ def _classification_artifact(categories):
             for i, (category, kinds) in enumerate(categories)
         ],
     }
+
+
+def _classification_blob(categories):
+    """Exact bytes of a classification artifact, as a producer would persist."""
+    return json.dumps(_classification_artifact(categories), sort_keys=True).encode()
+
+
+def _fce_for(*blobs):
+    """Real before/after linkage shape pinning the exact blob digests."""
+    linkage = {}
+    for side, blob in zip(("before", "after"), blobs):
+        linkage[side] = {
+            "status": "linked",
+            "path": f"failure-classification-{side}.json",
+            "sha256": hashlib.sha256(blob).hexdigest(),
+        }
+    return linkage
 
 
 class TestMissingBindings:
@@ -233,49 +252,54 @@ class TestTriggerDerivation:
         assert outcome["record"]["trigger"]["classification"] == "not_established"
 
     def test_contradiction_evidence_maps_to_contradiction(self):
-        classifications = _classification_artifact([("specification_defect_candidate", ["validation_contradiction"])])
-        review = _review([_modified_entry("R1")])
+        blob = _classification_blob([("specification_defect_candidate", ["validation_contradiction"])])
+        review = _review([_modified_entry("R1")], fce=_fce_for(blob))
         outcome = derive_transition_candidate(
-            review, failure_classifications=[classifications], **_bound_kwargs()
+            review, classification_blobs=[blob], **_bound_kwargs()
         )
         assert outcome["status"] == "emitted"
         assert outcome["record"]["trigger"]["classification"] == "contradiction"
 
     def test_solver_limitation_only_never_emits_transition(self):
-        classifications = _classification_artifact([("solver_limitation", ["solver_capability_evidence"])])
-        review = _review([_modified_entry("R1")])
+        blob = _classification_blob([("solver_limitation", ["solver_capability_evidence"])])
+        review = _review([_modified_entry("R1")], fce=_fce_for(blob))
         outcome = derive_transition_candidate(
-            review, failure_classifications=[classifications], **_bound_kwargs()
+            review, classification_blobs=[blob], **_bound_kwargs()
         )
         assert outcome["status"] == "not_established"
         assert outcome["record"] is None
         assert any("solver" in r for r in outcome["reasons"])
 
     def test_unmapped_categories_become_other_with_rationale(self):
-        classifications = _classification_artifact([("inconclusive", ["verification_counterexample"])])
-        review = _review([_modified_entry("R1")])
+        blob = _classification_blob([("inconclusive", ["verification_counterexample"])])
+        review = _review([_modified_entry("R1")], fce=_fce_for(blob))
         outcome = derive_transition_candidate(
-            review, failure_classifications=[classifications], **_bound_kwargs()
+            review, classification_blobs=[blob], **_bound_kwargs()
         )
         assert outcome["status"] == "emitted"
         assert outcome["record"]["trigger"]["classification"] == "other"
         assert "never guessed narrower" in outcome["record"]["trigger"]["detail"]
 
     def test_wrong_schema_classification_artifact_ignored(self):
-        review = _review([_modified_entry("R1")])
+        wrong = json.dumps({"schema": "wrong", "classifications": []}).encode()
+        review = _review([_modified_entry("R1")], fce=_fce_for(wrong))
         outcome = derive_transition_candidate(
-            review, failure_classifications=[{"schema": "wrong", "classifications": []}], **_bound_kwargs()
+            review, classification_blobs=[wrong], **_bound_kwargs()
         )
         assert outcome["status"] == "emitted"
         assert outcome["record"]["trigger"]["classification"] == "not_established"
 
-    def test_defect_candidate_without_contradiction_ref_is_other(self):
-        classifications = _classification_artifact([("specification_defect_candidate", ["verification_counterexample"])])
-        review = _review([_modified_entry("R1")])
+    def test_defect_candidate_without_contradiction_ref_is_schema_invalid_and_excluded(self):
+        # the failure-classification schema itself requires defect candidates
+        # to carry validation_contradiction evidence — such an artifact fails
+        # validation, so it never binds and never narrows
+        blob = _classification_blob([("specification_defect_candidate", ["verification_counterexample"])])
+        review = _review([_modified_entry("R1")], fce=_fce_for(blob))
         outcome = derive_transition_candidate(
-            review, failure_classifications=[classifications], **_bound_kwargs()
+            review, classification_blobs=[blob], **_bound_kwargs()
         )
-        assert outcome["record"]["trigger"]["classification"] == "other"
+        assert outcome["record"]["trigger"]["classification"] == "not_established"
+        assert "validation" in outcome["record"]["trigger"]["detail"]
 
 
 class TestImpactDerivation:
@@ -339,11 +363,11 @@ class TestMalformedInputs:
 
 class TestPositivePaths:
     def test_fully_bound_contradiction_refinement_emits(self):
-        classifications = _classification_artifact([("specification_defect_candidate", ["validation_contradiction"])])
+        blob = _classification_blob([("specification_defect_candidate", ["validation_contradiction"])])
         entries = [_modified_entry("R1", weakening=True)]
-        review = _review(entries)
+        review = _review(entries, fce=_fce_for(blob))
         outcome = derive_transition_candidate(
-            review, failure_classifications=[classifications], **_bound_kwargs()
+            review, classification_blobs=[blob], **_bound_kwargs()
         )
         assert outcome["status"] == "emitted"
         record = outcome["record"]
@@ -358,6 +382,11 @@ class TestPositivePaths:
         # evidence references exist and are digest-bound
         assert len(record["evidence"]) >= 2
         assert all(e["reference"].startswith("sha256:") for e in record["evidence"])
+        # the exact classification artifact digest is carried into the evidence
+        exact = hashlib.sha256(blob).hexdigest()
+        fc_refs = [e for e in record["evidence"] if e["evidence_id"] == "failure-classification:before"]
+        assert len(fc_refs) == 1
+        assert fc_refs[0]["reference"] == f"sha256:{exact}"
 
     def test_deterministic_refinement_id_from_digests(self):
         first = derive_transition_candidate(_review([_modified_entry("R1")]), **_bound_kwargs())
@@ -371,14 +400,25 @@ class TestPositivePaths:
         )
         assert outcome["record"]["refinement_id"] == "explicit-id-1"
 
-    def test_failure_classification_evidence_reference_included(self):
+    def test_legacy_flat_linkage_shape_never_emits_evidence_reference(self):
+        # the actual spec-refinement-review/v1 linkage shape is before/after;
+        # a legacy flat status/sha256 shape is not the real shape and must
+        # never be consumed as if bound
         review = _review(
             [_modified_entry("R1")],
             fce={"status": "linked", "path": "fc.json", "sha256": "abc123"},
         )
         outcome = derive_transition_candidate(review, **_bound_kwargs())
         evidence_ids = [e["evidence_id"] for e in outcome["record"]["evidence"]]
-        assert "failure-classification" in evidence_ids
+        assert not any(eid.startswith("failure-classification") for eid in evidence_ids)
+
+    def test_real_before_after_linkage_with_exact_blob_carries_digest(self):
+        blob = _classification_blob([("specification_defect_candidate", ["validation_contradiction"])])
+        review = _review([_modified_entry("R1")], fce=_fce_for(blob))
+        outcome = derive_transition_candidate(review, classification_blobs=[blob], **_bound_kwargs())
+        assert outcome["record"]["trigger"]["classification"] == "contradiction"
+        refs = {e["evidence_id"]: e["reference"] for e in outcome["record"]["evidence"]}
+        assert refs.get("failure-classification:before") == f"sha256:{hashlib.sha256(blob).hexdigest()}"
 
 
 class TestExistingArtifactsUnchanged:
@@ -403,23 +443,107 @@ class TestExistingArtifactsUnchanged:
 
 class TestTriggerEdgeCases:
     def test_all_not_established_categories_stay_not_established(self):
-        classifications = _classification_artifact([("not_established", [])])
-        review = _review([_modified_entry("R1")])
+        blob = _classification_blob([("not_established", [])])
+        review = _review([_modified_entry("R1")], fce=_fce_for(blob))
         outcome = derive_transition_candidate(
-            review, failure_classifications=[classifications], **_bound_kwargs()
+            review, classification_blobs=[blob], **_bound_kwargs()
         )
         assert outcome["status"] == "emitted"
         assert outcome["record"]["trigger"]["classification"] == "not_established"
 
     def test_solver_limitation_mixed_with_real_signal_is_other(self):
-        classifications = _classification_artifact([
+        blob = _classification_blob([
             ("solver_limitation", ["solver_capability_evidence"]),
             ("inconclusive", ["verification_counterexample"]),
         ])
-        review = _review([_modified_entry("R1")])
+        review = _review([_modified_entry("R1")], fce=_fce_for(blob))
         outcome = derive_transition_candidate(
-            review, failure_classifications=[classifications], **_bound_kwargs()
+            review, classification_blobs=[blob], **_bound_kwargs()
         )
         # mixed machine signals never narrow to solver_limitation refusal nor to a pinned class
         assert outcome["status"] == "emitted"
         assert outcome["record"]["trigger"]["classification"] == "other"
+
+
+class TestExactDigestBinding:
+    """#1625 negative tests: malformed/mismatched/unlinked classification
+    evidence never narrows trigger classification, and pinned-but-unbindable
+    linkage degrades honestly instead of emitting an unverifiable narrowing."""
+
+    def test_digest_mismatched_blob_never_narrows(self):
+        # blob content differs from the pinned digest bytes
+        blob = _classification_blob([("specification_defect_candidate", ["validation_contradiction"])])
+        other = _classification_blob([("specification_defect_candidate", ["validation_contradiction"]), ("inconclusive", [])])
+        review = _review([_modified_entry("R1")], fce=_fce_for(blob))
+        outcome = derive_transition_candidate(review, classification_blobs=[other], **_bound_kwargs())
+        assert outcome["status"] == "emitted"
+        trigger = outcome["record"]["trigger"]
+        assert trigger["classification"] == "not_established"
+        assert "never emitted as if bound" in trigger["detail"]
+        assert not any(e["evidence_id"].startswith("failure-classification") for e in outcome["record"]["evidence"])
+
+    def test_malformed_json_blob_never_narrows(self):
+        blob = _classification_blob([("specification_defect_candidate", ["validation_contradiction"])])
+        broken = blob[:-3] + b"xx}"  # same-length corruption, same pin impossible — pin the broken bytes
+        fce = _fce_for(broken)
+        review = _review([_modified_entry("R1")], fce=fce)
+        outcome = derive_transition_candidate(review, classification_blobs=[broken], **_bound_kwargs())
+        trigger = outcome["record"]["trigger"]
+        assert trigger["classification"] == "not_established"
+        assert "malformed" in trigger["detail"] or "never emitted as if bound" in trigger["detail"]
+
+    def test_schema_invalid_blob_never_narrows(self):
+        # parses as JSON, digest-pinned, but fails artifact validation
+        invalid = json.dumps({"schema": "mumei-agent.failure-classification/v1", "classifications": "not-a-list"}).encode()
+        review = _review([_modified_entry("R1")], fce=_fce_for(invalid))
+        outcome = derive_transition_candidate(review, classification_blobs=[invalid], **_bound_kwargs())
+        trigger = outcome["record"]["trigger"]
+        assert trigger["classification"] == "not_established"
+        assert not any(e["evidence_id"].startswith("failure-classification") for e in outcome["record"]["evidence"])
+
+    def test_pinned_linkage_without_supplied_bytes_degrades(self):
+        blob = _classification_blob([("specification_defect_candidate", ["validation_contradiction"])])
+        review = _review([_modified_entry("R1")], fce=_fce_for(blob))
+        outcome = derive_transition_candidate(review, **_bound_kwargs())
+        trigger = outcome["record"]["trigger"]
+        assert trigger["classification"] == "not_established"
+        assert "never emitted as if bound" in trigger["detail"]
+
+    def test_unpinned_blob_without_linkage_never_narrows(self):
+        blob = _classification_blob([("specification_defect_candidate", ["validation_contradiction"])])
+        review = _review([_modified_entry("R1")])  # no linkage at all
+        outcome = derive_transition_candidate(review, classification_blobs=[blob], **_bound_kwargs())
+        trigger = outcome["record"]["trigger"]
+        assert trigger["classification"] == "not_established"
+        assert not any(e["evidence_id"].startswith("failure-classification") for e in outcome["record"]["evidence"])
+
+    def test_both_sides_bound_carry_both_digests(self):
+        before_blob = _classification_blob([("specification_defect_candidate", ["validation_contradiction"])])
+        after_blob = _classification_blob([("inconclusive", ["verification_counterexample"])])
+        review = _review([_modified_entry("R1")], fce=_fce_for(before_blob, after_blob))
+        outcome = derive_transition_candidate(
+            review, classification_blobs=[before_blob, after_blob], **_bound_kwargs()
+        )
+        refs = {e["evidence_id"]: e["reference"] for e in outcome["record"]["evidence"]}
+        assert refs["failure-classification:before"] == f"sha256:{hashlib.sha256(before_blob).hexdigest()}"
+        assert refs["failure-classification:after"] == f"sha256:{hashlib.sha256(after_blob).hexdigest()}"
+
+    def test_deterministic_repeated_export_stable(self):
+        blob = _classification_blob([("specification_defect_candidate", ["validation_contradiction"])])
+        review = _review([_modified_entry("R1")], fce=_fce_for(blob))
+        first = derive_transition_candidate(review, classification_blobs=[blob], **_bound_kwargs())
+        second = derive_transition_candidate(review, classification_blobs=[blob], **_bound_kwargs())
+        assert first["record"] == second["record"]
+
+    def test_no_evidence_behavior_unchanged(self):
+        # no linkage, no blobs: exactly the pre-#1625 behavior
+        review = _review([_modified_entry("R1")])
+        outcome = derive_transition_candidate(review, **_bound_kwargs())
+        assert outcome["status"] == "emitted"
+        assert outcome["record"]["trigger"]["classification"] == "not_established"
+
+    def test_non_bytes_blob_excluded_never_raises(self):
+        blob = _classification_blob([("specification_defect_candidate", ["validation_contradiction"])])
+        review = _review([_modified_entry("R1")], fce=_fce_for(blob))
+        outcome = derive_transition_candidate(review, classification_blobs=[{"not": "bytes"}], **_bound_kwargs())
+        assert outcome["record"]["trigger"]["classification"] == "not_established"
