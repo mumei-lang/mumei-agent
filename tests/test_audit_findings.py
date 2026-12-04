@@ -419,6 +419,7 @@ def test_tool_startup_failure_in_violations_channel_tiers_as_environment() -> No
     )
 
     assert result.findings[0]["evidence_tier"] == "environment"
+    assert result.findings[0]["verification_basis"] == "operational"
 
 
 def test_spec_channel_tier_mapping_is_exact() -> None:

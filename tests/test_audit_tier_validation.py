@@ -11,6 +11,8 @@ from __future__ import annotations
 import pytest
 
 from agent.audit_findings import FINDINGS_SCHEMA, build_finding_summary
+from agent.audit_models import AuditResult
+from agent.audit_reporting import _finalize_audit_result
 from agent.audit_tier_validation import (
     TIER_POLICY,
     validate_finding_row,
@@ -53,6 +55,7 @@ class TestPositiveTierMatrix:
             ("llm_hypothesis", "body-port"),
             # spec-quality diagnostics incl. vacuity/weak-spec signals
             ("spec_quality", "spec-health"),
+            ("spec_quality", "z3-spec-health"),
             ("spec_quality", "cross-validation"),
             ("spec_quality", "trusted-atom"),
             # extraction coverage limitation
@@ -76,6 +79,72 @@ class TestPositiveTierMatrix:
         assert report["status"] == "validated", report["problems"]
 
 
+class TestProducerConsumerContract:
+    """Rows emitted by the real projection must pass the consumer boundary."""
+
+    def _validated(self, result):
+        return validate_report(
+            {"findings": result.findings, "summary": result.finding_summary}
+        )
+
+    def test_emitted_spec_quality_rows_validate(self):
+        result = _finalize_audit_result(
+            AuditResult(
+                success=True,
+                source_file="src/example.py",
+                language="python",
+                spec_extracted=True,
+                verification_status="unverifiable",
+                spec_health_issues=["vacuity: requires is unreachable"],
+                cross_validation_gaps=["spec omits constraint"],
+                trusted_atoms=[{"atom": "fastpow", "line": 12}],
+            )
+        )
+
+        assert any(row["verification_basis"] == "z3-spec-health" for row in result.findings)
+        report = self._validated(result)
+        assert report["status"] == "validated", report["problems"]
+
+    def test_emitted_llm_hypothesis_rows_validate_without_promotion(self):
+        result = _finalize_audit_result(
+            AuditResult(
+                success=False,
+                source_file="src/example.py",
+                language="python",
+                spec_extracted=True,
+                verification_status="refuted",
+                verification_violations=["counterexample {'x': 1}"],
+                spec_extraction_llm=True,
+            )
+        )
+
+        assert [row["evidence_tier"] for row in result.findings] == ["llm_hypothesis"]
+        report = self._validated(result)
+        assert report["status"] == "validated", report["problems"]
+
+    def test_emitted_environment_rows_validate(self):
+        result = _finalize_audit_result(
+            AuditResult(
+                success=False,
+                source_file="src/example.py",
+                language="python",
+                spec_extracted=True,
+                verification_status="unverifiable",
+                verification_violations=["mumei verify failed to start: missing executable"],
+            )
+        )
+
+        assert [row["evidence_tier"] for row in result.findings] == ["environment"]
+        report = self._validated(result)
+        assert report["status"] == "validated", report["problems"]
+
+    def test_validation_output_is_deterministic(self):
+        rows = [_row("llm_hypothesis", "z3")]
+        summary = build_finding_summary(rows, not_established_files=0)
+        payload = {"findings": rows, "summary": summary}
+        assert validate_report(payload) == validate_report(payload)
+
+
 class TestContradictoryMetadataFailsClosed:
     @pytest.mark.parametrize(
         ("tier", "basis"),
@@ -89,6 +158,10 @@ class TestContradictoryMetadataFailsClosed:
             # contradictory — the matrix is exact, not directional
             ("spec_quality", "native-replay"),
             ("spec_quality", "deterministic-static-analysis"),
+            # raw solver defect evidence must not launder into report-only
+            # spec quality; solver-backed spec diagnostics use the explicit
+            # z3-spec-health basis instead
+            ("spec_quality", "z3"),
             ("environment", "z3"),
             ("unsupported_extraction", "z3"),
             ("spec_refinement_candidate", "z3"),

@@ -68,6 +68,35 @@ severity or desirability.
 ## Boundaries
 
 No existing finding content changes; rows and fingerprints are unchanged.
-No real-lane behavior is modified: the policy block is a consumer default,
-not an enforcement mechanism. Validation never judges whether a finding is
-true — only whether the tier metadata is internally consistent.
+Validation never judges whether a finding is true — only whether the tier
+metadata is internally consistent.
+
+## Producer/consumer matrix alignment follow-up
+
+The initial validation matrix named the conceptual `spec-health` basis but
+omitted the producer's emitted `z3-spec-health` basis, so valid spec-quality
+rows failed closed as contradictory metadata. The matrix now pins the legacy
+conceptual basis and the emitted solver-backed spec-health basis under
+`spec_quality` only, and no longer accepts raw `z3` defect-evidence basis as
+spec quality. Solver-backed spec diagnostics must carry the explicit
+`z3-spec-health` basis. This does not promote spec diagnostics into defect
+evidence and is covered by producer/consumer round-trip tests plus
+deterministic validation-output coverage.
+
+The same round-trip review exposed one producer inconsistency in the other
+direction: explicit `mumei verify failed to start` violation rows tiered as
+`environment` while their basis fell through to `deterministic-static-analysis`.
+They now carry `verification_basis="operational"`. That corrects metadata for
+an operational row which previously could not validate; it is not a verdict or
+exit-policy change. Because `verification_basis` participates in the legacy
+fingerprint, this correction can rekey that specific already-misclassified
+startup-failure row in a hand-maintained baseline. Normal baseline generation
+and suppression semantics are unchanged, and no other finding rows or
+fingerprints change.
+
+The audit contract documentation is aligned with the merged tier-aware exit
+policy: `legacy` is the explicit pre-tier compatibility mode, while the
+default policy keeps hypotheses and diagnostics report-only rather than
+default CI failures. That policy documentation is descriptive of the existing
+implementation; this follow-up does not expand enforcement or change verdict,
+baseline, fingerprint, schema, or exit-code behavior.
