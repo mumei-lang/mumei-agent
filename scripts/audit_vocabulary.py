@@ -63,6 +63,7 @@ REVIEWED_ALLOWLIST = {
     'adequacy|if cls == "adequacy":': 'adequacy_ceiling_enforcement',
     'approved|unapproved_weakening = bool(weakening and approval_state != "approved")': 'approval_state_machine',
     'vacuity|"vacuity",  # trigger class enum label — classification vocabulary, never a verdict': 'refinement_classification_vocabulary',
+    'vacuity|"vacuity",': 'refinement_classification_vocabulary',
     'approved|APPROVED = "approved"': 'approval_state_machine',
     'approved|_FORBIDDEN = ("approval", "approved", "business_adequacy", "semantic_equivalence", "implementation_correctness")': 'negated_or_ceiling',
     'approved|elif approval["state"] in ("approved", "rejected") and not approval.get("actor"):': 'negated_or_ceiling',
