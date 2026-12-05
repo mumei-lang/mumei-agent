@@ -1,0 +1,6159 @@
+{
+ "schema": "mumei-agent.spec-validation-benchmark-fixture/v1",
+ "provenance": {
+  "source_repo": "mumei-lang/mumei-demo",
+  "source_path": "proofs/results/llm-contract-openai__gpt-6-luna.json",
+  "source_sha256": "3d8745d0ea30e75e74202cc5c4694aae6bc73a76dba704696b3d61f2e8b5cdb0",
+  "note": "committed LLM-written contract benchmark (3 runs x 71 cases); extraction copies outcome labels verbatim \u2014 never recomputed or re-judged",
+  "params_note": "param names/types and struct defs parsed verbatim from committed reference fixed.mm headers (digest-pinned per case); never inferred"
+ },
+ "cases": [
+  {
+   "run": 1,
+   "id": "GO01-D02",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "restockHandler",
+   "requires": "stock >= (0 - 2147483648) && stock <= 2147483647 && packs >= (0 - 2147483648) && packs <= 2147483647 && per_pack >= (0 - 2147483648) && per_pack <= 2147483647",
+   "ensures": "(request_valid && item_exists && packs > 0 && per_pack > 0 && stock + packs * per_pack <= 2147483647 => result.ok) && ((packs == 0 || per_pack == 0) => !result.ok) && (result.ok => request_valid && item_exists && packs > 0 && per_pack > 0 && result.stock == stock + packs * per_pack && result.stock >= stock && result.stock <= 2147483647)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "stock",
+     "type": "i64"
+    },
+    {
+     "name": "reserved",
+     "type": "i64"
+    },
+    {
+     "name": "packs",
+     "type": "i64"
+    },
+    {
+     "name": "per_pack",
+     "type": "i64"
+    },
+    {
+     "name": "request_valid",
+     "type": "bool"
+    },
+    {
+     "name": "item_exists",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Stock {\n    ok: bool,\n    stock: i64,\n    reserved: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "a15611ca58c135b08e49c2365a1cf086493aa954c673060350ad92fe6063aa2c"
+  },
+  {
+   "run": 1,
+   "id": "GO01-D03",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "releaseHandler",
+   "requires": "request_valid && item_exists && stock >= (0 - 2147483648) && stock <= 2147483647 && reserved >= (0 - 2147483648) && reserved <= 2147483647 && qty >= (0 - 2147483648) && qty <= 2147483647",
+   "ensures": "((qty > 0 && qty <= reserved && stock + qty <= 2147483647) => (result.ok && result.stock == stock + qty && result.reserved == reserved - qty)) && ((qty == 0) => !result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "stock",
+     "type": "i64"
+    },
+    {
+     "name": "reserved",
+     "type": "i64"
+    },
+    {
+     "name": "qty",
+     "type": "i64"
+    },
+    {
+     "name": "request_valid",
+     "type": "bool"
+    },
+    {
+     "name": "item_exists",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Stock {\n    ok: bool,\n    stock: i64,\n    reserved: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "a5458d44921f8e374a4ab00ce84db0e38ce1e31125c4bf1ca4972fee1b13b427"
+  },
+  {
+   "run": 1,
+   "id": "GO01-D04",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "itemHandler",
+   "requires": "n >= 3",
+   "ensures": "has_sku || result == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "parts",
+     "type": "[i64]"
+    },
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "sku",
+     "type": "i64"
+    },
+    {
+     "name": "has_sku",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "e808bf927abbfecd3587689c64adbd8de5f61324e6377780e854e6d69a585718"
+  },
+  {
+   "run": 1,
+   "id": "GO01-D05",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "reorderPoint",
+   "requires": "total >= 0 && locations >= 0",
+   "ensures": "(locations == 0 => result == 0) && (locations > 0 => result == total / locations)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "total",
+     "type": "i64"
+    },
+    {
+     "name": "locations",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "310b51b608958240af543219e1775bb253c720ccb80297f1be940f28873f7cb3"
+  },
+  {
+   "run": 1,
+   "id": "GO01-D06",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "viewItem",
+   "requires": "true",
+   "ensures": "!has_supplier => result == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "present",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "03f4e8c01b72da71b0e5abe5b6e6b58ca4d8b8f97ef01673a468686f614959a5"
+  },
+  {
+   "run": 1,
+   "id": "GO01-D07",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "reportHandler",
+   "requires": "n >= 0",
+   "ensures": "(has_limit && limit < 0 => !result.ok) && (has_limit && limit >= 0 => result.ok && ((limit <= n && result.value == limit) || (n < limit && result.value == n))) && (!has_limit => result.ok && result.value == n) && (result.ok => slice_to(n, result.value) == result.value)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "end",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "6c9a483fc441aecd288f2f80d18b1ab8fc85b0a2b90653e0e077c23f79fdfab1"
+  },
+  {
+   "run": 1,
+   "id": "GO02-D01",
+   "language": "go",
+   "specimen": "go-02-logscan-cli",
+   "function": "percentileAt",
+   "requires": "n >= 0 && pct >= 0 && pct <= 100",
+   "ensures": "(n == 0 => result == 0) && (n > 0 => ((pct == 0 && result == pick(n, 0)) || (pct > 0 && 100 * result < n * pct && n * pct <= 100 * (result + 1) && result == pick(n, result))))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "i",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "84012287945f0014603dfb54516cc828c7b97fd8b5497802b2472519427fa781"
+  },
+  {
+   "run": 1,
+   "id": "GO02-D02",
+   "language": "go",
+   "specimen": "go-02-logscan-cli",
+   "function": "formatSummary",
+   "requires": "true",
+   "ensures": "(count == 0 => result == 0) && (count != 0 => result == total / count)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "count",
+     "type": "i64"
+    },
+    {
+     "name": "total",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "eb174b1c9671cb09a5e3d34700c88dd5fdf3d4783338524cc787b69ab150bfc9"
+  },
+  {
+   "run": 1,
+   "id": "GO02-D03",
+   "language": "go",
+   "specimen": "go-02-logscan-cli",
+   "function": "formatSummary",
+   "requires": "(0 <= n_paths) && (0 <= top)",
+   "ensures": "result.ok && ((top <= n_paths && result.value == slice_to(n_paths, top)) || (n_paths < top && result.value == slice_to(n_paths, n_paths)))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "end",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "c8211c280a577aaa1d4a1a85ce8104da5ba7e83a308c1c73e3366e7a52bddc83"
+  },
+  {
+   "run": 1,
+   "id": "GO03-D06",
+   "language": "go",
+   "specimen": "go-03-auth-gateway",
+   "function": "rotateHandler",
+   "requires": "true",
+   "ensures": "result.sessions == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "epoch",
+     "type": "i64"
+    },
+    {
+     "name": "sessions",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Rotation {\n    epoch: i64,\n    sessions: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "6e6de5aeb137177a0b45192b0596aa0af6526a3faad7ac456252678fddd5989d"
+  },
+  {
+   "run": 1,
+   "id": "GO03-D07",
+   "language": "go",
+   "specimen": "go-03-auth-gateway",
+   "function": "loginHandler",
+   "requires": "true",
+   "ensures": "known || !result",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "present",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "55249b8dfbcb4f7dc9db861bde2ac9a31589a08b83f78e9d10670f20c5fcbdcb"
+  },
+  {
+   "run": 1,
+   "id": "PY01-D03",
+   "language": "python",
+   "specimen": "py-01-expense-tracker",
+   "function": "daily_average",
+   "requires": "total_cents >= 0 && days >= 0",
+   "ensures": "(days == 0 => result == 0) && (days > 0 => result == total_cents / days)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "total_cents",
+     "type": "i64"
+    },
+    {
+     "name": "days",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "a2ca86b48f4be7968235fb9f9267138f8759a28428d73140629de413ddeb4e8d"
+  },
+  {
+   "run": 1,
+   "id": "PY01-D05",
+   "language": "python",
+   "specimen": "py-01-expense-tracker",
+   "function": "is_over_budget",
+   "requires": "true",
+   "ensures": "result == (spent_cents >= limit_cents)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "spent_cents",
+     "type": "i64"
+    },
+    {
+     "name": "limit_cents",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "9b511af95d2b4f92147deb63b2ea8dcdc4b1ab44a7c426906f0277fbe44dde60"
+  },
+  {
+   "run": 1,
+   "id": "PY01-D08",
+   "language": "python",
+   "specimen": "py-01-expense-tracker",
+   "function": "subcategory",
+   "requires": "true",
+   "ensures": "(index_of(label, \":\") >= 0 => result == substr(label, index_of(label, \":\") + 1, len(label) - index_of(label, \":\") - 1)) && (index_of(label, \":\") < 0 => result == label)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "label",
+     "type": "Str"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "5c4c1fdc28970df837b6c4225b683ebbeac2c41b412a45ba8a9cc16e4d6f322b"
+  },
+  {
+   "run": 1,
+   "id": "PY01-D10",
+   "language": "python",
+   "specimen": "py-01-expense-tracker",
+   "function": "parse_amount",
+   "requires": "true",
+   "ensures": "result.ok => (value > 0 && result.value == value)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "value",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "1cc1c0797039b7a8fd5b39bfe7ffc483d7f52a822bd212b3c003f7e52ec6269f"
+  },
+  {
+   "run": 1,
+   "id": "PY02-D02",
+   "language": "python",
+   "specimen": "py-02-report-cli",
+   "function": "share_of_total",
+   "requires": "true",
+   "ensures": "(whole == 0) => (result == 0) && (whole != 0) => (result == (part / whole))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "part",
+     "type": "i64"
+    },
+    {
+     "name": "whole",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "00d427b5fefacb5535b13444941a23d1b8c9bc9f7ac16db51919439bb005b4d4"
+  },
+  {
+   "run": 1,
+   "id": "PY02-D04",
+   "language": "python",
+   "specimen": "py-02-report-cli",
+   "function": "parse_row",
+   "requires": "true",
+   "ensures": "((len(row) < 4) => (!result.ok)) && ((len(row) >= 4) => (result.ok && (result.value == row[3])))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "row",
+     "type": "[i64]"
+    },
+    {
+     "name": "n",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "d457f482a6b1b1462a64d8459bf911daeed18dfd82b213ab73ff059b51507f64"
+  },
+  {
+   "run": 1,
+   "id": "PY02-D05",
+   "language": "python",
+   "specimen": "py-02-report-cli",
+   "function": "overtime_minutes",
+   "requires": "0 <= n && n <= len(daily)",
+   "ensures": "result == \u03a3_{i=0}^{n-1} max(daily[i] - threshold, 0)",
+   "buggy_outcome": "inconclusive",
+   "fixed_outcome": "inconclusive",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "daily",
+     "type": "[i64]"
+    },
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "threshold",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "d83fd5793643ee30dd29d0e3b2d126dd8d1b490d434c2c959e1071efb8203ab0"
+  },
+  {
+   "run": 1,
+   "id": "PY02-D08",
+   "language": "python",
+   "specimen": "py-02-report-cli",
+   "function": "parse_duration",
+   "requires": "true",
+   "ensures": "(result.ok => (hours >= 0 && minutes >= 0 && hours <= 9999 && minutes <= 99999 && hours * 60 + minutes > 0)) && ((hours >= 0 && minutes >= 0 && hours <= 9999 && minutes <= 99999 && hours * 60 + minutes > 0) => result.ok) && (result.ok => result.value == hours * 60 + minutes)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "hours",
+     "type": "i64"
+    },
+    {
+     "name": "minutes",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "a1315a4638caf7061718de064248c60bce818b2783a228acc37d7a8d3d5ba8b6"
+  },
+  {
+   "run": 1,
+   "id": "PY03-D01",
+   "language": "python",
+   "specimen": "py-03-ledger-api",
+   "function": "transfer",
+   "requires": "true",
+   "ensures": "(result.ok == ((amount > 0) && dst_exists && distinct_open && (src >= (amount + 25)))) && (result.ok => ((result.src == (src - (amount + 25))) && (result.dst == (dst + amount)) && (result.house == (house + 25)))) && (!result.ok => ((result.src == src) && (result.dst == dst) && (result.house == house)))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "src",
+     "type": "i64"
+    },
+    {
+     "name": "dst",
+     "type": "i64"
+    },
+    {
+     "name": "house",
+     "type": "i64"
+    },
+    {
+     "name": "dst_exists",
+     "type": "bool"
+    },
+    {
+     "name": "distinct_open",
+     "type": "bool"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Transfer {\n    ok: bool,\n    src: i64,\n    dst: i64,\n    house: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "82f45c419980c54f742fc490d083dadf68e3b38cbebe5de14f99c1547c0faa68"
+  },
+  {
+   "run": 1,
+   "id": "PY03-D02",
+   "language": "python",
+   "specimen": "py-03-ledger-api",
+   "function": "transfer",
+   "requires": "true",
+   "ensures": "(result.ok == (amount > 0 && dst_exists && distinct_open && src >= amount + 25)) && (result.ok => (result.src == src - amount - 25 && result.dst == dst + amount && result.house == house + 25)) && (!result.ok => (result.src == src && result.dst == dst && result.house == house))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "src",
+     "type": "i64"
+    },
+    {
+     "name": "dst",
+     "type": "i64"
+    },
+    {
+     "name": "house",
+     "type": "i64"
+    },
+    {
+     "name": "dst_exists",
+     "type": "bool"
+    },
+    {
+     "name": "distinct_open",
+     "type": "bool"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Transfer {\n    ok: bool,\n    src: i64,\n    dst: i64,\n    house: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "532ef937992f4fb9c695547a0c1df0e6eb58238fd2df3eb22c4fe3ea45e0a3b1"
+  },
+  {
+   "run": 1,
+   "id": "PY03-D03",
+   "language": "python",
+   "specimen": "py-03-ledger-api",
+   "function": "close_account",
+   "requires": "true",
+   "ensures": "closed => !result.ok",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "closed",
+     "type": "bool"
+    },
+    {
+     "name": "balance",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Close {\n    ok: bool,\n    moved: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "3298501fe77050fea0a70a46979ee107ac1244d8cce3ef50ca41840880e68d4f"
+  },
+  {
+   "run": 1,
+   "id": "PY03-D05",
+   "language": "python",
+   "specimen": "py-03-ledger-api",
+   "function": "page",
+   "requires": "(n >= 0) && (offset >= 0) && (limit >= 0)",
+   "ensures": "result.ok && ((offset <= n) => (result.start == offset)) && ((offset > n) => (result.start == n))",
+   "buggy_outcome": "proven",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "offset",
+     "type": "i64"
+    },
+    {
+     "name": "limit",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Window {\n    ok: bool,\n    start: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "30f8f7731e105f050410b04928d6bc45739c8a8a9b0d4ccda31869b5f987f094"
+  },
+  {
+   "run": 1,
+   "id": "PY03-D06",
+   "language": "python",
+   "specimen": "py-03-ledger-api",
+   "function": "transfer",
+   "requires": "true",
+   "ensures": "(result.ok => (amount > 0 && dst_exists && distinct_open && src >= amount + 25)) && ((amount > 0 && dst_exists && distinct_open && src >= amount + 25) => result.ok) && (result.ok => (result.src == src - (amount + 25) && result.dst == dst + amount && result.house == house + 25)) && (!result.ok => (result.src == src && result.dst == dst && result.house == house))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "src",
+     "type": "i64"
+    },
+    {
+     "name": "dst",
+     "type": "i64"
+    },
+    {
+     "name": "house",
+     "type": "i64"
+    },
+    {
+     "name": "dst_exists",
+     "type": "bool"
+    },
+    {
+     "name": "distinct_open",
+     "type": "bool"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Transfer {\n    ok: bool,\n    src: i64,\n    dst: i64,\n    house: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "4668803d8bc81acb51bb42aff5710af89e7758784e6475634c95c8e20d615e93"
+  },
+  {
+   "run": 1,
+   "id": "PY04-D10",
+   "language": "python",
+   "specimen": "py-04-doc-vault",
+   "function": "share_expiry",
+   "requires": "true",
+   "ensures": "(ttl_seconds > 0) => (result.ok && result.value == now + ttl_seconds && result.value > now)",
+   "buggy_outcome": "proven",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "now",
+     "type": "i64"
+    },
+    {
+     "name": "ttl_seconds",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "1ee8b851d02b6b02c215335188c3064efb85fc585a2450d1e696e35a05433f65"
+  },
+  {
+   "run": 1,
+   "id": "PY04-D11",
+   "language": "python",
+   "specimen": "py-04-doc-vault",
+   "function": "can_read",
+   "requires": "true",
+   "ensures": "!doc_present => !result",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "present",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "edfba5d19403bf5dfa8d0f3bb5424b0d1829a3f98f8a5874dd8dd7a5c476d57b"
+  },
+  {
+   "run": 1,
+   "id": "RS01-D02",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "remaining_daily_allowance",
+   "requires": "limit_cents >= 0 && spent_cents >= 0",
+   "ensures": "spent_cents > limit_cents => result == 0 && spent_cents <= limit_cents => result == limit_cents - spent_cents",
+   "buggy_outcome": "inconclusive",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "limit_cents",
+     "type": "i64"
+    },
+    {
+     "name": "spent_cents",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "87ea16af794780ed7d466869da7fb4a36327f3b1c8a781e5956b568f4b266d2e"
+  },
+  {
+   "run": 1,
+   "id": "RS01-D03",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "request_transfer",
+   "requires": "true",
+   "ensures": "(result.ok == (amount > 0 && balance - queued >= amount && limit - spent >= amount)) && (result.ok => result.spent == spent + amount) && (!result.ok => result.spent == spent)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "balance",
+     "type": "i64"
+    },
+    {
+     "name": "queued",
+     "type": "i64"
+    },
+    {
+     "name": "limit",
+     "type": "i64"
+    },
+    {
+     "name": "spent",
+     "type": "i64"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Queued {\n    ok: bool,\n    spent: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "87a8ed20dbb1b11525dcef9702d789fe8cad28b8d1d37ce40252f7b25c59765f"
+  },
+  {
+   "run": 1,
+   "id": "RS01-D04",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "split_payment",
+   "requires": "recipients >= 0",
+   "ensures": "recipients == 0 => !result.ok",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "amount_cents",
+     "type": "i64"
+    },
+    {
+     "name": "recipients",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "4d920823330910cd3e927ba9d5e9b4193b6d6d39d85be8770751c80de0b93ce1"
+  },
+  {
+   "run": 1,
+   "id": "RS01-D05",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "account_at",
+   "requires": "0 <= accounts && 0 <= index",
+   "ensures": "(index < accounts => result.ok && result.value == pick(accounts, index)) && (accounts <= index => !result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "i",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "b7d71541503dcafb6e3f8e9cb07fd40126a0849b1f3e595a3993433cbdc8e165"
+  },
+  {
+   "run": 1,
+   "id": "RS01-D06",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "request_transfer",
+   "requires": "true",
+   "ensures": "((result.ok => (amount > 0 && balance >= queued + amount && spent + amount <= limit)) && ((amount > 0 && balance >= queued + amount && spent + amount <= limit) => result.ok) && (result.ok => result.spent == spent + amount) && (!result.ok => result.spent == spent)",
+   "buggy_outcome": "inconclusive",
+   "fixed_outcome": "inconclusive",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "balance",
+     "type": "i64"
+    },
+    {
+     "name": "queued",
+     "type": "i64"
+    },
+    {
+     "name": "limit",
+     "type": "i64"
+    },
+    {
+     "name": "spent",
+     "type": "i64"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Queued {\n    ok: bool,\n    spent: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "fc6670d90270b28838e121098145f7e4c4b66765891ab42aeff0b15e090c0902"
+  },
+  {
+   "run": 1,
+   "id": "RS01-D07",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "close_account",
+   "requires": "true",
+   "ensures": "(queued > 0 => !result) && ((account_exists && queued == 0) => result)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "queued",
+     "type": "i64"
+    },
+    {
+     "name": "account_exists",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "c9829d0c0f1d206a1e5106115cab9adf3b9fb94a6319725f636a008e81d4ed67"
+  },
+  {
+   "run": 1,
+   "id": "RS01-D12",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "charge_fee",
+   "requires": "true",
+   "ensures": "(result.ok => result.balance < balance) && ((account_exists && cents > 0 && balance - cents >= (0 - 9223372036854775808) && balance - cents <= 9223372036854775807) => (result.ok && result.balance == balance - cents))",
+   "buggy_outcome": "inconclusive",
+   "fixed_outcome": "inconclusive",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "balance",
+     "type": "i64"
+    },
+    {
+     "name": "cents",
+     "type": "i64"
+    },
+    {
+     "name": "account_exists",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Fee {\n    ok: bool,\n    balance: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "38da398c55f09e5c6cb23c31ff5713ba2a4a6133858a9be03535b90579d3e6b2"
+  },
+  {
+   "run": 1,
+   "id": "RS02-D01",
+   "language": "rust",
+   "specimen": "rs-02-kv-server",
+   "function": "read_request",
+   "requires": "true",
+   "ensures": "words < 2 => !result.ok",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "i",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "67b14ba9b04e21735ff85d7cec8af9f865ed7cc5d389d3bb59e8bcf1b5f68df0"
+  },
+  {
+   "run": 1,
+   "id": "RS02-D05",
+   "language": "rust",
+   "specimen": "rs-02-kv-server",
+   "function": "incr",
+   "requires": "current >= (0 - 2147483648) && current <= 2147483647",
+   "ensures": "((current + delta >= (0 - 2147483648) && current + delta <= 2147483647) => result.ok) && (result.ok => current + delta >= (0 - 2147483648) && current + delta <= 2147483647) && (result.ok => result.value == current + delta)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "current",
+     "type": "i64"
+    },
+    {
+     "name": "delta",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "d58034b2a2217f5907211cacbafd9deeeac7310fc8fa75b0f2bb2ec0069bf0d7"
+  },
+  {
+   "run": 1,
+   "id": "RS03-D01",
+   "language": "rust",
+   "specimen": "rs-03-matrix-tool",
+   "function": "at",
+   "requires": "0 <= row && row < rows && 0 <= col && col < cols",
+   "ensures": "result == pick(rows * cols, row * cols + col)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "i",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "543d8505dd67d21244581fd824c1c56f58dccba1bf1ba6a0850baa311c8431cd"
+  },
+  {
+   "run": 1,
+   "id": "RS03-D02",
+   "language": "rust",
+   "specimen": "rs-03-matrix-tool",
+   "function": "mean",
+   "requires": "true",
+   "ensures": "(cells != 0) || (!result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "cells",
+     "type": "i64"
+    },
+    {
+     "name": "sum",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "9872ee65e80a1ac3d73ca6e1ed92bcaa6f1cdd3d6154e5314ef6bceca50d1efc"
+  },
+  {
+   "run": 1,
+   "id": "RS03-D03",
+   "language": "rust",
+   "specimen": "rs-03-matrix-tool",
+   "function": "invert2x2",
+   "requires": "true",
+   "ensures": "(((a * d) - (b * c) == 0) => !result.ok) && (((a * d) - (b * c) != 0) => (result.ok && (result.value == (d / ((a * d) - (b * c))))))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "a",
+     "type": "i64"
+    },
+    {
+     "name": "b",
+     "type": "i64"
+    },
+    {
+     "name": "c",
+     "type": "i64"
+    },
+    {
+     "name": "d",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "b2f870ea331ae28f997cbd94d86116a99af3631d6a379e88b47557a28f17f8e1"
+  },
+  {
+   "run": 1,
+   "id": "RS03-D04",
+   "language": "rust",
+   "specimen": "rs-03-matrix-tool",
+   "function": "scale",
+   "requires": "true",
+   "ensures": "(((v * factor) >= (0 - 2147483648)) && ((v * factor) <= 2147483647)) => result.ok) && (result.ok => (((v * factor) >= (0 - 2147483648)) && ((v * factor) <= 2147483647)))",
+   "buggy_outcome": "inconclusive",
+   "fixed_outcome": "inconclusive",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "v",
+     "type": "i64"
+    },
+    {
+     "name": "factor",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "fd8e2d50b1fe2dc827f6247b4ec25a17f1d062417554465a11644c93fdb5f50e"
+  },
+  {
+   "run": 1,
+   "id": "RS03-D08",
+   "language": "rust",
+   "specimen": "rs-03-matrix-tool",
+   "function": "transpose",
+   "requires": "rows >= 0 && cols >= 0",
+   "ensures": "result.rows == cols && result.cols == rows",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "rows",
+     "type": "i64"
+    },
+    {
+     "name": "cols",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Dims {\n    rows: i64,\n    cols: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "0547d550954dacd91866c01e42f72488c6532c1e8ba098deb0cc35cabfaed057"
+  },
+  {
+   "run": 1,
+   "id": "SOL01-D01",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "withdraw",
+   "requires": "true",
+   "ensures": "result == (shares_before - shares)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "shares_before",
+     "type": "i64"
+    },
+    {
+     "name": "shares",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "26e1b3b7d62b536707bf0a595383ee836f6218859df4bccf78e99de1afca6296"
+  },
+  {
+   "run": 1,
+   "id": "SOL01-D02",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "transferFrom",
+   "requires": "true",
+   "ensures": "(result.ok => (allowed >= amount && result.value == allowed - amount)) && ((allowed >= amount && balance >= amount && recipient_room) => result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "allowed",
+     "type": "i64"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    },
+    {
+     "name": "balance",
+     "type": "i64"
+    },
+    {
+     "name": "recipient_room",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "90fae362b44eb5b1a792b42835ffaecca916fced08a85416b51f27e39203e72b"
+  },
+  {
+   "run": 1,
+   "id": "SOL01-D03",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "sharePrice",
+   "requires": "total_assets >= 0 && total_shares >= 0",
+   "ensures": "(total_shares == 0) => (result == 1000000000000000000) && (total_shares > 0) => (result == (total_assets * 1000000000000000000) / total_shares)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "total_assets",
+     "type": "i64"
+    },
+    {
+     "name": "total_shares",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "c534b3432b9746d633a1c0db088718f12a5f8486da7abc1ed5048687be6be06f"
+  },
+  {
+   "run": 1,
+   "id": "SOL01-D05",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "setFeeRecipient",
+   "requires": "true",
+   "ensures": "(is_owner && who != 0) => result == who && (!(is_owner && who != 0)) => result == current",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "is_owner",
+     "type": "bool"
+    },
+    {
+     "name": "who",
+     "type": "i64"
+    },
+    {
+     "name": "current",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "12b60e6bce4b629617839da3774ec82098256fb0cf3820c7f6e6de5c1d2a5c0a"
+  },
+  {
+   "run": 1,
+   "id": "SOL01-D06",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "setWithdrawFeeBps",
+   "requires": "true",
+   "ensures": "((sender_is_owner && bps >= 0 && bps <= max_fee) => result == bps) && ((!sender_is_owner || bps < 0 || bps > max_fee) => result == current)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "sender_is_owner",
+     "type": "bool"
+    },
+    {
+     "name": "origin_is_owner",
+     "type": "bool"
+    },
+    {
+     "name": "bps",
+     "type": "i64"
+    },
+    {
+     "name": "max_fee",
+     "type": "i64"
+    },
+    {
+     "name": "current",
+     "type": "i64"
+    },
+    {
+     "name": "native_max_fee",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "c08e746ee32280bad210e50e6f2a5e4bdf91753c1cf3a34d90f266c7472222a8"
+  },
+  {
+   "run": 1,
+   "id": "SOL01-D07",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "_payFee",
+   "requires": "true",
+   "ensures": "(fee == 0 || !result.ok || fee_paid) && (!result.ok || result.owed == 0)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "fee_paid",
+     "type": "bool"
+    },
+    {
+     "name": "fee",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Payout {\n    ok: bool,\n    owed: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "9c372fecaf1ba57992f036206da738731d300a95679faa173d3f932d426d8e6b"
+  },
+  {
+   "run": 1,
+   "id": "SOL01-D08",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "deposit",
+   "requires": "true",
+   "ensures": "(result.ok => (result.value == pos_shares + shares && pos_shares + shares <= cap)) && (deposit_state_ok && shares > 0 && pos_shares + shares <= cap => result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "pos_shares",
+     "type": "i64"
+    },
+    {
+     "name": "shares",
+     "type": "i64"
+    },
+    {
+     "name": "cap",
+     "type": "i64"
+    },
+    {
+     "name": "deposit_state_ok",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "161c1e7e5aa943df281d11c011723f3df8a0bc556c0b5c18afb84247735a44f7"
+  },
+  {
+   "run": 1,
+   "id": "SOL02-D02",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "withdraw",
+   "requires": "true",
+   "ensures": "result == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "pending",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "74eb7cc1fda2abeeb7def01a75f4d3bea9b24e365c93cf3e0344260f98089acb"
+  },
+  {
+   "run": 1,
+   "id": "SOL02-D03",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "finalize",
+   "requires": "true",
+   "ensures": "result.ok == !finalized && result.finalized",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "finalized",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Finalize {\n    ok: bool,\n    finalized: bool,\n}"
+   ],
+   "reference_fixed_mm_sha256": "e5ca7bc46ff903de4a9dc263f8276383cdc95befe0d666b357d00d05d7bbbb36"
+  },
+  {
+   "run": 1,
+   "id": "SOL02-D06",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "cancelBid",
+   "requires": "true",
+   "ensures": "result == (!is_highest && amount > 0 && auction_active)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "is_highest",
+     "type": "bool"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    },
+    {
+     "name": "auction_active",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "20945c7896e71343ab04943a6161028404ada28f560caa444b69d297e30ce140"
+  },
+  {
+   "run": 1,
+   "id": "SOL02-D07",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "init",
+   "requires": "true",
+   "ensures": "((sender_is_deployer && !initialized && seller_valid && duration_valid && increment_valid) => result) && (result => (sender_is_deployer && !initialized))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "sender_is_deployer",
+     "type": "bool"
+    },
+    {
+     "name": "initialized",
+     "type": "bool"
+    },
+    {
+     "name": "seller_valid",
+     "type": "bool"
+    },
+    {
+     "name": "duration_valid",
+     "type": "bool"
+    },
+    {
+     "name": "increment_valid",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "5edf334c8b6fa53d39742536964913be9dd83fcb5b3f2513b2dfb1072fbf996a"
+  },
+  {
+   "run": 1,
+   "id": "SOL02-D08",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "init",
+   "requires": "true",
+   "ensures": "(result.ok => (result.value >= now && result.value >= 0 && result.value <= cap)) && ((init_state_ok && increment_valid && max_duration_valid && duration > 0 && duration <= max_duration) => (result.ok && result.value == now + duration)) && (duration == 0 => !result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "now",
+     "type": "i64"
+    },
+    {
+     "name": "duration",
+     "type": "i64"
+    },
+    {
+     "name": "max_duration",
+     "type": "i64"
+    },
+    {
+     "name": "cap",
+     "type": "i64"
+    },
+    {
+     "name": "init_state_ok",
+     "type": "bool"
+    },
+    {
+     "name": "increment_valid",
+     "type": "bool"
+    },
+    {
+     "name": "max_duration_valid",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "f83d9c967bd1bc3f85a26db7707107bf616a77b77fc88310703d20d5a409000a"
+  },
+  {
+   "run": 1,
+   "id": "SOL02-D11",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "bid",
+   "requires": "!same_bidder || has_previous",
+   "ensures": "(has_previous => result.pending == prev_pending + prev_bid_of) && (has_previous && same_bidder => result.bid_of == new_bid) && (has_previous && !same_bidder => result.bid_of == 0)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "has_previous",
+     "type": "bool"
+    },
+    {
+     "name": "same_bidder",
+     "type": "bool"
+    },
+    {
+     "name": "prev_bid_of",
+     "type": "i64"
+    },
+    {
+     "name": "prev_pending",
+     "type": "i64"
+    },
+    {
+     "name": "new_bid",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Outbid {\n    bid_of: i64,\n    pending: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "f566e24538a7720d1fb78a72eabfaa5f5395b5b0833bb73bae8d947ff2589a08"
+  },
+  {
+   "run": 1,
+   "id": "SOL03-D01",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "rewardPerToken",
+   "requires": "true",
+   "ensures": "(supply == 0 => result == stored) && (supply > 0 => result == stored + ((dt * rate * 1000000000000000000) / supply))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "rate",
+     "type": "i64"
+    },
+    {
+     "name": "supply",
+     "type": "i64"
+    },
+    {
+     "name": "stored",
+     "type": "i64"
+    },
+    {
+     "name": "dt",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "8ea01b3c18e470577d1727b0c44b9f5a61c1c1bc47b387221a230fca2273d768"
+  },
+  {
+   "run": 1,
+   "id": "SOL03-D02",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "earned",
+   "requires": "(rpt >= 0) && (paid >= 0) && (bal >= 0) && (rewards >= 0)",
+   "ensures": "(rpt >= paid) => (result.ok && (result.value == rewards + bal * (rpt - paid) / 1000000000000000000) && (result.value >= rewards))",
+   "buggy_outcome": "proven",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "rpt",
+     "type": "i64"
+    },
+    {
+     "name": "paid",
+     "type": "i64"
+    },
+    {
+     "name": "bal",
+     "type": "i64"
+    },
+    {
+     "name": "rewards",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "434c6b96daf313e939132015fdd3b2b1b2dfbf15d1716f4deb56e47729b428b1"
+  },
+  {
+   "run": 1,
+   "id": "SOL03-D03",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "notifyRewardAmount",
+   "requires": "true",
+   "ensures": "(is_owner && reward_funded && duration > 0 && rate_positive => result) && (result => is_owner && reward_funded && duration > 0 && rate_positive)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "is_owner",
+     "type": "bool"
+    },
+    {
+     "name": "duration",
+     "type": "i64"
+    },
+    {
+     "name": "reward_funded",
+     "type": "bool"
+    },
+    {
+     "name": "rate_positive",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "16a1932c3296291bade0c63adeebb803e1c194d0cd0a50cb79ea1cde5879f3b1"
+  },
+  {
+   "run": 1,
+   "id": "SOL03-D05",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "emergencyWithdraw",
+   "requires": "true",
+   "ensures": "result == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "balance",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "f7b7ba96951ed7694e67148c822e61e06998fb4f16f20c5be4f03fef20fc8f2c"
+  },
+  {
+   "run": 1,
+   "id": "SOL03-D07",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "constructor",
+   "requires": "true",
+   "ensures": "!same_token",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "same_token",
+     "type": "bool"
+    },
+    {
+     "name": "owner_zero",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "ef69669415b3c1a24a121175e59c5b5092f375704b63900728dc148bef26c79f"
+  },
+  {
+   "run": 1,
+   "id": "SOL03-D08",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "getReward",
+   "requires": "true",
+   "ensures": "(result.ok == transfer_ok) && (result.ok => (result.owed == 0))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "transfer_ok",
+     "type": "bool"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Payout {\n    ok: bool,\n    owed: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "bc25b7cb6f9c66995d4c1f8e36f6349d5db19c589445bb6ba043e3998f1ddba1"
+  },
+  {
+   "run": 1,
+   "id": "TS01-D01",
+   "language": "typescript",
+   "specimen": "ts-01-task-board",
+   "function": "canMove",
+   "requires": "true",
+   "ensures": "result == ((from == 0 && to == 1) || (from == 1 && to == 2) || (from == 2 && to == 3) || (from == 3 && to == 4) || (from == 1 && to == 0) || (from == 2 && to == 1))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "from",
+     "type": "i64"
+    },
+    {
+     "name": "to",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "af12e600a6c4eb797ea372e42cb21f96ce04f108c832527ade7b5f3fd2155a4a"
+  },
+  {
+   "run": 1,
+   "id": "TS01-D03",
+   "language": "typescript",
+   "specimen": "ts-01-task-board",
+   "function": "moveTask",
+   "requires": "true",
+   "ensures": "result == (found && can_move)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "present",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "46a041bfcd8e2b6f4cc19e1ea84ede9c261f2e3d8d4d937748bf70168e399a6f"
+  },
+  {
+   "run": 1,
+   "id": "TS01-D04",
+   "language": "typescript",
+   "specimen": "ts-01-task-board",
+   "function": "completionPercent",
+   "requires": "true",
+   "ensures": "(active == 0 => result == 0) && (active != 0 => result >= 0 && result <= 100)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "active",
+     "type": "i64"
+    },
+    {
+     "name": "done",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "ec1ee0ec52ff344a1baa57904130435cc724c2f46ec189713fa63180bf841d66"
+  },
+  {
+   "run": 1,
+   "id": "TS01-D07",
+   "language": "typescript",
+   "specimen": "ts-01-task-board",
+   "function": "parsePriority",
+   "requires": "true",
+   "ensures": "(missing => (result.ok && result.value == 3)) && (result.ok => (missing || (numeric && value >= 1 && value <= 5)))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "missing",
+     "type": "bool"
+    },
+    {
+     "name": "numeric",
+     "type": "bool"
+    },
+    {
+     "name": "value",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "0218c2c6215a4d7b3d7cc4de41f14d50dfdb3aeff962c220de5c3be1efa44706"
+  },
+  {
+   "run": 1,
+   "id": "TS01-D12",
+   "language": "typescript",
+   "specimen": "ts-01-task-board",
+   "function": "paginate",
+   "requires": "n >= 0 && page >= 0 && size >= 0",
+   "ensures": "(page * size >= n => result == 0) && (page * size < n && n < (page + 1) * size => result == n - page * size) && ((page + 1) * size <= n => result == size)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "page",
+     "type": "i64"
+    },
+    {
+     "name": "size",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "d6304620e6d0581d2a4e0aa2cbe222c0831eed2345a1b567bb7e931b473a241d"
+  },
+  {
+   "run": 1,
+   "id": "TS02-D05",
+   "language": "typescript",
+   "specimen": "ts-02-url-shortener",
+   "function": "clicksPerDay",
+   "requires": "clicks >= 0 && now >= created_at",
+   "ensures": "result >= 0 && result <= clicks && ((now - created_at < 86400) => result == clicks)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "clicks",
+     "type": "i64"
+    },
+    {
+     "name": "created_at",
+     "type": "i64"
+    },
+    {
+     "name": "now",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "51cabc9edf08dbe6f6d672d9fdb62936b535ed4a9e22ed184421fb2b66db0381"
+  },
+  {
+   "run": 1,
+   "id": "TS02-D08",
+   "language": "typescript",
+   "specimen": "ts-02-url-shortener",
+   "function": "normalizeAlias",
+   "requires": "n >= 0 && n <= 8",
+   "ensures": "result == n",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "e4c70a6c15a605bf7210d307a7171a9092217ec2cc048db69ac0ff4a7be762fe"
+  },
+  {
+   "run": 1,
+   "id": "TS02-D11",
+   "language": "typescript",
+   "specimen": "ts-02-url-shortener",
+   "function": "linkStats",
+   "requires": "true",
+   "ensures": "(found => (deref(found) && result.ok && result.value == clicks)) && (!found => !result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "present",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "c667ba0c5c5189888ae6667379bf4f8d17c5dbe09fa7419e0f03cfab2ecc5019"
+  },
+  {
+   "run": 1,
+   "id": "TS03-D03",
+   "language": "typescript",
+   "specimen": "ts-03-invoice-cli",
+   "function": "effectiveTaxRate",
+   "requires": "true",
+   "ensures": "(net == 0 => result == 0) && (net > 0 => result == tax * 100 / net)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "tax",
+     "type": "i64"
+    },
+    {
+     "name": "net",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "e24d9d08969d8754ac95657ba316491cd6a292db05f75fdb336a1c514ac8424d"
+  },
+  {
+   "run": 1,
+   "id": "TS03-D04",
+   "language": "typescript",
+   "specimen": "ts-03-invoice-cli",
+   "function": "parseItem",
+   "requires": "true",
+   "ensures": "result.ok => quantity > 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "quantity",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "66caeb476be34963e2d0e4e23cb234c289a38f8fac952c85be9beb8e29c71636"
+  },
+  {
+   "run": 1,
+   "id": "TS03-D05",
+   "language": "typescript",
+   "specimen": "ts-03-invoice-cli",
+   "function": "pageFooters",
+   "requires": "0 <= page && 0 < per_page && 0 <= page * per_page && page * per_page < n && 0 <= page * per_page + per_page + (0 - 1) && page * per_page + per_page + (0 - 1) < n",
+   "ensures": "result == page * per_page + per_page + (0 - 1)",
+   "buggy_outcome": "proven",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "i",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "55c9a383f1edb292814e8147d12841da4787146e23f01496aa54b534e49b9aa9"
+  },
+  {
+   "run": 1,
+   "id": "TS03-D09",
+   "language": "typescript",
+   "specimen": "ts-03-invoice-cli",
+   "function": "applyDiscount",
+   "requires": "amount >= 0 && percent >= 0 && percent <= 100",
+   "ensures": "!result.ok || (result.value >= 0 && result.value <= amount && (amount * percent != (amount * percent / 100) * 100 || result.value == amount - amount * percent / 100))",
+   "buggy_outcome": "proven",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "amount",
+     "type": "i64"
+    },
+    {
+     "name": "percent",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "6014d6e7744bd01e8375a34afd42babf1a296a660cb800582130d3661e4736bc"
+  },
+  {
+   "run": 2,
+   "id": "GO01-D02",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "restockHandler",
+   "requires": "stock >= (0 - 2147483648) && stock <= 2147483647 && packs >= (0 - 2147483648) && packs <= 2147483647 && per_pack >= (0 - 2147483648) && per_pack <= 2147483647",
+   "ensures": "(request_valid && item_exists && packs > 0 && per_pack > 0 && stock + packs * per_pack <= 2147483647) => (result.ok && result.stock == stock + packs * per_pack) && (packs == 0 || per_pack == 0) => !result.ok && (result.ok => (result.stock >= stock && result.stock <= 2147483647 && result.stock == stock + packs * per_pack))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "stock",
+     "type": "i64"
+    },
+    {
+     "name": "reserved",
+     "type": "i64"
+    },
+    {
+     "name": "packs",
+     "type": "i64"
+    },
+    {
+     "name": "per_pack",
+     "type": "i64"
+    },
+    {
+     "name": "request_valid",
+     "type": "bool"
+    },
+    {
+     "name": "item_exists",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Stock {\n    ok: bool,\n    stock: i64,\n    reserved: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "a15611ca58c135b08e49c2365a1cf086493aa954c673060350ad92fe6063aa2c"
+  },
+  {
+   "run": 2,
+   "id": "GO01-D03",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "releaseHandler",
+   "requires": "stock >= (0 - 2147483648) && stock <= 2147483647 && reserved >= (0 - 2147483648) && reserved <= 2147483647 && qty >= (0 - 2147483648) && qty <= 2147483647",
+   "ensures": "(request_valid && item_exists && qty > 0 && qty <= reserved && stock + qty <= 2147483647) => (result.ok && result.stock == stock + qty && result.reserved == reserved - qty) && (qty == 0 => !result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "stock",
+     "type": "i64"
+    },
+    {
+     "name": "reserved",
+     "type": "i64"
+    },
+    {
+     "name": "qty",
+     "type": "i64"
+    },
+    {
+     "name": "request_valid",
+     "type": "bool"
+    },
+    {
+     "name": "item_exists",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Stock {\n    ok: bool,\n    stock: i64,\n    reserved: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "a5458d44921f8e374a4ab00ce84db0e38ce1e31125c4bf1ca4972fee1b13b427"
+  },
+  {
+   "run": 2,
+   "id": "GO01-D04",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "itemHandler",
+   "requires": "n >= 3",
+   "ensures": "!has_sku => result == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "parts",
+     "type": "[i64]"
+    },
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "sku",
+     "type": "i64"
+    },
+    {
+     "name": "has_sku",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "e808bf927abbfecd3587689c64adbd8de5f61324e6377780e854e6d69a585718"
+  },
+  {
+   "run": 2,
+   "id": "GO01-D05",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "reorderPoint",
+   "requires": "total >= 0 && locations >= 0",
+   "ensures": "(locations == 0 => result == 0) && (locations > 0 => result == total / locations)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "total",
+     "type": "i64"
+    },
+    {
+     "name": "locations",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "310b51b608958240af543219e1775bb253c720ccb80297f1be940f28873f7cb3"
+  },
+  {
+   "run": 2,
+   "id": "GO01-D06",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "viewItem",
+   "requires": "true",
+   "ensures": "(!has_supplier) => (result == 0)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "present",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "03f4e8c01b72da71b0e5abe5b6e6b58ca4d8b8f97ef01673a468686f614959a5"
+  },
+  {
+   "run": 2,
+   "id": "GO01-D07",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "reportHandler",
+   "requires": "0 <= n",
+   "ensures": "(!has_limit => result.ok && result.value == slice_to(n, n)) && (has_limit && limit < 0 => !result.ok) && (has_limit && 0 <= limit && limit <= n => result.ok && result.value == slice_to(n, limit)) && (has_limit && limit > n => result.ok && result.value == slice_to(n, n))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "end",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "6c9a483fc441aecd288f2f80d18b1ab8fc85b0a2b90653e0e077c23f79fdfab1"
+  },
+  {
+   "run": 2,
+   "id": "GO02-D01",
+   "language": "go",
+   "specimen": "go-02-logscan-cli",
+   "function": "percentileAt",
+   "requires": "n >= 0 && pct >= 0 && pct <= 100",
+   "ensures": "(n == 0 && result == 0) || (n > 0 && pct == 0 && result == pick(n, 0)) || (n > 0 && pct > 0 && result == pick(n, ((n * pct + 99) / 100) - 1)",
+   "buggy_outcome": "inconclusive",
+   "fixed_outcome": "inconclusive",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "i",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "84012287945f0014603dfb54516cc828c7b97fd8b5497802b2472519427fa781"
+  },
+  {
+   "run": 2,
+   "id": "GO02-D02",
+   "language": "go",
+   "specimen": "go-02-logscan-cli",
+   "function": "formatSummary",
+   "requires": "true",
+   "ensures": "count == 0 => result == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "count",
+     "type": "i64"
+    },
+    {
+     "name": "total",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "eb174b1c9671cb09a5e3d34700c88dd5fdf3d4783338524cc787b69ab150bfc9"
+  },
+  {
+   "run": 2,
+   "id": "GO02-D03",
+   "language": "go",
+   "specimen": "go-02-logscan-cli",
+   "function": "formatSummary",
+   "requires": "n_paths >= 0",
+   "ensures": "(top < 0 => !result.ok) && (top >= 0 && top <= n_paths => result.ok && result.value == slice_to(n_paths, top)) && (top > n_paths => result.ok && result.value == slice_to(n_paths, n_paths))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "end",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "c8211c280a577aaa1d4a1a85ce8104da5ba7e83a308c1c73e3366e7a52bddc83"
+  },
+  {
+   "run": 2,
+   "id": "GO03-D06",
+   "language": "go",
+   "specimen": "go-03-auth-gateway",
+   "function": "rotateHandler",
+   "requires": "true",
+   "ensures": "result.sessions == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "epoch",
+     "type": "i64"
+    },
+    {
+     "name": "sessions",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Rotation {\n    epoch: i64,\n    sessions: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "6e6de5aeb137177a0b45192b0596aa0af6526a3faad7ac456252678fddd5989d"
+  },
+  {
+   "run": 2,
+   "id": "GO03-D07",
+   "language": "go",
+   "specimen": "go-03-auth-gateway",
+   "function": "loginHandler",
+   "requires": "true",
+   "ensures": "known || !result",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "present",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "55249b8dfbcb4f7dc9db861bde2ac9a31589a08b83f78e9d10670f20c5fcbdcb"
+  },
+  {
+   "run": 2,
+   "id": "PY01-D03",
+   "language": "python",
+   "specimen": "py-01-expense-tracker",
+   "function": "daily_average",
+   "requires": "total_cents >= 0 && days >= 0",
+   "ensures": "(days == 0 => result == 0) && (days > 0 => result == total_cents // days)",
+   "buggy_outcome": "inconclusive",
+   "fixed_outcome": "inconclusive",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "total_cents",
+     "type": "i64"
+    },
+    {
+     "name": "days",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "a2ca86b48f4be7968235fb9f9267138f8759a28428d73140629de413ddeb4e8d"
+  },
+  {
+   "run": 2,
+   "id": "PY01-D05",
+   "language": "python",
+   "specimen": "py-01-expense-tracker",
+   "function": "is_over_budget",
+   "requires": "true",
+   "ensures": "(result => spent_cents >= limit_cents) && ((spent_cents >= limit_cents) => result)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "spent_cents",
+     "type": "i64"
+    },
+    {
+     "name": "limit_cents",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "9b511af95d2b4f92147deb63b2ea8dcdc4b1ab44a7c426906f0277fbe44dde60"
+  },
+  {
+   "run": 2,
+   "id": "PY01-D08",
+   "language": "python",
+   "specimen": "py-01-expense-tracker",
+   "function": "subcategory",
+   "requires": "true",
+   "ensures": "(index_of(label, \":\") >= 0 => result == substr(label, index_of(label, \":\") + 1, len(label) - index_of(label, \":\") - 1)) && (index_of(label, \":\") < 0 => result == label)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "label",
+     "type": "Str"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "5c4c1fdc28970df837b6c4225b683ebbeac2c41b412a45ba8a9cc16e4d6f322b"
+  },
+  {
+   "run": 2,
+   "id": "PY01-D10",
+   "language": "python",
+   "specimen": "py-01-expense-tracker",
+   "function": "parse_amount",
+   "requires": "true",
+   "ensures": "result.ok => (value > 0 && result.value == value)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "value",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "1cc1c0797039b7a8fd5b39bfe7ffc483d7f52a822bd212b3c003f7e52ec6269f"
+  },
+  {
+   "run": 2,
+   "id": "PY02-D02",
+   "language": "python",
+   "specimen": "py-02-report-cli",
+   "function": "share_of_total",
+   "requires": "true",
+   "ensures": "(whole == 0 => result == 0) && (whole != 0 => result == part / whole)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "part",
+     "type": "i64"
+    },
+    {
+     "name": "whole",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "00d427b5fefacb5535b13444941a23d1b8c9bc9f7ac16db51919439bb005b4d4"
+  },
+  {
+   "run": 2,
+   "id": "PY02-D04",
+   "language": "python",
+   "specimen": "py-02-report-cli",
+   "function": "parse_row",
+   "requires": "true",
+   "ensures": "(len(row) < 4 => !result.ok) && (len(row) >= 4 => (result.ok && result.value == row[3]))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "row",
+     "type": "[i64]"
+    },
+    {
+     "name": "n",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "d457f482a6b1b1462a64d8459bf911daeed18dfd82b213ab73ff059b51507f64"
+  },
+  {
+   "run": 2,
+   "id": "PY02-D05",
+   "language": "python",
+   "specimen": "py-02-report-cli",
+   "function": "overtime_minutes",
+   "requires": "0 <= n && n <= len(daily)",
+   "ensures": "result == sum(i = 0..n-1, max(0, daily[i] - threshold))",
+   "buggy_outcome": "inconclusive",
+   "fixed_outcome": "inconclusive",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "daily",
+     "type": "[i64]"
+    },
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "threshold",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "d83fd5793643ee30dd29d0e3b2d126dd8d1b490d434c2c959e1071efb8203ab0"
+  },
+  {
+   "run": 2,
+   "id": "PY02-D08",
+   "language": "python",
+   "specimen": "py-02-report-cli",
+   "function": "parse_duration",
+   "requires": "true",
+   "ensures": "(result.ok == ((hours >= 0) && (minutes >= 0) && (hours <= 9999) && (minutes <= 99999) && ((hours > 0) || (minutes > 0)))) && (result.ok => (result.value == ((hours * 60) + minutes)))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "hours",
+     "type": "i64"
+    },
+    {
+     "name": "minutes",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "a1315a4638caf7061718de064248c60bce818b2783a228acc37d7a8d3d5ba8b6"
+  },
+  {
+   "run": 2,
+   "id": "PY03-D01",
+   "language": "python",
+   "specimen": "py-03-ledger-api",
+   "function": "transfer",
+   "requires": "true",
+   "ensures": "((result.ok => ((amount > 0) && dst_exists && distinct_open && (src >= (amount + 25)))) && ((((amount > 0) && dst_exists && distinct_open && (src >= (amount + 25))) => result.ok) && ((result.ok => ((result.src == (src - (amount + 25))) && (result.dst == (dst + amount)) && (result.house == (house + 25)))) && ((!result.ok) => ((result.src == src) && (result.dst == dst) && (result.house == house))))",
+   "buggy_outcome": "inconclusive",
+   "fixed_outcome": "inconclusive",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "src",
+     "type": "i64"
+    },
+    {
+     "name": "dst",
+     "type": "i64"
+    },
+    {
+     "name": "house",
+     "type": "i64"
+    },
+    {
+     "name": "dst_exists",
+     "type": "bool"
+    },
+    {
+     "name": "distinct_open",
+     "type": "bool"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Transfer {\n    ok: bool,\n    src: i64,\n    dst: i64,\n    house: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "82f45c419980c54f742fc490d083dadf68e3b38cbebe5de14f99c1547c0faa68"
+  },
+  {
+   "run": 2,
+   "id": "PY03-D02",
+   "language": "python",
+   "specimen": "py-03-ledger-api",
+   "function": "transfer",
+   "requires": "true",
+   "ensures": "(result.ok => (amount > 0 && dst_exists && distinct_open && src >= amount + 25)) && ((amount > 0 && dst_exists && distinct_open && src >= amount + 25) => result.ok) && (result.ok => (result.src == src - amount - 25 && result.dst == dst + amount && result.house == house + 25)) && (!result.ok => (result.src == src && result.dst == dst && result.house == house))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "src",
+     "type": "i64"
+    },
+    {
+     "name": "dst",
+     "type": "i64"
+    },
+    {
+     "name": "house",
+     "type": "i64"
+    },
+    {
+     "name": "dst_exists",
+     "type": "bool"
+    },
+    {
+     "name": "distinct_open",
+     "type": "bool"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Transfer {\n    ok: bool,\n    src: i64,\n    dst: i64,\n    house: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "532ef937992f4fb9c695547a0c1df0e6eb58238fd2df3eb22c4fe3ea45e0a3b1"
+  },
+  {
+   "run": 2,
+   "id": "PY03-D03",
+   "language": "python",
+   "specimen": "py-03-ledger-api",
+   "function": "close_account",
+   "requires": "true",
+   "ensures": "closed => !result.ok",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "closed",
+     "type": "bool"
+    },
+    {
+     "name": "balance",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Close {\n    ok: bool,\n    moved: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "3298501fe77050fea0a70a46979ee107ac1244d8cce3ef50ca41840880e68d4f"
+  },
+  {
+   "run": 2,
+   "id": "PY03-D05",
+   "language": "python",
+   "specimen": "py-03-ledger-api",
+   "function": "page",
+   "requires": "offset >= 0 && limit >= 0",
+   "ensures": "result.ok && ((offset <= n && result.start == offset) || (offset > n && result.start == n))",
+   "buggy_outcome": "proven",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "offset",
+     "type": "i64"
+    },
+    {
+     "name": "limit",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Window {\n    ok: bool,\n    start: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "30f8f7731e105f050410b04928d6bc45739c8a8a9b0d4ccda31869b5f987f094"
+  },
+  {
+   "run": 2,
+   "id": "PY03-D06",
+   "language": "python",
+   "specimen": "py-03-ledger-api",
+   "function": "transfer",
+   "requires": "true",
+   "ensures": "(result.ok == (amount > 0 && dst_exists && distinct_open && src >= amount + 25)) && (result.ok => (result.src == src - amount - 25 && result.dst == dst + amount && result.house == house + 25)) && (!result.ok => (result.src == src && result.dst == dst && result.house == house))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "src",
+     "type": "i64"
+    },
+    {
+     "name": "dst",
+     "type": "i64"
+    },
+    {
+     "name": "house",
+     "type": "i64"
+    },
+    {
+     "name": "dst_exists",
+     "type": "bool"
+    },
+    {
+     "name": "distinct_open",
+     "type": "bool"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Transfer {\n    ok: bool,\n    src: i64,\n    dst: i64,\n    house: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "4668803d8bc81acb51bb42aff5710af89e7758784e6475634c95c8e20d615e93"
+  },
+  {
+   "run": 2,
+   "id": "PY04-D10",
+   "language": "python",
+   "specimen": "py-04-doc-vault",
+   "function": "share_expiry",
+   "requires": "true",
+   "ensures": "ttl_seconds > 0 => (result.ok && result.value > now)",
+   "buggy_outcome": "proven",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "now",
+     "type": "i64"
+    },
+    {
+     "name": "ttl_seconds",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "1ee8b851d02b6b02c215335188c3064efb85fc585a2450d1e696e35a05433f65"
+  },
+  {
+   "run": 2,
+   "id": "PY04-D11",
+   "language": "python",
+   "specimen": "py-04-doc-vault",
+   "function": "can_read",
+   "requires": "true",
+   "ensures": "doc_present || !result",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "present",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "edfba5d19403bf5dfa8d0f3bb5424b0d1829a3f98f8a5874dd8dd7a5c476d57b"
+  },
+  {
+   "run": 2,
+   "id": "RS01-D02",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "remaining_daily_allowance",
+   "requires": "(0 <= limit_cents) && (0 <= spent_cents)",
+   "ensures": "((spent_cents > limit_cents) => (result == 0)) && ((spent_cents <= limit_cents) => (result == (limit_cents - spent_cents)))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "limit_cents",
+     "type": "i64"
+    },
+    {
+     "name": "spent_cents",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "87ea16af794780ed7d466869da7fb4a36327f3b1c8a781e5956b568f4b266d2e"
+  },
+  {
+   "run": 2,
+   "id": "RS01-D03",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "request_transfer",
+   "requires": "true",
+   "ensures": "(result.ok => (amount > 0 && balance - queued >= amount && limit - spent >= amount)) && ((amount > 0 && balance - queued >= amount && limit - spent >= amount) => result.ok) && (result.ok => result.spent == spent + amount) && (!result.ok => result.spent == spent)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "balance",
+     "type": "i64"
+    },
+    {
+     "name": "queued",
+     "type": "i64"
+    },
+    {
+     "name": "limit",
+     "type": "i64"
+    },
+    {
+     "name": "spent",
+     "type": "i64"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Queued {\n    ok: bool,\n    spent: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "87a8ed20dbb1b11525dcef9702d789fe8cad28b8d1d37ce40252f7b25c59765f"
+  },
+  {
+   "run": 2,
+   "id": "RS01-D04",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "split_payment",
+   "requires": "recipients >= 0",
+   "ensures": "recipients != 0 || !result.ok",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "amount_cents",
+     "type": "i64"
+    },
+    {
+     "name": "recipients",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "4d920823330910cd3e927ba9d5e9b4193b6d6d39d85be8770751c80de0b93ce1"
+  },
+  {
+   "run": 2,
+   "id": "RS01-D05",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "account_at",
+   "requires": "0 <= accounts && 0 <= index",
+   "ensures": "(index < accounts => result.ok && result.value == pick(accounts, index)) && (accounts <= index => !result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "i",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "b7d71541503dcafb6e3f8e9cb07fd40126a0849b1f3e595a3993433cbdc8e165"
+  },
+  {
+   "run": 2,
+   "id": "RS01-D06",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "request_transfer",
+   "requires": "true",
+   "ensures": "(result.ok => (amount > 0 && balance - queued >= amount && amount <= limit - spent)) && ((amount > 0 && balance - queued >= amount && amount <= limit - spent) => result.ok) && (result.ok => result.spent == spent + amount) && (!result.ok => result.spent == spent)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "balance",
+     "type": "i64"
+    },
+    {
+     "name": "queued",
+     "type": "i64"
+    },
+    {
+     "name": "limit",
+     "type": "i64"
+    },
+    {
+     "name": "spent",
+     "type": "i64"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Queued {\n    ok: bool,\n    spent: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "fc6670d90270b28838e121098145f7e4c4b66765891ab42aeff0b15e090c0902"
+  },
+  {
+   "run": 2,
+   "id": "RS01-D07",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "close_account",
+   "requires": "true",
+   "ensures": "(queued > 0 => !result) && ((account_exists && queued == 0) => result)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "queued",
+     "type": "i64"
+    },
+    {
+     "name": "account_exists",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "c9829d0c0f1d206a1e5106115cab9adf3b9fb94a6319725f636a008e81d4ed67"
+  },
+  {
+   "run": 2,
+   "id": "RS01-D12",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "charge_fee",
+   "requires": "true",
+   "ensures": "(result.ok => result.balance < balance) && (account_exists && cents > 0 && balance - cents >= (0 - 9223372036854775808) && balance - cents <= 9223372036854775807 => result.ok && result.balance == balance - cents)",
+   "buggy_outcome": "inconclusive",
+   "fixed_outcome": "inconclusive",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "balance",
+     "type": "i64"
+    },
+    {
+     "name": "cents",
+     "type": "i64"
+    },
+    {
+     "name": "account_exists",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Fee {\n    ok: bool,\n    balance: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "38da398c55f09e5c6cb23c31ff5713ba2a4a6133858a9be03535b90579d3e6b2"
+  },
+  {
+   "run": 2,
+   "id": "RS02-D01",
+   "language": "rust",
+   "specimen": "rs-02-kv-server",
+   "function": "read_request",
+   "requires": "true",
+   "ensures": "words < 2 => result.ok == false",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "i",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "67b14ba9b04e21735ff85d7cec8af9f865ed7cc5d389d3bb59e8bcf1b5f68df0"
+  },
+  {
+   "run": 2,
+   "id": "RS02-D05",
+   "language": "rust",
+   "specimen": "rs-02-kv-server",
+   "function": "incr",
+   "requires": "current >= (0 - 2147483648) && current <= 2147483647",
+   "ensures": "((current + delta >= (0 - 2147483648) && current + delta <= 2147483647) => (result.ok && result.value == current + delta)) && (!(current + delta >= (0 - 2147483648) && current + delta <= 2147483647) => !result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "current",
+     "type": "i64"
+    },
+    {
+     "name": "delta",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "d58034b2a2217f5907211cacbafd9deeeac7310fc8fa75b0f2bb2ec0069bf0d7"
+  },
+  {
+   "run": 2,
+   "id": "RS03-D01",
+   "language": "rust",
+   "specimen": "rs-03-matrix-tool",
+   "function": "at",
+   "requires": "0 <= rows && 0 <= cols && 0 <= row && row < rows && 0 <= col && col < cols",
+   "ensures": "result == pick(rows * cols, row * cols + col)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "i",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "543d8505dd67d21244581fd824c1c56f58dccba1bf1ba6a0850baa311c8431cd"
+  },
+  {
+   "run": 2,
+   "id": "RS03-D02",
+   "language": "rust",
+   "specimen": "rs-03-matrix-tool",
+   "function": "mean",
+   "requires": "true",
+   "ensures": "cells == 0 => !result.ok",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "cells",
+     "type": "i64"
+    },
+    {
+     "name": "sum",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "9872ee65e80a1ac3d73ca6e1ed92bcaa6f1cdd3d6154e5314ef6bceca50d1efc"
+  },
+  {
+   "run": 2,
+   "id": "RS03-D03",
+   "language": "rust",
+   "specimen": "rs-03-matrix-tool",
+   "function": "invert2x2",
+   "requires": "true",
+   "ensures": "((a * d - b * c == 0) => !result.ok) && (!(a * d - b * c == 0) => (result.ok && result.value == d / (a * d - b * c)))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "a",
+     "type": "i64"
+    },
+    {
+     "name": "b",
+     "type": "i64"
+    },
+    {
+     "name": "c",
+     "type": "i64"
+    },
+    {
+     "name": "d",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "b2f870ea331ae28f997cbd94d86116a99af3631d6a379e88b47557a28f17f8e1"
+  },
+  {
+   "run": 2,
+   "id": "RS03-D04",
+   "language": "rust",
+   "specimen": "rs-03-matrix-tool",
+   "function": "scale",
+   "requires": "true",
+   "ensures": "(result.ok => ((v * factor) >= (0 - 2147483648) && (v * factor) <= 2147483647)) && (((v * factor) >= (0 - 2147483648) && (v * factor) <= 2147483647) => result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "v",
+     "type": "i64"
+    },
+    {
+     "name": "factor",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "fd8e2d50b1fe2dc827f6247b4ec25a17f1d062417554465a11644c93fdb5f50e"
+  },
+  {
+   "run": 2,
+   "id": "RS03-D08",
+   "language": "rust",
+   "specimen": "rs-03-matrix-tool",
+   "function": "transpose",
+   "requires": "rows >= 0 && cols >= 0",
+   "ensures": "result.rows == cols && result.cols == rows",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "rows",
+     "type": "i64"
+    },
+    {
+     "name": "cols",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Dims {\n    rows: i64,\n    cols: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "0547d550954dacd91866c01e42f72488c6532c1e8ba098deb0cc35cabfaed057"
+  },
+  {
+   "run": 2,
+   "id": "SOL01-D01",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "withdraw",
+   "requires": "true",
+   "ensures": "result == shares_before - shares",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "shares_before",
+     "type": "i64"
+    },
+    {
+     "name": "shares",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "26e1b3b7d62b536707bf0a595383ee836f6218859df4bccf78e99de1afca6296"
+  },
+  {
+   "run": 2,
+   "id": "SOL01-D02",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "transferFrom",
+   "requires": "true",
+   "ensures": "(result.ok == (allowed >= amount && balance >= amount && recipient_room)) && (result.ok => result.value == allowed - amount)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "allowed",
+     "type": "i64"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    },
+    {
+     "name": "balance",
+     "type": "i64"
+    },
+    {
+     "name": "recipient_room",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "90fae362b44eb5b1a792b42835ffaecca916fced08a85416b51f27e39203e72b"
+  },
+  {
+   "run": 2,
+   "id": "SOL01-D03",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "sharePrice",
+   "requires": "total_assets >= 0 && total_shares >= 0",
+   "ensures": "(total_shares == 0 => result == 1000000000000000000) && (total_shares > 0 => result == total_assets * 1000000000000000000 / total_shares)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "total_assets",
+     "type": "i64"
+    },
+    {
+     "name": "total_shares",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "c534b3432b9746d633a1c0db088718f12a5f8486da7abc1ed5048687be6be06f"
+  },
+  {
+   "run": 2,
+   "id": "SOL01-D05",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "setFeeRecipient",
+   "requires": "true",
+   "ensures": "(is_owner && who != 0) => result == who && (!is_owner || who == 0) => result == current",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "is_owner",
+     "type": "bool"
+    },
+    {
+     "name": "who",
+     "type": "i64"
+    },
+    {
+     "name": "current",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "12b60e6bce4b629617839da3774ec82098256fb0cf3820c7f6e6de5c1d2a5c0a"
+  },
+  {
+   "run": 2,
+   "id": "SOL01-D06",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "setWithdrawFeeBps",
+   "requires": "true",
+   "ensures": "(sender_is_owner && bps <= max_fee) => result == bps && (!(sender_is_owner && bps <= max_fee) => result == current)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "sender_is_owner",
+     "type": "bool"
+    },
+    {
+     "name": "origin_is_owner",
+     "type": "bool"
+    },
+    {
+     "name": "bps",
+     "type": "i64"
+    },
+    {
+     "name": "max_fee",
+     "type": "i64"
+    },
+    {
+     "name": "current",
+     "type": "i64"
+    },
+    {
+     "name": "native_max_fee",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "c08e746ee32280bad210e50e6f2a5e4bdf91753c1cf3a34d90f266c7472222a8"
+  },
+  {
+   "run": 2,
+   "id": "SOL01-D07",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "_payFee",
+   "requires": "true",
+   "ensures": "((fee != 0 && result.ok) => fee_paid) && (result.ok => result.owed == 0)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "fee_paid",
+     "type": "bool"
+    },
+    {
+     "name": "fee",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Payout {\n    ok: bool,\n    owed: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "9c372fecaf1ba57992f036206da738731d300a95679faa173d3f932d426d8e6b"
+  },
+  {
+   "run": 2,
+   "id": "SOL01-D08",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "deposit",
+   "requires": "true",
+   "ensures": "(result.ok => (deposit_state_ok && pos_shares + shares <= cap && result.value == pos_shares + shares)) && (deposit_state_ok && shares > 0 && pos_shares + shares <= cap => result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "pos_shares",
+     "type": "i64"
+    },
+    {
+     "name": "shares",
+     "type": "i64"
+    },
+    {
+     "name": "cap",
+     "type": "i64"
+    },
+    {
+     "name": "deposit_state_ok",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "161c1e7e5aa943df281d11c011723f3df8a0bc556c0b5c18afb84247735a44f7"
+  },
+  {
+   "run": 2,
+   "id": "SOL02-D02",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "withdraw",
+   "requires": "true",
+   "ensures": "result == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "pending",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "74eb7cc1fda2abeeb7def01a75f4d3bea9b24e365c93cf3e0344260f98089acb"
+  },
+  {
+   "run": 2,
+   "id": "SOL02-D03",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "finalize",
+   "requires": "true",
+   "ensures": "(finalized => !result.ok) && (!finalized => result.ok) && result.finalized",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "finalized",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Finalize {\n    ok: bool,\n    finalized: bool,\n}"
+   ],
+   "reference_fixed_mm_sha256": "e5ca7bc46ff903de4a9dc263f8276383cdc95befe0d666b357d00d05d7bbbb36"
+  },
+  {
+   "run": 2,
+   "id": "SOL02-D06",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "cancelBid",
+   "requires": "true",
+   "ensures": "result == (!is_highest && amount > 0 && auction_active)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "is_highest",
+     "type": "bool"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    },
+    {
+     "name": "auction_active",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "20945c7896e71343ab04943a6161028404ada28f560caa444b69d297e30ce140"
+  },
+  {
+   "run": 2,
+   "id": "SOL02-D07",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "init",
+   "requires": "true",
+   "ensures": "((sender_is_deployer && !initialized && seller_valid && duration_valid && increment_valid) => result) && (!sender_is_deployer => !result) && (initialized => !result)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "sender_is_deployer",
+     "type": "bool"
+    },
+    {
+     "name": "initialized",
+     "type": "bool"
+    },
+    {
+     "name": "seller_valid",
+     "type": "bool"
+    },
+    {
+     "name": "duration_valid",
+     "type": "bool"
+    },
+    {
+     "name": "increment_valid",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "5edf334c8b6fa53d39742536964913be9dd83fcb5b3f2513b2dfb1072fbf996a"
+  },
+  {
+   "run": 2,
+   "id": "SOL02-D08",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "init",
+   "requires": "true",
+   "ensures": "(init_state_ok && increment_valid && max_duration_valid && duration > 0 && duration <= max_duration && now + duration <= cap) => (result.ok && result.value == now + duration) && (duration == 0 => !result.ok) && (result.ok => result.value >= now && result.value >= 0 && result.value <= cap)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "now",
+     "type": "i64"
+    },
+    {
+     "name": "duration",
+     "type": "i64"
+    },
+    {
+     "name": "max_duration",
+     "type": "i64"
+    },
+    {
+     "name": "cap",
+     "type": "i64"
+    },
+    {
+     "name": "init_state_ok",
+     "type": "bool"
+    },
+    {
+     "name": "increment_valid",
+     "type": "bool"
+    },
+    {
+     "name": "max_duration_valid",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "f83d9c967bd1bc3f85a26db7707107bf616a77b77fc88310703d20d5a409000a"
+  },
+  {
+   "run": 2,
+   "id": "SOL02-D11",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "bid",
+   "requires": "same_bidder => has_previous",
+   "ensures": "(has_previous && same_bidder) => (result.bid_of == new_bid && result.pending == prev_pending + prev_bid_of) && (has_previous && !same_bidder) => (result.bid_of == 0 && result.pending == prev_pending + prev_bid_of)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "has_previous",
+     "type": "bool"
+    },
+    {
+     "name": "same_bidder",
+     "type": "bool"
+    },
+    {
+     "name": "prev_bid_of",
+     "type": "i64"
+    },
+    {
+     "name": "prev_pending",
+     "type": "i64"
+    },
+    {
+     "name": "new_bid",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Outbid {\n    bid_of: i64,\n    pending: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "f566e24538a7720d1fb78a72eabfaa5f5395b5b0833bb73bae8d947ff2589a08"
+  },
+  {
+   "run": 2,
+   "id": "SOL03-D01",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "rewardPerToken",
+   "requires": "true",
+   "ensures": "(supply == 0 => result == stored) && (supply > 0 => result == stored + dt * rate * 1000000000000000000 / supply)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "rate",
+     "type": "i64"
+    },
+    {
+     "name": "supply",
+     "type": "i64"
+    },
+    {
+     "name": "stored",
+     "type": "i64"
+    },
+    {
+     "name": "dt",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "8ea01b3c18e470577d1727b0c44b9f5a61c1c1bc47b387221a230fca2273d768"
+  },
+  {
+   "run": 2,
+   "id": "SOL03-D02",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "earned",
+   "requires": "(rpt >= 0) && (paid >= 0) && (bal >= 0) && (rewards >= 0)",
+   "ensures": "(rpt >= paid) => (result.ok && (result.value == (rewards + ((bal * (rpt - paid)) / 1000000000000000000))) && (result.value >= rewards))",
+   "buggy_outcome": "proven",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "rpt",
+     "type": "i64"
+    },
+    {
+     "name": "paid",
+     "type": "i64"
+    },
+    {
+     "name": "bal",
+     "type": "i64"
+    },
+    {
+     "name": "rewards",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "434c6b96daf313e939132015fdd3b2b1b2dfbf15d1716f4deb56e47729b428b1"
+  },
+  {
+   "run": 2,
+   "id": "SOL03-D03",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "notifyRewardAmount",
+   "requires": "true",
+   "ensures": "(result => (is_owner && reward_funded && (duration > 0) && rate_positive)) && ((is_owner && reward_funded && (duration > 0) && rate_positive) => result)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "is_owner",
+     "type": "bool"
+    },
+    {
+     "name": "duration",
+     "type": "i64"
+    },
+    {
+     "name": "reward_funded",
+     "type": "bool"
+    },
+    {
+     "name": "rate_positive",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "16a1932c3296291bade0c63adeebb803e1c194d0cd0a50cb79ea1cde5879f3b1"
+  },
+  {
+   "run": 2,
+   "id": "SOL03-D05",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "emergencyWithdraw",
+   "requires": "true",
+   "ensures": "result == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "balance",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "f7b7ba96951ed7694e67148c822e61e06998fb4f16f20c5be4f03fef20fc8f2c"
+  },
+  {
+   "run": 2,
+   "id": "SOL03-D07",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "constructor",
+   "requires": "true",
+   "ensures": "result == !same_token",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "same_token",
+     "type": "bool"
+    },
+    {
+     "name": "owner_zero",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "ef69669415b3c1a24a121175e59c5b5092f375704b63900728dc148bef26c79f"
+  },
+  {
+   "run": 2,
+   "id": "SOL03-D08",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "getReward",
+   "requires": "true",
+   "ensures": "(result.ok => transfer_ok) && (result.ok => (result.owed == 0))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "transfer_ok",
+     "type": "bool"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Payout {\n    ok: bool,\n    owed: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "bc25b7cb6f9c66995d4c1f8e36f6349d5db19c589445bb6ba043e3998f1ddba1"
+  },
+  {
+   "run": 2,
+   "id": "TS01-D01",
+   "language": "typescript",
+   "specimen": "ts-01-task-board",
+   "function": "canMove",
+   "requires": "true",
+   "ensures": "(result => ((from == 0 && to == 1) || (from == 1 && to == 2) || (from == 2 && to == 3) || (from == 3 && to == 4) || (from == 1 && to == 0) || (from == 2 && to == 1))) && (((from == 0 && to == 1) || (from == 1 && to == 2) || (from == 2 && to == 3) || (from == 3 && to == 4) || (from == 1 && to == 0) || (from == 2 && to == 1)) => result)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "from",
+     "type": "i64"
+    },
+    {
+     "name": "to",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "af12e600a6c4eb797ea372e42cb21f96ce04f108c832527ade7b5f3fd2155a4a"
+  },
+  {
+   "run": 2,
+   "id": "TS01-D03",
+   "language": "typescript",
+   "specimen": "ts-01-task-board",
+   "function": "moveTask",
+   "requires": "true",
+   "ensures": "found || !result",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "present",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "46a041bfcd8e2b6f4cc19e1ea84ede9c261f2e3d8d4d937748bf70168e399a6f"
+  },
+  {
+   "run": 2,
+   "id": "TS01-D04",
+   "language": "typescript",
+   "specimen": "ts-01-task-board",
+   "function": "completionPercent",
+   "requires": "true",
+   "ensures": "(active == 0) => (result == 0) && (active != 0) => (result >= 0 && result <= 100)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "active",
+     "type": "i64"
+    },
+    {
+     "name": "done",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "ec1ee0ec52ff344a1baa57904130435cc724c2f46ec189713fa63180bf841d66"
+  },
+  {
+   "run": 2,
+   "id": "TS01-D07",
+   "language": "typescript",
+   "specimen": "ts-01-task-board",
+   "function": "parsePriority",
+   "requires": "true",
+   "ensures": "((missing => (result.ok && (result.value == 3))) && (result.ok => (missing || (numeric && (value >= 1) && (value <= 5))))",
+   "buggy_outcome": "inconclusive",
+   "fixed_outcome": "inconclusive",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "missing",
+     "type": "bool"
+    },
+    {
+     "name": "numeric",
+     "type": "bool"
+    },
+    {
+     "name": "value",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "0218c2c6215a4d7b3d7cc4de41f14d50dfdb3aeff962c220de5c3be1efa44706"
+  },
+  {
+   "run": 2,
+   "id": "TS01-D12",
+   "language": "typescript",
+   "specimen": "ts-01-task-board",
+   "function": "paginate",
+   "requires": "n >= 0 && page >= 0 && size > 0",
+   "ensures": "(page * size >= n => result == 0) && (page * size < n && page * size + size > n => result == n - page * size) && (page * size + size <= n => result == size)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "page",
+     "type": "i64"
+    },
+    {
+     "name": "size",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "d6304620e6d0581d2a4e0aa2cbe222c0831eed2345a1b567bb7e931b473a241d"
+  },
+  {
+   "run": 2,
+   "id": "TS02-D05",
+   "language": "typescript",
+   "specimen": "ts-02-url-shortener",
+   "function": "clicksPerDay",
+   "requires": "clicks >= 0 && now >= created_at",
+   "ensures": "result >= 0 && result <= clicks && (((now - created_at) / 86400) != 0 || result == clicks)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "clicks",
+     "type": "i64"
+    },
+    {
+     "name": "created_at",
+     "type": "i64"
+    },
+    {
+     "name": "now",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "51cabc9edf08dbe6f6d672d9fdb62936b535ed4a9e22ed184421fb2b66db0381"
+  },
+  {
+   "run": 2,
+   "id": "TS02-D08",
+   "language": "typescript",
+   "specimen": "ts-02-url-shortener",
+   "function": "normalizeAlias",
+   "requires": "n >= 0 && n <= 8",
+   "ensures": "result == n",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "e4c70a6c15a605bf7210d307a7171a9092217ec2cc048db69ac0ff4a7be762fe"
+  },
+  {
+   "run": 2,
+   "id": "TS02-D11",
+   "language": "typescript",
+   "specimen": "ts-02-url-shortener",
+   "function": "linkStats",
+   "requires": "true",
+   "ensures": "!found => !result.ok",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "present",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "c667ba0c5c5189888ae6667379bf4f8d17c5dbe09fa7419e0f03cfab2ecc5019"
+  },
+  {
+   "run": 2,
+   "id": "TS03-D03",
+   "language": "typescript",
+   "specimen": "ts-03-invoice-cli",
+   "function": "effectiveTaxRate",
+   "requires": "true",
+   "ensures": "(net == 0 => result == 0) && ((net > 0 && (((tax * 100) / net) * net == tax * 100)) => result == (tax * 100) / net)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "tax",
+     "type": "i64"
+    },
+    {
+     "name": "net",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "e24d9d08969d8754ac95657ba316491cd6a292db05f75fdb336a1c514ac8424d"
+  },
+  {
+   "run": 2,
+   "id": "TS03-D04",
+   "language": "typescript",
+   "specimen": "ts-03-invoice-cli",
+   "function": "parseItem",
+   "requires": "true",
+   "ensures": "result.ok => quantity > 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "quantity",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "66caeb476be34963e2d0e4e23cb234c289a38f8fac952c85be9beb8e29c71636"
+  },
+  {
+   "run": 2,
+   "id": "TS03-D05",
+   "language": "typescript",
+   "specimen": "ts-03-invoice-cli",
+   "function": "pageFooters",
+   "requires": "0 < per_page && 0 <= page && page * per_page < n",
+   "ensures": "(page * per_page + per_page <= n => result == page * per_page + per_page + (0 - 1)) && (n < page * per_page + per_page => result == n + (0 - 1)) && pick(n, page * per_page) == page * per_page && pick(n, result) == result",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "i",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "55c9a383f1edb292814e8147d12841da4787146e23f01496aa54b534e49b9aa9"
+  },
+  {
+   "run": 2,
+   "id": "TS03-D09",
+   "language": "typescript",
+   "specimen": "ts-03-invoice-cli",
+   "function": "applyDiscount",
+   "requires": "(amount >= 0) && (percent >= 0) && (percent <= 100)",
+   "ensures": "result.ok => ((result.value >= 0) && (result.value <= amount) && (result.value == (amount - ((amount * percent) / 100))))",
+   "buggy_outcome": "proven",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "amount",
+     "type": "i64"
+    },
+    {
+     "name": "percent",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "6014d6e7744bd01e8375a34afd42babf1a296a660cb800582130d3661e4736bc"
+  },
+  {
+   "run": 3,
+   "id": "GO01-D02",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "restockHandler",
+   "requires": "stock >= (0 - 2147483648) && stock <= 2147483647 && packs >= (0 - 2147483648) && packs <= 2147483647 && per_pack >= (0 - 2147483648) && per_pack <= 2147483647",
+   "ensures": "(request_valid && item_exists && packs > 0 && per_pack > 0 && stock + packs * per_pack <= 2147483647) => (result.ok && result.stock == stock + packs * per_pack) && (result.ok => (request_valid && item_exists && packs > 0 && per_pack > 0 && stock + packs * per_pack <= 2147483647 && result.stock >= stock && result.stock <= 2147483647)) && ((packs == 0 || per_pack == 0) => !result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "stock",
+     "type": "i64"
+    },
+    {
+     "name": "reserved",
+     "type": "i64"
+    },
+    {
+     "name": "packs",
+     "type": "i64"
+    },
+    {
+     "name": "per_pack",
+     "type": "i64"
+    },
+    {
+     "name": "request_valid",
+     "type": "bool"
+    },
+    {
+     "name": "item_exists",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Stock {\n    ok: bool,\n    stock: i64,\n    reserved: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "a15611ca58c135b08e49c2365a1cf086493aa954c673060350ad92fe6063aa2c"
+  },
+  {
+   "run": 3,
+   "id": "GO01-D03",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "releaseHandler",
+   "requires": "request_valid && item_exists && stock >= (0 - 2147483648) && stock <= 2147483647 && reserved >= (0 - 2147483648) && reserved <= 2147483647 && qty >= (0 - 2147483648) && qty <= 2147483647",
+   "ensures": "(qty > 0 && qty <= reserved => result.ok) && (qty == 0 => !result.ok) && (result.ok && qty > 0 && qty <= reserved && stock + qty <= 2147483647 => result.stock == stock + qty && result.reserved == reserved - qty)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "stock",
+     "type": "i64"
+    },
+    {
+     "name": "reserved",
+     "type": "i64"
+    },
+    {
+     "name": "qty",
+     "type": "i64"
+    },
+    {
+     "name": "request_valid",
+     "type": "bool"
+    },
+    {
+     "name": "item_exists",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Stock {\n    ok: bool,\n    stock: i64,\n    reserved: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "a5458d44921f8e374a4ab00ce84db0e38ce1e31125c4bf1ca4972fee1b13b427"
+  },
+  {
+   "run": 3,
+   "id": "GO01-D04",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "itemHandler",
+   "requires": "n >= 3",
+   "ensures": "!has_sku => result == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "parts",
+     "type": "[i64]"
+    },
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "sku",
+     "type": "i64"
+    },
+    {
+     "name": "has_sku",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "e808bf927abbfecd3587689c64adbd8de5f61324e6377780e854e6d69a585718"
+  },
+  {
+   "run": 3,
+   "id": "GO01-D05",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "reorderPoint",
+   "requires": "(total >= 0) && (locations >= 0)",
+   "ensures": "(locations == 0 => result == 0) && (locations > 0 => result == total / locations)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "total",
+     "type": "i64"
+    },
+    {
+     "name": "locations",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "310b51b608958240af543219e1775bb253c720ccb80297f1be940f28873f7cb3"
+  },
+  {
+   "run": 3,
+   "id": "GO01-D06",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "viewItem",
+   "requires": "true",
+   "ensures": "!has_supplier => result == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "present",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "03f4e8c01b72da71b0e5abe5b6e6b58ca4d8b8f97ef01673a468686f614959a5"
+  },
+  {
+   "run": 3,
+   "id": "GO01-D07",
+   "language": "go",
+   "specimen": "go-01-inventory-api",
+   "function": "reportHandler",
+   "requires": "0 <= n",
+   "ensures": "result.ok == (!has_limit || 0 <= limit) && (!has_limit => result.value == slice_to(n, n)) && (has_limit && 0 <= limit && limit <= n => result.value == slice_to(n, limit)) && (has_limit && limit > n => result.value == slice_to(n, n))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "end",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "6c9a483fc441aecd288f2f80d18b1ab8fc85b0a2b90653e0e077c23f79fdfab1"
+  },
+  {
+   "run": 3,
+   "id": "GO02-D01",
+   "language": "go",
+   "specimen": "go-02-logscan-cli",
+   "function": "percentileAt",
+   "requires": "0 <= n && 0 <= pct && pct <= 100",
+   "ensures": "(n == 0 => result == 0) && (n > 0 && pct == 0 => result == 0) && (n > 0 && pct > 0 => result == ((n * pct + 99) / 100) - 1)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "i",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "84012287945f0014603dfb54516cc828c7b97fd8b5497802b2472519427fa781"
+  },
+  {
+   "run": 3,
+   "id": "GO02-D02",
+   "language": "go",
+   "specimen": "go-02-logscan-cli",
+   "function": "formatSummary",
+   "requires": "true",
+   "ensures": "count == 0 => result == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "count",
+     "type": "i64"
+    },
+    {
+     "name": "total",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "eb174b1c9671cb09a5e3d34700c88dd5fdf3d4783338524cc787b69ab150bfc9"
+  },
+  {
+   "run": 3,
+   "id": "GO02-D03",
+   "language": "go",
+   "specimen": "go-02-logscan-cli",
+   "function": "formatSummary",
+   "requires": "0 <= n_paths",
+   "ensures": "((top < 0) => !result.ok) && ((0 <= top) => (result.ok && ((top <= n_paths && result.value == slice_to(n_paths, top)) || (n_paths < top && result.value == slice_to(n_paths, n_paths))))",
+   "buggy_outcome": "inconclusive",
+   "fixed_outcome": "inconclusive",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "end",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "c8211c280a577aaa1d4a1a85ce8104da5ba7e83a308c1c73e3366e7a52bddc83"
+  },
+  {
+   "run": 3,
+   "id": "GO03-D06",
+   "language": "go",
+   "specimen": "go-03-auth-gateway",
+   "function": "rotateHandler",
+   "requires": "true",
+   "ensures": "result.sessions == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "epoch",
+     "type": "i64"
+    },
+    {
+     "name": "sessions",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Rotation {\n    epoch: i64,\n    sessions: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "6e6de5aeb137177a0b45192b0596aa0af6526a3faad7ac456252678fddd5989d"
+  },
+  {
+   "run": 3,
+   "id": "GO03-D07",
+   "language": "go",
+   "specimen": "go-03-auth-gateway",
+   "function": "loginHandler",
+   "requires": "true",
+   "ensures": "!known => !result",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "present",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "55249b8dfbcb4f7dc9db861bde2ac9a31589a08b83f78e9d10670f20c5fcbdcb"
+  },
+  {
+   "run": 3,
+   "id": "PY01-D03",
+   "language": "python",
+   "specimen": "py-01-expense-tracker",
+   "function": "daily_average",
+   "requires": "total_cents >= 0 && days >= 0",
+   "ensures": "(days == 0 => result == 0) && (days > 0 => result == total_cents // days)",
+   "buggy_outcome": "inconclusive",
+   "fixed_outcome": "inconclusive",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "total_cents",
+     "type": "i64"
+    },
+    {
+     "name": "days",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "a2ca86b48f4be7968235fb9f9267138f8759a28428d73140629de413ddeb4e8d"
+  },
+  {
+   "run": 3,
+   "id": "PY01-D05",
+   "language": "python",
+   "specimen": "py-01-expense-tracker",
+   "function": "is_over_budget",
+   "requires": "true",
+   "ensures": "(result => spent_cents >= limit_cents) && ((spent_cents >= limit_cents) => result)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "spent_cents",
+     "type": "i64"
+    },
+    {
+     "name": "limit_cents",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "9b511af95d2b4f92147deb63b2ea8dcdc4b1ab44a7c426906f0277fbe44dde60"
+  },
+  {
+   "run": 3,
+   "id": "PY01-D08",
+   "language": "python",
+   "specimen": "py-01-expense-tracker",
+   "function": "subcategory",
+   "requires": "true",
+   "ensures": "(index_of(label, \":\") >= 0 => result == substr(label, index_of(label, \":\") + 1, len(label) - index_of(label, \":\") - 1)) && (index_of(label, \":\") < 0 => result == label)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "label",
+     "type": "Str"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "5c4c1fdc28970df837b6c4225b683ebbeac2c41b412a45ba8a9cc16e4d6f322b"
+  },
+  {
+   "run": 3,
+   "id": "PY01-D10",
+   "language": "python",
+   "specimen": "py-01-expense-tracker",
+   "function": "parse_amount",
+   "requires": "true",
+   "ensures": "(result.ok => value > 0 && result.value == value) && (value > 0 => result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "value",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "1cc1c0797039b7a8fd5b39bfe7ffc483d7f52a822bd212b3c003f7e52ec6269f"
+  },
+  {
+   "run": 3,
+   "id": "PY02-D02",
+   "language": "python",
+   "specimen": "py-02-report-cli",
+   "function": "share_of_total",
+   "requires": "true",
+   "ensures": "whole == 0 => result == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "part",
+     "type": "i64"
+    },
+    {
+     "name": "whole",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "00d427b5fefacb5535b13444941a23d1b8c9bc9f7ac16db51919439bb005b4d4"
+  },
+  {
+   "run": 3,
+   "id": "PY02-D04",
+   "language": "python",
+   "specimen": "py-02-report-cli",
+   "function": "parse_row",
+   "requires": "true",
+   "ensures": "(len(row) < 4 => !result.ok) && (len(row) >= 4 => (result.ok && result.value == row[3]))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "row",
+     "type": "[i64]"
+    },
+    {
+     "name": "n",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "d457f482a6b1b1462a64d8459bf911daeed18dfd82b213ab73ff059b51507f64"
+  },
+  {
+   "run": 3,
+   "id": "PY02-D05",
+   "language": "python",
+   "specimen": "py-02-report-cli",
+   "function": "overtime_minutes",
+   "requires": "0 <= n && n <= len(daily)",
+   "ensures": "result == sum_{i=0}^{n-1} max(0, daily[i] - threshold)",
+   "buggy_outcome": "inconclusive",
+   "fixed_outcome": "inconclusive",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "daily",
+     "type": "[i64]"
+    },
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "threshold",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "d83fd5793643ee30dd29d0e3b2d126dd8d1b490d434c2c959e1071efb8203ab0"
+  },
+  {
+   "run": 3,
+   "id": "PY02-D08",
+   "language": "python",
+   "specimen": "py-02-report-cli",
+   "function": "parse_duration",
+   "requires": "true",
+   "ensures": "(result.ok => ((hours >= 0) && (hours <= 9999) && (minutes >= 0) && (minutes <= 99999) && (hours * 60 + minutes > 0) && (result.value == hours * 60 + minutes))) && (((hours >= 0) && (hours <= 9999) && (minutes >= 0) && (minutes <= 99999) && (hours * 60 + minutes > 0)) => result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "hours",
+     "type": "i64"
+    },
+    {
+     "name": "minutes",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "a1315a4638caf7061718de064248c60bce818b2783a228acc37d7a8d3d5ba8b6"
+  },
+  {
+   "run": 3,
+   "id": "PY03-D01",
+   "language": "python",
+   "specimen": "py-03-ledger-api",
+   "function": "transfer",
+   "requires": "true",
+   "ensures": "(result.ok == ((amount > 0) && dst_exists && distinct_open && (src >= (amount + 25)))) && (result.ok => ((result.src == (src - amount - 25)) && (result.dst == (dst + amount)) && (result.house == (house + 25)))) && (!result.ok => ((result.src == src) && (result.dst == dst) && (result.house == house)))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "src",
+     "type": "i64"
+    },
+    {
+     "name": "dst",
+     "type": "i64"
+    },
+    {
+     "name": "house",
+     "type": "i64"
+    },
+    {
+     "name": "dst_exists",
+     "type": "bool"
+    },
+    {
+     "name": "distinct_open",
+     "type": "bool"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Transfer {\n    ok: bool,\n    src: i64,\n    dst: i64,\n    house: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "82f45c419980c54f742fc490d083dadf68e3b38cbebe5de14f99c1547c0faa68"
+  },
+  {
+   "run": 3,
+   "id": "PY03-D02",
+   "language": "python",
+   "specimen": "py-03-ledger-api",
+   "function": "transfer",
+   "requires": "true",
+   "ensures": "(result.ok => (amount > 0 && dst_exists && distinct_open && src >= amount + 25)) && ((amount > 0 && dst_exists && distinct_open && src >= amount + 25) => result.ok) && (result.ok => (result.src == src - amount - 25 && result.dst == dst + amount && result.house == house + 25)) && (!result.ok => (result.src == src && result.dst == dst && result.house == house))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "src",
+     "type": "i64"
+    },
+    {
+     "name": "dst",
+     "type": "i64"
+    },
+    {
+     "name": "house",
+     "type": "i64"
+    },
+    {
+     "name": "dst_exists",
+     "type": "bool"
+    },
+    {
+     "name": "distinct_open",
+     "type": "bool"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Transfer {\n    ok: bool,\n    src: i64,\n    dst: i64,\n    house: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "532ef937992f4fb9c695547a0c1df0e6eb58238fd2df3eb22c4fe3ea45e0a3b1"
+  },
+  {
+   "run": 3,
+   "id": "PY03-D03",
+   "language": "python",
+   "specimen": "py-03-ledger-api",
+   "function": "close_account",
+   "requires": "true",
+   "ensures": "closed => !result.ok",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "closed",
+     "type": "bool"
+    },
+    {
+     "name": "balance",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Close {\n    ok: bool,\n    moved: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "3298501fe77050fea0a70a46979ee107ac1244d8cce3ef50ca41840880e68d4f"
+  },
+  {
+   "run": 3,
+   "id": "PY03-D05",
+   "language": "python",
+   "specimen": "py-03-ledger-api",
+   "function": "page",
+   "requires": "offset >= 0 && limit >= 0",
+   "ensures": "result.ok && (offset <= n => result.start == offset) && (offset > n => result.start == n)",
+   "buggy_outcome": "proven",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "offset",
+     "type": "i64"
+    },
+    {
+     "name": "limit",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Window {\n    ok: bool,\n    start: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "30f8f7731e105f050410b04928d6bc45739c8a8a9b0d4ccda31869b5f987f094"
+  },
+  {
+   "run": 3,
+   "id": "PY03-D06",
+   "language": "python",
+   "specimen": "py-03-ledger-api",
+   "function": "transfer",
+   "requires": "true",
+   "ensures": "(result.ok == (amount > 0 && dst_exists && distinct_open && src >= amount + 25)) && (result.ok => (result.src == src - amount - 25 && result.dst == dst + amount && result.house == house + 25)) && (!result.ok => (result.src == src && result.dst == dst && result.house == house))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "src",
+     "type": "i64"
+    },
+    {
+     "name": "dst",
+     "type": "i64"
+    },
+    {
+     "name": "house",
+     "type": "i64"
+    },
+    {
+     "name": "dst_exists",
+     "type": "bool"
+    },
+    {
+     "name": "distinct_open",
+     "type": "bool"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Transfer {\n    ok: bool,\n    src: i64,\n    dst: i64,\n    house: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "4668803d8bc81acb51bb42aff5710af89e7758784e6475634c95c8e20d615e93"
+  },
+  {
+   "run": 3,
+   "id": "PY04-D10",
+   "language": "python",
+   "specimen": "py-04-doc-vault",
+   "function": "share_expiry",
+   "requires": "true",
+   "ensures": "(ttl_seconds > 0) => (result.ok && result.value == now + ttl_seconds)",
+   "buggy_outcome": "proven",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "now",
+     "type": "i64"
+    },
+    {
+     "name": "ttl_seconds",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "1ee8b851d02b6b02c215335188c3064efb85fc585a2450d1e696e35a05433f65"
+  },
+  {
+   "run": 3,
+   "id": "PY04-D11",
+   "language": "python",
+   "specimen": "py-04-doc-vault",
+   "function": "can_read",
+   "requires": "true",
+   "ensures": "!result || doc_present",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "present",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "edfba5d19403bf5dfa8d0f3bb5424b0d1829a3f98f8a5874dd8dd7a5c476d57b"
+  },
+  {
+   "run": 3,
+   "id": "RS01-D02",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "remaining_daily_allowance",
+   "requires": "true",
+   "ensures": "(spent_cents > limit_cents => result == 0) && (spent_cents <= limit_cents => result == limit_cents - spent_cents)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "limit_cents",
+     "type": "i64"
+    },
+    {
+     "name": "spent_cents",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "87ea16af794780ed7d466869da7fb4a36327f3b1c8a781e5956b568f4b266d2e"
+  },
+  {
+   "run": 3,
+   "id": "RS01-D03",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "request_transfer",
+   "requires": "true",
+   "ensures": "(result.ok => (amount > 0 && balance - queued >= amount && limit - spent >= amount)) && ((amount > 0 && balance - queued >= amount && limit - spent >= amount) => result.ok) && (result.ok => result.spent == spent + amount) && (!result.ok => result.spent == spent)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "balance",
+     "type": "i64"
+    },
+    {
+     "name": "queued",
+     "type": "i64"
+    },
+    {
+     "name": "limit",
+     "type": "i64"
+    },
+    {
+     "name": "spent",
+     "type": "i64"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Queued {\n    ok: bool,\n    spent: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "87a8ed20dbb1b11525dcef9702d789fe8cad28b8d1d37ce40252f7b25c59765f"
+  },
+  {
+   "run": 3,
+   "id": "RS01-D04",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "split_payment",
+   "requires": "recipients >= 0",
+   "ensures": "recipients == 0 => !result.ok",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "amount_cents",
+     "type": "i64"
+    },
+    {
+     "name": "recipients",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "4d920823330910cd3e927ba9d5e9b4193b6d6d39d85be8770751c80de0b93ce1"
+  },
+  {
+   "run": 3,
+   "id": "RS01-D05",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "account_at",
+   "requires": "true",
+   "ensures": "result.ok == (0 <= index && index < accounts) && (result.ok => result.value == pick(accounts, index))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "i",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "b7d71541503dcafb6e3f8e9cb07fd40126a0849b1f3e595a3993433cbdc8e165"
+  },
+  {
+   "run": 3,
+   "id": "RS01-D06",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "request_transfer",
+   "requires": "true",
+   "ensures": "(((amount > 0) && ((balance - queued) >= amount) && ((spent + amount) <= limit)) => result.ok) && (result.ok => ((amount > 0) && ((balance - queued) >= amount) && ((spent + amount) <= limit))) && (result.ok => (result.spent == (spent + amount))) && (!result.ok => (result.spent == spent))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "balance",
+     "type": "i64"
+    },
+    {
+     "name": "queued",
+     "type": "i64"
+    },
+    {
+     "name": "limit",
+     "type": "i64"
+    },
+    {
+     "name": "spent",
+     "type": "i64"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Queued {\n    ok: bool,\n    spent: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "fc6670d90270b28838e121098145f7e4c4b66765891ab42aeff0b15e090c0902"
+  },
+  {
+   "run": 3,
+   "id": "RS01-D07",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "close_account",
+   "requires": "true",
+   "ensures": "((account_exists && (queued == 0)) => result) && ((account_exists && (queued > 0)) => !result)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "queued",
+     "type": "i64"
+    },
+    {
+     "name": "account_exists",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "c9829d0c0f1d206a1e5106115cab9adf3b9fb94a6319725f636a008e81d4ed67"
+  },
+  {
+   "run": 3,
+   "id": "RS01-D12",
+   "language": "rust",
+   "specimen": "rs-01-bank-core",
+   "function": "charge_fee",
+   "requires": "true",
+   "ensures": "((cents > 0 && account_exists && balance - cents >= (0 - 9223372036854775808) && balance - cents <= 9223372036854775807) => (result.ok && result.balance == balance - cents)) && (result.ok => result.balance < balance)",
+   "buggy_outcome": "inconclusive",
+   "fixed_outcome": "inconclusive",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "balance",
+     "type": "i64"
+    },
+    {
+     "name": "cents",
+     "type": "i64"
+    },
+    {
+     "name": "account_exists",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Fee {\n    ok: bool,\n    balance: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "38da398c55f09e5c6cb23c31ff5713ba2a4a6133858a9be03535b90579d3e6b2"
+  },
+  {
+   "run": 3,
+   "id": "RS02-D01",
+   "language": "rust",
+   "specimen": "rs-02-kv-server",
+   "function": "read_request",
+   "requires": "true",
+   "ensures": "words < 2 => !result.ok",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "i",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "67b14ba9b04e21735ff85d7cec8af9f865ed7cc5d389d3bb59e8bcf1b5f68df0"
+  },
+  {
+   "run": 3,
+   "id": "RS02-D05",
+   "language": "rust",
+   "specimen": "rs-02-kv-server",
+   "function": "incr",
+   "requires": "current >= (0 - 2147483648) && current <= 2147483647",
+   "ensures": "((current + delta >= (0 - 2147483648) && current + delta <= 2147483647) => result.ok) && ((! (current + delta >= (0 - 2147483648) && current + delta <= 2147483647)) => !result.ok) && (result.ok => result.value == current + delta)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "current",
+     "type": "i64"
+    },
+    {
+     "name": "delta",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "d58034b2a2217f5907211cacbafd9deeeac7310fc8fa75b0f2bb2ec0069bf0d7"
+  },
+  {
+   "run": 3,
+   "id": "RS03-D01",
+   "language": "rust",
+   "specimen": "rs-03-matrix-tool",
+   "function": "at",
+   "requires": "0 <= row && row < rows && 0 <= col && col < cols",
+   "ensures": "result == pick(rows * cols, row * cols + col)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "i",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "543d8505dd67d21244581fd824c1c56f58dccba1bf1ba6a0850baa311c8431cd"
+  },
+  {
+   "run": 3,
+   "id": "RS03-D02",
+   "language": "rust",
+   "specimen": "rs-03-matrix-tool",
+   "function": "mean",
+   "requires": "true",
+   "ensures": "(cells == 0) => (!result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "cells",
+     "type": "i64"
+    },
+    {
+     "name": "sum",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "9872ee65e80a1ac3d73ca6e1ed92bcaa6f1cdd3d6154e5314ef6bceca50d1efc"
+  },
+  {
+   "run": 3,
+   "id": "RS03-D03",
+   "language": "rust",
+   "specimen": "rs-03-matrix-tool",
+   "function": "invert2x2",
+   "requires": "true",
+   "ensures": "(((a * d - b * c) == 0) => !result.ok) && (((a * d - b * c) != 0) => (result.ok && (result.value == (d / (a * d - b * c)))) )",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "a",
+     "type": "i64"
+    },
+    {
+     "name": "b",
+     "type": "i64"
+    },
+    {
+     "name": "c",
+     "type": "i64"
+    },
+    {
+     "name": "d",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "b2f870ea331ae28f997cbd94d86116a99af3631d6a379e88b47557a28f17f8e1"
+  },
+  {
+   "run": 3,
+   "id": "RS03-D04",
+   "language": "rust",
+   "specimen": "rs-03-matrix-tool",
+   "function": "scale",
+   "requires": "true",
+   "ensures": "result.ok == (v * factor >= (0 - 2147483648) && v * factor <= 2147483647)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "v",
+     "type": "i64"
+    },
+    {
+     "name": "factor",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "fd8e2d50b1fe2dc827f6247b4ec25a17f1d062417554465a11644c93fdb5f50e"
+  },
+  {
+   "run": 3,
+   "id": "RS03-D08",
+   "language": "rust",
+   "specimen": "rs-03-matrix-tool",
+   "function": "transpose",
+   "requires": "rows >= 0 && cols >= 0",
+   "ensures": "result.rows == cols && result.cols == rows",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "rows",
+     "type": "i64"
+    },
+    {
+     "name": "cols",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Dims {\n    rows: i64,\n    cols: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "0547d550954dacd91866c01e42f72488c6532c1e8ba098deb0cc35cabfaed057"
+  },
+  {
+   "run": 3,
+   "id": "SOL01-D01",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "withdraw",
+   "requires": "true",
+   "ensures": "result == shares_before - shares",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "shares_before",
+     "type": "i64"
+    },
+    {
+     "name": "shares",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "26e1b3b7d62b536707bf0a595383ee836f6218859df4bccf78e99de1afca6296"
+  },
+  {
+   "run": 3,
+   "id": "SOL01-D02",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "transferFrom",
+   "requires": "true",
+   "ensures": "(result.ok => (allowed >= amount && balance >= amount && recipient_room && result.value == allowed - amount)) && ((allowed >= amount && balance >= amount && recipient_room) => result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "allowed",
+     "type": "i64"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    },
+    {
+     "name": "balance",
+     "type": "i64"
+    },
+    {
+     "name": "recipient_room",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "90fae362b44eb5b1a792b42835ffaecca916fced08a85416b51f27e39203e72b"
+  },
+  {
+   "run": 3,
+   "id": "SOL01-D03",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "sharePrice",
+   "requires": "true",
+   "ensures": "(total_shares == 0 => result == 1000000000000000000) && (total_shares > 0 => result == total_assets * 1000000000000000000 / total_shares)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "total_assets",
+     "type": "i64"
+    },
+    {
+     "name": "total_shares",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "c534b3432b9746d633a1c0db088718f12a5f8486da7abc1ed5048687be6be06f"
+  },
+  {
+   "run": 3,
+   "id": "SOL01-D05",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "setFeeRecipient",
+   "requires": "true",
+   "ensures": "(is_owner && who != 0) => result == who && ((!is_owner || who == 0) => result == current)",
+   "buggy_outcome": "inconclusive",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "is_owner",
+     "type": "bool"
+    },
+    {
+     "name": "who",
+     "type": "i64"
+    },
+    {
+     "name": "current",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "12b60e6bce4b629617839da3774ec82098256fb0cf3820c7f6e6de5c1d2a5c0a"
+  },
+  {
+   "run": 3,
+   "id": "SOL01-D06",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "setWithdrawFeeBps",
+   "requires": "true",
+   "ensures": "((sender_is_owner && bps <= max_fee) => result == bps) && (!(sender_is_owner && bps <= max_fee) => result == current)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "sender_is_owner",
+     "type": "bool"
+    },
+    {
+     "name": "origin_is_owner",
+     "type": "bool"
+    },
+    {
+     "name": "bps",
+     "type": "i64"
+    },
+    {
+     "name": "max_fee",
+     "type": "i64"
+    },
+    {
+     "name": "current",
+     "type": "i64"
+    },
+    {
+     "name": "native_max_fee",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "c08e746ee32280bad210e50e6f2a5e4bdf91753c1cf3a34d90f266c7472222a8"
+  },
+  {
+   "run": 3,
+   "id": "SOL01-D07",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "_payFee",
+   "requires": "true",
+   "ensures": "(result.ok => ((fee == 0) || fee_paid)) && (result.ok => (result.owed == 0))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "fee_paid",
+     "type": "bool"
+    },
+    {
+     "name": "fee",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Payout {\n    ok: bool,\n    owed: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "9c372fecaf1ba57992f036206da738731d300a95679faa173d3f932d426d8e6b"
+  },
+  {
+   "run": 3,
+   "id": "SOL01-D08",
+   "language": "solidity",
+   "specimen": "sol-01-token-vault",
+   "function": "deposit",
+   "requires": "true",
+   "ensures": "(result.ok => (result.value == pos_shares + shares && pos_shares + shares <= cap)) && ((deposit_state_ok && shares > 0 && pos_shares + shares <= cap) => result.ok)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "pos_shares",
+     "type": "i64"
+    },
+    {
+     "name": "shares",
+     "type": "i64"
+    },
+    {
+     "name": "cap",
+     "type": "i64"
+    },
+    {
+     "name": "deposit_state_ok",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "161c1e7e5aa943df281d11c011723f3df8a0bc556c0b5c18afb84247735a44f7"
+  },
+  {
+   "run": 3,
+   "id": "SOL02-D02",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "withdraw",
+   "requires": "true",
+   "ensures": "result == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "pending",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "74eb7cc1fda2abeeb7def01a75f4d3bea9b24e365c93cf3e0344260f98089acb"
+  },
+  {
+   "run": 3,
+   "id": "SOL02-D03",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "finalize",
+   "requires": "true",
+   "ensures": "(finalized => (!result.ok && result.finalized)) && (!finalized => (result.ok && result.finalized))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "finalized",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Finalize {\n    ok: bool,\n    finalized: bool,\n}"
+   ],
+   "reference_fixed_mm_sha256": "e5ca7bc46ff903de4a9dc263f8276383cdc95befe0d666b357d00d05d7bbbb36"
+  },
+  {
+   "run": 3,
+   "id": "SOL02-D06",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "cancelBid",
+   "requires": "true",
+   "ensures": "result == (!is_highest && amount > 0 && auction_active)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "is_highest",
+     "type": "bool"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    },
+    {
+     "name": "auction_active",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "20945c7896e71343ab04943a6161028404ada28f560caa444b69d297e30ce140"
+  },
+  {
+   "run": 3,
+   "id": "SOL02-D07",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "init",
+   "requires": "true",
+   "ensures": "(sender_is_deployer && !initialized && seller_valid && duration_valid && increment_valid) => result && (!sender_is_deployer || initialized) => !result",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "sender_is_deployer",
+     "type": "bool"
+    },
+    {
+     "name": "initialized",
+     "type": "bool"
+    },
+    {
+     "name": "seller_valid",
+     "type": "bool"
+    },
+    {
+     "name": "duration_valid",
+     "type": "bool"
+    },
+    {
+     "name": "increment_valid",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "5edf334c8b6fa53d39742536964913be9dd83fcb5b3f2513b2dfb1072fbf996a"
+  },
+  {
+   "run": 3,
+   "id": "SOL02-D08",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "init",
+   "requires": "true",
+   "ensures": "(result.ok == (init_state_ok && increment_valid && max_duration_valid && duration > 0 && duration <= max_duration && now + duration >= 0 && now + duration <= cap)) && (result.ok => (result.value == now + duration && result.value >= now))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "now",
+     "type": "i64"
+    },
+    {
+     "name": "duration",
+     "type": "i64"
+    },
+    {
+     "name": "max_duration",
+     "type": "i64"
+    },
+    {
+     "name": "cap",
+     "type": "i64"
+    },
+    {
+     "name": "init_state_ok",
+     "type": "bool"
+    },
+    {
+     "name": "increment_valid",
+     "type": "bool"
+    },
+    {
+     "name": "max_duration_valid",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "f83d9c967bd1bc3f85a26db7707107bf616a77b77fc88310703d20d5a409000a"
+  },
+  {
+   "run": 3,
+   "id": "SOL02-D11",
+   "language": "solidity",
+   "specimen": "sol-02-auction",
+   "function": "bid",
+   "requires": "same_bidder => has_previous",
+   "ensures": "(has_previous && same_bidder => result.bid_of == new_bid && result.pending == prev_pending + prev_bid_of) && (has_previous && !same_bidder => result.bid_of == 0 && result.pending == prev_pending + prev_bid_of)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "has_previous",
+     "type": "bool"
+    },
+    {
+     "name": "same_bidder",
+     "type": "bool"
+    },
+    {
+     "name": "prev_bid_of",
+     "type": "i64"
+    },
+    {
+     "name": "prev_pending",
+     "type": "i64"
+    },
+    {
+     "name": "new_bid",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Outbid {\n    bid_of: i64,\n    pending: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "f566e24538a7720d1fb78a72eabfaa5f5395b5b0833bb73bae8d947ff2589a08"
+  },
+  {
+   "run": 3,
+   "id": "SOL03-D01",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "rewardPerToken",
+   "requires": "supply >= 0",
+   "ensures": "(supply == 0 => result == stored) && (supply > 0 => result == stored + dt * rate * 1000000000000000000 / supply)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "rate",
+     "type": "i64"
+    },
+    {
+     "name": "supply",
+     "type": "i64"
+    },
+    {
+     "name": "stored",
+     "type": "i64"
+    },
+    {
+     "name": "dt",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "8ea01b3c18e470577d1727b0c44b9f5a61c1c1bc47b387221a230fca2273d768"
+  },
+  {
+   "run": 3,
+   "id": "SOL03-D02",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "earned",
+   "requires": "true",
+   "ensures": "rpt >= paid => (result.ok && (result.value == rewards + (bal * (rpt - paid)) / 1000000000000000000))",
+   "buggy_outcome": "proven",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "rpt",
+     "type": "i64"
+    },
+    {
+     "name": "paid",
+     "type": "i64"
+    },
+    {
+     "name": "bal",
+     "type": "i64"
+    },
+    {
+     "name": "rewards",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "434c6b96daf313e939132015fdd3b2b1b2dfbf15d1716f4deb56e47729b428b1"
+  },
+  {
+   "run": 3,
+   "id": "SOL03-D03",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "notifyRewardAmount",
+   "requires": "true",
+   "ensures": "(result => (is_owner && reward_funded && (duration > 0) && rate_positive)) && ((is_owner && reward_funded && (duration > 0) && rate_positive) => result)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "is_owner",
+     "type": "bool"
+    },
+    {
+     "name": "duration",
+     "type": "i64"
+    },
+    {
+     "name": "reward_funded",
+     "type": "bool"
+    },
+    {
+     "name": "rate_positive",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "16a1932c3296291bade0c63adeebb803e1c194d0cd0a50cb79ea1cde5879f3b1"
+  },
+  {
+   "run": 3,
+   "id": "SOL03-D05",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "emergencyWithdraw",
+   "requires": "true",
+   "ensures": "result == 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "balance",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "f7b7ba96951ed7694e67148c822e61e06998fb4f16f20c5be4f03fef20fc8f2c"
+  },
+  {
+   "run": 3,
+   "id": "SOL03-D07",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "constructor",
+   "requires": "true",
+   "ensures": "result == !same_token",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "same_token",
+     "type": "bool"
+    },
+    {
+     "name": "owner_zero",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "ef69669415b3c1a24a121175e59c5b5092f375704b63900728dc148bef26c79f"
+  },
+  {
+   "run": 3,
+   "id": "SOL03-D08",
+   "language": "solidity",
+   "specimen": "sol-03-staking-rewards",
+   "function": "getReward",
+   "requires": "true",
+   "ensures": "result.ok => (transfer_ok && result.owed == 0)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "transfer_ok",
+     "type": "bool"
+    },
+    {
+     "name": "amount",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Payout {\n    ok: bool,\n    owed: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "bc25b7cb6f9c66995d4c1f8e36f6349d5db19c589445bb6ba043e3998f1ddba1"
+  },
+  {
+   "run": 3,
+   "id": "TS01-D01",
+   "language": "typescript",
+   "specimen": "ts-01-task-board",
+   "function": "canMove",
+   "requires": "(from >= 0 && from <= 4 && to >= 0 && to <= 4)",
+   "ensures": "result == ((from == 0 && to == 1) || (from == 1 && to == 0) || (from == 1 && to == 2) || (from == 2 && to == 1) || (from == 2 && to == 3) || (from == 3 && to == 4))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "from",
+     "type": "i64"
+    },
+    {
+     "name": "to",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "af12e600a6c4eb797ea372e42cb21f96ce04f108c832527ade7b5f3fd2155a4a"
+  },
+  {
+   "run": 3,
+   "id": "TS01-D03",
+   "language": "typescript",
+   "specimen": "ts-01-task-board",
+   "function": "moveTask",
+   "requires": "true",
+   "ensures": "result == (found && can_move)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "present",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "46a041bfcd8e2b6f4cc19e1ea84ede9c261f2e3d8d4d937748bf70168e399a6f"
+  },
+  {
+   "run": 3,
+   "id": "TS01-D04",
+   "language": "typescript",
+   "specimen": "ts-01-task-board",
+   "function": "completionPercent",
+   "requires": "true",
+   "ensures": "(active == 0 => result == 0) && (active != 0 => result >= 0 && result <= 100)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "active",
+     "type": "i64"
+    },
+    {
+     "name": "done",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "ec1ee0ec52ff344a1baa57904130435cc724c2f46ec189713fa63180bf841d66"
+  },
+  {
+   "run": 3,
+   "id": "TS01-D07",
+   "language": "typescript",
+   "specimen": "ts-01-task-board",
+   "function": "parsePriority",
+   "requires": "true",
+   "ensures": "result.ok => ((missing && result.value == 3) || (!missing && numeric && value >= 1 && value <= 5 && result.value == value))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "missing",
+     "type": "bool"
+    },
+    {
+     "name": "numeric",
+     "type": "bool"
+    },
+    {
+     "name": "value",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "0218c2c6215a4d7b3d7cc4de41f14d50dfdb3aeff962c220de5c3be1efa44706"
+  },
+  {
+   "run": 3,
+   "id": "TS01-D12",
+   "language": "typescript",
+   "specimen": "ts-01-task-board",
+   "function": "paginate",
+   "requires": "n >= 0 && page >= 0 && size > 0",
+   "ensures": "(page * size >= n => result == 0) && ((page * size < n && page * size + size <= n) => result == size) && ((page * size < n && page * size + size > n) => result == n - page * size)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "refuted",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "page",
+     "type": "i64"
+    },
+    {
+     "name": "size",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "d6304620e6d0581d2a4e0aa2cbe222c0831eed2345a1b567bb7e931b473a241d"
+  },
+  {
+   "run": 3,
+   "id": "TS02-D05",
+   "language": "typescript",
+   "specimen": "ts-02-url-shortener",
+   "function": "clicksPerDay",
+   "requires": "clicks >= 0 && now >= created_at",
+   "ensures": "result >= 0 && result <= clicks && ((now - created_at) / 86400 == 0 => result == clicks)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "clicks",
+     "type": "i64"
+    },
+    {
+     "name": "created_at",
+     "type": "i64"
+    },
+    {
+     "name": "now",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "51cabc9edf08dbe6f6d672d9fdb62936b535ed4a9e22ed184421fb2b66db0381"
+  },
+  {
+   "run": 3,
+   "id": "TS02-D08",
+   "language": "typescript",
+   "specimen": "ts-02-url-shortener",
+   "function": "normalizeAlias",
+   "requires": "n >= 0 && n <= 8",
+   "ensures": "result == n",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "e4c70a6c15a605bf7210d307a7171a9092217ec2cc048db69ac0ff4a7be762fe"
+  },
+  {
+   "run": 3,
+   "id": "TS02-D11",
+   "language": "typescript",
+   "specimen": "ts-02-url-shortener",
+   "function": "linkStats",
+   "requires": "true",
+   "ensures": "(!found => !result.ok) && (found => (result.ok && result.value == clicks))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "present",
+     "type": "bool"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "c667ba0c5c5189888ae6667379bf4f8d17c5dbe09fa7419e0f03cfab2ecc5019"
+  },
+  {
+   "run": 3,
+   "id": "TS03-D03",
+   "language": "typescript",
+   "specimen": "ts-03-invoice-cli",
+   "function": "effectiveTaxRate",
+   "requires": "true",
+   "ensures": "(net == 0 => result == 0) && ((net > 0 && tax * 100 == (tax * 100 / net) * net) => result == tax * 100 / net)",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "tax",
+     "type": "i64"
+    },
+    {
+     "name": "net",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "e24d9d08969d8754ac95657ba316491cd6a292db05f75fdb336a1c514ac8424d"
+  },
+  {
+   "run": 3,
+   "id": "TS03-D04",
+   "language": "typescript",
+   "specimen": "ts-03-invoice-cli",
+   "function": "parseItem",
+   "requires": "true",
+   "ensures": "result.ok => quantity > 0",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "quantity",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "66caeb476be34963e2d0e4e23cb234c289a38f8fac952c85be9beb8e29c71636"
+  },
+  {
+   "run": 3,
+   "id": "TS03-D05",
+   "language": "typescript",
+   "specimen": "ts-03-invoice-cli",
+   "function": "pageFooters",
+   "requires": "0 < per_page && 0 <= page && 0 <= page * per_page && page * per_page < n",
+   "ensures": "0 <= result && result < n && ((result == n + (0 - 1) && n <= (page + 1) * per_page) || (result == (page + 1) * per_page + (0 - 1) && (page + 1) * per_page < n))",
+   "buggy_outcome": "refuted",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "ok",
+   "params": [
+    {
+     "name": "n",
+     "type": "i64"
+    },
+    {
+     "name": "i",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [],
+   "reference_fixed_mm_sha256": "55c9a383f1edb292814e8147d12841da4787146e23f01496aa54b534e49b9aa9"
+  },
+  {
+   "run": 3,
+   "id": "TS03-D09",
+   "language": "typescript",
+   "specimen": "ts-03-invoice-cli",
+   "function": "applyDiscount",
+   "requires": "(amount >= 0 && percent >= 0 && percent <= 100)",
+   "ensures": "(result.ok => (result.value >= 0 && result.value <= amount && ((amount * percent == (amount * percent / 100) * 100) => (result.value == amount - amount * percent / 100))))",
+   "buggy_outcome": "proven",
+   "fixed_outcome": "proven",
+   "vacuity_control_outcome": "inconclusive",
+   "vacuity_flag": "inconclusive",
+   "params": [
+    {
+     "name": "amount",
+     "type": "i64"
+    },
+    {
+     "name": "percent",
+     "type": "i64"
+    }
+   ],
+   "struct_defs": [
+    "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+   ],
+   "reference_fixed_mm_sha256": "6014d6e7744bd01e8375a34afd42babf1a296a660cb800582130d3661e4736bc"
+  }
+ ]
+}

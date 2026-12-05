@@ -62,8 +62,16 @@ class TestRegistrationValidates:
         assert (backend["provider"], backend["model"]) == identity
 
     def test_digest_pins_match_real_input_bytes(self):
+        # round-scoped registration: the approved round-1 registration pins the
+        # FROZEN round-1 input bytes, never the live extending fixture. The live
+        # fixture (216 cases) is round-2 input and gets its own registration in
+        # the round-2 pre-registration cadence — round-1 bytes are immutable.
+        round1_frozen = REPO / "artifacts" / "replacement_measurement" / "round1_inputs" / "llm_contract_benchmark.json"
         digests = load_registration()["input_digests"]
-        assert digests["benchmark_fixture"] == sha256(BENCHMARK.read_bytes())
+        assert digests["benchmark_fixture"] == sha256(round1_frozen.read_bytes())
+        assert digests["benchmark_fixture"] != sha256(BENCHMARK.read_bytes()), (
+            "round-1 registration must not silently track the extended live fixture"
+        )
         assert digests["rows"] == sha256(ROWS.read_bytes())
         assert digests["control_fixture"] == sha256(CONTROL.read_bytes())
         for pin in digests.values():
