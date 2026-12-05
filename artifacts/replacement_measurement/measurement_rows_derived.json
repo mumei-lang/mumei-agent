@@ -914,6 +914,42 @@
       "terminal_state": "not_in_loop_measurement"
     },
     {
+      "corpus_extension_declared": true,
+      "corrected_validation_status": "not_in_loop_measurement",
+      "id": "PY06-D01",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": true,
+      "proof_attempt_reached": null,
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "not_in_loop_measurement"
+    },
+    {
+      "corpus_extension_declared": true,
+      "corrected_validation_status": "not_in_loop_measurement",
+      "id": "PY06-D01",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": true,
+      "proof_attempt_reached": null,
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "not_in_loop_measurement"
+    },
+    {
+      "corpus_extension_declared": true,
+      "corrected_validation_status": "not_in_loop_measurement",
+      "id": "PY06-D01",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": true,
+      "proof_attempt_reached": null,
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "not_in_loop_measurement"
+    },
+    {
       "corrected_validation_status": "unknown",
       "id": "RS01-D02",
       "is_correct_behavior": false,
