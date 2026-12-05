@@ -75,11 +75,43 @@ def test_fixture_extension_provenance_documented():
     assert "extension_note" in fixture["provenance"]
     assert "PY05-D01" in fixture["provenance"]["extension_note"]
 
+    assert "PY06-D01" in fixture["provenance"]["extension_note"]
+
+
+def test_py06_extension_rows_carry_derived_vacuity_fields():
+    fixture = json.loads(FIXTURE.read_text())
+    ext = [c for c in fixture["cases"] if c["id"] == "PY06-D01"]
+    assert len(ext) == 3
+    for c in ext:
+        # same production-semantics baseline as PY05-D01: FA rows never witness
+        # requires-nonemptiness through the contradiction branch
+        assert c["vacuity_flag"] == "inconclusive"
+        assert c["vacuity_control_outcome"] == "inconclusive"
+        assert c["buggy_outcome"] == "proven"
+        assert c["fixed_outcome"] == "proven"
+
+
+def test_py06_extension_rows_are_struct_result_conservation_shaped():
+    fixture = json.loads(FIXTURE.read_text())
+    ext = [c for c in fixture["cases"] if c["id"] == "PY06-D01"]
+    for c in ext:
+        assert any("struct Posting" in s for s in c["struct_defs"])
+        # baseline omits the conservation equality — otherwise not a false acceptance
+        assert "result.operating + result.merchant + result.fees == operating + merchant + fees" not in c["ensures"]
+        # division only by the constant denominator 10000 (TS03-D09 refinement)
+        compact = (c["requires"] + c["ensures"]).replace(" ", "")
+        for idx, ch in enumerate(compact):
+            if ch == "/":
+                assert compact[idx:idx + 6] == "/10000", "non-constant division reintroduces witness-controllable division"
+        # surface-phrasing variation across runs sharing one reference digest
+    assert len({c["requires"] for c in ext}) >= 2
+    assert len({c["reference_fixed_mm_sha256"] for c in ext}) == 1
+
 
 def test_fixture_total_and_distinct_counts():
     fixture = json.loads(FIXTURE.read_text())
-    assert len(fixture["cases"]) == 216
-    assert len({c["id"] for c in fixture["cases"]}) == 72
+    assert len(fixture["cases"]) == 219
+    assert len({c["id"] for c in fixture["cases"]}) == 73
 
 
 def test_fixture_row_key_ordering_consistent():

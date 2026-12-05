@@ -28,8 +28,8 @@ def test_fixture_is_digest_pinned_and_complete() -> None:
     outcomes are verbatim copies, never recomputed."""
     fixture = load_fixture()
     assert "_fixture_error" not in fixture
-    assert len(fixture["cases"]) == 216
-    assert len({c["id"] for c in fixture["cases"]}) == 72
+    assert len(fixture["cases"]) == 219
+    assert len({c["id"] for c in fixture["cases"]}) == 73
     assert fixture["provenance"]["source_sha256"]
     for case in fixture["cases"]:
         assert case["buggy_outcome"] in ("proven", "refuted", "inconclusive")
@@ -126,7 +126,7 @@ def test_tabulate_uses_corrected_status() -> None:
 def test_report_generation_does_not_mutate_fixture() -> None:
     before = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()
     fixture = load_fixture()
-    assert len(fixture["cases"]) == 216
+    assert len(fixture["cases"]) == 219
     tabulate({"rows": []})
     after = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()
     assert before == after
