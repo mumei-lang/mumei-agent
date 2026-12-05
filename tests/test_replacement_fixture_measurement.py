@@ -444,7 +444,12 @@ class TestCommittedArtifactIntegrity:
         loop_derived = [r for r in derived if not r.get("corpus_extension_declared")]
         assert rederived == loop_derived, "pure loop-derived rows must re-derive byte-identically from the source report"
         extension = [r for r in derived if r.get("corpus_extension_declared")]
-        assert len(extension) == 3, "declared corpus-extension rows (PY05-D01 x3) must be present"
+        assert len(extension) == 6, "declared corpus-extension rows (PY05-D01 x3 + PY06-D01 x3) must be present"
+        py06 = [r for r in extension if r["id"] == "PY06-D01"]
+        assert len(py06) == 3 and all(r["is_false_acceptance"] and not r["is_correct_behavior"] for r in py06), (
+            "PY06-D01 extension rows must carry the false-acceptance shape derived verbatim from committed "
+            "benchmark labels (proven/proven — baseline omits the conservation equality)"
+        )
         assert all(r["iteration_justified"] and r["is_false_acceptance"] for r in extension)
 
     def test_enrichment_is_additive_only(self) -> None:
