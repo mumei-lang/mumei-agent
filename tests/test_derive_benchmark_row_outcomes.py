@@ -108,10 +108,40 @@ def test_py06_extension_rows_are_struct_result_conservation_shaped():
     assert len({c["reference_fixed_mm_sha256"] for c in ext}) == 1
 
 
+def test_round4_extension_rows_carry_derived_vacuity_fields():
+    fixture = json.loads(FIXTURE.read_text())
+    for did in ("PY07-D01", "PY08-D01", "TS04-D01"):
+        ext = [c for c in fixture["cases"] if c["id"] == did]
+        assert len(ext) == 3, did
+        for c in ext:
+            # same production-semantics baseline as PY05-D01/PY06-D01: FA rows never
+            # witness requires-nonemptiness through the contradiction branch
+            assert c["vacuity_flag"] == "inconclusive"
+            assert c["vacuity_control_outcome"] == "inconclusive"
+            assert c["buggy_outcome"] == "proven"
+            assert c["fixed_outcome"] == "proven"
+        # surface-phrasing variation across runs sharing one reference digest
+        assert len({c["requires"] for c in ext}) >= 2
+        assert len({c["reference_fixed_mm_sha256"] for c in ext}) == 1
+
+
+def test_round4_extension_rows_are_measurement_only_specimens():
+    fixture = json.loads(FIXTURE.read_text())
+    specimens = {c["id"]: c["specimen"] for c in fixture["cases"]
+                 if c["id"] in ("PY07-D01", "PY08-D01", "TS04-D01")}
+    assert specimens["PY07-D01"] == "py-07-seq-posting"
+    assert specimens["PY08-D01"] == "py-08-payout-split"
+    # measurement rows never mix into audit-scoreboard specimens — TS04-D01 is the
+    # multiplicative revision of ts-03-invoice-cli TS03-D09 extracted into the
+    # measurement-only ts-04-invoice-discount specimen
+    assert specimens["TS04-D01"] == "ts-04-invoice-discount"
+    assert "TS04-D01" in fixture["provenance"]["extension_note"]
+
+
 def test_fixture_total_and_distinct_counts():
     fixture = json.loads(FIXTURE.read_text())
-    assert len(fixture["cases"]) == 219
-    assert len({c["id"] for c in fixture["cases"]}) == 73
+    assert len(fixture["cases"]) == 228
+    assert len({c["id"] for c in fixture["cases"]}) == 76
 
 
 def test_fixture_row_key_ordering_consistent():

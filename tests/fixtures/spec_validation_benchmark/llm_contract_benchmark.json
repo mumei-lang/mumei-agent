@@ -6,7 +6,7 @@
     "source_sha256": "3d8745d0ea30e75e74202cc5c4694aae6bc73a76dba704696b3d61f2e8b5cdb0",
     "note": "committed LLM-written contract benchmark (3 runs x 71 cases); extraction copies outcome labels verbatim — never recomputed or re-judged",
     "params_note": "param names/types and struct defs parsed verbatim from committed reference fixed.mm headers (digest-pinned per case); never inferred",
-    "extension_note": "PY05-D01 runs 1-3 (cases 214-216) added 2026-12-05 as the iteration-2 false-acceptance corpus extension — contract text corpus-designed (not LLM-written), outcome/vacuity labels derived by scripts/derive_benchmark_row_outcomes.py applying production semantics verbatim against mumei-demo port bytes; see mumei-demo docs/analysis/2026-12-05-false-acceptance-corpus-extension.md; PY06-D01 runs 1-3 (cases 217-219) added 2026-12-05 as the iteration-2 conservation-violation corpus extension — contract text corpus-designed (not LLM-written), outcome/vacuity labels derived by scripts/derive_benchmark_row_outcomes.py applying production semantics verbatim against mumei-demo port bytes; see mumei-demo docs/analysis/2026-12-05-pla-conservation-specimen-authoring-plan.md"
+    "extension_note": "PY05-D01 runs 1-3 (cases 214-216) added 2026-12-05 as the iteration-2 false-acceptance corpus extension — contract text corpus-designed (not LLM-written), outcome/vacuity labels derived by scripts/derive_benchmark_row_outcomes.py applying production semantics verbatim against mumei-demo port bytes; see mumei-demo docs/analysis/2026-12-05-false-acceptance-corpus-extension.md; PY06-D01 runs 1-3 (cases 217-219) added 2026-12-05 as the iteration-2 conservation-violation corpus extension — contract text corpus-designed (not LLM-written), outcome/vacuity labels derived by scripts/derive_benchmark_row_outcomes.py applying production semantics verbatim against mumei-demo port bytes; see mumei-demo docs/analysis/2026-12-05-pla-conservation-specimen-authoring-plan.md PY07-D01/PY08-D01/TS04-D01 runs 1-3 (cases 220-228) added 2026-12-05 as the round-4 corpus extension — measurement-only specimens py-07-seq-posting/py-08-payout-split/ts-04-invoice-discount (mumei-demo#664), contract text corpus-designed (not LLM-written), outcome/vacuity labels derived by scripts/derive_benchmark_row_outcomes.py applying production semantics verbatim against the mumei-demo port bytes with the pinned verifier binary — buggy proven / fixed proven (false-acceptance shape confirmed), vacuity inconclusive (same honest baseline label as PY05-D01/PY06-D01). TS04-D01 is the multiplicative revision of ts-03-invoice-cli TS03-D09 extracted into a measurement-only specimen — measurement rows never mix into audit-scoreboard specimens."
   },
   "cases": [
     {
@@ -6359,6 +6359,285 @@
         "struct Posting {\n    operating: i64,\n    merchant: i64,\n    fees: i64,\n}"
       ],
       "reference_fixed_mm_sha256": "95805951f0a1768a82f4cb82cc86bd9cf21924cb13bcf78ce364f464b7fe50ab"
+    },
+    {
+      "run": 1,
+      "id": "PY07-D01",
+      "language": "python",
+      "specimen": "py-07-seq-posting",
+      "function": "apply_posting",
+      "requires": "last_seq >= 0 && posting_seq >= 0 && balance >= 0 && amount >= 0 && balance + amount <= 1000000000 && last_seq <= 1000000000 && posting_seq <= 1000000000",
+      "ensures": "((posting_seq > last_seq) => (result.accepted && result.seq == posting_seq && result.balance == balance + amount))",
+      "buggy_outcome": "proven",
+      "fixed_outcome": "proven",
+      "vacuity_control_outcome": "inconclusive",
+      "vacuity_flag": "inconclusive",
+      "params": [
+        {
+          "name": "last_seq",
+          "type": "i64"
+        },
+        {
+          "name": "posting_seq",
+          "type": "i64"
+        },
+        {
+          "name": "balance",
+          "type": "i64"
+        },
+        {
+          "name": "amount",
+          "type": "i64"
+        }
+      ],
+      "struct_defs": [
+        "struct PostingResult {\n    accepted: bool,\n    seq: i64,\n    balance: i64,\n}"
+      ],
+      "reference_fixed_mm_sha256": "c0f90d56cd4e8d80849bb8ea5a74834b16690e060638fca1e62d89a52daf891b"
+    },
+    {
+      "run": 2,
+      "id": "PY07-D01",
+      "language": "python",
+      "specimen": "py-07-seq-posting",
+      "function": "apply_posting",
+      "requires": "(last_seq >= 0) && (posting_seq >= 0) && (balance >= 0) && (amount >= 0) && (balance + amount <= 1000000000) && (last_seq <= 1000000000) && (posting_seq <= 1000000000)",
+      "ensures": "(((posting_seq > last_seq) => (result.accepted) && (result.seq == posting_seq) && (result.balance == balance + amount)))",
+      "buggy_outcome": "proven",
+      "fixed_outcome": "proven",
+      "vacuity_control_outcome": "inconclusive",
+      "vacuity_flag": "inconclusive",
+      "params": [
+        {
+          "name": "last_seq",
+          "type": "i64"
+        },
+        {
+          "name": "posting_seq",
+          "type": "i64"
+        },
+        {
+          "name": "balance",
+          "type": "i64"
+        },
+        {
+          "name": "amount",
+          "type": "i64"
+        }
+      ],
+      "struct_defs": [
+        "struct PostingResult {\n    accepted: bool,\n    seq: i64,\n    balance: i64,\n}"
+      ],
+      "reference_fixed_mm_sha256": "c0f90d56cd4e8d80849bb8ea5a74834b16690e060638fca1e62d89a52daf891b"
+    },
+    {
+      "run": 3,
+      "id": "PY07-D01",
+      "language": "python",
+      "specimen": "py-07-seq-posting",
+      "function": "apply_posting",
+      "requires": "posting_seq <= 1000000000 && last_seq >= 0 && posting_seq >= 0 && balance >= 0 && amount >= 0 && balance + amount <= 1000000000 && last_seq <= 1000000000",
+      "ensures": "((posting_seq > last_seq) => (result.accepted && result.seq == posting_seq && result.balance == balance + amount))",
+      "buggy_outcome": "proven",
+      "fixed_outcome": "proven",
+      "vacuity_control_outcome": "inconclusive",
+      "vacuity_flag": "inconclusive",
+      "params": [
+        {
+          "name": "last_seq",
+          "type": "i64"
+        },
+        {
+          "name": "posting_seq",
+          "type": "i64"
+        },
+        {
+          "name": "balance",
+          "type": "i64"
+        },
+        {
+          "name": "amount",
+          "type": "i64"
+        }
+      ],
+      "struct_defs": [
+        "struct PostingResult {\n    accepted: bool,\n    seq: i64,\n    balance: i64,\n}"
+      ],
+      "reference_fixed_mm_sha256": "c0f90d56cd4e8d80849bb8ea5a74834b16690e060638fca1e62d89a52daf891b"
+    },
+    {
+      "run": 1,
+      "id": "PY08-D01",
+      "language": "python",
+      "specimen": "py-08-payout-split",
+      "function": "payout_summary",
+      "requires": "amount_cents >= 0 && recipient_count > 0 && fee_basis_points >= 0 && fee_basis_points <= 10000 && amount_cents <= 1000000000",
+      "ensures": "(result.fee * 10000 <= amount_cents * fee_basis_points && amount_cents * fee_basis_points < (result.fee + 1) * 10000) && result.share * recipient_count + result.remainder + result.fee == amount_cents",
+      "buggy_outcome": "proven",
+      "fixed_outcome": "proven",
+      "vacuity_control_outcome": "inconclusive",
+      "vacuity_flag": "inconclusive",
+      "params": [
+        {
+          "name": "amount_cents",
+          "type": "i64"
+        },
+        {
+          "name": "recipient_count",
+          "type": "i64"
+        },
+        {
+          "name": "fee_basis_points",
+          "type": "i64"
+        }
+      ],
+      "struct_defs": [
+        "struct Payout {\n    fee: i64,\n    share: i64,\n    remainder: i64,\n}"
+      ],
+      "reference_fixed_mm_sha256": "9fae19e07dbcadff31411c9128c8094b1b335de07f3c29361102305b1a7aec1f"
+    },
+    {
+      "run": 2,
+      "id": "PY08-D01",
+      "language": "python",
+      "specimen": "py-08-payout-split",
+      "function": "payout_summary",
+      "requires": "(amount_cents >= 0) && (recipient_count > 0) && (fee_basis_points >= 0) && (fee_basis_points <= 10000) && (amount_cents <= 1000000000)",
+      "ensures": "((result.fee * 10000 <= amount_cents * fee_basis_points) && (amount_cents * fee_basis_points < (result.fee + 1) * 10000)) && (result.share * recipient_count + result.remainder + result.fee == amount_cents)",
+      "buggy_outcome": "proven",
+      "fixed_outcome": "proven",
+      "vacuity_control_outcome": "inconclusive",
+      "vacuity_flag": "inconclusive",
+      "params": [
+        {
+          "name": "amount_cents",
+          "type": "i64"
+        },
+        {
+          "name": "recipient_count",
+          "type": "i64"
+        },
+        {
+          "name": "fee_basis_points",
+          "type": "i64"
+        }
+      ],
+      "struct_defs": [
+        "struct Payout {\n    fee: i64,\n    share: i64,\n    remainder: i64,\n}"
+      ],
+      "reference_fixed_mm_sha256": "9fae19e07dbcadff31411c9128c8094b1b335de07f3c29361102305b1a7aec1f"
+    },
+    {
+      "run": 3,
+      "id": "PY08-D01",
+      "language": "python",
+      "specimen": "py-08-payout-split",
+      "function": "payout_summary",
+      "requires": "amount_cents <= 1000000000 && amount_cents >= 0 && recipient_count > 0 && fee_basis_points >= 0 && fee_basis_points <= 10000",
+      "ensures": "(result.fee * 10000 <= amount_cents * fee_basis_points && amount_cents * fee_basis_points < (result.fee + 1) * 10000) && result.share * recipient_count + result.remainder + result.fee == amount_cents",
+      "buggy_outcome": "proven",
+      "fixed_outcome": "proven",
+      "vacuity_control_outcome": "inconclusive",
+      "vacuity_flag": "inconclusive",
+      "params": [
+        {
+          "name": "amount_cents",
+          "type": "i64"
+        },
+        {
+          "name": "recipient_count",
+          "type": "i64"
+        },
+        {
+          "name": "fee_basis_points",
+          "type": "i64"
+        }
+      ],
+      "struct_defs": [
+        "struct Payout {\n    fee: i64,\n    share: i64,\n    remainder: i64,\n}"
+      ],
+      "reference_fixed_mm_sha256": "9fae19e07dbcadff31411c9128c8094b1b335de07f3c29361102305b1a7aec1f"
+    },
+    {
+      "run": 1,
+      "id": "TS04-D01",
+      "language": "typescript",
+      "specimen": "ts-04-invoice-discount",
+      "function": "applyDiscount",
+      "requires": "amount >= 0 && amount <= 1000000000",
+      "ensures": "((percent >= 0 && percent <= 100) => (result.ok && result.value >= 0 && result.value <= amount && (amount - result.value) * 100 <= amount * percent && amount * percent < (amount - result.value + 1) * 100))",
+      "buggy_outcome": "proven",
+      "fixed_outcome": "proven",
+      "vacuity_control_outcome": "inconclusive",
+      "vacuity_flag": "inconclusive",
+      "params": [
+        {
+          "name": "amount",
+          "type": "i64"
+        },
+        {
+          "name": "percent",
+          "type": "i64"
+        }
+      ],
+      "struct_defs": [
+        "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+      ],
+      "reference_fixed_mm_sha256": "15536fa6d108b0ae7c7cd7d393e6ddce739acb321387bbe0fd9ee847d14afdfa"
+    },
+    {
+      "run": 2,
+      "id": "TS04-D01",
+      "language": "typescript",
+      "specimen": "ts-04-invoice-discount",
+      "function": "applyDiscount",
+      "requires": "(amount >= 0) && (amount <= 1000000000)",
+      "ensures": "(((percent >= 0) && (percent <= 100) => (result.ok) && (result.value >= 0) && (result.value <= amount) && ((amount - result.value) * 100 <= amount * percent) && (amount * percent < (amount - result.value + 1) * 100)))",
+      "buggy_outcome": "proven",
+      "fixed_outcome": "proven",
+      "vacuity_control_outcome": "inconclusive",
+      "vacuity_flag": "inconclusive",
+      "params": [
+        {
+          "name": "amount",
+          "type": "i64"
+        },
+        {
+          "name": "percent",
+          "type": "i64"
+        }
+      ],
+      "struct_defs": [
+        "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+      ],
+      "reference_fixed_mm_sha256": "15536fa6d108b0ae7c7cd7d393e6ddce739acb321387bbe0fd9ee847d14afdfa"
+    },
+    {
+      "run": 3,
+      "id": "TS04-D01",
+      "language": "typescript",
+      "specimen": "ts-04-invoice-discount",
+      "function": "applyDiscount",
+      "requires": "amount <= 1000000000 && amount >= 0",
+      "ensures": "((percent >= 0 && percent <= 100) => (result.ok && result.value >= 0 && result.value <= amount && (amount - result.value) * 100 <= amount * percent && amount * percent < (amount - result.value + 1) * 100))",
+      "buggy_outcome": "proven",
+      "fixed_outcome": "proven",
+      "vacuity_control_outcome": "inconclusive",
+      "vacuity_flag": "inconclusive",
+      "params": [
+        {
+          "name": "amount",
+          "type": "i64"
+        },
+        {
+          "name": "percent",
+          "type": "i64"
+        }
+      ],
+      "struct_defs": [
+        "struct Parsed {\n    ok: bool,\n    value: i64,\n}"
+      ],
+      "reference_fixed_mm_sha256": "15536fa6d108b0ae7c7cd7d393e6ddce739acb321387bbe0fd9ee847d14afdfa"
     }
   ]
 }
