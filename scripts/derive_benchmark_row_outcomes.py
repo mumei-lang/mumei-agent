@@ -83,8 +83,8 @@ def substitute_contract(port_text: str, atom: str, requires: str, ensures: str):
     if b < 0:
         return None
     header = port_text[m.start():b]
-    req_m = re.search(r"^(\s*requires:\s*)(.*);\s*$", header, re.M)
-    ens_m = re.search(r"^(\s*ensures:\s*)(.*);\s*$", header, re.M)
+    req_m = re.search(r"^(\s*requires:\s*)(.*?);\s*$", header, re.M | re.S)
+    ens_m = re.search(r"^(\s*ensures:\s*)(.*?);\s*$", header, re.M | re.S)
     if not req_m or not ens_m:
         return None
     if not req_m.end(2) <= ens_m.start(2):
