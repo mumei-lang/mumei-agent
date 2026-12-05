@@ -1,0 +1,89 @@
+"""Tests for benchmark row outcome/vacuity derivation machinery."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "scripts"))
+
+import derive_benchmark_row_outcomes as drv  # noqa: E402
+
+FIXTURE = REPO / "tests" / "fixtures" / "spec_validation_benchmark" / "llm_contract_benchmark.json"
+
+
+def test_substitute_contract_replaces_only_clauses():
+    port = (
+        "atom clamp_int(x: i64, lo: i64, hi: i64) -> i64\n"
+        "    requires: lo >= 0;\n"
+        "    ensures: result >= lo;\n"
+        "    body: {\n        x\n    }\n"
+    )
+    out = drv.substitute_contract(port, "clamp_int", "lo >= 1", "result >= lo && result <= hi")
+    assert out is not None
+    assert "requires: lo >= 1;" in out
+    assert "ensures: result >= lo && result <= hi;" in out
+    assert "body: {\n        x\n    }\n" in out  # body byte-identical
+
+
+def test_substitute_contract_rejects_missing_atom():
+    assert drv.substitute_contract("atom other(x: i64) -> i64\n    requires: true;\n    ensures: true;\n    body: {\n x\n }\n", "nope", "true", "true") is None
+
+
+def test_substitute_contract_rejects_missing_clauses():
+    port = "atom f(x: i64) -> i64\n    body: {\n x\n }\n"
+    assert drv.substitute_contract(port, "f", "true", "true") is None
+
+
+def test_classify_proven():
+    assert drv.classify({"status": "success", "diagnostics": []}, 0)["outcome"] == "proven"
+
+
+def test_classify_refuted_only_on_verification_failure():
+    doc = {"status": "failed", "unverifiable": 0, "infra_errors": 0,
+           "diagnostics": [{"severity": "error", "message": "Verification Error: Postcondition violation"}]}
+    assert drv.classify(doc, 1)["outcome"] == "refuted"
+
+
+def test_classify_type_error_is_inconclusive_not_refuted():
+    doc = {"status": "failed", "unverifiable": 0, "infra_errors": 0,
+           "diagnostics": [{"severity": "error", "message": "Unknown function: foo"}]}
+    assert drv.classify(doc, 1)["outcome"] == "inconclusive"
+
+
+def test_classify_no_json_inconclusive():
+    assert drv.classify(None, 2)["outcome"] == "inconclusive"
+
+
+def test_fixture_extension_rows_carry_derived_vacuity_fields():
+    fixture = json.loads(FIXTURE.read_text())
+    ext = [c for c in fixture["cases"] if c["id"] == "PY05-D01"]
+    assert len(ext) == 3
+    for c in ext:
+        # production semantics: FA rows never witness requires-nonemptiness through
+        # the contradiction branch — inconclusive is the honest baseline label
+        assert c["vacuity_flag"] == "inconclusive"
+        assert c["vacuity_control_outcome"] == "inconclusive"
+        assert c["buggy_outcome"] == "proven"
+        assert c["fixed_outcome"] == "proven"
+
+
+def test_fixture_extension_provenance_documented():
+    fixture = json.loads(FIXTURE.read_text())
+    assert "extension_note" in fixture["provenance"]
+    assert "PY05-D01" in fixture["provenance"]["extension_note"]
+
+
+def test_fixture_total_and_distinct_counts():
+    fixture = json.loads(FIXTURE.read_text())
+    assert len(fixture["cases"]) == 216
+    assert len({c["id"] for c in fixture["cases"]}) == 72
+
+
+def test_fixture_row_key_ordering_consistent():
+    fixture = json.loads(FIXTURE.read_text())
+    canonical = list(fixture["cases"][0].keys())
+    for c in fixture["cases"]:
+        assert list(c.keys()) == canonical
