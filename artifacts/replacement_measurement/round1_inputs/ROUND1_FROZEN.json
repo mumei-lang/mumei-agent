@@ -1,0 +1,12 @@
+{
+  "schema": "mumei-agent.round1-frozen-inputs/v0",
+  "round": 1,
+  "immutability": "round-1 measurement evidence is frozen \u2014 these bytes are the exact inputs the approved round-1 pre-registration pins; never modify, supersede only by new round-scoped artifacts",
+  "files": {
+    "llm_contract_benchmark.json": {
+      "sha256": "5f32710cb40d5b99d404fa4922fc760759488d0e7d2acbbf75c00f36e975329e",
+      "provenance": "pre-extension benchmark fixture bytes (213 cases), extracted verbatim from git history at the pre-extension develop commit; this is the byte universe the round-1 approved registration input_digests.benchmark_fixture pins",
+      "note": "the live fixture tests/fixtures/spec_validation_benchmark/llm_contract_benchmark.json extended to 216 cases for round-2 \u2014 round-1 registration intentionally does NOT track it"
+    }
+  }
+}
