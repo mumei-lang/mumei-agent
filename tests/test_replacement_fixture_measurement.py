@@ -438,12 +438,22 @@ class TestCommittedArtifactIntegrity:
         source = (self.EVIDENCE.parent.parent / "docs" / "analysis" / "draft_refinement_loop_measurement_report.json").read_bytes()
         rederived = derive_rows(source)
         derived = json.loads((self.EVIDENCE / "measurement_rows_derived.json").read_text())["rows"]
-        assert rederived == derived, "pure derived rows must re-derive byte-identically from the source report"
+        # scope separation: the derived artifact carries the full measurement row
+        # universe (loop-derived + declared corpus extension); the pure loop
+        # derivation must reproduce the loop-derived subset byte-identically
+        loop_derived = [r for r in derived if not r.get("corpus_extension_declared")]
+        assert rederived == loop_derived, "pure loop-derived rows must re-derive byte-identically from the source report"
+        extension = [r for r in derived if r.get("corpus_extension_declared")]
+        assert len(extension) == 3, "declared corpus-extension rows (PY05-D01 x3) must be present"
+        assert all(r["iteration_justified"] and r["is_false_acceptance"] for r in extension)
 
     def test_enrichment_is_additive_only(self) -> None:
         """Base semantic fields are byte-identical between pure derived rows
         and the enriched measurement input; only evidence_refs is additive."""
         derived = json.loads((self.EVIDENCE / "measurement_rows_derived.json").read_text())["rows"]
+        # iteration-measurement input scope: loop-derived rows only — extension
+        # rows never went through generation v0/v1 and are never iterated
+        derived = [r for r in derived if not r.get("corpus_extension_declared")]
         enriched = json.loads((self.EVIDENCE / "measurement_rows_input.json").read_text())
         assert len(derived) == len(enriched) == 213
         base_fields = ("id", "run", "is_false_acceptance", "is_correct_behavior", "routed_to_review", "terminal_state", "iteration_justified", "proof_attempt_reached", "corrected_validation_status")
@@ -461,3 +471,79 @@ class TestCommittedArtifactIntegrity:
         rows = json.loads((self.EVIDENCE / "measurement_rows_input.json").read_text())
         justified = {(r["id"], r["run"]) for r in rows if r.get("iteration_justified")}
         assert justified <= set(keys), "every justified row must have fixture coverage"
+
+
+class TestDeclaredCorpusExtension:
+    """Regression tests for the declared corpus-extension derivation path."""
+
+    def test_extension_rows_derive_from_benchmark_labels(self) -> None:
+        from scripts.run_replacement_fixture_measurement import derive_extension_rows
+
+        ext = json.dumps({
+            "schema": "mumei-agent.iteration2-corpus-extension-declared/v0",
+            "rows": [{"id": "PY05-D01", "run": 1}],
+        }).encode()
+        bench = (Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "spec_validation_benchmark" / "llm_contract_benchmark.json").read_bytes()
+        rows, problems = derive_extension_rows(ext, bench)
+        assert problems == []
+        assert len(rows) == 1
+        row = rows[0]
+        # buggy_outcome proven → false-acceptance by the verbatim derivation rule
+        assert row["is_false_acceptance"] is True
+        assert row["is_correct_behavior"] is False
+        assert row["iteration_justified"] is True
+        assert row["corpus_extension_declared"] is True
+        # no loop measurement exists — explicit markers, never fabricated states
+        assert row["terminal_state"] == "not_in_loop_measurement"
+        assert row["proof_attempt_reached"] is None
+
+    def test_extension_missing_benchmark_label_fails_closed(self) -> None:
+        from scripts.run_replacement_fixture_measurement import derive_extension_rows
+
+        ext = json.dumps({
+            "schema": "mumei-agent.iteration2-corpus-extension-declared/v0",
+            "rows": [{"id": "ZZ99-D99", "run": 1}],
+        }).encode()
+        bench = (Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "spec_validation_benchmark" / "llm_contract_benchmark.json").read_bytes()
+        rows, problems = derive_extension_rows(ext, bench)
+        assert rows == []
+        assert any("no committed benchmark case" in p for p in problems)
+
+    def test_extension_non_fa_row_incoherent_rejected(self) -> None:
+        from scripts.run_replacement_fixture_measurement import derive_extension_rows
+
+        # GO01-D03 is a correct-behavior row (not false-acceptance) — declaring it
+        # as a corpus-extension FA row is incoherent with the declared purpose
+        ext = json.dumps({
+            "schema": "mumei-agent.iteration2-corpus-extension-declared/v0",
+            "rows": [{"id": "GO01-D03", "run": 1}],
+        }).encode()
+        bench = (Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "spec_validation_benchmark" / "llm_contract_benchmark.json").read_bytes()
+        rows, problems = derive_extension_rows(ext, bench)
+        assert rows == []
+        assert any("not derive a false-acceptance row" in p for p in problems)
+
+    def test_extension_loop_collision_fails_closed(self) -> None:
+        from scripts.run_replacement_fixture_measurement import merge_rows
+
+        loop_rows = [{"id": "PY05-D01", "run": 1, "iteration_justified": False}]
+        ext_rows = [{"id": "PY05-D01", "run": 1, "iteration_justified": True}]
+        merged, problems = merge_rows(loop_rows, ext_rows)
+        assert merged == []
+        assert any("collide" in p for p in problems)
+
+    def test_extension_loop_merge_disjoint_positive(self) -> None:
+        from scripts.run_replacement_fixture_measurement import merge_rows
+
+        loop_rows = [{"id": "GO01-D02", "run": 1}]
+        ext_rows = [{"id": "PY05-D01", "run": 1}]
+        merged, problems = merge_rows(loop_rows, ext_rows)
+        assert problems == []
+        assert len(merged) == 2
+
+    def test_derived_artifact_extension_provenance_documented(self) -> None:
+        derived = json.loads((Path(__file__).resolve().parents[1] / "artifacts" / "replacement_measurement" / "measurement_rows_derived.json").read_text())
+        ext_prov = derived["provenance"].get("corpus_extension")
+        assert ext_prov is not None
+        assert "never machine-derived" in ext_prov["separation"]
+        assert "not evidence" in ext_prov["not_evidence"]

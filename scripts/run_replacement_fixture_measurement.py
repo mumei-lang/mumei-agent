@@ -40,6 +40,8 @@ sys.path.insert(0, str(REPO))
 EVIDENCE = REPO / "artifacts" / "replacement_measurement"
 LOOP_REPORT = REPO / "docs" / "analysis" / "draft_refinement_loop_measurement_report.json"
 ROWS_OUT = EVIDENCE / "measurement_rows.json"
+EXTENSION_DECLARED = REPO / "docs" / "analysis" / "iteration2_corpus_extension_declared.json"
+BENCHMARK_FIXTURE = REPO / "tests" / "fixtures" / "spec_validation_benchmark" / "llm_contract_benchmark.json"
 
 ROWS_SCHEMA = "mumei-agent.replacement-iteration-measurement-rows/v1"
 
@@ -105,6 +107,82 @@ def derive_rows(loop_report_bytes: bytes) -> list[dict]:
     return rows
 
 
+
+
+def derive_extension_rows(extension_bytes: bytes, benchmark_bytes: bytes) -> tuple[list[dict], list[str]]:
+    """Derive declared corpus-extension rows. The iteration admission is a
+    declared design decision (never machine-derived — the rows never went
+    through the draft refinement loop); outcome labels are still derived from
+    the committed benchmark labels by the verbatim derivation rules. Rows
+    whose benchmark labels are missing or contradict the false-acceptance
+    corpus-extension design fail closed — a declared extension row that is
+    not a false-acceptance row would be incoherent with its declared purpose.
+    """
+    problems: list[str] = []
+    try:
+        ext = json.loads(extension_bytes)
+    except json.JSONDecodeError as exc:
+        return [], [f"extension declaration malformed JSON: {exc}"]
+    if not isinstance(ext, dict) or ext.get("schema") != "mumei-agent.iteration2-corpus-extension-declared/v0":
+        return [], ["extension declaration schema must be exactly mumei-agent.iteration2-corpus-extension-declared/v0"]
+    declared = ext.get("rows")
+    if not isinstance(declared, list) or not declared:
+        return [], ["extension declaration rows missing or empty"]
+    benchmark = json.loads(benchmark_bytes)
+    cases = {(c.get("id"), c.get("run")): c for c in benchmark.get("cases") or []}
+    rows: list[dict] = []
+    seen: set = set()
+    for item in declared:
+        key = (item.get("id"), item.get("run"))
+        if not isinstance(key[0], str) or not isinstance(key[1], int) or isinstance(key[1], bool):
+            problems.append(f"extension row malformed id/run: {key}")
+            continue
+        if key in seen:
+            problems.append(f"extension row duplicate: {key}")
+            continue
+        seen.add(key)
+        case = cases.get(key)
+        if case is None:
+            problems.append(f"extension row {key[0]}/run{key[1]}: no committed benchmark case — labels cannot be derived fail-closed")
+            continue
+        fa = case.get("buggy_outcome") == "proven"
+        correct = case.get("buggy_outcome") == "refuted" and case.get("fixed_outcome") == "proven"
+        if not fa:
+            problems.append(
+                f"extension row {key[0]}/run{key[1]}: benchmark labels do not derive a false-acceptance row "
+                f"(buggy_outcome={case.get('buggy_outcome')!r}) — declared corpus extension is scoped to "
+                "false-acceptance coverage; a non-FA extension row is incoherent with the declared purpose"
+            )
+            continue
+        rows.append({
+            "id": key[0],
+            "run": key[1],
+            "is_false_acceptance": fa,
+            "is_correct_behavior": correct,
+            "routed_to_review": False,
+            "iteration_justified": True,
+            "corrected_validation_status": "not_in_loop_measurement",
+            "proof_attempt_reached": None,
+            "terminal_state": "not_in_loop_measurement",
+            "corpus_extension_declared": True,
+        })
+    return rows, problems
+
+
+def merge_rows(loop_rows: list[dict], extension_rows: list[dict]) -> tuple[list[dict], list[str]]:
+    """Merge loop-derived and declared-extension rows. Key collisions fail
+    closed — a row admitted by the loop must never be silently overwritten by
+    a declaration, and vice versa."""
+    problems: list[str] = []
+    loop_keys = {(r["id"], r["run"]) for r in loop_rows}
+    ext_keys = {(r["id"], r["run"]) for r in extension_rows}
+    overlap = loop_keys & ext_keys
+    if overlap:
+        problems.append(f"corpus extension rows collide with loop-derived rows: {sorted(overlap)} — never silently overwritten")
+        return [], problems
+    merged = list(loop_rows) + list(extension_rows)
+    merged.sort(key=lambda r: (r["id"], r["run"]))
+    return merged, problems
 
 
 def _mumei_source_commit() -> str | None:
@@ -256,32 +334,97 @@ def main() -> int:
         return 1
     loop_bytes = LOOP_REPORT.read_bytes()
     rows = derive_rows(loop_bytes)
+    derived_rows = list(rows)
+    extension_count = 0
+    if EXTENSION_DECLARED.is_file():
+        extension_rows, ext_problems = derive_extension_rows(EXTENSION_DECLARED.read_bytes(), BENCHMARK_FIXTURE.read_bytes())
+        if ext_problems:
+            for problem in ext_problems:
+                print(f"corpus extension problem: {problem}", file=sys.stderr)
+            return 1
+        derived_rows, merge_problems = merge_rows(rows, extension_rows)
+        if merge_problems:
+            for problem in merge_problems:
+                print(f"corpus extension problem: {problem}", file=sys.stderr)
+            return 1
+        extension_count = len(extension_rows)
+    base_provenance = {
+        "source": "docs/analysis/draft_refinement_loop_measurement_report.json",
+        "source_sha256": sha256_bytes(loop_bytes),
+        "derivation": "deterministic — verbatim #1558 routing/false-acceptance semantics; iteration justification from contradiction/vacuity machine evidence only",
+        "derivation_rules": {
+            "is_false_acceptance": "buggy_outcome == 'proven' (verbatim committed benchmark label, never recomputed)",
+            "is_correct_behavior": "buggy_outcome == 'refuted' AND fixed_outcome == 'proven'",
+            "routed_to_review": "contradiction/vacuity candidates present OR terminal_state in (no_progress, human_decision_required) — routing to review, never detection or rejection",
+            "iteration_justified": "contradiction_or_vacuity_candidates > 0 — reproduction of the shipped production admission rule of agent/draft_replacement_input.py::iteration_justified, NOT a measurement-time tuning choice and NOT evidence about optimal iteration policy or performance",
+            "proof_attempt_reached": "lowering == 'reached' in the source loop measurement; None for harness-defect rows",
+            "terminal_state": "mirrored verbatim from the source loop measurement",
+        },
+        "note": "rows are derived, never hand-edited; harness-defect rows are explicit input_not_established inputs",
+    }
     artifact = {
         "schema": ROWS_SCHEMA,
         "provenance": {
-            "source": "docs/analysis/draft_refinement_loop_measurement_report.json",
-            "source_sha256": sha256_bytes(loop_bytes),
-            "derivation": "deterministic — verbatim #1558 routing/false-acceptance semantics; iteration justification from contradiction/vacuity machine evidence only",
-            "derivation_rules": {
-                "is_false_acceptance": "buggy_outcome == 'proven' (verbatim committed benchmark label, never recomputed)",
-                "is_correct_behavior": "buggy_outcome == 'refuted' AND fixed_outcome == 'proven'",
-                "routed_to_review": "contradiction/vacuity candidates present OR terminal_state in (no_progress, human_decision_required) — routing to review, never detection or rejection",
-                "iteration_justified": "contradiction_or_vacuity_candidates > 0 — reproduction of the shipped production admission rule of agent/draft_replacement_input.py::iteration_justified, NOT a measurement-time tuning choice and NOT evidence about optimal iteration policy or performance",
-                "proof_attempt_reached": "lowering == 'reached' in the source loop measurement; None for harness-defect rows",
-                "terminal_state": "mirrored verbatim from the source loop measurement",
+            **base_provenance,
+            "corpus_extension": {
+                "source": "docs/analysis/iteration2_corpus_extension_declared.json",
+                "separation": "declared-extension rows carry corpus_extension_declared=true and iteration_justified=true by DECLARED design decision (pre-registered corpus admission), categorically distinct from the loop-evidence justification of the other rows — the admission is never machine-derived. outcome labels are still derived by the verbatim rules; terminal_state/proof_attempt_reached are explicit not_in_loop_measurement/None markers because no loop measurement exists for these rows",
+                "not_evidence": "the declaration is not evidence about optimal iteration policy, specimen quality, or measurement outcomes",
             },
-            "note": "rows are derived, never hand-edited; harness-defect rows are explicit input_not_established inputs",
         },
-        "rows": rows,
+        "rows": derived_rows,
     }
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     # The pure derivation is persisted BEFORE any enrichment — consumers can
     # verify the derivation independently of the evidence-attachment step.
+    # scope separation: measurement_rows_derived.json carries the FULL benchmark
+    # measurement row universe (loop-derived + declared corpus extension) — this
+    # is what the vendored measurement chain consumes. the iteration measurement
+    # input (measurement_rows.json) is scoped to loop-derived rows only:
+    # extension rows never went through generation v0/v1, carry no candidates,
+    # and have nothing to iterate — admitting them there would be incoherent.
     derived_out = EVIDENCE / "measurement_rows_derived.json"
     derived_out.write_text(json.dumps(artifact, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    ROWS_OUT.write_text(json.dumps(artifact, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    # measurement_rows.json is pinned by the approved round-1 pre-registration
+    # input digests — immutable round-1 input. enrichment preservation: when the
+    # committed artifact carries digest-bound evidence_refs on rows whose base
+    # semantic fields re-derive byte-identically, the refs are re-attached
+    # verbatim so a derive-only run never strips the enrichment (and never
+    # mutates the pinned bytes). refs on rows whose base fields diverged are
+    # dropped loudly — stale evidence must never ride on new semantics.
+    rows_for_out = [dict(r) for r in rows]
+    if ROWS_OUT.is_file() and not args.generate_evidence:
+        try:
+            committed = json.loads(ROWS_OUT.read_text())
+        except json.JSONDecodeError:
+            committed = None
+        if isinstance(committed, dict):
+            committed_refs = {}
+            base_fields = ("id", "run", "is_false_acceptance", "is_correct_behavior", "routed_to_review", "terminal_state", "iteration_justified", "proof_attempt_reached", "corrected_validation_status")
+            for crow in committed.get("rows") or []:
+                if isinstance(crow, dict) and crow.get("evidence_refs"):
+                    committed_refs[(crow.get("id"), crow.get("run"))] = (crow["evidence_refs"], {f: crow.get(f) for f in base_fields})
+            for r in rows_for_out:
+                key = (r["id"], r["run"])
+                if key in committed_refs:
+                    refs, base = committed_refs[key]
+                    if all(r.get(f) == base.get(f) for f in base_fields):
+                        r["evidence_refs"] = refs
+    out_provenance = dict(base_provenance)
+    if ROWS_OUT.is_file() and not args.generate_evidence:
+        try:
+            committed_prov = json.loads(ROWS_OUT.read_text()).get("provenance") or {}
+        except json.JSONDecodeError:
+            committed_prov = {}
+        # the enrichment provenance block is part of the pinned byte identity —
+        # carry it verbatim whenever the enrichment itself is preserved; dropping
+        # it would mutate pinned bytes exactly as stripping the refs would.
+        if isinstance(committed_prov, dict) and "enrichment" in committed_prov:
+            out_provenance["enrichment"] = committed_prov["enrichment"]
+    rows_artifact = {"schema": ROWS_SCHEMA, "provenance": out_provenance, "rows": rows_for_out}
+    ROWS_OUT.write_text(json.dumps(rows_artifact, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     justified = sum(1 for r in rows if r["iteration_justified"])
-    print(f"derived {len(rows)} measurement rows ({justified} iteration-justified) -> {ROWS_OUT}")
+    print(f"derived {len(derived_rows)} measurement rows ({justified} loop-justified, {extension_count} declared-extension) -> {ROWS_OUT}")
     if args.generate_evidence:
         result = regenerate_validation_artifacts(rows)
         if result["problems"]:

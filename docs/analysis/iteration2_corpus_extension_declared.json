@@ -1,0 +1,14 @@
+{
+  "schema": "mumei-agent.iteration2-corpus-extension-declared/v0",
+  "provenance": {
+    "class": "declared_design_decision",
+    "declaration": "iteration-2 false-acceptance corpus extension — PY05-D01 (clamp_int off-by-one, division-free vacuity-resistant specimen) is admitted to the measurement row universe by declared corpus design, pre-registered in mumei-demo#621 commitment 2 and designed in mumei-demo#611/docs/analysis/2026-12-05-false-acceptance-corpus-extension.md",
+    "boundary": "this admission is a DECLARED design decision, never machine-derived: the row never went through the draft refinement loop, so no contradiction/vacuity machine evidence exists for it. iteration_justified=true here means 'admitted by declared corpus extension', categorically distinct from the loop-evidence justification of the 213 derived rows. outcome labels (is_false_acceptance/is_correct_behavior) are still derived from the committed benchmark labels by the verbatim derivation rules — only the iteration admission is declared.",
+    "not_evidence": "this declaration is not evidence about optimal iteration policy, specimen quality, or measurement outcomes"
+  },
+  "rows": [
+    {"id": "PY05-D01", "run": 1},
+    {"id": "PY05-D01", "run": 2},
+    {"id": "PY05-D01", "run": 3}
+  ]
+}
