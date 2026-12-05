@@ -1,6 +1,6 @@
 {
  "schema": "mumei-agent.spec-validation-false-acceptance-measurement/v1",
- "fixture_sha256": "1d50972a35ded1333c94de0e425ad526fc8faa4495a0f8f4d29bdd556afc4a14",
+ "fixture_sha256": "7800f8819be5bbff21c255c15bdcd041882365be2166fdd043939e69da4adc54",
  "solver": true,
  "mumei_bin_present": true,
  "rows": [
@@ -17735,16 +17735,247 @@
     }
    },
    "solver_evidence_independent": true
+  },
+  {
+   "id": "PY06-D01",
+   "run": 1,
+   "language": "python",
+   "buggy_outcome": "proven",
+   "fixed_outcome": "proven",
+   "lowering": "reached",
+   "corrected_validation_status": "unknown",
+   "correction_note": null,
+   "validation_status": "unknown",
+   "per_check": {
+    "clause_informativeness": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "duplicate_clauses": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "disconnected_clauses": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "precondition_satisfiability": {
+     "status": "unknown",
+     "basis": "solver"
+    },
+    "postcondition_vacuity": {
+     "status": "unknown",
+     "basis": "solver"
+    }
+   },
+   "solver_check_statuses": [
+    "unknown",
+    "unknown"
+   ],
+   "finding_count": 2,
+   "has_contradiction": false,
+   "has_vacuity_signal": false,
+   "weak_clause_checks": [],
+   "findings": [
+    {
+     "check": "precondition_satisfiability",
+     "basis": "solver",
+     "text": "no per-atom solver evidence recorded \u2014 the atom may not have been reached"
+    },
+    {
+     "check": "postcondition_vacuity",
+     "basis": "solver",
+     "text": "no per-atom solver evidence recorded \u2014 the atom may not have been reached"
+    }
+   ],
+   "informative_clause_warnings": [],
+   "corrected_per_check": {
+    "clause_informativeness": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "duplicate_clauses": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "disconnected_clauses": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "precondition_satisfiability": {
+     "status": "unknown",
+     "basis": "solver"
+    },
+    "postcondition_vacuity": {
+     "status": "unknown",
+     "basis": "solver"
+    }
+   },
+   "solver_evidence_independent": true
+  },
+  {
+   "id": "PY06-D01",
+   "run": 2,
+   "language": "python",
+   "buggy_outcome": "proven",
+   "fixed_outcome": "proven",
+   "lowering": "reached",
+   "corrected_validation_status": "unknown",
+   "correction_note": null,
+   "validation_status": "unknown",
+   "per_check": {
+    "clause_informativeness": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "duplicate_clauses": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "disconnected_clauses": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "precondition_satisfiability": {
+     "status": "unknown",
+     "basis": "solver"
+    },
+    "postcondition_vacuity": {
+     "status": "unknown",
+     "basis": "solver"
+    }
+   },
+   "solver_check_statuses": [
+    "unknown",
+    "unknown"
+   ],
+   "finding_count": 2,
+   "has_contradiction": false,
+   "has_vacuity_signal": false,
+   "weak_clause_checks": [],
+   "findings": [
+    {
+     "check": "precondition_satisfiability",
+     "basis": "solver",
+     "text": "no per-atom solver evidence recorded \u2014 the atom may not have been reached"
+    },
+    {
+     "check": "postcondition_vacuity",
+     "basis": "solver",
+     "text": "no per-atom solver evidence recorded \u2014 the atom may not have been reached"
+    }
+   ],
+   "informative_clause_warnings": [],
+   "corrected_per_check": {
+    "clause_informativeness": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "duplicate_clauses": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "disconnected_clauses": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "precondition_satisfiability": {
+     "status": "unknown",
+     "basis": "solver"
+    },
+    "postcondition_vacuity": {
+     "status": "unknown",
+     "basis": "solver"
+    }
+   },
+   "solver_evidence_independent": true
+  },
+  {
+   "id": "PY06-D01",
+   "run": 3,
+   "language": "python",
+   "buggy_outcome": "proven",
+   "fixed_outcome": "proven",
+   "lowering": "reached",
+   "corrected_validation_status": "unknown",
+   "correction_note": null,
+   "validation_status": "unknown",
+   "per_check": {
+    "clause_informativeness": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "duplicate_clauses": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "disconnected_clauses": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "precondition_satisfiability": {
+     "status": "unknown",
+     "basis": "solver"
+    },
+    "postcondition_vacuity": {
+     "status": "unknown",
+     "basis": "solver"
+    }
+   },
+   "solver_check_statuses": [
+    "unknown",
+    "unknown"
+   ],
+   "finding_count": 2,
+   "has_contradiction": false,
+   "has_vacuity_signal": false,
+   "weak_clause_checks": [],
+   "findings": [
+    {
+     "check": "precondition_satisfiability",
+     "basis": "solver",
+     "text": "no per-atom solver evidence recorded \u2014 the atom may not have been reached"
+    },
+    {
+     "check": "postcondition_vacuity",
+     "basis": "solver",
+     "text": "no per-atom solver evidence recorded \u2014 the atom may not have been reached"
+    }
+   ],
+   "informative_clause_warnings": [],
+   "corrected_per_check": {
+    "clause_informativeness": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "duplicate_clauses": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "disconnected_clauses": {
+     "status": "valid",
+     "basis": "deterministic"
+    },
+    "precondition_satisfiability": {
+     "status": "unknown",
+     "basis": "solver"
+    },
+    "postcondition_vacuity": {
+     "status": "unknown",
+     "basis": "solver"
+    }
+   },
+   "solver_evidence_independent": true
   }
  ],
  "tables": {
   "false_acceptance": {
-   "count": 16,
+   "count": 19,
    "by_validation_status": {
-    "unknown": 13,
+    "unknown": 16,
     "warning": 3
    },
-   "solver_evidence_independent": 16,
+   "solver_evidence_independent": 19,
    "flagged_by_solver_checks": 3,
    "flagged_by_deterministic_heuristics": 4
   },
