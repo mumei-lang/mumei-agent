@@ -1,5 +1,10 @@
 {
   "provenance": {
+    "corpus_extension": {
+      "not_evidence": "the declaration is not evidence about optimal iteration policy, specimen quality, or measurement outcomes",
+      "separation": "declared-extension rows carry corpus_extension_declared=true and iteration_justified=true by DECLARED design decision (pre-registered corpus admission), categorically distinct from the loop-evidence justification of the other rows \u2014 the admission is never machine-derived. outcome labels are still derived by the verbatim rules; terminal_state/proof_attempt_reached are explicit not_in_loop_measurement/None markers because no loop measurement exists for these rows",
+      "source": "docs/analysis/iteration2_corpus_extension_declared.json"
+    },
     "derivation": "deterministic \u2014 verbatim #1558 routing/false-acceptance semantics; iteration justification from contradiction/vacuity machine evidence only",
     "derivation_rules": {
       "is_correct_behavior": "buggy_outcome == 'refuted' AND fixed_outcome == 'proven'",
@@ -871,6 +876,42 @@
       "routed_to_review": true,
       "run": 3,
       "terminal_state": "no_progress"
+    },
+    {
+      "corpus_extension_declared": true,
+      "corrected_validation_status": "not_in_loop_measurement",
+      "id": "PY05-D01",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": true,
+      "proof_attempt_reached": null,
+      "routed_to_review": false,
+      "run": 1,
+      "terminal_state": "not_in_loop_measurement"
+    },
+    {
+      "corpus_extension_declared": true,
+      "corrected_validation_status": "not_in_loop_measurement",
+      "id": "PY05-D01",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": true,
+      "proof_attempt_reached": null,
+      "routed_to_review": false,
+      "run": 2,
+      "terminal_state": "not_in_loop_measurement"
+    },
+    {
+      "corpus_extension_declared": true,
+      "corrected_validation_status": "not_in_loop_measurement",
+      "id": "PY05-D01",
+      "is_correct_behavior": false,
+      "is_false_acceptance": true,
+      "iteration_justified": true,
+      "proof_attempt_reached": null,
+      "routed_to_review": false,
+      "run": 3,
+      "terminal_state": "not_in_loop_measurement"
     },
     {
       "corrected_validation_status": "unknown",
