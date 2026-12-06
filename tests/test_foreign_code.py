@@ -16277,3 +16277,50 @@ def test_go_inner_loop_break_does_not_prevent_outer_close_suppression() -> None:
         "}\n"
     )
     assert _resource_leaks(source, "go") == []
+
+
+def test_go_short_circuited_close_does_not_suppress_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif keepOpen() || file.Close() != nil { report() }\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]
+
+
+def test_go_reassigned_error_guard_does_not_validate_close() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\t_, err = file.Stat()\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]
+
+
+def test_go_same_branch_direct_close_suppresses_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tif enabled() {\n"
+        "\t\t\tfile, err := os.Open(path)\n"
+        "\t\t\tif err != nil { continue }\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t\tfile.Close()\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
