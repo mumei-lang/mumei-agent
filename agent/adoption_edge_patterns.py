@@ -307,7 +307,8 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
             for alias in import_node.names:
                 bound = alias.asname or alias.name.split(".", 1)[0]
                 if alias.name in type_module_names or alias.name in canonical_module_names:
-                    typing_module_aliases[bound] = alias.name
+                    if alias.asname or "." not in alias.name:
+                        typing_module_aliases[bound] = alias.name
                 else:
                     bind_name(scope, bound)
         elif isinstance(import_node, ast.ImportFrom):

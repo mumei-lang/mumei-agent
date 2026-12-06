@@ -201,6 +201,10 @@ class TestFixtureMatrix:
         rows = scan("from collections import abc\nSource = abc.Mapping[str, str]\n")
         assert "python_mapping_dynamic_keys" not in patterns(rows)
 
+    def test_collections_module_runtime_attribute_lookup_remains_visible(self):
+        rows = scan("import collections\nimport collections.abc\ndef f(key):\n    return collections.__dict__[key]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
     def test_maxsplit_detected(self):
         rows = scan("def f(s):\n    return s.split(',', 1)\n")
         rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]
