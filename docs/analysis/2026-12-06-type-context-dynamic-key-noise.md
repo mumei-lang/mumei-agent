@@ -31,7 +31,11 @@ visible. User-defined generic base receivers outside the recognized list also
 remain visible rather than being optimistically classified.
 
 Runtime lookups in executable function bodies remain unchanged even when the
-container or key has a type annotation. The emitted detail text is intentionally unchanged so remaining runtime rows keep stable fingerprints across this noise correction.
+container or key has a type annotation. `Annotated` metadata operands are also
+runtime expressions: only its first type operand is treated as type context,
+so a dynamic validator-registry lookup in metadata remains visible. The
+emitted detail text is intentionally unchanged so remaining runtime rows keep
+stable fingerprints across this noise correction.
 
 ## Negative controls
 

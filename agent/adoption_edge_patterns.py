@@ -205,22 +205,37 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
 
     rows: list[dict[str, object]] = []
 
-    def add_type_context(node: ast.AST | None, node_ids: set[int]) -> None:
-        if node is None:
-            return
-        for child in ast.walk(node):
-            node_ids.add(id(child))
-
-    type_context_node_ids: set[int] = set()
-    type_alias_class = getattr(ast, "TypeAlias", None)
-
     def dotted_name(node: ast.AST) -> str:
         if isinstance(node, ast.Name):
             return node.id
         if isinstance(node, ast.Attribute):
             parent = dotted_name(node.value)
-            return f"{parent}.{node.attr}" if parent else node.attr
+            return f"{parent}.{node.attr}" if parent else ""
         return ""
+
+    def annotated_receiver(node: ast.AST) -> bool:
+        if not isinstance(node, ast.Subscript):
+            return False
+        receiver = dotted_name(node.value)
+        return receiver in {"Annotated", "typing.Annotated", "typing_extensions.Annotated"}
+
+    def add_type_context(node: ast.AST | None, node_ids: set[int]) -> None:
+        if node is None:
+            return
+        node_ids.add(id(node))
+        if annotated_receiver(node):
+            # Only the first Annotated operand is type syntax. Remaining
+            # metadata operands are runtime expressions: a dynamic subscript
+            # there (for example a validator registry lookup) must stay visible.
+            slice_node = node.slice
+            if isinstance(slice_node, ast.Tuple) and slice_node.elts:
+                add_type_context(slice_node.elts[0], node_ids)
+            return
+        for child in ast.iter_child_nodes(node):
+            add_type_context(child, node_ids)
+
+    type_context_node_ids: set[int] = set()
+    type_alias_class = getattr(ast, "TypeAlias", None)
 
     generic_base_receivers = {
         "Callable",
