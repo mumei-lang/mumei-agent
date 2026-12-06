@@ -16151,3 +16151,33 @@ def test_go_separate_worker_literals_are_each_reported() -> None:
     )
     source = "package p\nfunc readFiles(paths []string) {\n" + worker + worker + "}\n"
     assert len(_resource_leaks(source, "go")) == 2
+
+
+def test_go_inner_loop_init_open_in_outer_loop_is_accumulation_evidence() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfor file, err := os.Open(path); err == nil; {\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t\tbreak\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]
+
+
+def test_go_switch_init_open_in_loop_is_accumulation_evidence() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tswitch file, err := os.Open(path); err {\n"
+        "\t\tcase nil:\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]

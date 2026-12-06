@@ -2313,7 +2313,12 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                 def declaration_scope(declaration):
                     if declaration.parent is not None and declaration.parent.type == "statement_list":
                         return innermost_block(declaration)
-                    if declaration.parent is not None and declaration.parent.type in {"if_statement", "switch_statement", "select_statement", "for_clause"}:
+                    if declaration.parent is not None and declaration.parent.type == "for_clause":
+                        current = declaration.parent
+                        while current is not None and current.type != "for_statement":
+                            current = current.parent
+                        return current
+                    if declaration.parent is not None and declaration.parent.type in {"if_statement", "expression_switch_statement", "type_switch_statement", "select_statement"}:
                         return declaration.parent
                     return None
 
