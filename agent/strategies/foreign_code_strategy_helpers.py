@@ -2377,37 +2377,64 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                 if innermost_visible is None or not opens_file(innermost_visible[2]):
                     continue
 
-                def contains_control_transfer(node) -> bool:
+                def contains_control_transfer(node, nested_loop=False) -> bool:
                     if node.type == "func_literal":
                         return False
-                    if node.type in {"continue_statement", "break_statement", "return_statement", "goto_statement"}:
+                    if node.type in {"return_statement", "goto_statement"}:
                         return True
-                    return any(contains_control_transfer(child) for child in node.children)
+                    if node.type in {"continue_statement", "break_statement"} and not nested_loop:
+                        return True
+                    if node.type == "for_statement":
+                        return any(contains_control_transfer(child, True) for child in node.children)
+                    return any(contains_control_transfer(child, nested_loop) for child in node.children)
+
+                def statement_guarantees_close(statement, close_pattern) -> bool:
+                    if statement.type == "expression_statement":
+                        return close_pattern.fullmatch(_node_text(source_bytes, statement).strip()) is not None
+                    if statement.type != "if_statement":
+                        return False
+                    body = next((child for child in statement.children if child.type == "block"), None)
+                    if body is None:
+                        return False
+                    return any(
+                        node.type == "call_expression"
+                        and node.end_byte <= body.start_byte
+                        and close_pattern.fullmatch(_node_text(source_bytes, node).strip()) is not None
+                        for node in _tree_nodes(statement)
+                    )
+
+                def failed_open_guard(statement) -> bool:
+                    if statement.type != "if_statement":
+                        return False
+                    condition = statement.child_by_field_name("condition")
+                    return condition is not None and re.fullmatch(
+                        r"err\s*!=\s*nil",
+                        _node_text(source_bytes, condition).strip(),
+                    ) is not None
 
                 def direct_close_suppresses_accumulation() -> bool:
-                    defer_list = defer_node.parent
-                    if defer_list is None or defer_list.type != "statement_list":
+                    declaration = innermost_visible[2]
+                    declaration_list = declaration.parent
+                    body_statements = next(
+                        (child for child in loop_body.children if child.type == "statement_list"),
+                        None,
+                    ) if loop_body is not None else None
+                    if (
+                        declaration_list is None
+                        or body_statements is None
+                        or not same_node(declaration_list, body_statements)
+                    ):
                         return False
-                    selected_open_start = innermost_visible[1]
                     close_pattern = re.compile(rf"{re.escape(name)}\s*\.\s*Close\s*\(\s*\)")
-                    siblings = list(defer_list.named_children)
-                    for index, sibling in enumerate(siblings):
-                        if sibling.type != "expression_statement":
+                    transfer_seen = False
+                    for statement in body_statements.named_children:
+                        if statement.start_byte <= declaration.start_byte:
                             continue
-                        if close_pattern.fullmatch(_node_text(source_bytes, sibling).strip()) is None:
-                            continue
-                        close_start = sibling.start_byte
-                        if selected_open_start < close_start < defer_node.start_byte:
+                        if statement_guarantees_close(statement, close_pattern) and not transfer_seen:
                             return True
-                        if close_start <= defer_node.end_byte:
-                            continue
-                        intervening = [
-                            candidate
-                            for candidate in siblings
-                            if defer_node.end_byte < candidate.start_byte < close_start
-                        ]
-                        if not any(contains_control_transfer(candidate) for candidate in intervening):
-                            return True
+                        transfer_seen = transfer_seen or (
+                            contains_control_transfer(statement) and not failed_open_guard(statement)
+                        )
                     return False
 
                 if direct_close_suppresses_accumulation():
