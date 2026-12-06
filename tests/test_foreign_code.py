@@ -14654,3 +14654,72 @@ def test_rust_double_quote_char_literal_does_not_merge_next_process_args() -> No
 def test_rust_dynamic_command_before_quote_char_literal_is_still_reported() -> None:
     source = 'use std::process::Command;\nfn append(label: &str) {\n let cmd = format!("echo {}", label);\n Command::new("sh").arg("-c").arg(cmd).arg(\'"\').status();\n}\n'
     assert [i.function_name for i in _shell_injection_issues(source, "rust")] == ["append"]
+
+
+def _sql_injection_issues(source: str):
+    return [issue for issue in _detect_safety_issues(source, "python") if "SQL injection" in issue.message]
+
+
+def test_python_sql_percent_alias_reports_injection() -> None:
+    source = "def list_expenses(conn, user):\n    query = \"SELECT * FROM expenses WHERE user = '%s'\" % user\n    conn.execute(query)\n"
+    issues = _sql_injection_issues(source)
+    assert len(issues) == 1
+    assert issues[0].function_name == "list_expenses"
+    assert issues[0].handled_pattern == "sql_injection_construction_sink"
+
+
+def test_python_sql_concatenated_execute_reports_injection() -> None:
+    source = "def f(conn, user):\n    conn.execute('SELECT * FROM users WHERE name = ' + user)\n"
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["f"]
+
+
+def test_python_sql_fstring_execute_reports_injection() -> None:
+    source = "def f(conn, user):\n    conn.execute(f'SELECT * FROM users WHERE name = {user}')\n"
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["f"]
+
+
+def test_python_sql_format_execute_reports_injection() -> None:
+    source = "def f(conn, user):\n    conn.execute('SELECT * FROM users WHERE name = {}'.format(user))\n"
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["f"]
+
+
+def test_python_parameterized_sql_is_not_reported() -> None:
+    source = "def f(conn, user):\n    conn.execute('SELECT * FROM users WHERE name = ?', (user,))\n"
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_static_sql_is_not_reported() -> None:
+    source = "def f(conn):\n    conn.execute('SELECT * FROM users')\n"
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_dynamic_non_sql_execute_is_not_reported() -> None:
+    source = "def f(conn, value):\n    conn.execute('plain text ' + value)\n"
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_sql_alias_reassigned_static_before_execute_is_not_reported() -> None:
+    source = "def f(conn, user):\n    query = 'SELECT * FROM users WHERE name = ' + user\n    query = 'SELECT * FROM users'\n    conn.execute(query)\n"
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_sql_dynamic_alias_after_execute_does_not_apply_backward() -> None:
+    source = "def f(conn, user):\n    query = 'SELECT * FROM users'\n    conn.execute(query)\n    query = 'SELECT * FROM users WHERE name = ' + user\n"
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_sql_injection_uses_innermost_function_name() -> None:
+    source = "def outer(conn, user):\n    def inner():\n        conn.execute('SELECT * FROM users WHERE name = ' + user)\n"
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["inner"]
+
+
+def test_python_sql_injection_sink_is_coverage_not_verification_error() -> None:
+    source = "def f(conn, user):\n    conn.execute('SELECT * FROM users WHERE name = ' + user)\n"
+    mumei = MagicMock()
+    mumei.verify.return_value = {"success": True, "report": {"status": "verified"}, "stdout": "{}", "stderr": ""}
+    result = ForeignCodeVerifier(mumei_client=mumei).verify(source, "python")
+    assert result["success"] is True
+    assert result["errors"] == []
+    row = next(row for row in result["coverage_limitations"] if row["pattern"] == "sql_injection_construction_sink")
+    assert "possible SQL injection" in row["detail"]
+    assert "caller-controlled reachability not established" in row["detail"]

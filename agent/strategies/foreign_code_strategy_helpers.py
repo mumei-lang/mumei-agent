@@ -3446,6 +3446,104 @@ def _rust_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue
     return issues
 
 
+def _python_sql_injection_issues(source: str) -> list[ForeignSafetyIssue]:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    sql_keyword = re.compile(r"\b(?:select|insert|update|delete|where)\b", re.IGNORECASE)
+    execute_methods = {"execute", "executemany", "executescript"}
+
+    def static_sql_text(node: ast.AST) -> str:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.JoinedStr):
+            return "".join(
+                value.value
+                for value in node.values
+                if isinstance(value, ast.Constant) and isinstance(value.value, str)
+            )
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return static_sql_text(node.left) + static_sql_text(node.right)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+            return static_sql_text(node.left)
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "format"
+        ):
+            return static_sql_text(node.func.value)
+        return ""
+
+    def expression_is_dynamic(node: ast.AST) -> bool:
+        if isinstance(node, ast.Constant):
+            return False
+        if isinstance(node, ast.JoinedStr):
+            return any(isinstance(value, ast.FormattedValue) for value in node.values)
+        if isinstance(node, (ast.Tuple, ast.List)):
+            return any(expression_is_dynamic(elt) for elt in node.elts)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+            return expression_is_dynamic(node.right)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return expression_is_dynamic(node.left) or expression_is_dynamic(node.right)
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "format"
+        ):
+            return any(expression_is_dynamic(arg) for arg in node.args) or any(
+                expression_is_dynamic(keyword.value) for keyword in node.keywords
+            )
+        return isinstance(node, (ast.Name, ast.Attribute, ast.Subscript, ast.Call, ast.IfExp))
+
+    def dynamic_sql_expression(node: ast.AST) -> bool:
+        return bool(sql_keyword.search(static_sql_text(node))) and expression_is_dynamic(node)
+
+    assignments: dict[tuple[str, str], list[tuple[int, bool]]] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign) or len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
+            continue
+        function_name = _python_enclosing_function(tree, node.lineno)
+        if function_name is None:
+            continue
+        key = (function_name, node.targets[0].id)
+        assignments.setdefault(key, []).append((node.lineno, dynamic_sql_expression(node.value)))
+
+    issues: list[ForeignSafetyIssue] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        if not (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr in execute_methods
+        ):
+            continue
+        function_name = _python_enclosing_function(tree, node.lineno)
+        if function_name is None:
+            continue
+        query = node.args[0]
+        dynamic = dynamic_sql_expression(query)
+        if not dynamic and isinstance(query, ast.Name):
+            history = assignments.get((function_name, query.id), [])
+            before = [is_dynamic for line, is_dynamic in history if line < node.lineno]
+            dynamic = bool(before and before[-1])
+        if not dynamic:
+            continue
+        issues.append(
+            ForeignSafetyIssue(
+                function_name=function_name,
+                message=(
+                    f"Python function `{function_name}` passes dynamically constructed SQL "
+                    "to a database execute method; possible SQL injection if any component is caller-controlled"
+                ),
+                line=node.lineno,
+                confidence="medium",
+                handled_pattern="sql_injection_construction_sink",
+            )
+        )
+    return issues
+
+
 def _split_index_issues(source: str, language: str) -> list[ForeignSafetyIssue]:
     if language == "python":
         return _python_split_index_issues(source)
@@ -3570,6 +3668,7 @@ def _detect_safety_issues(
     if normalized == "python":
         issues = _detect_python_safety_issues(source)
         issues.extend(_python_shell_command_injection_issues(source))
+        issues.extend(_python_sql_injection_issues(source))
         return _with_hardcoded_secret_issues(issues, original_source, normalized)
     if normalized == "solidity":
         mapping_names = _solidity_mapping_names(source)
