@@ -229,6 +229,15 @@ class TestFixtureMatrix:
         rows = scan("import typing\nA = typing.AbstractSet[str]\nB = typing.Pattern[str]\nC = typing.Unpack[tuple[str, int]]\n")
         assert "python_mapping_dynamic_keys" not in patterns(rows)
 
+    def test_relative_annotated_metadata_lookup_remains_visible(self):
+        rows = scan(
+            "from .typing import Annotated\n"
+            "def f(registry, key):\n"
+            "    x: Annotated[int, registry[key]] = 1\n"
+            "    return x\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
     def test_maxsplit_detected(self):
         rows = scan("def f(s):\n    return s.split(',', 1)\n")
         rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]

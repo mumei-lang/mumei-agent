@@ -238,6 +238,11 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
                 if isinstance(slice_node, ast.Tuple) and slice_node.elts:
                     stack.append(slice_node.elts[0])
                 continue
+            if isinstance(current, ast.Subscript) and dotted_name(current.value).rsplit(".", 1)[-1] == "Annotated":
+                # An unresolved or shadowed Annotated receiver may be a container
+                # rather than typing.Annotated. Keep every operand independently
+                # visible instead of treating metadata as type syntax.
+                continue
             stack.extend(ast.iter_child_nodes(current))
 
     type_context_node_ids: set[int] = set()
