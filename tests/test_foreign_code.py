@@ -14859,3 +14859,13 @@ def test_typescript_typed_plain_map_join_is_not_composed_html() -> None:
 def test_rust_unescape_is_not_treated_as_escape() -> None:
     source = 'fn handle(key: &str) -> String {\n    format!("<div>{}</div>", crate::html::unescape_html(key))\n}\n'
     assert [i.function_name for i in _html_injection_issues(source, "rust")] == ["handle"]
+
+
+def test_typescript_multiline_mapped_html_rows_are_composed_html() -> None:
+    source = "function render(rows: string[]) {\n  const items: string[] = rows.map((row) =>\n    `<i>${escapeHtml(row)}</i>`\n  );\n  return `<div>${items.join('')}</div>`;\n}\n"
+    assert _html_injection_issues(source, "typescript") == []
+
+
+def test_python_escape_parameter_defaulted_to_imported_escape_is_trusted() -> None:
+    source = "from html import escape\ndef render(user, escape=escape):\n    return f'<p>{escape(user)}</p>'\n"
+    assert _html_injection_issues(source, "python") == []

@@ -3514,23 +3514,43 @@ def _python_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
     assigned_names: dict[int, set[str]] = {}
 
     class HtmlConstructionVisitor(ast.NodeVisitor):
-        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        def shadowed_escape_params(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
+            positional = [*node.args.posonlyargs, *node.args.args]
+            default_by_param = {
+                param.arg: default
+                for param, default in zip(positional[len(positional) - len(node.args.defaults) :], node.args.defaults)
+            }
+            default_by_param.update(
+                {
+                    param.arg: default
+                    for param, default in zip(node.args.kwonlyargs, node.args.kw_defaults)
+                    if default is not None
+                }
+            )
+            shadowed = []
+            for param in [*positional, *node.args.kwonlyargs]:
+                if param.arg not in direct_escape_names:
+                    continue
+                default = default_by_param.get(param.arg)
+                inherits_imported_escape = isinstance(default, ast.Name) and default.id == param.arg
+                if not inherits_imported_escape:
+                    shadowed.append(param.arg)
+            return shadowed
+
+        def visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
             function_stack.append((node.name, id(node)))
-            shadowed = [arg.arg for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs) if arg.arg in direct_escape_names]
+            shadowed = self.shadowed_escape_params(node)
             for name in shadowed:
                 direct_escape_names.remove(name)
             self.generic_visit(node)
             direct_escape_names.update(shadowed)
             function_stack.pop()
 
+        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+            self.visit_function(node)
+
         def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-            function_stack.append((node.name, id(node)))
-            shadowed = [arg.arg for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs) if arg.arg in direct_escape_names]
-            for name in shadowed:
-                direct_escape_names.remove(name)
-            self.generic_visit(node)
-            direct_escape_names.update(shadowed)
-            function_stack.pop()
+            self.visit_function(node)
 
         def visit_Assign(self, node: ast.Assign) -> None:
             if function_stack:
@@ -3670,8 +3690,11 @@ def _typescript_html_escape_expression(expression: str, body: str) -> bool:
     join = re.search(r"\b(?P<base>[A-Za-z_$][\w$]*)\.join\s*\(", expression)
     if join is not None:
         base = re.escape(join.group("base"))
-        assignment = re.search(rf"\b(?:const|let|var)\s+{base}(?:\s*:[^=;]+)?\s*=\s*(?P<rhs>[^\n;]*\.map\s*\([^\n]*)", body)
-        return assignment is not None and _HTML_TAG_RE.search(assignment.group("rhs")) is not None
+        assignment = re.search(rf"\b(?:const|let|var)\s+{base}(?:\s*:[^=;]+)?\s*=\s*[^;\n]*\.map\s*\(", body)
+        if assignment is None:
+            return False
+        callback = _balanced_parenthesized_text(body, assignment.end() - 1)
+        return callback is not None and _HTML_TAG_RE.search(callback) is not None
     return False
 
 
