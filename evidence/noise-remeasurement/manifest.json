@@ -18,6 +18,15 @@
       "sha256": "0dc94149c00b9e92c1b41eb9fc1c2cc6d3d699a68fe0dc05878c5a2f728525be",
       "source_directory": "remeasure8"
     },
+    "receiver-alias-remeasurement.tar.gz": {
+      "bytes": 706612,
+      "internal_manifest": "remeasure11/artifact-hashes.json",
+      "internal_manifest_bytes": 7176,
+      "internal_manifest_sha256": "a0473b2cf5ee2e071845ee839009215a7d9281d8b0a1e052cf88a3bcb7496c38",
+      "report": "docs/analysis/2026-12-06-receiver-alias-remeasurement.md",
+      "sha256": "a0215bccfa1ed801296a00109af6044572eb90122f421f84b7c6f4dc5d78d02f",
+      "source_directory": "remeasure11"
+    },
     "type-constructor-remeasurement.tar.gz": {
       "bytes": 719305,
       "internal_manifest": "remeasure10/artifact-hashes.json",

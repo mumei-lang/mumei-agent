@@ -178,6 +178,7 @@ class TestNoiseRemeasurementEvidencePublication:
             ("post-noise-batch-remeasurement.tar.gz", "remeasure8"),
             ("type-context-remeasurement.tar.gz", "remeasure9"),
             ("type-constructor-remeasurement.tar.gz", "remeasure10"),
+            ("receiver-alias-remeasurement.tar.gz", "remeasure11"),
         ]:
             meta = self._manifest()["archives"][archive_name]
             with self._archive(archive_name) as archive:
@@ -208,20 +209,25 @@ class TestNoiseRemeasurementEvidencePublication:
                         assert hashlib.sha256(raw).hexdigest() == internal[lane][target][suffix]["sha256"]
                         assert len(raw) == internal[lane][target][suffix]["bytes"]
 
-    def test_type_context_report_audit_hashes_match_preserved_manifest(self):
+    def test_remeasurement_report_audit_hashes_match_preserved_manifest(self):
         import re
         import tarfile
 
-        meta = self._manifest()["archives"]["type-context-remeasurement.tar.gz"]
-        with tarfile.open(self.ROOT / "type-context-remeasurement.tar.gz", "r:gz") as archive:
-            internal = json.loads(archive.extractfile(meta["internal_manifest"]).read())
-        report = (Path(__file__).resolve().parents[1] / "docs" / "analysis" / "2026-12-06-type-context-remeasurement.md").read_text()
-        for lane in ("before", "after"):
-            row = next(line for line in report.splitlines() if line.startswith(f"| {lane} |"))
-            hashes = re.findall(r"`([0-9a-f]{64})`", row)
-            assert len(hashes) == 5
-            for target, digest in zip(("packaging", "requests", "click", "urllib3", "dateutil"), hashes):
-                assert digest == internal[lane][target]["audit.json"]["sha256"]
+        for archive_name, report_name in [
+            ("type-context-remeasurement.tar.gz", "2026-12-06-type-context-remeasurement.md"),
+            ("type-constructor-remeasurement.tar.gz", "2026-12-06-type-constructor-remeasurement.md"),
+            ("receiver-alias-remeasurement.tar.gz", "2026-12-06-receiver-alias-remeasurement.md"),
+        ]:
+            meta = self._manifest()["archives"][archive_name]
+            with tarfile.open(self.ROOT / archive_name, "r:gz") as archive:
+                internal = json.loads(archive.extractfile(meta["internal_manifest"]).read())
+            report = (Path(__file__).resolve().parents[1] / "docs" / "analysis" / report_name).read_text()
+            for lane in ("before", "after"):
+                row = next(line for line in report.splitlines() if line.startswith(f"| {lane} |"))
+                hashes = re.findall(r"`([0-9a-f]{64})`", row)
+                assert len(hashes) == 5
+                for target, digest in zip(("packaging", "requests", "click", "urllib3", "dateutil"), hashes):
+                    assert digest == internal[lane][target]["audit.json"]["sha256"]
 
     def test_publication_boundary_is_explicit(self):
         text = (Path(__file__).resolve().parents[1] / "docs" / "analysis" / "2026-12-06-noise-remeasurement-evidence-publication.md").read_text()
