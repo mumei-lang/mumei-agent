@@ -13800,7 +13800,13 @@ def _solidity_function_has_external_call(body: str) -> bool:
     return any(pattern.search(body) for pattern in _SOLIDITY_EXTERNAL_CALL_PATTERNS)
 
 def _solidity_function_has_storage_write(body: str, params: str = "") -> bool:
-    return _solidity_first_storage_write(body, parameter_names=_solidity_param_names(params)) is not None
+    parameter_names = _solidity_param_names(params)
+    storage_parameter_names = {
+        re.search(r"([A-Za-z_]\w*)\s*$", part.strip()).group(1)
+        for part in params.split(",")
+        if re.search(r"\bstorage\b", part) and re.search(r"([A-Za-z_]\w*)\s*$", part.strip())
+    }
+    return _solidity_first_storage_write(body, parameter_names=parameter_names - storage_parameter_names) is not None
 
 def _solidity_function_has_tx_origin_guard(body: str) -> bool:
     return any(pattern.search(body) for pattern in _SOLIDITY_TX_ORIGIN_GUARD_PATTERNS)

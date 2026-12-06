@@ -9529,6 +9529,23 @@ contract Vault {
 """
     assert not _detect_solidity_contract_issues(source)
 
+
+def test_solidity_storage_parameter_increment_is_storage_mutation() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    address owner;
+    function increment(uint256 storage count) external {
+        require(tx.origin == owner, "not owner");
+        count++;
+    }
+}
+"""
+    issues = _detect_solidity_contract_issues(source)
+    assert any("authorizes with `tx.origin`" in issue.message for issue in issues)
+
 def test_solidity_tx_origin_increment_only_mutation_is_scanned() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
 
