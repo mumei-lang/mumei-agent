@@ -2421,10 +2421,18 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                     ) is not None
 
                 def assigns_error(statement) -> bool:
-                    return re.search(
-                        r"(?<![A-Za-z0-9_])err\s*(?::=|=)(?!=)",
-                        _node_text(source_bytes, statement),
-                    ) is not None
+                    def left_side_binds_error(node) -> bool:
+                        left = node.child_by_field_name("left")
+                        return left is not None and any(
+                            child.type == "identifier" and _node_text(source_bytes, child) == "err"
+                            for child in _tree_nodes(left)
+                        )
+
+                    return any(
+                        node.type in {"assignment_statement", "short_var_declaration"}
+                        and left_side_binds_error(node)
+                        for node in _tree_nodes(statement)
+                    )
 
                 def scan_close_in_statement_list(statement_list, declaration, close_pattern) -> bool:
                     transfer_seen = False
