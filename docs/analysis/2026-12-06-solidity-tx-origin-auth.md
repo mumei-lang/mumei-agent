@@ -15,9 +15,9 @@ Recognized shapes are deliberately lexical and narrow:
 - `if (tx.origin != ...) revert` or the reversed owner comparison, including a
   braced reverting body
 
-String literals and comments are stripped before recognition. Non-reverting
-`if` uses and unrelated `tx.origin` mentions do not suppress the generic
-missing-guard diagnostic.
+String literals (double- or single-quoted) and comments are stripped before recognition. Non-reverting
+`if` uses, direct-call checks such as `tx.origin == msg.sender`, and unrelated `tx.origin` mentions do not suppress the generic
+missing-guard diagnostic. Increment/decrement state writes are included in the existing mutating-function scan, with simple typed local declarations excluded.
 
 ## Boundaries
 

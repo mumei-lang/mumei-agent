@@ -53,6 +53,10 @@ _SOLIDITY_STORAGE_WRITE_PATTERN = re.compile(
     r"(?P<op>(?<![=!<>])=(?![=])|\+=|-=|\*=)",
     re.DOTALL | re.MULTILINE,
 )
+_SOLIDITY_STORAGE_INCREMENT_PATTERN = re.compile(
+    r"(?:^|;|\{|\})\s*(?P<lhs>[A-Za-z_][\w$]*(?:\[[^\]]+\]|\.[A-Za-z_][\w$]*)*)\s*(?P<op>\+\+|--)",
+    re.DOTALL | re.MULTILINE,
+)
 _SOLIDITY_LOCAL_DECLARATION_PATTERN = re.compile(
     r"^(?:"
     r"uint(?:8|16|32|64|128|256)?|"
@@ -68,10 +72,10 @@ _SOLIDITY_LOCAL_DECLARATION_PATTERN = re.compile(
 )
 _SOLIDITY_ACCESS_MODIFIER_PATTERN = re.compile(r"\bonly[A-Z]\w*|\bauth\b")
 _SOLIDITY_TX_ORIGIN_GUARD_PATTERNS = (
-    re.compile(r"require\s*\(\s*tx\.origin\s*=="),
+    re.compile(r"require\s*\(\s*tx\.origin\s*==(?!\s*msg\.sender\b)\s*"),
     re.compile(r"require\s*\(\s*(?:_?owner|owner\(\))\s*==\s*tx\.origin"),
     re.compile(
-        r"if\s*\(\s*(?:tx\.origin\s*!=|(?:_?owner|owner\(\))\s*!=\s*tx\.origin)"
+        r"if\s*\(\s*(?:tx\.origin\s*!=(?!\s*msg\.sender\b)\s*|(?:_?owner|owner\(\))\s*!=\s*tx\.origin)"
         r"[^)]*\)\s*(?:revert\b|\{\s*revert\b)",
         re.DOTALL,
     ),
@@ -13747,7 +13751,7 @@ def _detect_solidity_contract_issues(
             if maybe_cei_issue is not None:
                 issues.append(maybe_cei_issue)
             has_tx_origin_guard = _solidity_function_has_tx_origin_guard(
-                _strip_go_rust_literals_and_comments(body)
+                _strip_go_rust_literals_and_comments(body, single_quoted_strings=True)
             )
             if (
                 _solidity_function_is_externally_callable(attrs)
@@ -14596,7 +14600,14 @@ def _solidity_first_storage_write(
     body: str,
     minimum_offset: int = 0,
 ) -> tuple[str, int] | None:
-    for match in _SOLIDITY_STORAGE_WRITE_PATTERN.finditer(body, minimum_offset):
+    candidates = sorted(
+        [
+            *list(_SOLIDITY_STORAGE_WRITE_PATTERN.finditer(body, minimum_offset)),
+            *list(_SOLIDITY_STORAGE_INCREMENT_PATTERN.finditer(body, minimum_offset)),
+        ],
+        key=lambda match: match.start(),
+    )
+    for match in candidates:
         lhs = match.group("lhs")
         statement_start = max(body.rfind(";", 0, match.start()), body.rfind("{", 0, match.start()))
         statement_start = max(statement_start, body.rfind("\n", 0, match.start()))
@@ -14604,6 +14615,12 @@ def _solidity_first_storage_write(
         if _solidity_statement_is_local_declaration(statement_prefix):
             continue
         if statement_prefix.startswith("emit"):
+            continue
+        increment_root = re.split(r"[.\[]", lhs, maxsplit=1)[0]
+        if match.re is _SOLIDITY_STORAGE_INCREMENT_PATTERN and re.search(
+            rf"\b(?:u?int\d*|address(?:\s+payable)?|bool|bytes\d*|string)\s+(?:memory\s+|storage\s+|calldata\s+)?{re.escape(increment_root)}\b",
+            body[: match.start()],
+        ):
             continue
         return lhs, match.start()
     return None

@@ -9478,6 +9478,74 @@ contract Vault {
     assert any("no access-control guard" in issue.message and issue.function_name == "setFee" for issue in issues)
     assert not any("authorizes with `tx.origin`" in issue.message for issue in issues)
 
+
+def test_solidity_tx_origin_single_quoted_literal_is_not_guard_evidence() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    uint256 fee;
+    function setFee(uint256 next) external {
+        require(next > 0, 'require(tx.origin == owner)');
+        fee = next;
+    }
+}
+"""
+    issues = _detect_solidity_contract_issues(source)
+    assert any("no access-control guard" in issue.message and issue.function_name == "setFee" for issue in issues)
+    assert not any("authorizes with `tx.origin`" in issue.message for issue in issues)
+
+
+def test_solidity_tx_origin_msg_sender_direct_call_check_is_not_auth_finding() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    uint256 fee;
+    function setFee(uint256 next) external {
+        require(tx.origin == msg.sender, "direct only");
+        fee = next;
+    }
+}
+"""
+    issues = _detect_solidity_contract_issues(source)
+    assert not any("authorizes with `tx.origin`" in issue.message for issue in issues)
+
+
+def test_solidity_tx_origin_increment_only_mutation_is_scanned() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    address owner;
+    uint256 count;
+    function increment() external {
+        require(tx.origin == owner, "not owner");
+        count++;
+    }
+}
+"""
+    issues = _detect_solidity_contract_issues(source)
+    assert any("authorizes with `tx.origin`" in issue.message and issue.function_name == "increment" for issue in issues)
+
+
+def test_solidity_local_loop_increment_is_not_storage_mutation() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    function loop(uint256 n) external pure {
+        for (uint256 i = 0; i < n; i++) {
+        }
+    }
+}
+"""
+    assert not _detect_solidity_contract_issues(source)
+
 def test_solidity_msg_sender_guard_has_no_tx_origin_warning() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
 
