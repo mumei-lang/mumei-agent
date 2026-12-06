@@ -3748,7 +3748,8 @@ def _typescript_weak_hash_issues_tree_sitter(source: str) -> list[ForeignSafetyI
                     declarator_name = parent.child_by_field_name("name")
                     if declarator_name is not None:
                         return text(declarator_name), current.start_byte
-                return None
+                current = current.parent
+                continue
             current = current.parent
         return None
 

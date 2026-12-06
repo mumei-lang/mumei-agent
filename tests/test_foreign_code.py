@@ -14836,3 +14836,8 @@ def test_typescript_same_named_methods_are_reported_independently() -> None:
     assert len(issues) == 2
     assert any("MD5" in i.message for i in issues)
     assert any("SHA1" in i.message for i in issues)
+
+
+def test_typescript_anonymous_callback_hash_is_attributed_to_outer_function() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction render(values: string[]) {\n  return values.map((value) => createHash("md5").update(value).digest("hex"));\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["render"]
