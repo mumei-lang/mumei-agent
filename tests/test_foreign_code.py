@@ -14656,6 +14656,215 @@ def test_rust_dynamic_command_before_quote_char_literal_is_still_reported() -> N
     assert [i.function_name for i in _shell_injection_issues(source, "rust")] == ["append"]
 
 
+def test_typescript_create_hash_md5_reports_weak_hash() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction invoiceId(v: string) {\n  return createHash("md5").update(v).digest("hex");\n}\n'
+    issues = [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message]
+    assert len(issues) == 1
+    assert issues[0].function_name == "invoiceId"
+    assert issues[0].handled_pattern == "weak_cryptographic_hash_evidence"
+    assert "MD5" in issues[0].message
+
+
+def test_typescript_create_hash_sha1_reports_weak_hash() -> None:
+    source = 'import { createHash } from "crypto";\nconst f = (v: string) => createHash("sha1").update(v).digest("hex");\n'
+    issues = [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message]
+    assert len(issues) == 1
+    assert issues[0].function_name == "f"
+    assert "SHA1" in issues[0].message
+
+
+def test_typescript_create_hash_sha256_is_not_reported() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f(v: string) {\n  return createHash("sha256").update(v).digest("hex");\n}\n'
+    assert [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == []
+
+
+def test_typescript_create_hash_without_crypto_import_is_not_reported() -> None:
+    source = 'function f(v: string) {\n  return createHash("md5").update(v).digest("hex");\n}\n'
+    assert [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == []
+
+
+def test_typescript_commented_crypto_import_is_not_reported() -> None:
+    source = '// import { createHash } from "node:crypto";\nfunction f(v: string) {\n  return createHash("md5").update(v).digest("hex");\n}\n'
+    assert [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == []
+
+
+def test_typescript_commented_weak_hash_is_not_reported() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f(v: string) {\n  // return createHash("md5").update(v).digest("hex");\n  return v;\n}\n'
+    assert [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == []
+
+
+def test_go_sha1_sum_reports_weak_hash() -> None:
+    source = 'package p\n\nimport "crypto/sha1"\n\nfunc login(password string) [sha1.Size]byte {\n\treturn sha1.Sum([]byte(password))\n}\n'
+    issues = [i for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message]
+    assert len(issues) == 1
+    assert issues[0].function_name == "login"
+    assert issues[0].handled_pattern == "weak_cryptographic_hash_evidence"
+    assert "SHA1" in issues[0].message
+
+
+def test_go_md5_new_reports_weak_hash() -> None:
+    source = 'package p\n\nimport "crypto/md5"\n\nfunc digest(data []byte) []byte {\n\th := md5.New()\n\treturn h.Sum(data)\n}\n'
+    issues = [i for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message]
+    assert len(issues) == 1
+    assert issues[0].function_name == "digest"
+    assert "MD5" in issues[0].message
+
+
+def test_go_sha256_is_not_reported() -> None:
+    source = 'package p\n\nimport "crypto/sha256"\n\nfunc digest(data []byte) [sha256.Size]byte {\n\treturn sha256.Sum256(data)\n}\n'
+    assert [i for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == []
+
+
+def test_go_sha1_without_import_is_not_reported() -> None:
+    source = 'package p\n\nfunc login(password string) interface{} {\n\treturn sha1.Sum([]byte(password))\n}\n'
+    assert [i for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == []
+
+
+def test_go_commented_import_and_use_are_not_reported() -> None:
+    source = 'package p\n\n// import "crypto/sha1"\n\nfunc login(password string) string {\n\t// return sha1.Sum([]byte(password))\n\treturn password\n}\n'
+    assert [i for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == []
+
+
+def test_weak_hash_is_coverage_not_verification_error() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f(v: string) {\n  return createHash("md5").update(v).digest("hex");\n}\n'
+    mumei = MagicMock()
+    mumei.verify.return_value = {"success": True, "report": {"status": "verified"}, "stdout": "{}", "stderr": ""}
+    result = ForeignCodeVerifier(mumei_client=mumei).verify(source, "typescript")
+    assert result["success"] is True
+    assert result["errors"] == []
+    row = next(row for row in result["coverage_limitations"] if row["pattern"] == "weak_cryptographic_hash_evidence")
+    assert "possible weak-crypto evidence" in row["detail"]
+    assert "security context not established" in row["detail"]
+
+
+def test_typescript_weak_hash_example_inside_string_is_not_reported() -> None:
+    source = 'const example = `import { createHash } from "node:crypto";\nfunction f() { createHash("md5"); }`;\nfunction g() { return example; }\n'
+    assert [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == []
+
+
+def test_typescript_method_named_create_hash_is_not_reported() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f(local: { createHash(v: string): string }) {\n  return local.createHash("md5");\n}\n'
+    assert [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == []
+
+
+def test_typescript_shadowed_create_hash_is_not_reported() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f() {\n  const createHash = (v: string) => v;\n  return createHash("md5");\n}\n'
+    assert [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == []
+
+
+def test_typescript_later_crypto_import_reports_weak_hash() -> None:
+    source = 'import { readFileSync } from "node:fs";\nimport { createHash } from "node:crypto";\nfunction f(v: string) {\n  return createHash("md5").update(v).digest("hex");\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["f"]
+
+
+def test_go_weak_hash_example_inside_string_is_not_reported() -> None:
+    source = 'package p\n\nfunc example() string {\n\treturn `import "crypto/sha1"\nfunc f() { sha1.Sum(nil) }`\n}\n'
+    assert [i for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == []
+
+
+def test_go_shadowed_sha1_is_not_reported() -> None:
+    source = 'package p\n\nimport "crypto/sha1"\n\ntype localHash struct{}\nfunc (localHash) Sum([]byte) [20]byte { return [20]byte{} }\n\nfunc login(password string) [20]byte {\n\tsha1 := localHash{}\n\treturn sha1.Sum([]byte(password))\n}\n'
+    assert [i for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == []
+
+
+def test_go_selector_containing_sha1_is_not_reported() -> None:
+    source = 'package p\n\nimport "crypto/sha1"\n\nfunc login(local struct{ sha1 interface{ Sum([]byte) [20]byte } }, password string) [20]byte {\n\treturn local.sha1.Sum([]byte(password))\n}\n'
+    assert [i for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == []
+
+
+def test_go_sha1_parameter_shadow_is_not_reported() -> None:
+    source = 'package p\n\nimport "crypto/sha1"\n\ntype localHash struct{}\nfunc (localHash) Sum([]byte) [20]byte { return [20]byte{} }\n\nfunc login(sha1 localHash, password string) [20]byte {\n\treturn sha1.Sum([]byte(password))\n}\n'
+    assert [i for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == []
+
+
+def test_typescript_inner_scope_shadow_does_not_hide_outer_crypto_call() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f(x: boolean) {\n  if (x) {\n    const createHash = (v: string) => v;\n    createHash("md5");\n  }\n  return createHash("md5");\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["f"]
+
+
+def test_typescript_regex_literal_quotes_do_not_hide_later_crypto_call() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f(v: string) {\n  const pattern = /["\\\']/;\n  return createHash("md5").update(v).digest("hex");\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["f"]
+
+
+def test_typescript_escaped_template_backtick_does_not_hide_later_crypto_call() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f(v: string) {\n  const text = `escaped \\` tick`;\n  return createHash("md5").update(v).digest("hex");\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["f"]
+
+
+def test_go_inner_scope_shadow_does_not_hide_outer_crypto_call() -> None:
+    source = 'package p\n\nimport "crypto/sha1"\n\ntype localHash struct{}\nfunc (localHash) Sum([]byte) [20]byte { return [20]byte{} }\n\nfunc login(x bool, password string) [20]byte {\n\tif x {\n\t\tsha1 := localHash{}\n\t\t_ = sha1.Sum([]byte(password))\n\t}\n\treturn sha1.Sum([]byte(password))\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == ["login"]
+
+
+def test_go_prefixed_var_name_does_not_shadow_sha1_package() -> None:
+    source = 'package p\n\nimport "crypto/sha1"\n\nfunc login(data []byte) [sha1.Size]byte {\n\tvar sha1Digest = sha1.Sum(data)\n\treturn sha1Digest\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == ["login"]
+
+
+def test_typescript_commented_hash_after_regex_is_not_reported() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f() {\n  const pattern = /["\\\']/;\n  // createHash("md5");\n  return pattern;\n}\n'
+    assert [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == []
+
+
+def test_typescript_division_operators_do_not_hide_hash_call() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f(n: number) {\n  const half = n++ / 2;\n  return createHash("md5").update(String(half)).digest("hex");\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["f"]
+
+
+def test_go_same_named_methods_are_checked_independently() -> None:
+    source = 'package p\n\nimport ("crypto/md5"; "crypto/sha1")\n\ntype A struct{}\ntype B struct{}\n\nfunc (A) digest(data []byte) []byte {\n\tsum := md5.Sum(data)\n\treturn sum[:]\n}\n\nfunc (B) digest(data []byte) []byte {\n\tsum := sha1.Sum(data)\n\treturn sum[:]\n}\n'
+    issues = [i for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message]
+    assert len(issues) == 2
+    assert {i.function_name for i in issues} == {"digest"}
+    assert any("SHA1" in i.message for i in issues)
+
+
+def test_typescript_tsx_component_hash_call_is_reported() -> None:
+    source = 'import { createHash } from "node:crypto";\nexport function Badge(props: { value: string }) {\n  const digest = createHash("md5").update(props.value).digest("hex");\n  return <span>{digest}</span>;\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["Badge"]
+
+
+def test_typescript_multiple_arrows_in_one_declaration_are_attributed_separately() -> None:
+    source = 'import { createHash } from "node:crypto";\nconst first = () => 1, second = () => createHash("md5").digest("hex");\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["second"]
+
+
+def test_typescript_same_named_methods_are_reported_independently() -> None:
+    source = 'import { createHash } from "node:crypto";\nclass A { digest() { return createHash("md5").digest("hex"); } }\nclass B { digest() { return createHash("sha1").digest("hex"); } }\n'
+    issues = [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message]
+    assert len(issues) == 2
+    assert any("MD5" in i.message for i in issues)
+    assert any("SHA1" in i.message for i in issues)
+
+
+def test_typescript_anonymous_callback_hash_is_attributed_to_outer_function() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction render(values: string[]) {\n  return values.map((value) => createHash("md5").update(value).digest("hex"));\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["render"]
+
+
+def test_typescript_callback_parameter_shadows_imported_create_hash() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction render(values: string[]) {\n  return values.map((createHash) => createHash("md5"));\n}\n'
+    assert [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == []
+
+
+def test_typescript_named_variable_function_expression_is_attributed() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction outer() {\n  const helper = function() { return createHash("sha1").digest("hex"); };\n  return helper();\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["helper"]
+
+
+def test_typescript_callback_parameter_does_not_shadow_outer_hash_import() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction render(values: string[]) {\n  const mapped = values.map((createHash) => createHash("md5"));\n  return createHash("sha1").update(String(mapped)).digest("hex");\n}\n'
+    issues = [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message]
+    assert len(issues) == 1
+    assert "SHA1" in issues[0].message
+
+
+def test_typescript_local_create_hash_function_shadows_import() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction outer() {\n  function createHash(input: string) { return input; }\n  return createHash("md5");\n}\n'
+    assert [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == []
+
+
 def _sql_injection_issues(source: str):
     return [issue for issue in _detect_safety_issues(source, "python") if "SQL injection" in issue.message]
 
