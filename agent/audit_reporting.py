@@ -185,9 +185,23 @@ def _atom_has_malformed_clauses(atom: dict) -> bool:
     return False
 
 
+_EXPLICIT_BOOLEAN_FRAGMENT_RE = re.compile(
+    r"==|!=|<=|>=|&&|\|\||\bforall\b|\bexists\b|"
+    r"(?<![<>=!])<(?![<>=])|(?<![<>=!])>(?![<>=])",
+    re.IGNORECASE,
+)
+
+
+def _explicit_boolean_fragment(text: str) -> bool:
+    fragment = text.strip().lower()
+    return fragment in {"true", "false"} or bool(
+        _EXPLICIT_BOOLEAN_FRAGMENT_RE.search(fragment)
+    )
+
+
 def _extract_garbled_operator_clauses(
     spec: dict[str, object],
-) -> tuple[dict[str, object], list[dict[str, object]]]:
+) -> tuple[dict[str, object], list[dict[str, object]], list[dict[str, object]]]:
     """Omit only clauses corrupted by garbled comparison operators.
 
     The replacement ``true`` is not an inferred contract and not an operator
@@ -201,6 +215,7 @@ def _extract_garbled_operator_clauses(
     atoms = _spec_atoms(spec)
     transformed_atoms: list[dict[str, object]] = []
     gaps: list[dict[str, object]] = []
+    transformations: list[dict[str, object]] = []
     changed = False
     for atom in atoms:
         transformed = dict(atom)
@@ -210,6 +225,34 @@ def _extract_garbled_operator_clauses(
             operator_matches = [match.group(0) for match in _MALFORMED_OPERATOR_RE.finditer(clause)]
             if not operator_matches or _MALFORMED_HEX_LITERAL_RE.search(clause):
                 continue
+
+            implication_parts = clause.split("==>")
+            canonical_implication_only = operator_matches == ["==>"] * (len(implication_parts) - 1)
+            if (
+                len(implication_parts) > 1
+                and canonical_implication_only
+                and all(_explicit_boolean_fragment(part) for part in implication_parts)
+            ):
+                transformed[clause_name] = " => ".join(part.strip() for part in implication_parts)
+                changed = True
+                transformations.append(
+                    {
+                        "schema": "mumei-agent.spec-extraction-transformation/v0",
+                        "kind": "canonical_implication_surface",
+                        "atom": atom_name,
+                        "clause": clause_name,
+                        "operators": operator_matches,
+                        "action": "clause_normalized",
+                        "boundary": (
+                            "`==>` is the verifier's display spelling for implication while the "
+                            "accepted source operator is `=>`; normalization was applied only "
+                            "because every operand segment is explicitly boolean-shaped. Bare or "
+                            "ambiguous operands remain fail-closed extraction gaps."
+                        ),
+                    }
+                )
+                continue
+
             transformed[clause_name] = "true"
             changed = True
             gaps.append(
@@ -228,17 +271,17 @@ def _extract_garbled_operator_clauses(
             )
         transformed_atoms.append(transformed)
     if not changed:
-        return spec, []
+        return spec, [], []
 
     if "atoms" in spec:
         transformed_spec = dict(spec)
         transformed_spec["atoms"] = transformed_atoms
-        return transformed_spec, gaps
+        return transformed_spec, gaps, transformations
     if len(atoms) == 1 and atoms[0] is spec:
-        return transformed_atoms[0], gaps
+        return transformed_atoms[0], gaps, transformations
     transformed_spec = dict(spec)
     transformed_spec["atoms"] = transformed_atoms
-    return transformed_spec, gaps
+    return transformed_spec, gaps, transformations
 
 
 def _garbled_operator_gap_issue_strings(gaps: list[dict[str, object]]) -> list[str]:

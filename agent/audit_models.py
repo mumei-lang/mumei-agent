@@ -92,6 +92,10 @@ class AuditResult:
     # comparison-operator text; it is evidence about extraction coverage, never
     # a defect verdict or an inferred replacement clause.
     spec_extraction_gaps: list[dict] = field(default_factory=list, kw_only=True)
+    # Additive machine-readable extraction transformations. Unlike gap rows,
+    # these clauses were recovered; the row records the narrow mechanical
+    # normalization evidence so consumers can audit or reject the transform.
+    spec_extraction_transformations: list[dict] = field(default_factory=list, kw_only=True)
     # Additive finding-triage summary projection: counts of ``findings``
     # rows by triage bucket plus actionable/non-actionable totals.
     # ``actionable`` rows (code_review, spec_review) are findings a

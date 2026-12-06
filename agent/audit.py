@@ -477,8 +477,8 @@ class AuditPipeline:
             )
             return _finalize_audit_result(result)
 
-        operator_partial_spec, spec_extraction_gaps = _extract_garbled_operator_clauses(
-            extraction.forge_task_spec
+        operator_partial_spec, spec_extraction_gaps, spec_extraction_transformations = (
+            _extract_garbled_operator_clauses(extraction.forge_task_spec)
         )
         malformed_extraction_issues = _malformed_extraction_issue_strings(
             operator_partial_spec
@@ -807,6 +807,7 @@ class AuditPipeline:
             function_verification=function_verification,
             spec_provenance=spec_provenance,
             spec_extraction_gaps=spec_extraction_gaps,
+            spec_extraction_transformations=spec_extraction_transformations,
             spec_health_issues=spec_health_issues,
             verification_violations=verification_violations,
             counterexample_values=counterexample_values,

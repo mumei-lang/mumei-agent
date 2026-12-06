@@ -544,7 +544,7 @@ def test_garbled_operator_clause_is_omitted_with_machine_readable_gap(clause: st
     original_requires = atoms[0]["requires"]
     atoms[0]["ensures"] = clause
 
-    transformed, gaps = _extract_garbled_operator_clauses(spec)
+    transformed, gaps, transformations = _extract_garbled_operator_clauses(spec)
 
     transformed_atoms = cast(list[dict[str, object]], transformed["atoms"])
     assert transformed_atoms[0]["ensures"] == "true"
@@ -559,7 +559,7 @@ def test_garbled_operator_clause_is_omitted_with_machine_readable_gap(clause: st
 def test_garbled_operator_helper_preserves_normal_clauses() -> None:
     spec = _forge_spec()
 
-    transformed, gaps = _extract_garbled_operator_clauses(spec)
+    transformed, gaps, transformations = _extract_garbled_operator_clauses(spec)
 
     assert transformed is spec
     assert gaps == []
@@ -570,7 +570,7 @@ def test_garbled_operator_with_split_hex_stays_on_atom_blocking_path() -> None:
     atoms = cast(list[dict[str, object]], spec["atoms"])
     atoms[0]["ensures"] = "x ==> int(0 xFF)"
 
-    transformed, gaps = _extract_garbled_operator_clauses(spec)
+    transformed, gaps, transformations = _extract_garbled_operator_clauses(spec)
 
     assert transformed is spec
     assert gaps == []
@@ -3517,7 +3517,7 @@ def test_audit_garbled_operator_clause_is_partial_extraction_not_operational_err
     source.write_text("def calc(offset, length):\n    return 0\n", encoding="utf-8")
     malformed_spec = _forge_spec()
     malformed_atoms = cast(list[dict[str, object]], malformed_spec["atoms"])
-    malformed_atoms[0]["ensures"] = "overflow == true ==> result >= 0"
+    malformed_atoms[0]["ensures"] = "balance ==> result >= 0"
     extractor = MagicMock()
     extractor.extract_from_file.return_value = CodeToSpecResult(
         success=True,
@@ -3556,6 +3556,102 @@ def test_audit_garbled_operator_clause_is_partial_extraction_not_operational_err
     assert not any(
         issue.startswith("malformed-extraction:") for issue in result.spec_health_issues
     )
+
+
+def test_audit_canonical_implication_surface_is_recovered_with_machine_readable_evidence(tmp_path: Path) -> None:
+    source = tmp_path / "common.py"
+    source.write_text("def calc(offset, length):\n    return 0\n", encoding="utf-8")
+    spec = _forge_spec()
+    atoms = cast(list[dict[str, object]], spec["atoms"])
+    atoms[0]["ensures"] = "overflow == true ==> result >= 0"
+    extractor = MagicMock()
+    extractor.extract_from_file.return_value = CodeToSpecResult(
+        success=True,
+        natural_language_spec="overflow-safe calculation",
+        forge_task_spec=spec,
+        detected_language="python",
+    )
+    foreign_verifier = MagicMock()
+    foreign_verifier.verify.return_value = {
+        "success": True,
+        "specs": [{"function_name": "withdraw"}],
+        "verification": {"success": True, "report": {"status": "satisfiable", "diagnostics": []}},
+    }
+    mumei = MagicMock()
+    mumei.verify.side_effect = _healthy_verify
+
+    result = AuditPipeline(
+        AgentConfig(api_key="test"),
+        code_to_spec_extractor=extractor,
+        foreign_code_verifier=foreign_verifier,
+        cross_validator=MagicMock(),
+        mumei_client=mumei,
+    ).audit_file(source, "python")
+
+    assert result.spec_extraction_gaps == []
+    assert len(result.spec_extraction_transformations) == 1
+    transformation = result.spec_extraction_transformations[0]
+    assert transformation["kind"] == "canonical_implication_surface"
+    assert transformation["action"] == "clause_normalized"
+    assert transformation["operators"] == ["==>"]
+    assert result.extraction_status == "full"
+    assert not any(
+        issue.startswith("not-extracted: withdraw ensures:")
+        for issue in result.spec_health_issues
+    )
+
+
+def test_canonical_implication_normalization_requires_boolean_shaped_segments() -> None:
+    spec = _forge_spec()
+    atoms = cast(list[dict[str, object]], spec["atoms"])
+    atoms[0]["ensures"] = "overflow == true ==> result >= 0"
+
+    transformed, gaps, transformations = _extract_garbled_operator_clauses(spec)
+
+    transformed_atoms = cast(list[dict[str, object]], transformed["atoms"])
+    assert transformed_atoms[0]["ensures"] == "overflow == true => result >= 0"
+    assert gaps == []
+    assert len(transformations) == 1
+
+
+def test_canonical_implication_normalization_rejects_bare_left_operand() -> None:
+    spec = _forge_spec()
+    atoms = cast(list[dict[str, object]], spec["atoms"])
+    atoms[0]["ensures"] = "balance ==> result >= 0"
+
+    transformed, gaps, transformations = _extract_garbled_operator_clauses(spec)
+
+    transformed_atoms = cast(list[dict[str, object]], transformed["atoms"])
+    assert transformed_atoms[0]["ensures"] == "true"
+    assert transformations == []
+    assert len(gaps) == 1
+
+
+def test_canonical_implication_normalization_rejects_biconditional_shape() -> None:
+    spec = _forge_spec()
+    atoms = cast(list[dict[str, object]], spec["atoms"])
+    atoms[0]["ensures"] = "overflow == true <=> result >= 0"
+
+    transformed, gaps, transformations = _extract_garbled_operator_clauses(spec)
+
+    transformed_atoms = cast(list[dict[str, object]], transformed["atoms"])
+    assert transformed_atoms[0]["ensures"] == "true"
+    assert transformations == []
+    assert len(gaps) == 1
+
+
+def test_canonical_implication_normalization_handles_boolean_shaped_chain() -> None:
+    spec = _forge_spec()
+    atoms = cast(list[dict[str, object]], spec["atoms"])
+    atoms[0]["ensures"] = "overflow == true ==> balance >= amount ==> result >= 0"
+
+    transformed, gaps, transformations = _extract_garbled_operator_clauses(spec)
+
+    transformed_atoms = cast(list[dict[str, object]], transformed["atoms"])
+    assert transformed_atoms[0]["ensures"] == "overflow == true => balance >= amount => result >= 0"
+    assert gaps == []
+    assert len(transformations) == 1
+    assert transformations[0]["operators"] == ["==>", "==>"]
 
 
 def _directory_file_result(
@@ -6994,7 +7090,7 @@ def test_lane_c_style_garbled_clause_transform_preserves_normal_clauses() -> Non
     atoms = cast(list[dict[str, object]], spec["atoms"])
     atoms[0]["ensures"] = "balance ==> result >= 0"
 
-    transformed, gaps = _extract_garbled_operator_clauses(spec)
+    transformed, gaps, transformations = _extract_garbled_operator_clauses(spec)
 
     transformed_atoms = cast(list[dict[str, object]], transformed["atoms"])
     assert transformed_atoms[0]["ensures"] == "true"
