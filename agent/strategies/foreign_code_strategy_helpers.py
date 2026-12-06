@@ -7414,6 +7414,7 @@ def _python_receiver_state_pairs(
     """
     known_receivers = _python_mapping_annotated_parameter_names(func)
     poisoned_receivers: set[str] = set()
+    fresh_receivers: set[str] = set()
     facts: dict[tuple[str, str], int] = {}
     alias_targets: dict[str, str] = {}
     parents = {
@@ -7439,6 +7440,24 @@ def _python_receiver_state_pairs(
             current = parent
         return False
 
+    def binding_is_in_current_function(node: ast.AST, boundary: ast.stmt) -> bool:
+        current: ast.AST = node
+        while current is not boundary:
+            parent = parents.get(current)
+            if parent is None:
+                return True
+            if isinstance(parent, ast.Lambda):
+                if current is not parent.args:
+                    return False
+                # Lambda argument defaults are evaluated in the defining
+                # scope when the lambda object is created.
+                current = parent
+                continue
+            if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                return False
+            current = parent
+        return True
+
     def has_conditional_execution_ancestor(node: ast.AST) -> bool:
         current = node
         while current is not func:
@@ -7447,7 +7466,7 @@ def _python_receiver_state_pairs(
                 return False
             if isinstance(
                 parent,
-                (ast.BoolOp, ast.IfExp, ast.Lambda, ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp),
+                (ast.BoolOp, ast.Compare, ast.IfExp, ast.Lambda, ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp),
             ):
                 return True
             current = parent
@@ -7460,6 +7479,7 @@ def _python_receiver_state_pairs(
 
     def poison_receiver(receiver: str) -> None:
         poisoned_receivers.add(receiver)
+        fresh_receivers.discard(receiver)
         remove_receiver(receiver)
 
     def control_flow_reference_is_local(node: ast.Name, boundary: ast.stmt) -> bool:
@@ -7507,17 +7527,60 @@ def _python_receiver_state_pairs(
         for pair in [pair for pair in facts if pair[1] == key]:
             facts.pop(pair, None)
 
-    def remove_aliased_receiver_facts() -> None:
+    def remove_aliased_receiver_facts(mutated_receiver: str | None = None) -> None:
         # Distinct parameter names may still reference the same dict at runtime.
-        # Until the lattice has distinctness evidence, lossy mutation through
-        # one receiver invalidates the current facts of every known receiver.
+        # A fresh dict literal is distinct from every pre-existing receiver,
+        # though, so lossy mutation elsewhere cannot remove its keys. Once that
+        # fresh object escapes or may be aliased, it loses this distinctness
+        # evidence and is invalidated conservatively like any other receiver.
+        if mutated_receiver in fresh_receivers:
+            remove_receiver(mutated_receiver)
+            return
         for receiver in list(known_receivers):
+            if receiver in fresh_receivers:
+                continue
             remove_receiver(receiver)
+
+    def binding_execution_is_conditional(node: ast.AST, boundary: ast.stmt) -> bool:
+        current: ast.AST = node
+        while current is not boundary:
+            parent = parents.get(current)
+            if parent is None:
+                return False
+            if isinstance(parent, ast.Lambda):
+                if current is parent.args:
+                    current = parent
+                    continue
+                return True
+            if isinstance(
+                parent,
+                (ast.BoolOp, ast.Compare, ast.IfExp, ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp),
+            ):
+                return True
+            current = parent
+        return False
+
+    def rebind_local_name(name: str, *, definite: bool = True) -> None:
+        if name in known_receivers:
+            drop_aliases_for_receiver(name)
+            remove_receiver(name)
+            known_receivers.discard(name)
+            fresh_receivers.discard(name)
+        else:
+            aliased_receiver = alias_targets.pop(name, None)
+            if aliased_receiver is not None and not definite:
+                # Conditional or short-circuited rebinding is not joined. The
+                # old binding can remain an alias on one path, so the receiver
+                # can no longer rely on being unreachable through that name.
+                fresh_receivers.discard(aliased_receiver)
+        remove_key(name)
 
     def assignment_names(stmt: ast.stmt) -> tuple[list[ast.expr], ast.AST | None]:
         if isinstance(stmt, ast.Assign):
             return list(stmt.targets), stmt.value
-        if isinstance(stmt, (ast.AnnAssign, ast.AugAssign)):
+        if isinstance(stmt, ast.AnnAssign):
+            return ([stmt.target], stmt.value) if stmt.value is not None else ([], None)
+        if isinstance(stmt, ast.AugAssign):
             return [stmt.target], stmt.value
         return [], None
 
@@ -7546,9 +7609,17 @@ def _python_receiver_state_pairs(
             # points; partial-branch and generalized exception joins remain unknown.
             facts.clear()
             for node in ast.walk(stmt):
-                if not isinstance(node, ast.Name) or not isinstance(node.ctx, ast.Load):
+                if not isinstance(node, ast.Name):
                     continue
                 receiver = canonical_receiver(node.id)
+                if isinstance(node.ctx, (ast.Store, ast.Del)):
+                    # Bindings inside opaque control flow are not joined. A
+                    # fresh receiver that may have been rebound there no longer
+                    # has creation-time distinctness evidence.
+                    fresh_receivers.discard(receiver)
+                    continue
+                if not isinstance(node.ctx, ast.Load):
+                    continue
                 if receiver in known_receivers and not control_flow_reference_is_local(node, stmt):
                     poison_receiver(receiver)
             for aliased_receiver in set(alias_targets.values()):
@@ -7566,6 +7637,14 @@ def _python_receiver_state_pairs(
             continue
         targets, value = assignment_names(stmt)
         if isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Delete)):
+            walrus_rebinds = [
+                node
+                for node in ast.walk(stmt)
+                if isinstance(node, ast.NamedExpr)
+                and isinstance(node.target, ast.Name)
+                and binding_is_in_current_function(node, stmt)
+            ]
+            statement_calls = [node for node in ast.walk(stmt) if isinstance(node, ast.Call)]
             for node in ast.walk(stmt):
                 if not isinstance(node, ast.Call):
                     continue
@@ -7582,10 +7661,19 @@ def _python_receiver_state_pairs(
                             key
                             and receiver not in poisoned_receivers
                             and not has_conditional_execution_ancestor(call)
+                            and len(statement_calls) == 1
+                            and not any(
+                                node.target.id in known_receivers or node.target.id in alias_targets
+                                for node in walrus_rebinds
+                            )
                         ):
                             facts[(receiver, key)] = call.lineno
-                    elif call.func.attr in {"pop", "popitem", "clear"}:
-                        remove_aliased_receiver_facts()
+                    elif isinstance(call.func, ast.Attribute) and call.func.attr in {"pop", "popitem", "clear"}:
+                        remove_aliased_receiver_facts(receiver)
+                elif isinstance(call.func, ast.Attribute) and call.func.attr in {"pop", "popitem", "clear"}:
+                    # A lossy method on an unmodeled object can still mutate a
+                    # known dictionary when the two objects are runtime aliases.
+                    remove_aliased_receiver_facts()
                 exposed = {
                     canonical_receiver(exposed_node.id)
                     for exposed_node in ast.walk(call)
@@ -7607,8 +7695,14 @@ def _python_receiver_state_pairs(
                 if exposed and not is_modelled_method:
                     poisoned_receivers.update(exposed)
                     for receiver in exposed:
+                        fresh_receivers.discard(receiver)
                         remove_receiver(receiver)
                     remove_aliased_receiver_facts()
+            for node in walrus_rebinds:
+                rebind_local_name(
+                    node.target.id,
+                    definite=not binding_execution_is_conditional(node, stmt),
+                )
         for node in ast.walk(stmt):
             if not isinstance(node, ast.Name) or not isinstance(node.ctx, ast.Load):
                 continue
@@ -7655,13 +7749,19 @@ def _python_receiver_state_pairs(
                 expanded_targets.extend(target.elts)
             else:
                 expanded_targets.append(target)
+        fresh_dict_assignment = (
+            isinstance(stmt, (ast.Assign, ast.AnnAssign))
+            and len(expanded_targets) == 1
+        )
         for target in expanded_targets:
             if isinstance(target, ast.Name):
                 name = target.id
-                if isinstance(value, ast.Dict):
+                if isinstance(value, ast.Dict) and isinstance(stmt, (ast.Assign, ast.AnnAssign)):
                     drop_aliases_for_receiver(name)
                     known_receivers.add(name)
                     poisoned_receivers.discard(name)
+                    if fresh_dict_assignment:
+                        fresh_receivers.add(name)
                     remove_receiver(name)
                     continue
                 if (
@@ -7676,13 +7776,10 @@ def _python_receiver_state_pairs(
                     continue
                 if isinstance(value, ast.Name) and value.id in known_receivers:
                     poison_receiver(value.id)
-                if name in known_receivers:
-                    drop_aliases_for_receiver(name)
-                    remove_receiver(name)
-                    known_receivers.discard(name)
-                else:
-                    alias_targets.pop(name, None)
-                remove_key(name)
+                rebind_local_name(
+                    name,
+                    definite=not (isinstance(stmt, ast.AugAssign) and isinstance(stmt.op, ast.BitOr)),
+                )
             elif isinstance(target, ast.Subscript) and not isinstance(target.slice, ast.Slice):
                 raw_receiver = _python_simple_name(target.value)
                 receiver = canonical_receiver(raw_receiver) if raw_receiver else None
@@ -7700,27 +7797,34 @@ def _python_receiver_state_pairs(
                         drop_aliases_for_receiver(target.id)
                         remove_receiver(target.id)
                         known_receivers.discard(target.id)
+                        fresh_receivers.discard(target.id)
                     alias_targets.pop(target.id, None)
                     remove_key(target.id)
                 elif isinstance(target, ast.Subscript) and not isinstance(target.slice, ast.Slice):
                     raw_receiver = _python_simple_name(target.value)
                     receiver = canonical_receiver(raw_receiver) if raw_receiver else None
                     key = _python_simple_name(target.slice)
-                    if receiver in known_receivers:
-                        # Equality, not variable identity, decides dictionary key
-                        # membership. A delete through any key expression can
-                        # therefore remove an apparently different key fact, and
-                        # distinct receiver names may still be runtime aliases.
-                        remove_aliased_receiver_facts()
+                    # Equality, not variable identity, decides dictionary key
+                    # membership. A delete through any object can therefore
+                    # remove an apparently different key fact when that object
+                    # is a runtime alias of a known receiver.
+                    remove_aliased_receiver_facts(receiver if receiver in known_receivers else None)
     def return_expression_has_receiver_effect() -> bool:
         for node in ast.walk(ret.value):
             if not isinstance(node, ast.Call):
                 continue
             if (
                 isinstance(node.func, ast.Attribute)
+                and node.func.attr in {"pop", "popitem", "clear"}
+            ):
+                # Lossy mutation through any object in the returned expression
+                # may affect a non-fresh receiver through runtime aliasing.
+                return True
+            if (
+                isinstance(node.func, ast.Attribute)
                 and isinstance(node.func.value, ast.Name)
                 and canonical_receiver(node.func.value.id) in known_receivers
-                and node.func.attr in {"setdefault", "pop", "popitem", "clear"}
+                and node.func.attr == "setdefault"
             ):
                 return True
             for exposed_node in ast.walk(node):

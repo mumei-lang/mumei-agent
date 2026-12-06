@@ -13988,3 +13988,261 @@ def test_python_mapping_receiver_state_try_except_join_multiple_exact_handlers()
         issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
         assert len(issues) == 1, name
         assert issues[0].handled_pattern == "python_mapping_receiver_state", name
+
+
+def test_python_mapping_receiver_state_fresh_receiver_distinctness_preserves_fact() -> None:
+    sources = {
+        "fresh_mutated_other_preserves_parameter": "def f(cache: dict, key):\n    cache[key] = 1\n    fresh = {}\n    fresh.clear()\n    return cache[key]\n",
+        "parameter_mutated_preserves_fresh": "def f(cache: dict, fresh_key):\n    fresh = {}\n    fresh[fresh_key] = 1\n    cache.clear()\n    return fresh[fresh_key]\n",
+        "unknown_mutated_preserves_fresh": "def f(foo, fresh_key):\n    fresh = {}\n    fresh[fresh_key] = 1\n    foo.clear()\n    return fresh[fresh_key]\n",
+    }
+    for name, source in sources.items():
+        lookup = "cache[key]" if name == "fresh_mutated_other_preserves_parameter" else "fresh[fresh_key]"
+        issues = [issue for issue in _detect_python_safety_issues(source) if lookup in issue.message]
+        assert len(issues) == 1, name
+        assert issues[0].handled_pattern == "python_mapping_receiver_state", name
+
+
+def test_python_mapping_receiver_state_unknown_lossy_receiver_may_alias_parameter() -> None:
+    cases = {
+        "unknown_clear": "def f(cache: dict, foo, key):\n    cache[key] = 1\n    foo.clear()\n    return cache[key]\n",
+        "unknown_pop": "def f(cache: dict, foo, key, slot):\n    cache[key] = 1\n    foo.pop(slot)\n    return cache[key]\n",
+        "unknown_delete": "def f(cache: dict, foo, key, slot):\n    cache[key] = 1\n    del foo[slot]\n    return cache[key]\n",
+        "attribute_clear": "def f(cache: dict, box, key):\n    cache[key] = 1\n    box.value.clear()\n    return cache[key]\n",
+    }
+    for name, source in cases.items():
+        issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+        assert len(issues) == 1, name
+        assert issues[0].handled_pattern != "python_mapping_receiver_state", name
+
+
+def test_python_mapping_receiver_state_fresh_distinctness_lost_after_escape_or_alias() -> None:
+    cases = {
+        "fresh_exposed_then_unknown_clear": "def f(foo, fresh_key, publish):\n    fresh = {}\n    publish(fresh)\n    fresh[fresh_key] = 1\n    foo.clear()\n    return fresh[fresh_key]\n",
+        "fresh_unmodeled_alias_then_unknown_clear": "def f(foo, fresh_key):\n    fresh = {}\n    other = fresh\n    box = [other]\n    fresh[fresh_key] = 1\n    foo.clear()\n    return fresh[fresh_key]\n",
+        "fresh_modelled_alias_clear": "def f(foo, fresh_key):\n    fresh = {}\n    other = fresh\n    fresh[fresh_key] = 1\n    other.clear()\n    return fresh[fresh_key]\n",
+    }
+    for name, source in cases.items():
+        issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[fresh_key]" in issue.message]
+        assert len(issues) == 1, name
+        assert issues[0].handled_pattern != "python_mapping_receiver_state", name
+
+
+def test_python_mapping_receiver_state_return_unknown_lossy_mutation_may_alias() -> None:
+    source = (
+        "def f(cache: dict, foo, key):\n"
+        "    cache[key] = 1\n"
+        "    return foo.clear(), cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_distinctness_rebinding_negative_controls() -> None:
+    cases = {
+        "chained_fresh_assignment_aliases": "def f(key):\n    fresh = other = {}\n    fresh[key] = 1\n    other.clear()\n    return fresh[key]\n",
+        "branch_rebinds_fresh_to_parameter": "def f(cache: dict, key, flag):\n    fresh = {}\n    fresh[key] = 1\n    if flag:\n        fresh = cache\n    cache.clear()\n    return fresh[key]\n",
+        "walrus_rebinds_fresh_to_parameter": "def f(cache: dict, key):\n    fresh = {}\n    fresh[key] = 1\n    if (fresh := cache):\n        pass\n    cache.clear()\n    return fresh[key]\n",
+        "statement_walrus_rebinds_fresh_to_parameter": "def f(cache: dict, key):\n    fresh = {}\n    fresh[key] = 1\n    x = (fresh := cache)\n    cache.clear()\n    return fresh[key]\n",
+        "ior_update_parameter_is_not_fresh": "def f(cache: dict, other: dict, key):\n    cache |= {'x': 2}\n    cache[key] = 1\n    other.clear()\n    return cache[key]\n",
+    }
+    for name, source in cases.items():
+        lookup = "cache[key]" if name == "ior_update_parameter_is_not_fresh" else "fresh[key]"
+        issues = [issue for issue in _detect_python_safety_issues(source) if lookup in issue.message]
+        assert len(issues) == 1, name
+        assert issues[0].handled_pattern != "python_mapping_receiver_state", name
+
+
+def test_python_mapping_receiver_state_lambda_walrus_does_not_rebind_outer_key() -> None:
+    source = (
+        "def f(cache: dict, key):\n"
+        "    cache[key] = 1\n"
+        "    callback = lambda: (key := 2)\n"
+        "    return cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern == "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_key_augassign_invalidates_key_fact() -> None:
+    source = (
+        "def f(cache: dict, key):\n"
+        "    cache[key] = 1\n"
+        "    key |= 2\n"
+        "    return cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_alias_inplace_update_may_rebind() -> None:
+    source = (
+        "def f(key):\n"
+        "    fresh = {}\n"
+        "    other = fresh\n"
+        "    fresh[key] = 1\n"
+        "    other |= {'x': 2}\n"
+        "    other.clear()\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_lambda_default_walrus_rebinds_outer_key() -> None:
+    source = (
+        "def f(cache: dict, key):\n"
+        "    cache[key] = 1\n"
+        "    callback = lambda x=(key := 2): x\n"
+        "    return cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+
+def test_python_mapping_receiver_state_conditional_lambda_alias_rebind_drops_freshness() -> None:
+    source = (
+        "def f(flag, key):\n"
+        "    fresh = {}\n"
+        "    other = fresh\n"
+        "    fresh[key] = 1\n"
+        "    callback = flag and (lambda x=(other := {}): x)\n"
+        "    other.clear()\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_inplace_update_may_rebind_alias() -> None:
+    source = (
+        "def f(cache: dict, key):\n"
+        "    other = cache\n"
+        "    other |= {'x': 2}\n"
+        "    other[key] = 1\n"
+        "    return cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+
+def test_python_mapping_receiver_state_definite_alias_rebind_preserves_freshness() -> None:
+    source = (
+        "def f(key, unrelated):\n"
+        "    fresh = {}\n"
+        "    other = fresh\n"
+        "    fresh[key] = 1\n"
+        "    other = None\n"
+        "    unrelated.clear()\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern == "python_mapping_receiver_state"
+
+
+
+def test_python_mapping_receiver_state_annotation_only_does_not_rebind_alias() -> None:
+    source = (
+        "def f(key):\n"
+        "    fresh = {}\n"
+        "    other = fresh\n"
+        "    fresh[key] = 1\n"
+        "    other: dict\n"
+        "    other.clear()\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_walrus_value_clear_happens_before_rebind() -> None:
+    source = (
+        "def f(key):\n"
+        "    fresh = {}\n"
+        "    other = fresh\n"
+        "    fresh[key] = 1\n"
+        "    result = (other := other.clear())\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_compare_short_circuit_can_keep_alias() -> None:
+    source = (
+        "def f(key):\n"
+        "    fresh = {}\n"
+        "    other = fresh\n"
+        "    fresh[key] = 1\n"
+        "    result = 1 > 2 > (other := {})\n"
+        "    other.clear()\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+
+def test_python_mapping_receiver_state_walrus_rebind_before_setdefault_is_not_joined() -> None:
+    source = (
+        "def f(key):\n"
+        "    fresh = {}\n"
+        "    other = fresh\n"
+        "    result = (other := {}) or other.setdefault(key, 1)\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+
+def test_python_mapping_receiver_state_setdefault_with_unrelated_walrus_default() -> None:
+    source = (
+        "def f(key):\n"
+        "    fresh = {}\n"
+        "    fresh.setdefault(key, default := 1)\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern == "python_mapping_receiver_state"
+
+
+
+def test_python_mapping_receiver_state_compare_short_circuited_setdefault_is_not_joined() -> None:
+    source = (
+        "def f(key):\n"
+        "    fresh = {}\n"
+        "    result = 1 > 2 > fresh.setdefault(key, default := 1)\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_nested_pop_after_setdefault_is_not_joined() -> None:
+    source = (
+        "def f(key):\n"
+        "    fresh = {}\n"
+        "    fresh[key] = 1\n"
+        "    fresh.pop(key, fresh.setdefault(key, default := 1))\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"

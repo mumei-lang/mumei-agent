@@ -20,7 +20,11 @@ only when all conditions hold:
    `cache.setdefault(key, ...)` uses the same simple key name;
 3. no modeled invalidating operation occurs between that write and the return:
    key rebinding, receiver rebinding, deletion, `pop`, `popitem`, `clear`,
-   escaping alias use, or opaque interprocedural use;
+   escaping alias use, or opaque interprocedural use. Lossy mutation through
+   an unmodeled object is also invalidating because that object may alias a
+   non-fresh receiver. A fresh dict literal is distinct evidence: mutation of
+   other receivers cannot remove its keys unless the fresh object escapes or
+   may have been aliased;
 4. control-flow statements invalidate earlier facts rather than joining them,
    while a later write in the same straight-line suffix can establish a fresh
    dominating fact only when the intervening control-flow body has no lexical
@@ -65,7 +69,14 @@ rows:
   abstract mapping types, because implementation-specific mutation behavior is
   not established by the interface annotation.
 - Aliasing detection is deliberately lexical and conservative; it is not a
-  whole-program alias proof. A simple `alias = receiver` binding is admitted
+  whole-program alias proof. Fresh-receiver distinctness is narrower still:
+  assignment of a dict literal proves only object-creation distinctness, not
+  immunity after exposure, rebinding, control-flow capture, chained assignment,
+  walrus rebinding, or unmodeled aliasing. In-place `|=` update is not a fresh
+  rebinding; it preserves existing key presence but adds no distinctness
+  evidence. Lossy method calls and subscript deletion on otherwise unknown
+  objects remain invalidating for non-fresh receivers because parameters may
+  be runtime aliases. A simple `alias = receiver` binding is admitted
   only when later uses in the same straight-line window are direct subscript
   accesses, modeled mutation methods, rebinding/deletion of the local alias
   binding, or returning the alias. Container capture, transitive aliasing,
