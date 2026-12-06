@@ -213,6 +213,14 @@ class TestFixtureMatrix:
         rows = scan("from .collections import abc\ndef f(abc, key):\n    return abc.handlers[key]\n")
         assert "python_mapping_dynamic_keys" in patterns(rows)
 
+    def test_collections_abc_module_dunder_lookup_remains_visible(self):
+        rows = scan("from collections import abc\ndef f(key):\n    return abc.__dict__[key]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_collections_abc_module_all_lookup_remains_visible(self):
+        rows = scan("from collections import abc\ndef f(index):\n    return abc.__all__[index]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
     def test_maxsplit_detected(self):
         rows = scan("def f(s):\n    return s.split(',', 1)\n")
         rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]

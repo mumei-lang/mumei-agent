@@ -350,6 +350,18 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
     def receiver_name_shadowed(node: ast.AST, name: str) -> bool:
         return any(name in scope_bindings.get(scope, set()) for scope in enclosing_scopes(node))
 
+    type_constructor_leaves = {
+        "Annotated", "Any", "AsyncGenerator", "AsyncIterable", "AsyncIterator",
+        "Awaitable", "ByteString", "Callable", "ChainMap", "ClassVar", "Collection",
+        "Concatenate", "Container", "Coroutine", "Counter", "DefaultDict", "Deque",
+        "Dict", "Final", "FrozenSet", "Generator", "Generic", "Hashable", "ItemsView",
+        "Iterable", "Iterator", "KeysView", "List", "Literal", "LiteralString", "Mapping",
+        "MappingView", "MutableMapping", "MutableSequence", "MutableSet", "Never",
+        "NoReturn", "Optional", "OrderedDict", "ParamSpec", "Protocol", "Reversible",
+        "Self", "Sequence", "Set", "Sized", "Tuple", "Type", "TypeAlias", "TypeGuard",
+        "TypeVar", "TypeVarTuple", "Union", "ValuesView",
+    }
+
     def canonical_type_receiver(receiver: str, node: ast.AST) -> str:
         if not receiver:
             return ""
@@ -363,7 +375,7 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
         leaf = receiver.rsplit(".", 1)[-1]
         if leaf in builtin_type_receivers and ("." not in receiver or receiver.startswith("builtins.")):
             return receiver
-        if receiver.startswith(("typing.", "typing_extensions.", "collections.abc.")):
+        if receiver.startswith(("typing.", "typing_extensions.", "collections.abc.")) and leaf in type_constructor_leaves:
             return receiver
         return ""
 
