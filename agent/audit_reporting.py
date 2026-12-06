@@ -186,8 +186,7 @@ def _atom_has_malformed_clauses(atom: dict) -> bool:
 
 
 _EXPLICIT_BOOLEAN_FRAGMENT_RE = re.compile(
-    r"==|!=|<=|>=|&&|\|\||\bforall\b|\bexists\b|"
-    r"(?<![<>=!])<(?![<>=])|(?<![<>=!])>(?![<>=])",
+    r"==|!=|<=|>=|\bforall\b|\bexists\b|\s<\s|\s>\s",
     re.IGNORECASE,
 )
 
@@ -248,8 +247,9 @@ def _extract_garbled_operator_clauses(
                         "boundary": (
                             "`==>` is the verifier's display spelling for implication while the "
                             "accepted source operator is `=>`; normalization was applied only "
-                            "because every operand segment is explicitly boolean-shaped. Bare or "
-                            "ambiguous operands remain fail-closed extraction gaps."
+                            "because every operand segment is explicitly boolean-shaped. Bare, "
+                            "connective-only, or otherwise ambiguous operands remain fail-closed "
+                            "extraction gaps."
                         ),
                     }
                 )

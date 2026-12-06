@@ -4,7 +4,7 @@
 
 Mumei's parser accepts implication as the source operator `=>`, while verifier-side diagnostic rendering spells `Op::Implies` as `==>` in invariant/dataflow/call-graph output. Lane C round 2 extraction gaps were dominated by LLM output that copied the display spelling `==>` back into contract source.
 
-This is evidence for a narrow surface-syntax round-trip mismatch. It is not evidence that every `==>` means implication: the same text could also be a corrupted comparison. Normalization is therefore allowed only when every operand segment separated by `==>` is explicitly boolean-shaped by mechanical lexical evidence (a comparison, boolean connective, quantifier, or boolean literal). Bare variables or opaque predicate calls do not satisfy that criterion.
+This is evidence for a narrow surface-syntax round-trip mismatch. It is not evidence that every `==>` means implication: the same text could also be a corrupted comparison. Normalization is therefore allowed only when every operand segment separated by `==>` is explicitly boolean-shaped by mechanical lexical evidence (a comparison, quantifier, or boolean literal). Bare variables, connective-only operands, opaque predicate calls, and generic-looking angle-bracket operands do not satisfy that criterion.
 
 ## Implemented behavior
 

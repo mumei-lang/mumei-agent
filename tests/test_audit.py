@@ -3640,6 +3640,32 @@ def test_canonical_implication_normalization_rejects_biconditional_shape() -> No
     assert len(gaps) == 1
 
 
+def test_canonical_implication_normalization_rejects_connective_only_operand() -> None:
+    spec = _forge_spec()
+    atoms = cast(list[dict[str, object]], spec["atoms"])
+    atoms[0]["ensures"] = "overflow && ready ==> result >= 0"
+
+    transformed, gaps, transformations = _extract_garbled_operator_clauses(spec)
+
+    transformed_atoms = cast(list[dict[str, object]], transformed["atoms"])
+    assert transformed_atoms[0]["ensures"] == "true"
+    assert transformations == []
+    assert len(gaps) == 1
+
+
+def test_canonical_implication_normalization_rejects_generic_angle_operand() -> None:
+    spec = _forge_spec()
+    atoms = cast(list[dict[str, object]], spec["atoms"])
+    atoms[0]["ensures"] = "Result<Ledger> ==> result >= 0"
+
+    transformed, gaps, transformations = _extract_garbled_operator_clauses(spec)
+
+    transformed_atoms = cast(list[dict[str, object]], transformed["atoms"])
+    assert transformed_atoms[0]["ensures"] == "true"
+    assert transformations == []
+    assert len(gaps) == 1
+
+
 def test_canonical_implication_normalization_handles_boolean_shaped_chain() -> None:
     spec = _forge_spec()
     atoms = cast(list[dict[str, object]], spec["atoms"])
