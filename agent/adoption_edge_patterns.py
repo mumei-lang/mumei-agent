@@ -407,6 +407,12 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
         key = (name, id(defining_class))
         if key in module_rebind_cache:
             return module_rebind_cache[key]
+        if any(
+            isinstance(node, ast.Global) and name in node.names
+            for node in ast.walk(tree)
+        ):
+            module_rebind_cache[key] = True
+            return True
         stack = list(tree.body)
         result = False
         while stack:
@@ -471,7 +477,32 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
             return ""
         return receiver_node.id
 
+    abc_module_aliases: set[str] = set()
+    abc_type_names: set[str] = set()
+    for statement in tree.body:
+        if isinstance(statement, ast.Import):
+            for alias in statement.names:
+                if alias.name == "abc":
+                    abc_module_aliases.add(alias.asname or "abc")
+        elif isinstance(statement, ast.ImportFrom) and statement.level == 0 and statement.module == "abc":
+            for alias in statement.names:
+                if alias.name == "ABC":
+                    abc_type_names.add(alias.asname or alias.name)
+
+    def safe_non_generic_base(base: ast.AST) -> bool:
+        receiver_node = base.value if isinstance(base, ast.Subscript) else base
+        receiver = dotted_name(receiver_node)
+        if receiver == "object":
+            return not receiver_name_shadowed(base, "object")
+        if receiver.rsplit(".", 1)[-1] != "ABC":
+            return False
+        if receiver in abc_type_names:
+            return True
+        first, dot, rest = receiver.partition(".")
+        return bool(dot) and first in abc_module_aliases and rest == "ABC"
+
     module_generic_classes: dict[str, ast.ClassDef] = {}
+    module_generic_tainted: set[str] = set()
     for statement in tree.body:
         if not isinstance(statement, ast.ClassDef):
             continue
@@ -479,17 +510,27 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
             isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name == "__class_getitem__"
             for child in statement.body
         )
-        inherits_generic = any(
-            base_receiver_leaf(base) in module_generic_classes
-            or canonical_type_receiver(
+        inherits_generic = False
+        tainted = any(keyword.arg == "metaclass" for keyword in statement.keywords)
+        for base in statement.bases:
+            local_leaf = base_receiver_leaf(base)
+            canonical_leaf = canonical_type_receiver(
                 dotted_name(base.value if isinstance(base, ast.Subscript) else base),
                 base,
             ).rsplit(".", 1)[-1]
-            == "Generic"
-            for base in statement.bases
-        )
+            if local_leaf in module_generic_classes:
+                inherits_generic = True
+                tainted = tainted or local_leaf in module_generic_tainted
+            elif canonical_leaf == "Generic":
+                inherits_generic = True
+            elif not safe_non_generic_base(base):
+                tainted = True
+        if module_level_rebinds(statement.name, statement):
+            continue
         if defines_class_getitem or inherits_generic:
             module_generic_classes[statement.name] = statement
+            if tainted:
+                module_generic_tainted.add(statement.name)
 
     def local_generic_class_receiver(node: ast.AST) -> bool:
         if not isinstance(node, ast.Subscript) or not isinstance(node.value, ast.Name):
@@ -498,7 +539,11 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
         if not isinstance(owner_class, ast.ClassDef) or nearest_scope(owner_class) is not None:
             return False
         defining_class = module_generic_classes.get(node.value.id)
-        return defining_class is not None and not module_level_rebinds(node.value.id, defining_class)
+        return (
+            defining_class is not None
+            and node.value.id not in module_generic_tainted
+            and not module_level_rebinds(node.value.id, defining_class)
+        )
 
     generic_base_receivers = {
         "Callable",

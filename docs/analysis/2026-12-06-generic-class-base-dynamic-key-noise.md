@@ -15,6 +15,6 @@ Nested type arguments remain independently visible: `class Child(Base[registry[k
 
 ## Conservative boundary
 
-Rows remain for unknown receivers, non-generic local classes, imported classes whose generic capability is not lexically visible, module-level rebinding, nested scopes, and runtime base expressions such as `registry[key]`. Assignment-based `__class_getitem__` bindings and imported user-defined generic classes are not inferred.
+Rows remain for unknown receivers, non-generic local classes, imported classes whose generic capability is not lexically visible, module-level or `global` rebinding, explicit or inherited custom metaclasses, nested scopes, and runtime base expressions such as `registry[key]`. Only direct standard-library `abc.ABC` base evidence is treated as metaclass-safe; mutation of imported module bindings remains outside the lexical model. Assignment-based `__class_getitem__` bindings and imported user-defined generic classes are not inferred.
 
 This suppresses no defect finding and weakens no specification. It is a finite lexical row-classification refinement only, not a correctness, adequacy, precision, recall, or defect-absence claim.

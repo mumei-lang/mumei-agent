@@ -144,6 +144,65 @@ class TestFixtureMatrix:
         )
         assert "python_mapping_dynamic_keys" in patterns(rows)
 
+
+    def test_global_rebound_generic_class_remains_mapping_row(self):
+        rows = scan(
+            "from typing import Generic, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "class Base(Generic[T]):\n"
+            "    pass\n"
+            "def initialize(mapping):\n"
+            "    global Base\n"
+            "    Base = mapping\n"
+            "class Child(Base[key]):\n"
+            "    pass\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_rebound_generic_parent_is_not_transitive_evidence(self):
+        rows = scan(
+            "from typing import Generic, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "class Base(Generic[T]):\n"
+            "    pass\n"
+            "Base = lookup_type\n"
+            "class Middle(Base):\n"
+            "    pass\n"
+            "class Child(Middle[key]):\n"
+            "    pass\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_explicit_metaclass_generic_base_remains_mapping_row(self):
+        rows = scan(
+            "from typing import Generic, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "class Meta(type):\n"
+            "    def __getitem__(cls, key):\n"
+            "        return registry[key]\n"
+            "class Base(Generic[T], metaclass=Meta):\n"
+            "    pass\n"
+            "class Child(Base[key]):\n"
+            "    pass\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_inherited_metaclass_generic_base_remains_mapping_row(self):
+        rows = scan(
+            "from typing import Generic, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "class Meta(type):\n"
+            "    def __getitem__(cls, key):\n"
+            "        return registry[key]\n"
+            "class Base(Generic[T], metaclass=Meta):\n"
+            "    pass\n"
+            "class Middle(Base):\n"
+            "    pass\n"
+            "class Child(Middle[key]):\n"
+            "    pass\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
     def test_generic_base_type_argument_lookup_remains_visible(self):
         rows = scan(
             "from typing import Generic, TypeVar\n"
