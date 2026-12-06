@@ -16076,3 +16076,18 @@ def test_go_same_named_methods_on_different_types_are_each_reported() -> None:
         "}\n"
     )
     assert len(_resource_leaks(source, "go")) == 2
+
+
+def test_go_loop_defer_inside_error_branch_is_accumulation_evidence() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err == nil {\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]

@@ -2264,36 +2264,75 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                         and current.end_byte == function_node.end_byte
                     )
 
-                def opens_in_loop(declaration) -> bool:
-                    if (
-                        declaration.start_byte >= defer_node.start_byte
-                        or not same_function(declaration)
-                        or declaration.parent is None
-                        or defer_node.parent is None
-                        or declaration.parent.type != defer_node.parent.type
-                        or declaration.parent.start_byte != defer_node.parent.start_byte
-                        or declaration.parent.end_byte != defer_node.parent.end_byte
-                    ):
-                        return False
-                    expression_lists = [child for child in declaration.children if child.type == "expression_list"]
-                    if len(expression_lists) < 2:
-                        return False
-                    if not any(
-                        child.type == "identifier" and _node_text(source_bytes, child) == name
-                        for child in expression_lists[0].named_children
-                    ):
-                        return False
-                    return any(
-                        child.type == "call_expression"
-                        and re.match(r"os\.(?:Open|OpenFile)\s*\(", _node_text(source_bytes, child).strip())
-                        for child in expression_lists[1].named_children
+                def same_node(left, right) -> bool:
+                    return (
+                        left is not None
+                        and right is not None
+                        and left.type == right.type
+                        and left.start_byte == right.start_byte
+                        and left.end_byte == right.end_byte
                     )
 
-                if not any(
-                    opens_in_loop(declaration)
-                    for declaration in _tree_nodes(loop_node)
-                    if declaration.type == "short_var_declaration"
-                ):
+                def innermost_block(node):
+                    current = node.parent
+                    while current is not None:
+                        if current.type == "block":
+                            return current
+                        current = current.parent
+                    return None
+
+                def contains_node(ancestor, node) -> bool:
+                    current = node.parent
+                    while current is not None:
+                        if same_node(current, ancestor):
+                            return True
+                        current = current.parent
+                    return False
+
+                def block_depth(node) -> int:
+                    depth = 0
+                    current = node.parent
+                    while current is not None:
+                        depth += current.type == "block"
+                        current = current.parent
+                    return depth
+
+                def declaration_parts(declaration):
+                    expression_lists = [child for child in declaration.children if child.type == "expression_list"]
+                    if len(expression_lists) < 2:
+                        return None
+                    return expression_lists[0], expression_lists[1]
+
+                def binds_name(declaration) -> bool:
+                    parts = declaration_parts(declaration)
+                    return parts is not None and any(
+                        child.type == "identifier" and _node_text(source_bytes, child) == name
+                        for child in parts[0].named_children
+                    )
+
+                def opens_file(declaration) -> bool:
+                    parts = declaration_parts(declaration)
+                    return parts is not None and any(
+                        child.type == "call_expression"
+                        and re.match(r"os\.(?:Open|OpenFile)\s*\(", _node_text(source_bytes, child).strip())
+                        for child in parts[1].named_children
+                    )
+
+                visible_declarations = []
+                for declaration in _tree_nodes(loop_node):
+                    if (
+                        declaration.type != "short_var_declaration"
+                        or declaration.start_byte >= defer_node.start_byte
+                        or not same_function(declaration)
+                        or not binds_name(declaration)
+                    ):
+                        continue
+                    declaration_block = innermost_block(declaration)
+                    if declaration_block is not None and contains_node(declaration_block, defer_node):
+                        visible_declarations.append((block_depth(declaration), declaration.start_byte, declaration))
+
+                innermost_visible = max(visible_declarations, key=lambda item: (item[0], item[1]), default=None)
+                if innermost_visible is None or not opens_file(innermost_visible[2]):
                     continue
                 name_node = function_node.child_by_field_name("name")
                 function_name = _node_text(source_bytes, name_node) if name_node is not None else ""
