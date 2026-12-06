@@ -9514,6 +9514,21 @@ contract Vault {
     assert not any("authorizes with `tx.origin`" in issue.message for issue in issues)
 
 
+
+def test_solidity_parameter_increment_is_not_storage_mutation() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    function next(uint256 n) external pure returns (uint256) {
+        n++;
+        return n;
+    }
+}
+"""
+    assert not _detect_solidity_contract_issues(source)
+
 def test_solidity_tx_origin_increment_only_mutation_is_scanned() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
 
