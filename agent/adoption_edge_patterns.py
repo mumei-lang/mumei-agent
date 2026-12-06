@@ -105,7 +105,9 @@ CATALOG: tuple[EdgePattern, ...] = (
             "Runtime Mapping/sequence subscripts with data-dependent keys (variable, computed or "
             "star-unpacked) have no finite key universe the contract model can enumerate. Narrow lexical key-presence "
             "shapes are modeled elsewhere, but general key presence, KeyError boundaries and aliasing "
-            "between keys remain outside bounded contract semantics."
+            "between keys remain outside bounded contract semantics. Builtin, typing, typing_extensions "
+            "and collections.abc type-constructor subscripts are not runtime container lookups; they are "
+            "excluded only when the type name is not lexically rebound in the scanned module."
         ),
         remaining_limitation=(
             "key-dependent behavior is not_established — a wrong-key defect is never reported as absent"
@@ -218,8 +220,8 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
     def annotated_receiver(node: ast.AST) -> bool:
         if not isinstance(node, ast.Subscript):
             return False
-        receiver = dotted_name(node.value)
-        return receiver in {"Annotated", "typing.Annotated", "typing_extensions.Annotated"}
+        receiver = canonical_type_receiver(dotted_name(node.value))
+        return receiver.rsplit(".", 1)[-1] == "Annotated"
 
     def add_type_context(node: ast.AST | None, node_ids: set[int]) -> None:
         if node is None:
@@ -240,6 +242,49 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
 
     type_context_node_ids: set[int] = set()
     type_alias_class = getattr(ast, "TypeAlias", None)
+
+    typing_module_aliases: dict[str, str] = {}
+    imported_type_names: dict[str, str] = {}
+    type_module_names = {"typing", "typing_extensions", "collections.abc"}
+    for import_node in ast.walk(tree):
+        if isinstance(import_node, ast.Import):
+            for alias in import_node.names:
+                if alias.name in type_module_names:
+                    typing_module_aliases[alias.asname or alias.name.split(".", 1)[0]] = alias.name
+        elif isinstance(import_node, ast.ImportFrom) and import_node.module in type_module_names:
+            for alias in import_node.names:
+                imported_type_names[alias.asname or alias.name] = f"{import_node.module}.{alias.name}"
+
+    builtin_type_receivers = {"dict", "frozenset", "list", "set", "tuple", "type"}
+    bound_names: set[str] = set()
+    for bound_node in ast.walk(tree):
+        if isinstance(bound_node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bound_names.add(bound_node.name)
+        elif isinstance(bound_node, ast.arg):
+            bound_names.add(bound_node.arg)
+        elif isinstance(bound_node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            targets = bound_node.targets if isinstance(bound_node, ast.Assign) else [bound_node.target]
+            for target in targets:
+                for child in ast.walk(target):
+                    if isinstance(child, ast.Name) and isinstance(child.ctx, (ast.Store, ast.Del)):
+                        bound_names.add(child.id)
+
+    def canonical_type_receiver(receiver: str) -> str:
+        if not receiver:
+            return ""
+        first, dot, rest = receiver.partition(".")
+        if first in bound_names or receiver in bound_names:
+            return ""
+        if first in typing_module_aliases:
+            receiver = typing_module_aliases[first] + (dot + rest if dot else "")
+        elif receiver in imported_type_names:
+            receiver = imported_type_names[receiver]
+        leaf = receiver.rsplit(".", 1)[-1]
+        if leaf in builtin_type_receivers and ("." not in receiver or receiver.startswith("builtins.")):
+            return receiver
+        if receiver.startswith(("typing.", "typing_extensions.", "collections.abc.")):
+            return receiver
+        return ""
 
     generic_base_receivers = {
         "Callable",
@@ -265,9 +310,10 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
     def type_parameterized_base(node: ast.AST) -> bool:
         if not isinstance(node, ast.Subscript):
             return False
-        receiver = dotted_name(node.value)
+        raw_receiver = dotted_name(node.value)
+        receiver = canonical_type_receiver(raw_receiver) or raw_receiver
         leaf = receiver.rsplit(".", 1)[-1]
-        if receiver.startswith("typing.") or receiver.startswith("collections.abc."):
+        if receiver.startswith(("typing.", "typing_extensions.", "collections.abc.")):
             return True
         return "." not in receiver and leaf in generic_base_receivers
 
@@ -287,11 +333,7 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
                 add_type_context(argument.annotation, type_context_node_ids)
         elif isinstance(context_node, ast.AnnAssign):
             add_type_context(context_node.annotation, type_context_node_ids)
-            if dotted_name(context_node.annotation) in {
-                "TypeAlias",
-                "typing.TypeAlias",
-                "typing_extensions.TypeAlias",
-            }:
+            if canonical_type_receiver(dotted_name(context_node.annotation)).rsplit(".", 1)[-1] == "TypeAlias":
                 add_type_context(context_node.value, type_context_node_ids)
         elif isinstance(context_node, ast.ClassDef):
             for base in context_node.bases:
@@ -299,6 +341,14 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
                     add_type_context(base, type_context_node_ids)
         elif type_alias_class is not None and isinstance(context_node, type_alias_class):
             add_type_context(context_node.value, type_context_node_ids)
+
+    def type_constructor_subscript(node: ast.Subscript) -> bool:
+        receiver = canonical_type_receiver(dotted_name(node.value))
+        if not receiver:
+            return False
+        if "." not in receiver and receiver in bound_names:
+            return False
+        return True
 
     def exception_name(node: ast.AST | None) -> str:
         if isinstance(node, ast.Name):
@@ -409,7 +459,11 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
                         detail="negative index — wraparound indexing is deliberately narrowed",
                     )
                 )
-            elif is_dynamic_key(node) and id(node) not in type_context_node_ids:
+            elif (
+                is_dynamic_key(node)
+                and id(node) not in type_context_node_ids
+                and not type_constructor_subscript(node)
+            ):
                 rows.append(
                     _row(
                         "python_mapping_dynamic_keys",

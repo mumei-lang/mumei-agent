@@ -130,6 +130,31 @@ class TestFixtureMatrix:
         rows = scan(f"def f():\n    x: {annotation}\n    return 1\n")
         assert "python_mapping_dynamic_keys" not in patterns(rows)
 
+    def test_implicit_builtin_type_constructor_expression_is_not_runtime_lookup(self):
+        rows = scan("State = tuple[str, str]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_aliased_typing_generic_base_is_not_runtime_lookup(self):
+        rows = scan("import typing as t\nT = t.TypeVar('T')\nclass Box(t.Generic[T]):\n    pass\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_imported_collections_abc_receiver_is_not_runtime_lookup(self):
+        rows = scan("from collections.abc import Mapping\nSource = Mapping[str, str]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_rebound_builtin_type_name_remains_visible(self):
+        rows = scan("tuple = {}\ndef f(key):\n    return tuple[key]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_shadowed_typing_alias_remains_visible(self):
+        rows = scan("import typing as t\ndef f(t, key):\n    return t[key]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_runtime_lookup_inside_cast_value_remains_visible(self):
+        rows = scan("import typing\ndef f(registry, key):\n    return typing.cast(dict[str, int], registry[key])\n")
+        rows = [row for row in rows if row["pattern"] == "python_mapping_dynamic_keys"]
+        assert len(rows) == 1
+
     def test_maxsplit_detected(self):
         rows = scan("def f(s):\n    return s.split(',', 1)\n")
         rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]
