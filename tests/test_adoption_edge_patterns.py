@@ -125,6 +125,11 @@ class TestFixtureMatrix:
         rows = scan("from typing import Annotated\ndef f():\n    x: Annotated[dict[str, int], 'metadata'] = {}\n    return x\n")
         assert "python_mapping_dynamic_keys" not in patterns(rows)
 
+    def test_deep_union_annotation_uses_iterative_type_context_scan(self):
+        annotation = " | ".join(["int"] * 3000)
+        rows = scan(f"def f():\n    x: {annotation}\n    return 1\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
     def test_maxsplit_detected(self):
         rows = scan("def f(s):\n    return s.split(',', 1)\n")
         rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]

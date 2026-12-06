@@ -206,12 +206,14 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
 
     def dotted_name(node: ast.AST) -> str:
-        if isinstance(node, ast.Name):
-            return node.id
-        if isinstance(node, ast.Attribute):
-            parent = dotted_name(node.value)
-            return f"{parent}.{node.attr}" if parent else ""
-        return ""
+        parts: list[str] = []
+        while isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        if not isinstance(node, ast.Name):
+            return ""
+        parts.append(node.id)
+        return ".".join(reversed(parts))
 
     def annotated_receiver(node: ast.AST) -> bool:
         if not isinstance(node, ast.Subscript):
@@ -222,17 +224,19 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
     def add_type_context(node: ast.AST | None, node_ids: set[int]) -> None:
         if node is None:
             return
-        node_ids.add(id(node))
-        if annotated_receiver(node):
-            # Only the first Annotated operand is type syntax. Remaining
-            # metadata operands are runtime expressions: a dynamic subscript
-            # there (for example a validator registry lookup) must stay visible.
-            slice_node = node.slice
-            if isinstance(slice_node, ast.Tuple) and slice_node.elts:
-                add_type_context(slice_node.elts[0], node_ids)
-            return
-        for child in ast.iter_child_nodes(node):
-            add_type_context(child, node_ids)
+        stack = [node]
+        while stack:
+            current = stack.pop()
+            node_ids.add(id(current))
+            if annotated_receiver(current):
+                # Only the first Annotated operand is type syntax. Remaining
+                # metadata operands are runtime expressions: a dynamic subscript
+                # there (for example a validator registry lookup) must stay visible.
+                slice_node = current.slice
+                if isinstance(slice_node, ast.Tuple) and slice_node.elts:
+                    stack.append(slice_node.elts[0])
+                continue
+            stack.extend(ast.iter_child_nodes(current))
 
     type_context_node_ids: set[int] = set()
     type_alias_class = getattr(ast, "TypeAlias", None)
@@ -283,11 +287,11 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
                 add_type_context(argument.annotation, type_context_node_ids)
         elif isinstance(context_node, ast.AnnAssign):
             add_type_context(context_node.annotation, type_context_node_ids)
-            try:
-                annotation_text = ast.unparse(context_node.annotation)
-            except ValueError:
-                annotation_text = ""
-            if annotation_text in {"TypeAlias", "typing.TypeAlias", "typing_extensions.TypeAlias"}:
+            if dotted_name(context_node.annotation) in {
+                "TypeAlias",
+                "typing.TypeAlias",
+                "typing_extensions.TypeAlias",
+            }:
                 add_type_context(context_node.value, type_context_node_ids)
         elif isinstance(context_node, ast.ClassDef):
             for base in context_node.bases:
