@@ -14834,3 +14834,28 @@ def test_typescript_typed_mapped_rows_join_is_composed_html() -> None:
 def test_rust_module_qualified_escape_is_recognized() -> None:
     source = 'fn handle(key: &str) -> String {\n    format!("<div>{}</div>", crate::html::html_escape(key))\n}\n'
     assert _html_injection_issues(source, "rust") == []
+
+
+def test_go_explicit_star_width_uses_following_string_argument() -> None:
+    source = 'package p\n\nimport "fmt"\n\nfunc render(w interface{}, query string) {\n\tfmt.Fprintf(w, "<p>%[1]*s</p>", 8, query)\n}\n'
+    assert [i.function_name for i in _html_injection_issues(source, "go")] == ["render"]
+
+
+def test_python_escape_parameter_shadows_direct_import() -> None:
+    source = "from html import escape\ndef render(user, escape):\n    return f'<p>{escape(user)}</p>'\n"
+    assert [i.function_name for i in _html_injection_issues(source, "python")] == ["render"]
+
+
+def test_python_relative_html_import_is_not_trusted() -> None:
+    source = "from .html import escape\ndef render(user):\n    return f'<p>{escape(user)}</p>'\n"
+    assert [i.function_name for i in _html_injection_issues(source, "python")] == ["render"]
+
+
+def test_typescript_typed_plain_map_join_is_not_composed_html() -> None:
+    source = "function render(rows: string[]) {\n  const items: string[] = rows.map((row) => row.trim());\n  return `<div>${items.join('')}</div>`;\n}\n"
+    assert [i.function_name for i in _html_injection_issues(source, "typescript")] == ["render"]
+
+
+def test_rust_unescape_is_not_treated_as_escape() -> None:
+    source = 'fn handle(key: &str) -> String {\n    format!("<div>{}</div>", crate::html::unescape_html(key))\n}\n'
+    assert [i.function_name for i in _html_injection_issues(source, "rust")] == ["handle"]

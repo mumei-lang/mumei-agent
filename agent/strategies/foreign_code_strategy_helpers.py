@@ -998,7 +998,7 @@ def _python_hardcoded_secret_issues(source: str) -> list[ForeignSafetyIssue]:
     direct_escape_names = {
         alias.asname or alias.name
         for node in tree.body
-        if isinstance(node, ast.ImportFrom) and node.module in {"html", "markupsafe"}
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module in {"html", "markupsafe"}
         for alias in node.names
         if alias.name == "escape"
     }
@@ -3504,7 +3504,7 @@ def _python_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
     direct_escape_names = {
         alias.asname or alias.name
         for node in tree.body
-        if isinstance(node, ast.ImportFrom) and node.module in {"html", "markupsafe"}
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module in {"html", "markupsafe"}
         for alias in node.names
         if alias.name == "escape"
     }
@@ -3516,12 +3516,20 @@ def _python_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
     class HtmlConstructionVisitor(ast.NodeVisitor):
         def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
             function_stack.append((node.name, id(node)))
+            shadowed = [arg.arg for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs) if arg.arg in direct_escape_names]
+            for name in shadowed:
+                direct_escape_names.remove(name)
             self.generic_visit(node)
+            direct_escape_names.update(shadowed)
             function_stack.pop()
 
         def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
             function_stack.append((node.name, id(node)))
+            shadowed = [arg.arg for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs) if arg.arg in direct_escape_names]
+            for name in shadowed:
+                direct_escape_names.remove(name)
             self.generic_visit(node)
+            direct_escape_names.update(shadowed)
             function_stack.pop()
 
         def visit_Assign(self, node: ast.Assign) -> None:
@@ -3662,7 +3670,8 @@ def _typescript_html_escape_expression(expression: str, body: str) -> bool:
     join = re.search(r"\b(?P<base>[A-Za-z_$][\w$]*)\.join\s*\(", expression)
     if join is not None:
         base = re.escape(join.group("base"))
-        return re.search(rf"\b(?:const|let|var)\s+{base}(?:\s*:[^=;]+)?\s*=\s*[^;]*\.map\s*\(", body) is not None
+        assignment = re.search(rf"\b(?:const|let|var)\s+{base}(?:\s*:[^=;]+)?\s*=\s*(?P<rhs>[^\n;]*\.map\s*\([^\n]*)", body)
+        return assignment is not None and _HTML_TAG_RE.search(assignment.group("rhs")) is not None
     return False
 
 
@@ -3736,7 +3745,10 @@ def _go_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
                     if verb is not None:
                         directive = verb.group(0)
                         explicit = verb.group("explicit")
-                        if explicit is not None:
+                        if explicit is not None and "*" in directive:
+                            argument_index = int(explicit) + 2
+                            next_index = argument_index + 1
+                        elif explicit is not None:
                             argument_index = int(explicit) + 1
                             next_index = int(explicit) + 2
                         else:
@@ -3780,7 +3792,7 @@ def _go_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
 
 
 def _rust_html_escape_expression(expression: str) -> bool:
-    return _expression_is_single_call(expression, r"(?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*escape[A-Za-z0-9_]*")
+    return _expression_is_single_call(expression, r"(?:[A-Za-z_][A-Za-z0-9_]*::)*(?!unescape)[A-Za-z_][A-Za-z0-9_]*escape[A-Za-z0-9_]*")
 
 
 def _rust_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
