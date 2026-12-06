@@ -653,19 +653,22 @@ def test_audit_pipeline_projects_eafp_coverage_row_without_defect_finding(tmp_pa
         mumei_client=mumei,
     ).audit_file(source, "python")
 
-    assert len(result.coverage_limitations) == 1
-    row = result.coverage_limitations[0]
-    assert row["pattern"] == "python_eafp_exception_flow"
-    assert row["classification"] == "coverage_limitation"
+    assert len(result.coverage_limitations) == 3
+    assert [row["pattern"] for row in result.coverage_limitations] == [
+        "python_eafp_exception_flow",
+        "python_mapping_dynamic_keys",
+        "python_eafp_exception_flow",
+    ]
+    assert all(row["classification"] == "coverage_limitation" for row in result.coverage_limitations)
     assert not any("without a bounds contract" in violation for violation in result.verification_violations)
 
     from agent.audit_findings import build_file_findings
 
     findings = build_file_findings(result)
     coverage = [finding for finding in findings if finding.get("category") == "coverage"]
-    assert len(coverage) == 1
-    assert coverage[0]["severity"] == "info"
-    assert coverage[0]["triage_bucket"] == "informational"
+    assert len(coverage) == 3
+    assert all(row["severity"] == "info" for row in coverage)
+    assert all(row["triage_bucket"] == "informational" for row in coverage)
 
 
 def test_audit_malformed_extraction_is_unverifiable(tmp_path: Path) -> None:

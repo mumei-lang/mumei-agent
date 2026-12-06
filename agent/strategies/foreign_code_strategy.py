@@ -13,7 +13,7 @@ from typing import Iterable
 import z3
 
 from agent import tree_sitter_extract
-from agent.adoption_edge_patterns import coverage_row
+from agent.adoption_edge_patterns import coverage_row, scan_source
 from agent.cross_validation import (
     _dedupe_strings,
     _infer_foreign_source_line_map,
@@ -741,6 +741,29 @@ def _handled_pattern_coverage_rows(safety_issues: list[ForeignSafetyIssue]) -> l
     return rows
 
 
+def _production_coverage_rows(
+    source_code: str, language: str, handled_rows: list[dict[str, object]]
+) -> list[dict[str, object]]:
+    """Generic scan rows plus more specific handled-pattern rows.
+
+    Exact duplicate rows are collapsed, but overlapping rows are kept: a
+    handled-pattern row is narrower evidence than the generic syntax-usage row,
+    and dropping either one would hide part of the production artifact. Defect
+    rows and fail-closed behavior are deliberately outside this helper.
+    """
+    rows = list(scan_source(source_code, language))
+    seen = {
+        (row.get("pattern"), row.get("line"), row.get("detail"))
+        for row in rows
+    }
+    for row in handled_rows:
+        key = (row.get("pattern"), row.get("line"), row.get("detail"))
+        if key not in seen:
+            rows.append(row)
+            seen.add(key)
+    return rows
+
+
 class ForeignCodeVerifier:
     """Verify extracted foreign-code atoms with ``mumei verify --json``."""
 
@@ -781,6 +804,9 @@ class ForeignCodeVerifier:
             issue for issue in safety_issues if issue.handled_pattern is None
         ]
         handled_coverage_rows = _handled_pattern_coverage_rows(safety_issues)
+        production_coverage_rows = _production_coverage_rows(
+            source_code, normalized_language, handled_coverage_rows
+        )
         # V1-B-2: language-pattern advisories ride the warnings channel —
         # they are heuristics, not contract violations, so they never gate
         # `success` or land in `errors`.
@@ -810,7 +836,7 @@ class ForeignCodeVerifier:
                         "No function signatures were extracted; source contains no function declarations.",
                         *pattern_warnings,
                     ],
-                    "coverage_limitations": handled_coverage_rows,
+                    "coverage_limitations": production_coverage_rows,
                     **_first_counterexample_payload([]),
                 }
             # Extraction failure stays fail-closed when the source plausibly
@@ -834,7 +860,7 @@ class ForeignCodeVerifier:
                     *[issue.message for issue in active_safety_issues],
                 ],
                 "warnings": pattern_warnings,
-                "coverage_limitations": handled_coverage_rows,
+                "coverage_limitations": production_coverage_rows,
                 **_first_counterexample_payload(active_safety_issues),
             }
 
@@ -863,7 +889,7 @@ class ForeignCodeVerifier:
             "verification": verification,
             "errors": errors,
             "warnings": pattern_warnings,
-            "coverage_limitations": handled_coverage_rows,
+            "coverage_limitations": production_coverage_rows,
             **_first_counterexample_payload(active_safety_issues),
         }
 

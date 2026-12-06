@@ -14,7 +14,7 @@ from agent.strategies.foreign_code_strategy import (
     build_parser,
     to_mumei_atom,
 )
-from agent.adoption_edge_patterns import scan_python_source
+from agent.adoption_edge_patterns import scan_python_source, scan_source
 from agent.strategies.foreign_code_strategy_helpers import (
     _detect_python_safety_issues,
     _detect_safety_issues,
@@ -28,7 +28,7 @@ from agent.strategies.foreign_code_strategy_helpers import (
 )
 from agent.cross_validation import validate_foreign_code
 from agent.config import AgentConfig
-from agent.strategies.foreign_code_strategy import _source_has_function_declarations
+from agent.strategies.foreign_code_strategy import _production_coverage_rows, _source_has_function_declarations
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -2936,7 +2936,7 @@ struct PoolKey {
 
 def test_source_has_function_declarations() -> None:
     """_source_has_function_declarations correctly detects Solidity functions and struct-only sources."""
-    from agent.strategies.foreign_code_strategy import _source_has_function_declarations
+    from agent.strategies.foreign_code_strategy import _production_coverage_rows, _source_has_function_declarations
 
     assert _source_has_function_declarations("function f() {}", "solidity") is True
     assert (
@@ -6658,7 +6658,7 @@ func fdiv(a, b float64) float64 { return a / b }
 
 def test_source_has_function_declarations_rust_async_test_skipped() -> None:
     """Async test functions are not considered non-test declarations."""
-    from agent.strategies.foreign_code_strategy import _source_has_function_declarations
+    from agent.strategies.foreign_code_strategy import _production_coverage_rows, _source_has_function_declarations
 
     assert _source_has_function_declarations("#[tokio::test]\nasync fn foo() {}", "rust") is False
     assert _source_has_function_declarations("#[tokio::test]\nasync fn foo() {}\nfn bar() {}", "rust") is True
@@ -6934,7 +6934,7 @@ def test_solidity_declared_constants_pow_bounded() -> None:
 
 def test_source_has_function_declarations_rust_trait_signatures_no_body() -> None:
     """Rust trait method signatures without bodies are not verifiable functions."""
-    from agent.strategies.foreign_code_strategy import _source_has_function_declarations
+    from agent.strategies.foreign_code_strategy import _production_coverage_rows, _source_has_function_declarations
 
     source = '''pub trait CatalogResource: Clone {
     type Identifier;
@@ -7723,7 +7723,7 @@ def test_typescript_generic_call_ensures_true() -> None:
 
 def test_go_blank_identifier_functions_not_counted() -> None:
     """Go type-checker testdata with only blank-identifier functions is not a source file."""
-    from agent.strategies.foreign_code_strategy import _source_has_function_declarations
+    from agent.strategies.foreign_code_strategy import _production_coverage_rows, _source_has_function_declarations
 
     source = '''package builtins
 
@@ -11869,13 +11869,19 @@ def test_foreign_verifier_eafp_noise_is_report_only_coverage_row() -> None:
     assert result["success"] is True
     assert result["errors"] == []
     rows = result["coverage_limitations"]
-    assert len(rows) == 1
-    assert rows[0]["pattern"] == "python_eafp_exception_flow"
-    assert rows[0]["line"] == 3
-    assert "reclassified as handled-pattern coverage evidence" in rows[0]["detail"]
+    assert len(rows) == 3
+    generic, dynamic, handled = rows
+    assert generic["pattern"] == "python_eafp_exception_flow"
+    assert generic["line"] == 2
+    assert "exception paths are outside" in generic["detail"]
+    assert dynamic["pattern"] == "python_mapping_dynamic_keys"
+    assert dynamic["line"] == 3
+    assert handled["pattern"] == "python_eafp_exception_flow"
+    assert handled["line"] == 3
+    assert "reclassified as handled-pattern coverage evidence" in handled["detail"]
     from agent.audit_findings import _coverage_row_valid
 
-    assert _coverage_row_valid(rows[0])
+    assert all(_coverage_row_valid(row) for row in rows)
 
 
 def test_foreign_verifier_eafp_wrong_exception_stays_defect() -> None:
@@ -11891,7 +11897,13 @@ def test_foreign_verifier_eafp_wrong_exception_stays_defect() -> None:
     result = ForeignCodeVerifier(mumei_client=mumei).verify(source, "python")
     assert result["success"] is False
     assert any("without a bounds contract" in error for error in result["errors"])
-    assert result["coverage_limitations"] == []
+    rows = result["coverage_limitations"]
+    assert [row["pattern"] for row in rows] == [
+        "python_eafp_exception_flow",
+        "python_mapping_dynamic_keys",
+    ]
+    assert rows[0]["line"] == 2
+    assert rows[1]["line"] == 3
 
 
 def test_python_populate_container_base_rebinding_still_flags() -> None:
@@ -13469,6 +13481,28 @@ def test_python_non_sequence_lookup_has_no_api_intent_context_row() -> None:
     source = "def f(items, i):\n    return items[i]\n"
     rows = scan_python_source(source)
     assert not any(row["pattern"] == "python_sequence_protocol_index_error_intent" for row in rows)
+
+
+def test_foreign_verifier_sequence_protocol_context_row_is_visible_in_production_result() -> None:
+    source = (
+        "class C:\n"
+        "    def __getitem__(self, i):\n"
+        "        return self.items[i]\n"
+    )
+    mumei = MagicMock()
+    mumei.verify.return_value = {"success": True, "report": {"status": "verified"}, "stdout": "{}", "stderr": ""}
+    result = ForeignCodeVerifier(mumei_client=mumei).verify(source, "python")
+    rows = result["coverage_limitations"]
+    assert any(row["pattern"] == "python_sequence_protocol_index_error_intent" for row in rows)
+    assert any("without a bounds contract" in error for error in result["errors"])
+    assert result["success"] is False
+
+
+def test_foreign_verifier_exact_duplicate_coverage_rows_are_collapsed() -> None:
+    source = "def f(items, i):\n    return items[i]\n"
+    direct = scan_source(source, "python")
+    merged = _production_coverage_rows(source, "python", list(direct))
+    assert len(merged) == len(direct)
 
 
 def test_python_get_default_sentinel_exit_guard_suppresses_index_finding() -> None:
