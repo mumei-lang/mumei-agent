@@ -45,6 +45,15 @@
       "sha256": "0dc94149c00b9e92c1b41eb9fc1c2cc6d3d699a68fe0dc05878c5a2f728525be",
       "source_directory": "remeasure8"
     },
+    "precondition-txorigin-remeasurement.tar.gz": {
+      "bytes": 703165,
+      "internal_manifest": "remeasure16/artifact-hashes.json",
+      "internal_manifest_bytes": 7176,
+      "internal_manifest_sha256": "6822a35ea592b5de71d2ce65ff6f0debe3b0da4ecfa8c323644ac5b61377a34f",
+      "report": "docs/analysis/2026-12-06-precondition-txorigin-remeasurement.md",
+      "sha256": "7d296675b3e57e6701c4c919a5907c9c77a2c3cd8080323cc3212fa6f29395c4",
+      "source_directory": "remeasure16"
+    },
     "receiver-alias-remeasurement.tar.gz": {
       "bytes": 706612,
       "internal_manifest": "remeasure11/artifact-hashes.json",
