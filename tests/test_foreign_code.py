@@ -14644,3 +14644,13 @@ def test_go_numeric_addition_inside_sprintf_is_not_shell_concat() -> None:
 def test_rust_semicolon_inside_format_string_does_not_truncate_command() -> None:
     source = 'use std::process::Command;\nfn append(label: &str) {\n let cmd = format!("echo {}; true", label);\n Command::new("sh").arg("-c").arg(cmd).status();\n}\n'
     assert [i.function_name for i in _shell_injection_issues(source, "rust")] == ["append"]
+
+
+def test_rust_double_quote_char_literal_does_not_merge_next_process_args() -> None:
+    source = 'use std::process::Command;\nfn append(label: &str) {\n let cmd = format!("echo {}", label);\n Command::new("sh").arg("-c").arg("echo fixed").arg(\'"\').status();\n Command::new("grep").arg("-c").arg(cmd).status();\n}\n'
+    assert _shell_injection_issues(source, "rust") == []
+
+
+def test_rust_dynamic_command_before_quote_char_literal_is_still_reported() -> None:
+    source = 'use std::process::Command;\nfn append(label: &str) {\n let cmd = format!("echo {}", label);\n Command::new("sh").arg("-c").arg(cmd).arg(\'"\').status();\n}\n'
+    assert [i.function_name for i in _shell_injection_issues(source, "rust")] == ["append"]

@@ -3188,21 +3188,27 @@ def _has_string_concatenation(text: str) -> bool:
 
 
 def _semicolon_outside_double_strings(text: str, start: int) -> int:
-    quote = False
+    quote: str | None = None
     escaped = False
-    for index in range(start, len(text)):
+    index = start
+    while index < len(text):
         ch = text[index]
-        if quote:
+        if quote is not None:
             if escaped:
                 escaped = False
             elif ch == "\\":
                 escaped = True
-            elif ch == '\"':
-                quote = False
-        elif ch == '\"':
-            quote = True
+            elif ch == quote:
+                quote = None
+        elif ch == '"':
+            quote = ch
+        elif ch == "'" and index + 2 < len(text) and (text[index + 1] == "\\" or text[index + 2] == "'"):
+            # Rust char literals may contain a double quote. Lifetimes such as
+            # `'a` have no closing quote at this position and must not start one.
+            quote = ch
         elif ch == ";":
             return index
+        index += 1
     return -1
 
 
