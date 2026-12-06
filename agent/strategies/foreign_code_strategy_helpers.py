@@ -2377,39 +2377,40 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                 if innermost_visible is None or not opens_file(innermost_visible[2]):
                     continue
 
-                def inside_defer(node) -> bool:
-                    current = node.parent
-                    while current is not None and not same_node(current, loop_node):
-                        if current.type == "defer_statement":
-                            return True
-                        current = current.parent
-                    return False
-
-                def synchronous_close_before_iteration_end() -> bool:
-                    if loop_body is None:
+                def contains_control_transfer(node) -> bool:
+                    if node.type == "func_literal":
                         return False
-                    for call in _tree_nodes(loop_body):
-                        if call.type != "call_expression" or inside_defer(call):
+                    if node.type in {"continue_statement", "break_statement", "return_statement", "goto_statement"}:
+                        return True
+                    return any(contains_control_transfer(child) for child in node.children)
+
+                def direct_close_suppresses_accumulation() -> bool:
+                    defer_list = defer_node.parent
+                    if defer_list is None or defer_list.type != "statement_list":
+                        return False
+                    selected_open_start = innermost_visible[1]
+                    close_pattern = re.compile(rf"{re.escape(name)}\s*\.\s*Close\s*\(\s*\)")
+                    siblings = list(defer_list.named_children)
+                    for index, sibling in enumerate(siblings):
+                        if sibling.type != "expression_statement":
                             continue
-                        if re.fullmatch(
-                            rf"{re.escape(name)}\s*\.\s*Close\s*\(\s*\)",
-                            _node_text(source_bytes, call).strip(),
-                        ) is None:
+                        if close_pattern.fullmatch(_node_text(source_bytes, sibling).strip()) is None:
                             continue
-                        call_literal = containing_func_literal(call)
-                        if (
-                            call_literal is None
-                            and defer_literal is None
-                        ) or (
-                            call_literal is not None
-                            and defer_literal is not None
-                            and call_literal.start_byte == defer_literal.start_byte
-                            and call_literal.end_byte == defer_literal.end_byte
-                        ):
+                        close_start = sibling.start_byte
+                        if selected_open_start < close_start < defer_node.start_byte:
+                            return True
+                        if close_start <= defer_node.end_byte:
+                            continue
+                        intervening = [
+                            candidate
+                            for candidate in siblings
+                            if defer_node.end_byte < candidate.start_byte < close_start
+                        ]
+                        if not any(contains_control_transfer(candidate) for candidate in intervening):
                             return True
                     return False
 
-                if synchronous_close_before_iteration_end():
+                if direct_close_suppresses_accumulation():
                     continue
                 name_node = function_node.child_by_field_name("name")
                 function_name = _node_text(source_bytes, name_node) if name_node is not None else ""

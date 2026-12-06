@@ -16196,3 +16196,36 @@ def test_go_direct_close_and_redundant_defer_is_not_accumulation_evidence() -> N
         "}\n"
     )
     assert _resource_leaks(source, "go") == []
+
+
+def test_go_continue_bypassing_direct_close_still_reports_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif noisy() { continue }\n"
+        "\t\tconsume(file)\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]
+
+
+def test_go_shadowed_inner_close_does_not_suppress_outer_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\t{\n"
+        "\t\t\tfile, err := os.Open(\"other\")\n"
+        "\t\t\tif err == nil { file.Close() }\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]
