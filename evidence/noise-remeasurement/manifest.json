@@ -18,6 +18,15 @@
       "sha256": "7dfdc8d0037d4d026f3b09bef8415ff12d7ef7943cf5caf1b405d64be5fc7d57",
       "source_directory": "remeasure12"
     },
+    "fresh-distinctness-remeasurement.tar.gz": {
+      "bytes": 706744,
+      "internal_manifest": "remeasure13/artifact-hashes.json",
+      "internal_manifest_bytes": 7176,
+      "internal_manifest_sha256": "ce3f8d991a3006595a0f42f0c7e60fcb26b555a53288026be097ee01cae2261b",
+      "report": "docs/analysis/2026-12-06-fresh-distinctness-remeasurement.md",
+      "sha256": "724ee9be364a997000000a82d15a49bb54dca09852612cf78b90212c93637940",
+      "source_directory": "remeasure13"
+    },
     "post-noise-batch-remeasurement.tar.gz": {
       "bytes": 1097273,
       "internal_manifest": "remeasure8/artifact-hashes.json",
