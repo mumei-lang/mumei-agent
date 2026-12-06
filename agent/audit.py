@@ -68,6 +68,7 @@ from agent.audit_reporting import (
     _partition_spec_by_malformed_atoms,
     _migration_issue_dicts,
     _pluralize,
+    _python_docstring_presence,
     _read_json_dict,
     _result_report,
     _result_to_markdown,
@@ -831,7 +832,12 @@ class AuditPipeline:
             )
             result.healed_files = healed_files
             result.heal_errors = heal_errors
-        return _finalize_audit_result(result, spec_ambiguities)
+        docstring_presence = (
+            _python_docstring_presence(source_code)
+            if audit_language == "python"
+            else {}
+        )
+        return _finalize_audit_result(result, spec_ambiguities, docstring_presence)
 
     def audit_directory(
         self,

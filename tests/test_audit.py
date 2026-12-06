@@ -6630,6 +6630,54 @@ def test_underspecified_protocol_context_does_not_complete_contracts() -> None:
     assert "never completes" in result.next_steps[1]["never"]
 
 
+
+
+def test_underspecified_provenance_density_prioritizes_docstring_subjects_without_suppression() -> None:
+    result = AuditResult(success=True, source_file="one.py", language="python", spec_extracted=True)
+    density = {"alpha": True, "beta": False}
+
+    _record_underspecified_intent(
+        result,
+        [_underspecified("beta.requires"), _underspecified("alpha.requires"), _underspecified("alpha.ensures")],
+        density,
+    )
+
+    main = result.next_steps[0]
+    info = result.next_steps[1]
+    assert main["subjects"] == ["alpha.requires", "alpha.ensures", "beta.requires"]
+    assert main["subject_count"] == 3
+    assert main["provenance_density"]["docstring_present"] == ["alpha.requires", "alpha.ensures"]
+    assert main["provenance_density"]["source_mention_only"] == ["beta.requires"]
+    assert info["priority"] == "info"
+    assert info["provenance_density"]["counts"] == {
+        "docstring_present": 2,
+        "source_mention_only": 1,
+        "unknown": 0,
+    }
+    assert "never suppresses" in info["never"]
+
+
+def test_underspecified_provenance_density_unknown_rows_remain_visible_without_info_row() -> None:
+    result = AuditResult(success=True, source_file="one.py", language="python", spec_extracted=True)
+
+    _record_underspecified_intent(result, [_underspecified("alpha.requires")], {})
+
+    assert len(result.next_steps) == 1
+    assert result.next_steps[0]["subjects"] == ["alpha.requires"]
+    assert result.next_steps[0]["provenance_density"]["counts"]["unknown"] == 1
+
+
+def test_python_docstring_presence_is_mechanical_and_parse_failure_is_unknown() -> None:
+    from agent.audit_reporting import _python_docstring_presence
+
+    presence = _python_docstring_presence(
+        "def documented():\n    \"\"\"doc\"\"\"\n    return 1\n"
+        "def undocumented():\n    return 2\n"
+    )
+    assert presence == {"documented": True, "undocumented": False}
+    assert _python_docstring_presence("def broken(:\n") == {}
+
+
 def test_directory_underspecified_aggregate_uses_group_count_without_changing_subject_count() -> None:
     detail = {
         "priority": "medium",
