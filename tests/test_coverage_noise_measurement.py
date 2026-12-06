@@ -177,6 +177,7 @@ class TestNoiseRemeasurementEvidencePublication:
         for archive_name, prefix in [
             ("post-noise-batch-remeasurement.tar.gz", "remeasure8"),
             ("type-context-remeasurement.tar.gz", "remeasure9"),
+            ("type-constructor-remeasurement.tar.gz", "remeasure10"),
         ]:
             meta = self._manifest()["archives"][archive_name]
             with self._archive(archive_name) as archive:

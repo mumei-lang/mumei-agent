@@ -18,6 +18,15 @@
       "sha256": "0dc94149c00b9e92c1b41eb9fc1c2cc6d3d699a68fe0dc05878c5a2f728525be",
       "source_directory": "remeasure8"
     },
+    "type-constructor-remeasurement.tar.gz": {
+      "bytes": 719305,
+      "internal_manifest": "remeasure10/artifact-hashes.json",
+      "internal_manifest_bytes": 7177,
+      "internal_manifest_sha256": "d9cd0968937c8cdcc04f0693da54bdb5b4535b7abafb726201d8d91474508200",
+      "report": "docs/analysis/2026-12-06-type-constructor-remeasurement.md",
+      "sha256": "ba2edde74b825a1e68ca96f42b03f4529d7fcf3f50efa3f56ac87a735120d329",
+      "source_directory": "remeasure10"
+    },
     "type-context-remeasurement.tar.gz": {
       "bytes": 926605,
       "internal_manifest": "remeasure9/artifact-hashes.json",
