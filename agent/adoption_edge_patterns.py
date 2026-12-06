@@ -94,8 +94,8 @@ CATALOG: tuple[EdgePattern, ...] = (
             "outside the model."
         ),
         remaining_limitation=(
-            "the row is finite evidence about one modeled key-presence window; it never proves "
-            "general Mapping correctness, value correctness, thread safety or defect absence"
+            "key-dependent behavior outside the modeled window is not_established — "
+            "a wrong-key defect is never reported as absent"
         ),
     ),
     EdgePattern(
