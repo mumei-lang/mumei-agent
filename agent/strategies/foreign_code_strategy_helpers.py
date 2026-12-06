@@ -7391,6 +7391,20 @@ def _python_receiver_state_pairs(
             current = parent
         return False
 
+    def has_conditional_execution_ancestor(node: ast.AST) -> bool:
+        current = node
+        while current is not func:
+            parent = parents.get(current)
+            if parent is None or isinstance(parent, ast.stmt):
+                return False
+            if isinstance(
+                parent,
+                (ast.BoolOp, ast.IfExp, ast.Lambda, ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp),
+            ):
+                return True
+            current = parent
+        return False
+
     def drop_aliases_for_receiver(receiver: str) -> None:
         for alias, target in list(alias_targets.items()):
             if target == receiver or alias == receiver:
@@ -7508,7 +7522,11 @@ def _python_receiver_state_pairs(
                     receiver = canonical_receiver(call.func.value.id)
                     if call.func.attr == "setdefault" and call.args:
                         key = _python_simple_name(call.args[0])
-                        if key and receiver not in poisoned_receivers:
+                        if (
+                            key
+                            and receiver not in poisoned_receivers
+                            and not has_conditional_execution_ancestor(call)
+                        ):
                             facts[(receiver, key)] = call.lineno
                     elif call.func.attr in {"pop", "popitem", "clear"}:
                         remove_receiver(receiver)

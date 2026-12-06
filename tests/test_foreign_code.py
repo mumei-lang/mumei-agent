@@ -13720,6 +13720,9 @@ def test_python_mapping_receiver_state_alias_negative_controls_remain_defects() 
         "nested_function_receiver_capture": "def f(cache: dict, key):\n    def inner():\n        cache.clear()\n    cache[key] = 1\n    inner()\n    return cache[key]\n",
         "return_expression_clears_before_lookup": "def f(cache: dict, key):\n    other = cache\n    other[key] = 1\n    return other.clear(), cache[key]\n",
         "return_expression_exposes_receiver": "def f(cache: dict, key):\n    cache[key] = 1\n    return publish(cache), cache[key]\n",
+        "conditional_alias_setdefault": "def f(cache: dict, key, flag):\n    other = cache\n    flag and other.setdefault(key, 1)\n    return cache[key]\n",
+        "conditional_receiver_setdefault": "def f(cache: dict, key, flag):\n    flag and cache.setdefault(key, 1)\n    return cache[key]\n",
+        "comprehension_receiver_setdefault": "def f(cache: dict, key, items):\n    [cache.setdefault(key, 1) for _ in items]\n    return cache[key]\n",
     }
     for name, source in cases.items():
         issues = [issue for issue in _detect_python_safety_issues(source) if "can index" in issue.message]
