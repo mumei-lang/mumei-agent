@@ -26,7 +26,7 @@ Internal artifact manifests:
 
 ## Correction
 
-The type-context report's after-lane click `audit.json` hash is corrected to `f28615c44da022ab46d3b8ae75485c0a3088ccec0d450356eea51006c71db8c4`, matching both the raw bytes and `remeasure9/artifact-hashes.json`.
+The type-context report's after-lane `audit.json` hashes for packaging, requests, click, and urllib3 are corrected to the values matching the raw bytes and `remeasure9/artifact-hashes.json`. The click value is `f28615c44da022ab46d3b8ae75485c0a3088ccec0d450356eea51006c71db8c4`.
 
 ## Boundary
 
