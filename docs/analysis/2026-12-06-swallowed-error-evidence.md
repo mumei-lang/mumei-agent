@@ -5,7 +5,7 @@
 This change adds narrow host-language evidence for parse/decode error paths that are syntactically discarded or silently swallowed:
 
 - Rust: direct `parse::<T>().unwrap()` panic paths.
-- Go: blank-assigned parse/decode errors and bare `Unmarshal`/direct `Decode` calls whose result is not used.
+- Go: blank-assigned `time.Parse`/`time.ParseInLocation`/`strconv.Parse*`/`json.Unmarshal`/`xml.Unmarshal` errors and bare `json.Unmarshal`/`xml.Unmarshal` calls, plus direct `Decode` calls only when the receiver is visibly a JSON/XML decoder.
 - Python: broad or bare `except` regions inside loops whose handler consists only of `pass`, `break`, or `continue`, when the protected `try` body contains a parse/decode/load-like call.
 - TypeScript: empty `catch` regions or `catch` regions consisting only of `break`/`continue` inside loops, when the protected `try` body contains a parse/decode/load-like call.
 

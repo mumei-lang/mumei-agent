@@ -1810,24 +1810,46 @@ def _go_swallowed_error_issues(source: str) -> list[ForeignSafetyIssue]:
     stripped = _strip_go_rust_literals_and_comments(source)
     declarations = tree_sitter_extract.extract_functions(stripped, "go", _safe_identifier)
     if declarations is not None:
-        blocks = [(fn.name, fn.body) for fn in declarations]
+        blocks = [(fn.name, fn.body, fn.params_text) for fn in declarations]
     else:
-        blocks = [(name, body) for name, _params, _ret, body in _go_function_declarations(stripped)]
+        blocks = [(name, body, params) for name, params, _ret, body in _go_function_declarations(stripped)]
     blank_error = re.compile(
-        r"(?:^|[\n;])\s*(?:[A-Za-z_]\w*\s*,\s*)+_\s*:=\s*"
-        r"(?:[A-Za-z_]\w*\.)?(?:Parse\w*|Unmarshal\w*|Decode\w*)\s*\("
+        r"(?:^|[\n;])\s*(?:[A-Za-z_]\w*\s*,\s*)+_\s*(?::=|=)\s*"
+        r"(?:time\.Parse(?:InLocation)?|strconv\.Parse\w+|(?:json|xml)\.Unmarshal)\s*\("
     )
-    bare_decode = re.compile(
-        r"(?:^|[\n;])\s*(?:_\s*=\s*)?"
-        r"(?:[A-Za-z_]\w*\.)?(?:Unmarshal\w*|Decode\w*)\s*\("
+    bare_unmarshal = re.compile(
+        r"(?:^|[\n;])\s*(?:_\s*=\s*)?(?:json|xml)\.Unmarshal\s*\("
     )
-    bare_chained_decode = re.compile(
+    direct_decode = re.compile(
         r"(?:^|[\n;])\s*(?:_\s*=\s*)?"
-        r"[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*\s*\.\s*Decode\s*\("
+        r"(?P<receiver>[A-Za-z_]\w*)\s*\.\s*Decode\s*\("
     )
     issues: list[ForeignSafetyIssue] = []
-    for function_name, body in blocks:
-        match = blank_error.search(body) or bare_decode.search(body) or bare_chained_decode.search(body)
+    for function_name, body, params_text in blocks:
+        decoder_names = set(
+            re.findall(
+                r"\b([A-Za-z_]\w*)\s+\*?(?:json|xml)\.Decoder\b",
+                params_text,
+            )
+        )
+        decoder_names.update(
+            re.findall(
+                r"\b([A-Za-z_]\w*)\s*:=\s*(?:json|xml)\.NewDecoder\s*\(",
+                body,
+            )
+        )
+        decoder_names.update(
+            re.findall(
+                r"\bvar\s+([A-Za-z_]\w*)\s+\*?(?:json|xml)\.Decoder\b",
+                body,
+            )
+        )
+        match = blank_error.search(body) or bare_unmarshal.search(body)
+        if match is None:
+            for decode in direct_decode.finditer(body):
+                if decode.group("receiver") in decoder_names:
+                    match = decode
+                    break
         if match is None:
             continue
         issues.append(
@@ -1918,6 +1940,10 @@ def _python_swallowed_error_issues(source: str) -> list[ForeignSafetyIssue]:
                 if isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
                     visit(stmt.body, True)
                     visit(stmt.orelse, inside_loop)
+                    continue
+                if isinstance(stmt, ast.Match):
+                    for case in stmt.cases:
+                        visit(case.body, inside_loop)
                     continue
                 for field_name in ("body", "orelse", "finalbody"):
                     child = getattr(stmt, field_name, None)

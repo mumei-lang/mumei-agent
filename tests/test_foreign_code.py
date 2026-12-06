@@ -15527,3 +15527,59 @@ def test_typescript_nonparse_catch_is_not_reported() -> None:
         "}\n"
     )
     assert _swallowed_errors(source, "typescript") == []
+
+
+def test_go_existing_variable_blank_parse_error_is_error_evidence() -> None:
+    source = (
+        "package p\n\n"
+        "import \"time\"\n\n"
+        "func parseLine(field string) {\n"
+        "\tvar timestamp time.Time\n"
+        "\ttimestamp, _ = time.Parse(time.RFC3339, field)\n"
+        "\t_ = timestamp\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _swallowed_errors(source, "go")] == ["parseLine"]
+
+
+def test_go_utf8_decode_rune_blank_width_is_not_error_evidence() -> None:
+    source = (
+        "package p\n\n"
+        "import \"unicode/utf8\"\n\n"
+        "func width(s string) {\n"
+        "\tr, _ := utf8.DecodeRuneInString(s)\n"
+        "\t_ = r\n"
+        "}\n"
+    )
+    assert _swallowed_errors(source, "go") == []
+
+
+def test_go_inline_decoder_error_check_is_not_reported() -> None:
+    source = (
+        "package p\n\n"
+        "import \"encoding/json\"\n\n"
+        "func create(decoderBody interface{}) error {\n"
+        "\tvar input itemInput\n"
+        "\tif err := json.NewDecoder(decoderBody).Decode(&input); err != nil {\n"
+        "\t\treturn err\n"
+        "\t}\n"
+        "\treturn nil\n"
+        "}\n"
+    )
+    assert _swallowed_errors(source, "go") == []
+
+
+def test_python_match_case_broad_exception_parse_loop_is_error_evidence() -> None:
+    source = (
+        "def load(rows):\n"
+        "    for row in rows:\n"
+        "        match row:\n"
+        "            case dict():\n"
+        "                try:\n"
+        "                    parse_row(row)\n"
+        "                except Exception:\n"
+        "                    continue\n"
+        "            case _:\n"
+        "                pass\n"
+    )
+    assert [issue.function_name for issue in _swallowed_errors(source, "python")] == ["load"]
