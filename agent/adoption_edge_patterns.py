@@ -299,12 +299,13 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
     typing_module_aliases: dict[str, str] = {}
     imported_type_names: dict[str, str] = {}
     type_module_names = {"typing", "typing_extensions", "collections.abc"}
+    canonical_module_names = {"builtins", "collections"}
     for import_node in ast.walk(tree):
         scope = nearest_scope(import_node)
         if isinstance(import_node, ast.Import):
             for alias in import_node.names:
                 bound = alias.asname or alias.name.split(".", 1)[0]
-                if alias.name in type_module_names:
+                if alias.name in type_module_names or alias.name in canonical_module_names:
                     typing_module_aliases[bound] = alias.name
                 else:
                     bind_name(scope, bound)

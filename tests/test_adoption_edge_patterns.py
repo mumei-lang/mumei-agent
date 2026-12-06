@@ -185,6 +185,14 @@ class TestFixtureMatrix:
         )
         assert "python_mapping_dynamic_keys" in patterns(rows)
 
+    def test_builtin_module_type_constructor_is_not_runtime_lookup(self):
+        rows = scan("import builtins\nState = builtins.tuple[int, str]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_collections_module_type_constructor_is_not_runtime_lookup(self):
+        rows = scan("import collections\nimport collections.abc\nSource = collections.abc.Mapping[str, str]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
     def test_maxsplit_detected(self):
         rows = scan("def f(s):\n    return s.split(',', 1)\n")
         rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]
