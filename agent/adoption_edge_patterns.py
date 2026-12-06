@@ -132,6 +132,20 @@ CATALOG: tuple[EdgePattern, ...] = (
         ),
     ),
     EdgePattern(
+        pattern="html_text_injection_sink",
+        classification="coverage_limitation",
+        semantics=(
+            "Dynamic data is visibly interpolated into an HTML text node without a directly "
+            "recognized HTML escape. The row records that construction shape only; data provenance, "
+            "sanitization outside the immediate expression, template ownership, browser context and "
+            "exploitability remain outside the model."
+        ),
+        remaining_limitation=(
+            "caller-controlled reachability and exploitability are not_established — the row is "
+            "never proof that XSS is present or absent"
+        ),
+    ),
+    EdgePattern(
         pattern="python_count_maxsplit_semantics",
         classification="coverage_limitation",
         semantics=(

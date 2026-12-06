@@ -14654,3 +14654,218 @@ def test_rust_double_quote_char_literal_does_not_merge_next_process_args() -> No
 def test_rust_dynamic_command_before_quote_char_literal_is_still_reported() -> None:
     source = 'use std::process::Command;\nfn append(label: &str) {\n let cmd = format!("echo {}", label);\n Command::new("sh").arg("-c").arg(cmd).arg(\'"\').status();\n}\n'
     assert [i.function_name for i in _shell_injection_issues(source, "rust")] == ["append"]
+
+
+def _html_injection_issues(source: str, language: str):
+    return [issue for issue in _detect_safety_issues(source, language) if "XSS" in issue.message]
+
+
+def test_python_unescaped_html_text_interpolation_reports_xss() -> None:
+    source = "def render(user):\n    return f'<html><body>{user}</body></html>'\n"
+    issues = _html_injection_issues(source, "python")
+    assert len(issues) == 1
+    assert issues[0].function_name == "render"
+    assert issues[0].handled_pattern == "html_text_injection_sink"
+
+
+def test_python_html_escape_interpolation_is_not_reported() -> None:
+    source = "def render(user):\n    return f'<html><body>{html.escape(user)}</body></html>'\n"
+    assert _html_injection_issues(source, "python") == []
+
+
+def test_python_html_attribute_interpolation_is_outside_modeled_text_shape() -> None:
+    source = "def render(user):\n    return f'<div class=\"{user}\">safe</div>'\n"
+    assert _html_injection_issues(source, "python") == []
+
+
+def test_python_assigned_html_composition_does_not_mask_inner_escape_fix() -> None:
+    source = "def render(docs):\n    items = ''.join(f'<li>{html.escape(d)}</li>' for d in docs)\n    return f'<ul>{items}</ul>'\n"
+    assert _html_injection_issues(source, "python") == []
+
+
+def test_python_unescaped_html_uses_innermost_function_name() -> None:
+    source = "def outer(user):\n    def inner():\n        return f'<p>{user}</p>'\n    return inner()\n"
+    assert [i.function_name for i in _html_injection_issues(source, "python")] == ["inner"]
+
+
+def test_typescript_unescaped_html_text_interpolation_reports_xss() -> None:
+    source = "function render(title: string) {\n  return `<li class=\"task\">${title}</li>`;\n}\n"
+    issues = _html_injection_issues(source, "typescript")
+    assert len(issues) == 1
+    assert issues[0].function_name == "render"
+    assert issues[0].handled_pattern == "html_text_injection_sink"
+
+
+def test_typescript_escape_html_interpolation_is_not_reported() -> None:
+    source = "function render(title: string) {\n  return `<li>${escapeHtml(title)}</li>`;\n}\n"
+    assert _html_injection_issues(source, "typescript") == []
+
+
+def test_typescript_html_attribute_interpolation_is_outside_modeled_text_shape() -> None:
+    source = "function render(status: string) {\n  return `<li class=\"${status}\">done</li>`;\n}\n"
+    assert _html_injection_issues(source, "typescript") == []
+
+
+def test_typescript_joined_html_composition_with_escaped_rows_is_not_reported() -> None:
+    source = "function render(rows: string[]) {\n  const items = rows.map((row) => `<li>${escapeHtml(row)}</li>`);\n  return `<ul>${items.join(\"\\n\")}</ul>`;\n}\n"
+    assert _html_injection_issues(source, "typescript") == []
+
+
+def test_go_unescaped_html_printf_reports_xss() -> None:
+    source = 'package p\n\nimport "fmt"\n\nfunc render(w interface{}, query string) {\n\tfmt.Fprintf(w, "<html><body>%s</body></html>", query)\n}\n'
+    issues = _html_injection_issues(source, "go")
+    assert len(issues) == 1
+    assert issues[0].function_name == "render"
+    assert issues[0].handled_pattern == "html_text_injection_sink"
+
+
+def test_go_html_escape_printf_is_not_reported() -> None:
+    source = 'package p\n\nimport ("fmt"; "html")\n\nfunc render(w interface{}, query string) {\n\tfmt.Fprintf(w, "<html><body>%s</body></html>", html.EscapeString(query))\n}\n'
+    assert _html_injection_issues(source, "go") == []
+
+
+def test_go_constant_html_printf_argument_is_not_reported() -> None:
+    source = 'package p\n\nimport "fmt"\n\nfunc render(w interface{}) {\n\tfmt.Fprintf(w, "<html><body>%s</body></html>", "constant")\n}\n'
+    assert _html_injection_issues(source, "go") == []
+
+
+def test_go_html_attribute_printf_is_outside_modeled_text_shape() -> None:
+    source = 'package p\n\nimport "fmt"\n\nfunc render(w interface{}, cls string) {\n\tfmt.Fprintf(w, "<div class=\"%s\">done</div>", cls)\n}\n'
+    assert _html_injection_issues(source, "go") == []
+
+
+def test_rust_inline_html_format_reports_xss() -> None:
+    source = 'fn handle(key: &str) -> String {\n    format!("<html><body><div>key: {key}</div></body></html>")\n}\n'
+    issues = _html_injection_issues(source, "rust")
+    assert len(issues) == 1
+    assert issues[0].function_name == "handle"
+    assert issues[0].handled_pattern == "html_text_injection_sink"
+
+
+def test_rust_positional_html_format_reports_xss() -> None:
+    source = 'fn handle(key: &str) -> String {\n    format!("<div>{}</div>", key)\n}\n'
+    assert [i.function_name for i in _html_injection_issues(source, "rust")] == ["handle"]
+
+
+def test_rust_escaped_html_format_is_not_reported() -> None:
+    source = 'fn handle(key: &str) -> String {\n    format!("<div>{}</div>", html_escape(&key))\n}\n'
+    assert _html_injection_issues(source, "rust") == []
+
+
+def test_rust_constant_placeholder_alone_is_not_reported() -> None:
+    source = 'fn handle() -> String {\n    format!("{PAGE}<div>done</div>")\n}\n'
+    assert _html_injection_issues(source, "rust") == []
+
+
+def test_html_injection_sink_is_coverage_not_verification_error() -> None:
+    source = "def render(user):\n    return f'<p>{user}</p>'\n"
+    mumei = MagicMock()
+    mumei.verify.return_value = {"success": True, "report": {"status": "verified"}, "stdout": "{}", "stderr": ""}
+    result = ForeignCodeVerifier(mumei_client=mumei).verify(source, "python")
+    assert result["success"] is True
+    assert result["errors"] == []
+    row = next(row for row in result["coverage_limitations"] if row["pattern"] == "html_text_injection_sink")
+    assert "possible XSS" in row["detail"]
+    assert "caller-controlled reachability not established" in row["detail"]
+
+
+def test_go_mixed_printf_verbs_use_matching_arguments() -> None:
+    source = 'package p\n\nimport "fmt"\n\nfunc render(w interface{}, query string) {\n\tfmt.Fprintf(w, "<p>%d:%s</p>", 1, query)\n}\n'
+    assert [i.function_name for i in _html_injection_issues(source, "go")] == ["render"]
+
+
+def test_python_same_named_methods_are_checked_independently_for_html() -> None:
+    source = (
+        "class A:\n"
+        "    def render(self, user):\n"
+        "        return f'<p>{user}</p>'\n"
+        "class B:\n"
+        "    def render(self, user):\n"
+        "        return f'<p>{user}</p>'\n"
+    )
+    assert len(_html_injection_issues(source, "python")) == 2
+
+
+def test_python_regex_escape_does_not_count_as_html_escape() -> None:
+    source = "import re\ndef render(user):\n    return f'<p>{re.escape(user)}</p>'\n"
+    assert [i.function_name for i in _html_injection_issues(source, "python")] == ["render"]
+
+
+def test_typescript_partial_escape_does_not_hide_unescaped_part() -> None:
+    source = "function render(user: string, other: string) {\n  return `<p>${user + escapeHtml(other)}</p>`;\n}\n"
+    assert [i.function_name for i in _html_injection_issues(source, "typescript")] == ["render"]
+
+
+def test_typescript_plain_label_join_is_not_treated_as_composed_html() -> None:
+    source = "function render(labels: string[]) {\n  return `<div>${labels.join(', ')}</div>`;\n}\n"
+    assert [i.function_name for i in _html_injection_issues(source, "typescript")] == ["render"]
+
+
+def test_go_partial_escape_does_not_hide_unescaped_part() -> None:
+    source = 'package p\n\nimport ("fmt"; "html")\n\nfunc render(w interface{}, query string, other string) {\n\tfmt.Fprintf(w, "<p>%s</p>", query + html.EscapeString(other))\n}\n'
+    assert [i.function_name for i in _html_injection_issues(source, "go")] == ["render"]
+
+
+def test_rust_escape_helper_must_be_whole_placeholder_expression() -> None:
+    source = 'fn handle(key: String, other: &str) -> String {\n    format!("<div>{}</div>", key + &html_escape(other))\n}\n'
+    assert [i.function_name for i in _html_injection_issues(source, "rust")] == ["handle"]
+
+
+def test_go_printf_star_width_consumes_width_argument() -> None:
+    source = 'package p\n\nimport "fmt"\n\nfunc render(w interface{}, query string) {\n\tfmt.Fprintf(w, "<p>%*d:%s</p>", 4, 1, query)\n}\n'
+    assert [i.function_name for i in _html_injection_issues(source, "go")] == ["render"]
+
+
+def test_go_explicit_printf_indexes_use_numbered_arguments() -> None:
+    source = 'package p\n\nimport "fmt"\n\nfunc render(w interface{}, query string) {\n\tfmt.Fprintf(w, "<p>%d %[2]d %s</p>", 1, 2, query)\n}\n'
+    assert [i.function_name for i in _html_injection_issues(source, "go")] == ["render"]
+
+
+def test_python_direct_html_escape_import_is_recognized() -> None:
+    source = "from html import escape\ndef render(user):\n    return f'<p>{escape(user)}</p>'\n"
+    assert _html_injection_issues(source, "python") == []
+
+
+def test_typescript_typed_mapped_rows_join_is_composed_html() -> None:
+    source = "function render(rows: string[]) {\n  const items: string[] = rows.map((row) => `<i>${escapeHtml(row)}</i>`);\n  return `<div>${items.join('')}</div>`;\n}\n"
+    assert _html_injection_issues(source, "typescript") == []
+
+
+def test_rust_module_qualified_escape_is_recognized() -> None:
+    source = 'fn handle(key: &str) -> String {\n    format!("<div>{}</div>", crate::html::html_escape(key))\n}\n'
+    assert _html_injection_issues(source, "rust") == []
+
+
+def test_go_explicit_star_width_uses_following_string_argument() -> None:
+    source = 'package p\n\nimport "fmt"\n\nfunc render(w interface{}, query string) {\n\tfmt.Fprintf(w, "<p>%[1]*s</p>", 8, query)\n}\n'
+    assert [i.function_name for i in _html_injection_issues(source, "go")] == ["render"]
+
+
+def test_python_escape_parameter_shadows_direct_import() -> None:
+    source = "from html import escape\ndef render(user, escape):\n    return f'<p>{escape(user)}</p>'\n"
+    assert [i.function_name for i in _html_injection_issues(source, "python")] == ["render"]
+
+
+def test_python_relative_html_import_is_not_trusted() -> None:
+    source = "from .html import escape\ndef render(user):\n    return f'<p>{escape(user)}</p>'\n"
+    assert [i.function_name for i in _html_injection_issues(source, "python")] == ["render"]
+
+
+def test_typescript_typed_plain_map_join_is_not_composed_html() -> None:
+    source = "function render(rows: string[]) {\n  const items: string[] = rows.map((row) => row.trim());\n  return `<div>${items.join('')}</div>`;\n}\n"
+    assert [i.function_name for i in _html_injection_issues(source, "typescript")] == ["render"]
+
+
+def test_rust_unescape_is_not_treated_as_escape() -> None:
+    source = 'fn handle(key: &str) -> String {\n    format!("<div>{}</div>", crate::html::unescape_html(key))\n}\n'
+    assert [i.function_name for i in _html_injection_issues(source, "rust")] == ["handle"]
+
+
+def test_typescript_multiline_mapped_html_rows_are_composed_html() -> None:
+    source = "function render(rows: string[]) {\n  const items: string[] = rows.map((row) =>\n    `<i>${escapeHtml(row)}</i>`\n  );\n  return `<div>${items.join('')}</div>`;\n}\n"
+    assert _html_injection_issues(source, "typescript") == []
+
+
+def test_python_escape_parameter_defaulted_to_imported_escape_is_trusted() -> None:
+    source = "from html import escape\ndef render(user, escape=escape):\n    return f'<p>{escape(user)}</p>'\n"
+    assert _html_injection_issues(source, "python") == []
