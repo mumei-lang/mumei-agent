@@ -1,4 +1,6 @@
 """LLM and Mumei CLI configuration."""
+import functools
+import math
 import os
 from dataclasses import dataclass, field
 from typing import ClassVar
@@ -56,6 +58,33 @@ def _env_str(name: str, default: str) -> str:
     return preset if preset is not None else default
 
 
+def _env_temperature() -> float | None:
+    raw = os.getenv("LLM_TEMPERATURE")
+    if raw is None or not raw.strip():
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f"invalid LLM_TEMPERATURE {raw!r}; expected a number such as 0") from None
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"invalid LLM_TEMPERATURE {raw!r}; expected a finite number >= 0")
+    return value
+
+
+def _default_request_param(client: OpenAI, name: str, value: object) -> None:
+    """Send ``name=value`` on every chat completion from ``client`` unless the
+    call site passes its own value."""
+    completions = client.chat.completions
+    create = completions.create
+
+    @functools.wraps(create)
+    def create_with_default(*args, **kwargs):
+        kwargs.setdefault(name, value)
+        return create(*args, **kwargs)
+
+    completions.create = create_with_default
+
+
 _CONTROLS_GATE_MODES = {"off", "warn", "require"}
 
 
@@ -99,6 +128,9 @@ class AgentConfig:
     llm_max_tokens: int | None = field(
         default_factory=lambda: int(os.getenv("LLM_MAX_TOKENS", "0")) or None
     )
+    # Unset keeps the provider's default sampling; reproducible measurement
+    # rounds pin it (e.g. LLM_TEMPERATURE=0).
+    llm_temperature: float | None = field(default_factory=_env_temperature)
     prompt_report_truncate_chars: int = field(
         default_factory=lambda: int(os.getenv("PROMPT_REPORT_TRUNCATE_CHARS", "4000"))
     )
@@ -282,4 +314,7 @@ class AgentConfig:
         kwargs: dict = {"api_key": self.api_key, "max_retries": self.max_retries}
         if self.base_url:
             kwargs["base_url"] = self.base_url
-        return OpenAI(**kwargs)
+        client = OpenAI(**kwargs)
+        if self.llm_temperature is not None:
+            _default_request_param(client, "temperature", self.llm_temperature)
+        return client
