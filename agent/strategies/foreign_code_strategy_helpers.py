@@ -1862,10 +1862,15 @@ def _go_swallowed_error_issues(source: str) -> list[ForeignSafetyIssue]:
             )
         )
         match = blank_error.search(body) or bare_unmarshal.search(body)
-        if match is None and tree is not None:
+        if match is None:
             for decode in direct_decode.finditer(body):
-                receiver_pos = body_start_char + decode.start("receiver")
-                in_condition = any(start <= receiver_pos < end for start, end in condition_ranges)
+                if tree is not None:
+                    receiver_pos = body_start_char + decode.start("receiver")
+                    in_condition = any(start <= receiver_pos < end for start, end in condition_ranges)
+                else:
+                    # Fallback extraction has no syntax tree, so only newline/start-delimited
+                    # calls are safe to classify; semicolon-delimited calls can be if conditions.
+                    in_condition = decode.start() < len(body) and body[decode.start()] == ";"
                 if decode.group("receiver") in decoder_names and not in_condition:
                     match = decode
                     break
