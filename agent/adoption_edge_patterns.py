@@ -107,7 +107,9 @@ CATALOG: tuple[EdgePattern, ...] = (
             "shapes are modeled elsewhere, but general key presence, KeyError boundaries and aliasing "
             "between keys remain outside bounded contract semantics. Builtin, typing, typing_extensions "
             "and collections.abc type-constructor subscripts are not runtime container lookups; they are "
-            "excluded only when the type name is not lexically rebound in the scanned module. Exact "
+            "excluded only when the type name is not lexically rebound in the scanned module. Module-local "
+            "generic class parameterization in class bases is likewise excluded only when the class is "
+            "generic-capable and not lexically rebound. Exact "
             "`self[...]` reads in direct instance methods of classes directly inheriting builtin "
             "list/tuple are sequence accesses rather than Mapping/sequence-indistinguishable rows."
         ),
@@ -390,6 +392,114 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
             return receiver
         return ""
 
+    def module_binding_target_names(target: ast.AST) -> set[str]:
+        if isinstance(target, ast.Name):
+            return {target.id}
+        if isinstance(target, (ast.Tuple, ast.List)):
+            return {name for element in target.elts for name in module_binding_target_names(element)}
+        if isinstance(target, ast.Starred):
+            return module_binding_target_names(target.value)
+        return set()
+
+    module_rebind_cache: dict[tuple[str, int], bool] = {}
+
+    def module_level_rebinds(name: str, defining_class: ast.ClassDef) -> bool:
+        key = (name, id(defining_class))
+        if key in module_rebind_cache:
+            return module_rebind_cache[key]
+        stack = list(tree.body)
+        result = False
+        while stack:
+            node = stack.pop()
+            if node is defining_class:
+                continue
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == name:
+                    result = True
+                    break
+                continue
+            if isinstance(node, ast.Assign) and any(
+                name in module_binding_target_names(target) for target in node.targets
+            ):
+                result = True
+                break
+            if isinstance(node, ast.AnnAssign) and node.value is not None and name in module_binding_target_names(node.target):
+                result = True
+                break
+            if isinstance(node, ast.AugAssign) and name in module_binding_target_names(node.target):
+                result = True
+                break
+            if isinstance(node, (ast.For, ast.AsyncFor)) and name in module_binding_target_names(node.target):
+                result = True
+                break
+            if isinstance(node, (ast.With, ast.AsyncWith)) and any(
+                item.optional_vars is not None and name in module_binding_target_names(item.optional_vars)
+                for item in node.items
+            ):
+                result = True
+                break
+            if isinstance(node, ast.NamedExpr) and name in module_binding_target_names(node.target):
+                result = True
+                break
+            if isinstance(node, ast.ExceptHandler) and node.name == name:
+                result = True
+                break
+            if isinstance(node, ast.Delete) and any(name in module_binding_target_names(target) for target in node.targets):
+                result = True
+                break
+            if isinstance(node, ast.Import) and any(
+                (alias.asname or alias.name.split(".", 1)[0]) == name for alias in node.names
+            ):
+                result = True
+                break
+            if isinstance(node, ast.ImportFrom) and any((alias.asname or alias.name) == name for alias in node.names):
+                result = True
+                break
+            if isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name == name:
+                result = True
+                break
+            if isinstance(node, ast.MatchMapping) and node.rest == name:
+                result = True
+                break
+            stack.extend(ast.iter_child_nodes(node))
+        module_rebind_cache[key] = result
+        return result
+
+    def base_receiver_leaf(base: ast.AST) -> str:
+        receiver_node = base.value if isinstance(base, ast.Subscript) else base
+        if not isinstance(receiver_node, ast.Name):
+            return ""
+        return receiver_node.id
+
+    module_generic_classes: dict[str, ast.ClassDef] = {}
+    for statement in tree.body:
+        if not isinstance(statement, ast.ClassDef):
+            continue
+        defines_class_getitem = any(
+            isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name == "__class_getitem__"
+            for child in statement.body
+        )
+        inherits_generic = any(
+            base_receiver_leaf(base) in module_generic_classes
+            or canonical_type_receiver(
+                dotted_name(base.value if isinstance(base, ast.Subscript) else base),
+                base,
+            ).rsplit(".", 1)[-1]
+            == "Generic"
+            for base in statement.bases
+        )
+        if defines_class_getitem or inherits_generic:
+            module_generic_classes[statement.name] = statement
+
+    def local_generic_class_receiver(node: ast.AST) -> bool:
+        if not isinstance(node, ast.Subscript) or not isinstance(node.value, ast.Name):
+            return False
+        owner_class = nearest_scope(node)
+        if not isinstance(owner_class, ast.ClassDef) or nearest_scope(owner_class) is not None:
+            return False
+        defining_class = module_generic_classes.get(node.value.id)
+        return defining_class is not None and not module_level_rebinds(node.value.id, defining_class)
+
     generic_base_receivers = {
         "Callable",
         "Generic",
@@ -419,7 +529,9 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
         leaf = receiver.rsplit(".", 1)[-1]
         if receiver.startswith(("typing.", "typing_extensions.", "collections.abc.")):
             return True
-        return "." not in receiver and leaf in generic_base_receivers
+        if "." not in receiver and leaf in generic_base_receivers:
+            return True
+        return local_generic_class_receiver(node)
 
     def annotations_evaluated(node: ast.AST) -> bool:
         return not isinstance(nearest_scope(node), (ast.FunctionDef, ast.AsyncFunctionDef))
