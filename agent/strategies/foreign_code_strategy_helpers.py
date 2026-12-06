@@ -995,6 +995,13 @@ def _python_hardcoded_secret_issues(source: str) -> list[ForeignSafetyIssue]:
         tree = ast.parse(source)
     except SyntaxError:
         return []
+    direct_escape_names = {
+        alias.asname or alias.name
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module in {"html", "markupsafe"}
+        for alias in node.names
+        if alias.name == "escape"
+    }
     issues: list[ForeignSafetyIssue] = []
     for node in ast.walk(tree):
         value_node: ast.AST | None = None
@@ -3476,11 +3483,12 @@ def _html_context_after(text: str, in_tag: bool, quote: str | None) -> tuple[boo
     return in_tag, quote
 
 
-def _python_html_escape_expression(node: ast.AST) -> bool:
+def _python_html_escape_expression(node: ast.AST, direct_escape_names: set[str] | None = None) -> bool:
     if not isinstance(node, ast.Call):
         return False
     if isinstance(node.func, ast.Name):
-        return node.func.id in {"escape_html", "html_escape", "escapeHtml"}
+        trusted = {"escape_html", "html_escape", "escapeHtml"} | (direct_escape_names or set())
+        return node.func.id in trusted
     if isinstance(node.func, ast.Attribute):
         if node.func.attr == "escape":
             return isinstance(node.func.value, ast.Name) and node.func.value.id in {"html", "markupsafe"}
@@ -3493,6 +3501,13 @@ def _python_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
         tree = ast.parse(source)
     except SyntaxError:
         return []
+    direct_escape_names = {
+        alias.asname or alias.name
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module in {"html", "markupsafe"}
+        for alias in node.names
+        if alias.name == "escape"
+    }
     issues: list[ForeignSafetyIssue] = []
     function_stack: list[tuple[str, int]] = []
     reported: set[int] = set()
@@ -3538,7 +3553,7 @@ def _python_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
                         elif isinstance(value, ast.FormattedValue):
                             assigned = assigned_names.get(function_stack[-1][1], set())
                             assigned_html = isinstance(value.value, ast.Name) and value.value.id in assigned
-                            if not in_tag and not assigned_html and not _python_html_escape_expression(value.value):
+                            if not in_tag and not assigned_html and not _python_html_escape_expression(value.value, direct_escape_names):
                                 vulnerable = value
                                 break
                     if vulnerable is not None:
@@ -3647,7 +3662,7 @@ def _typescript_html_escape_expression(expression: str, body: str) -> bool:
     join = re.search(r"\b(?P<base>[A-Za-z_$][\w$]*)\.join\s*\(", expression)
     if join is not None:
         base = re.escape(join.group("base"))
-        return re.search(rf"\b(?:const|let|var)\s+{base}\s*=\s*[^;]*\.map\s*\(", body) is not None
+        return re.search(rf"\b(?:const|let|var)\s+{base}(?:\s*:[^=;]+)?\s*=\s*[^;]*\.map\s*\(", body) is not None
     return False
 
 
@@ -3717,18 +3732,25 @@ def _go_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
                     if index + 1 < len(format_text) and format_text[index + 1] == "%":
                         index += 2
                         continue
-                    verb = re.match(r"%[#0\- +]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[bcdoOqxXUeEfFgGspvwTt]", format_text[index:])
+                    verb = re.match(r"%(\[(?P<explicit>\d+)\])?[#0\- +]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[bcdoOqxXUeEfFgGspvwTt]", format_text[index:])
                     if verb is not None:
                         directive = verb.group(0)
-                        arg_index += directive.count("*")
-                        if arg_index < len(args):
-                            argument = args[arg_index].strip()
+                        explicit = verb.group("explicit")
+                        if explicit is not None:
+                            argument_index = int(explicit) + 1
+                            next_index = int(explicit) + 2
+                        else:
+                            arg_index += directive.count("*")
+                            argument_index = arg_index
+                            next_index = arg_index + 1
+                        if argument_index < len(args):
+                            argument = args[argument_index].strip()
                             constant = re.fullmatch(r"(?:\"(?:\\.|[^\"\\])*\"|\d+(?:\.\d+)?)", argument) is not None
                             string_like = directive[-1] in {"s", "v", "q"}
                             if string_like and not in_tag and not constant and not _go_html_escape_expression(argument):
                                 vulnerable = True
                                 break
-                        arg_index += 1
+                        arg_index = next_index
                         index += len(verb.group(0))
                         continue
                 ch = format_text[index]
@@ -3758,7 +3780,7 @@ def _go_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
 
 
 def _rust_html_escape_expression(expression: str) -> bool:
-    return _expression_is_single_call(expression, r"[A-Za-z_][A-Za-z0-9_]*escape[A-Za-z0-9_]*")
+    return _expression_is_single_call(expression, r"(?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*escape[A-Za-z0-9_]*")
 
 
 def _rust_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:

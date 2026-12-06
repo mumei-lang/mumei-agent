@@ -14814,3 +14814,23 @@ def test_rust_escape_helper_must_be_whole_placeholder_expression() -> None:
 def test_go_printf_star_width_consumes_width_argument() -> None:
     source = 'package p\n\nimport "fmt"\n\nfunc render(w interface{}, query string) {\n\tfmt.Fprintf(w, "<p>%*d:%s</p>", 4, 1, query)\n}\n'
     assert [i.function_name for i in _html_injection_issues(source, "go")] == ["render"]
+
+
+def test_go_explicit_printf_indexes_use_numbered_arguments() -> None:
+    source = 'package p\n\nimport "fmt"\n\nfunc render(w interface{}, query string) {\n\tfmt.Fprintf(w, "<p>%d %[2]d %s</p>", 1, 2, query)\n}\n'
+    assert [i.function_name for i in _html_injection_issues(source, "go")] == ["render"]
+
+
+def test_python_direct_html_escape_import_is_recognized() -> None:
+    source = "from html import escape\ndef render(user):\n    return f'<p>{escape(user)}</p>'\n"
+    assert _html_injection_issues(source, "python") == []
+
+
+def test_typescript_typed_mapped_rows_join_is_composed_html() -> None:
+    source = "function render(rows: string[]) {\n  const items: string[] = rows.map((row) => `<i>${escapeHtml(row)}</i>`);\n  return `<div>${items.join('')}</div>`;\n}\n"
+    assert _html_injection_issues(source, "typescript") == []
+
+
+def test_rust_module_qualified_escape_is_recognized() -> None:
+    source = 'fn handle(key: &str) -> String {\n    format!("<div>{}</div>", crate::html::html_escape(key))\n}\n'
+    assert _html_injection_issues(source, "rust") == []
