@@ -31,7 +31,7 @@ IssueKind = Literal[
 ]
 
 Severity = Literal["warning", "error"]
-ForeignCodeVerdict = Literal["verified", "refuted", "unverifiable"]
+ForeignCodeVerdict = Literal["verified", "refuted", "unverifiable", "no_runtime_atoms"]
 # Certainty of an issue's own finding. "" for issues that don't grade
 # themselves; language-pattern advisories report "high" (verified against
 # the syntax tree / Python ast) or "medium" (text-heuristic fallback).

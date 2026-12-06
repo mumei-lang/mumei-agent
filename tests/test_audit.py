@@ -39,6 +39,7 @@ from agent.audit_reporting import (
     _generate_directory_next_steps,
     _record_underspecified_intent,
     _verification_issue_strings,
+    _aggregate_directory_verification_status,
 )
 from agent.audit_reporting import _verification_status_from_foreign_result
 from agent.code_to_spec import CodeToSpecResult
@@ -153,6 +154,23 @@ def test_dogfood_triage_buckets_verdicts_and_unverifiable_noise() -> None:
         "other": 1,
     }
     assert report.to_dict()["total_files"] == 7
+
+
+def test_directory_verification_status_keeps_no_runtime_atoms_distinct() -> None:
+    result = AuditDirectoryResult(
+        success=True,
+        source_dir="fixtures",
+        language="python",
+        file_results=[
+            _triage_file("empty.py", "no_runtime_atoms"),
+            _triage_file("good.py", "verified"),
+        ],
+    )
+
+    assert _aggregate_directory_verification_status(result) == "no_runtime_atoms"
+
+    result.file_results.append(_triage_file("unknown.py", "unverifiable"))
+    assert _aggregate_directory_verification_status(result) == "unverifiable"
 
 
 def test_dogfood_triage_rate_limit_has_priority_over_timeout() -> None:
@@ -2086,6 +2104,7 @@ def test_audit_type_checking_only_module_is_coverage_limitation_not_extraction_f
     ).audit_file(source, "python")
 
     assert result.errors == []
+    assert result.verification_status == "no_runtime_atoms"
     assert len(result.coverage_limitations) == 1
     row = result.coverage_limitations[0]
     assert row["pattern"] == "python_type_checking_only_imports"
@@ -2100,6 +2119,42 @@ def test_audit_type_checking_only_module_is_coverage_limitation_not_extraction_f
     coverage = [finding for finding in findings if finding.get("category") == "coverage"]
     assert len(coverage) == 1
     assert coverage[0]["severity"] == "info"
+    assert result.triage["unverifiable"]["no_function_declarations"] == [str(source)]
+    assert result.triage["verified"] == []
+
+
+def test_audit_constants_only_module_is_no_runtime_atoms(tmp_path: Path) -> None:
+    source = tmp_path / "constants.py"
+    source.write_text("DEFAULT_SIZE = 10\n", encoding="utf-8")
+    extractor = MagicMock()
+    extractor.extract_from_file.return_value = CodeToSpecResult(
+        success=True,
+        natural_language_spec="constants only",
+        forge_task_spec={"atoms": []},
+        detected_language="python",
+    )
+    foreign_verifier = MagicMock()
+    foreign_verifier.verify.return_value = {
+        "success": True,
+        "verification": {"success": True, "report": {"status": "verified"}},
+        "errors": [],
+        "warnings": ["No function signatures were extracted; source contains no function declarations."],
+        "coverage_limitations": [],
+    }
+
+    result = AuditPipeline(
+        AgentConfig(api_key="test"),
+        code_to_spec_extractor=extractor,
+        foreign_code_verifier=foreign_verifier,
+        cross_validator=MagicMock(),
+        mumei_client=MagicMock(),
+    ).audit_file(source, "python")
+
+    assert result.errors == []
+    assert result.verification_status == "no_runtime_atoms"
+    assert result.coverage_limitations == []
+    assert result.success is True
+    assert result.triage["unverifiable"]["no_function_declarations"] == [str(source)]
 
 
 def test_audit_runtime_module_without_atoms_still_extraction_failure(tmp_path: Path) -> None:
@@ -2131,6 +2186,7 @@ def test_audit_runtime_module_without_atoms_still_extraction_failure(tmp_path: P
 
     assert "No Mumei atoms were generated from the extracted forge task spec." in result.errors
     assert result.coverage_limitations == []
+    assert result.verification_status != "no_runtime_atoms"
     assert result.success is False
 
 

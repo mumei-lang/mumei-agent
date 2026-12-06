@@ -158,7 +158,7 @@ AUDIT_SCHEMA_KEYS = [
 AUDIT_CONTRACT_TERMS = {
     "spec_health_issues": "spec-only contradictions, overconstraints, vacuity, or ambiguity",
     "verification_violations": "existing-code bugs or unsafe paths found before .mm migration",
-    "verification_status": "machine-readable code-safety verdict for the audited source: verified, refuted, or unverifiable",
+    "verification_status": "machine-readable code-safety verdict for the audited source: verified, refuted, unverifiable, or no_runtime_atoms",
     "cross_validation_gaps": "spec/code mismatches or cross-spec drift discovered during audit",
     "next_steps": "human-review entrypoint for audit -> migrate-suggest -> heal",
     "migration_hints": "generated .mm skeleton advice from migrate-suggest or audit --auto-migrate",
@@ -623,6 +623,17 @@ class AuditPipeline:
             except FileNotFoundError as exc:
                 verification_violations.append(f"mumei verify failed to start: {exc}")
                 verification_status = "unverifiable"
+
+            runtime_empty = (
+                not spec_source
+                and not blocked_function_names
+                and _source_has_function_declarations(source_code, audit_language) is False
+            )
+            if runtime_empty and verification_status == "verified":
+                # A runtime-empty module has no functions for the verifier to
+                # prove. Reporting it as `verified` would overstate coverage;
+                # the distinct status keeps absence of runtime atoms visible.
+                verification_status = "no_runtime_atoms"
 
             if malformed_extraction_issues and not counterexample_values:
                 verification_status = "unverifiable"

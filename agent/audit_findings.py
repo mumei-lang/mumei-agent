@@ -557,6 +557,8 @@ def _unverifiable_category(
     ]
     lowered = [issue.lower() for issue in issues]
     lowered_errors = [issue.lower() for issue in result.errors]
+    if result.verification_status == "no_runtime_atoms":
+        return "no_function_declarations"
     if (
         result.skipped_rate_limited
         or (
