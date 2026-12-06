@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+
+import pytest
 from unittest.mock import MagicMock, patch
 
 from agent import mcp_server
@@ -13370,6 +13372,68 @@ def test_python_bool_return_reassigned_param_does_not_fabricate_input_equality()
         "    return flag\n"
     )
     assert atoms[0].ensures == "true"
+
+
+def test_python_nonbool_return_assigned_local_does_not_fabricate_contract_input() -> None:
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    atoms = _infer_python_contracts(
+        "def count_items(items: list) -> int:\n"
+        "    count = 0\n"
+        "    for item in items:\n"
+        "        count = count + 1\n"
+        "    return count\n"
+    )
+    assert atoms[0].ensures == "true"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        (
+            "def __exit__(self, exc_type, exc_value, tb) -> bool | None:\n"
+            "    exit_result = None\n"
+            "    if exc_type:\n"
+            "        exit_result = False\n"
+            "    return exit_result\n"
+        ),
+        (
+            "def confirm(text: str) -> bool:\n"
+            "    rv = False\n"
+            "    while text:\n"
+            "        rv = True\n"
+            "        break\n"
+            "    return rv\n"
+        ),
+        (
+            "def convert(value: str) -> bool:\n"
+            "    normalized = bool(value)\n"
+            "    return normalized\n"
+        ),
+        (
+            "def reliable(openssl_version: str) -> bool:\n"
+            "    is_openssl = openssl_version.startswith('OpenSSL ')\n"
+            "    return is_openssl\n"
+        ),
+    ],
+)
+def test_python_mutable_or_rebound_boolean_result_shapes_stay_vacuous(source: str) -> None:
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    atoms = _infer_python_contracts(source)
+    assert atoms[0].ensures == "true"
+
+
+def test_python_typing_literal_false_annotation_maps_to_bool() -> None:
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    atoms = _infer_python_contracts(
+        "import typing\n"
+        "def __exit__(self, exc_type, exc_value, tb) -> typing.Literal[False]:\n"
+        "    return False\n"
+    )
+    assert atoms[0].return_type == "bool"
+    assert atoms[0].ensures == "result == false"
 
 
 def test_python_bool_return_unassigned_param_keeps_exact_equality() -> None:
