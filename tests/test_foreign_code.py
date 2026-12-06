@@ -13925,3 +13925,66 @@ def test_python_mapping_receiver_state_if_else_join_does_not_preserve_prior_fact
     issues = [issue for issue in _detect_python_safety_issues(source) if "cache[other_key]" in issue.message]
     assert len(issues) == 1
     assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_single_write_try_except_join_classifies_lookup() -> None:
+    source = (
+        "def f(cache: dict, key):\n"
+        "    try:\n"
+        "        cache[key] = 1\n"
+        "    except Exception:\n"
+        "        cache[key] = 2\n"
+        "    return cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern == "python_mapping_receiver_state"
+    assert issues[0].confidence == "low"
+    assert "dominating write or exact branch join at line 5" in issues[0].message
+
+
+def test_python_mapping_receiver_state_try_except_join_negative_controls() -> None:
+    cases = {
+        "missing_handler_write": 'def f(cache: dict, key):\n    try:\n        cache[key] = 1\n    except Exception:\n        pass\n    return cache[key]\n',
+        "extra_try_statement": 'def f(cache: dict, key):\n    try:\n        cache[key] = 1\n        cache[key] = 2\n    except Exception:\n        cache[key] = 3\n    return cache[key]\n',
+        "extra_handler_statement": 'def f(cache: dict, key):\n    try:\n        cache[key] = 1\n    except Exception:\n        cache[key] = 2\n        cache[key] = 3\n    return cache[key]\n',
+        "mismatched_key": 'def f(cache: dict, key, other):\n    try:\n        cache[key] = 1\n    except Exception:\n        cache[other] = 2\n    return cache[key]\n',
+        "mismatched_receiver": 'def f(cache: dict, other: dict, key):\n    try:\n        cache[key] = 1\n    except Exception:\n        other[key] = 2\n    return cache[key]\n',
+        "finally_rejected": 'def f(cache: dict, key):\n    try:\n        cache[key] = 1\n    except Exception:\n        cache[key] = 2\n    finally:\n        pass\n    return cache[key]\n',
+        "else_rejected": 'def f(cache: dict, key):\n    try:\n        cache[key] = 1\n    except Exception:\n        cache[key] = 2\n    else:\n        pass\n    return cache[key]\n',
+        "call_in_rhs": 'def f(cache: dict, key, make):\n    try:\n        cache[key] = make()\n    except Exception:\n        cache[key] = 2\n    return cache[key]\n',
+        "one_handler_misses_write": 'def f(cache: dict, key, exc):\n    try:\n        cache[key] = 1\n    except KeyError:\n        cache[key] = 2\n    except Exception:\n        pass\n    return cache[key]\n',
+        "handler_binds_key": 'def f(cache: dict, key):\n    try:\n        cache[key] = 1\n    except Exception as key:\n        cache[key] = 2\n    return cache[key]\n',
+        "handler_binds_receiver": 'def f(cache: dict, key):\n    try:\n        cache[key] = 1\n    except Exception as cache:\n        cache[key] = 2\n    return cache[key]\n',
+        "unannotated_receiver": 'def f(cache, key):\n    try:\n        cache[key] = 1\n    except Exception:\n        cache[key] = 2\n    return cache[key]\n',
+    }
+    for name, source in cases.items():
+        issues = [issue for issue in _detect_python_safety_issues(source) if "can index" in issue.message]
+        assert issues, name
+        assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues), name
+
+
+def test_python_mapping_receiver_state_try_except_join_does_not_preserve_prior_facts() -> None:
+    source = (
+        "def f(cache: dict, key, other_key):\n"
+        "    cache[other_key] = 0\n"
+        "    try:\n"
+        "        cache[key] = 1\n"
+        "    except Exception:\n"
+        "        cache[key] = 2\n"
+        "    return cache[other_key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[other_key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_try_except_join_multiple_exact_handlers() -> None:
+    sources = {
+        "bare_except": "def f(cache: dict, key):\n    try:\n        cache[key] = 1\n    except:\n        cache[key] = 2\n    return cache[key]\n",
+        "multiple_handlers": "def f(cache: dict, key):\n    try:\n        cache[key] = 1\n    except KeyError:\n        cache[key] = 2\n    except Exception:\n        cache[key] = 3\n    return cache[key]\n",
+    }
+    for name, source in sources.items():
+        issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+        assert len(issues) == 1, name
+        assert issues[0].handled_pattern == "python_mapping_receiver_state", name
