@@ -109,6 +109,12 @@ class AuditResult:
     # uniform per audit run, except that a cache entry written by an earlier
     # LLM run can be served in a no-key run (documented limitation).
     spec_extraction_llm: bool = field(default=False, kw_only=True)
+    # Additive per-file extraction completeness for multi-file consumers:
+    # ``full`` when extraction produced no omitted atom/clause evidence,
+    # ``partial`` when extraction succeeded but some extracted structure was
+    # omitted/blocked, and ``failed`` when no usable forge spec was produced.
+    # ``None`` only for manually constructed legacy test/in-memory results.
+    extraction_status: str | None = field(default=None, kw_only=True)
     proof_certificate: dict[str, object] | None = None
     lean_bridge: dict[str, object] | None = None
     report: str = ""
@@ -174,6 +180,10 @@ class AuditDirectoryResult:
     function_verification: dict[str, dict[str, str]] | None = field(default=None, kw_only=True)
     errors: list[str] = field(default_factory=list)
     skipped_rate_limited_files: list[str] = field(default_factory=list)
+    # Additive machine-readable directory extraction summary. ``partial`` is
+    # reporting metadata only: it never relaxes the all-files audit contract or
+    # turns extraction failure into code evidence.
+    extraction_summary: dict | None = field(default=None, kw_only=True)
 
 class CodeToSpecExtractorLike(Protocol):
     def extract_from_file(

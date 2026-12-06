@@ -3557,6 +3557,133 @@ def test_audit_garbled_operator_clause_is_partial_extraction_not_operational_err
     )
 
 
+def _directory_file_result(
+    source: Path,
+    *,
+    extraction_status: str,
+    spec_extracted: bool,
+    success: bool,
+) -> AuditResult:
+    return _finalize_audit_result(
+        AuditResult(
+            success=success,
+            source_file=str(source),
+            language="python",
+            spec_extracted=spec_extracted,
+            verification_status="verified" if success else "unverifiable",
+            extraction_status=extraction_status,
+            errors=[] if spec_extracted else ["LLM extraction failed"],
+        )
+    )
+
+
+def test_directory_extraction_summary_marks_mixed_file_failure_partial(tmp_path: Path) -> None:
+    good = tmp_path / "good.py"
+    bad = tmp_path / "bad.py"
+    good.write_text("def good():\n    return 1\n", encoding="utf-8")
+    bad.write_text("def bad():\n    return 0\n", encoding="utf-8")
+    pipeline = AuditPipeline(AgentConfig(api_key="test"))
+
+    def fake_audit_file(path: Path, *_args, **_kwargs) -> AuditResult:
+        if path == bad:
+            return _directory_file_result(
+                path,
+                extraction_status="failed",
+                spec_extracted=False,
+                success=False,
+            )
+        return _directory_file_result(
+            path,
+            extraction_status="full",
+            spec_extracted=True,
+            success=True,
+        )
+
+    with patch.object(pipeline, "audit_file", side_effect=fake_audit_file):
+        result = pipeline.audit_directory(tmp_path, "python")
+
+    assert result.extraction_summary is not None
+    assert result.extraction_summary["status"] == "partial"
+    assert result.extraction_summary["full_count"] == 1
+    assert result.extraction_summary["failed_count"] == 1
+    assert result.extraction_summary["failed_files"] == [str(bad)]
+    payload = json.loads(_format_result(result, "json"))
+    assert payload["extraction_summary"]["status"] == "partial"
+    file_payloads = {row["source_file"]: row for row in payload["file_results"]}
+    assert file_payloads[str(good)]["extraction_status"] == "full"
+    assert file_payloads[str(bad)]["extraction_status"] == "failed"
+
+    from agent.audit_sarif import audit_exit_code
+
+    assert audit_exit_code(result) == 2
+
+
+def test_directory_extraction_summary_full_success(tmp_path: Path) -> None:
+    source = tmp_path / "good.py"
+    source.write_text("def good():\n    return 1\n", encoding="utf-8")
+    pipeline = AuditPipeline(AgentConfig(api_key="test"))
+    with patch.object(
+        pipeline,
+        "audit_file",
+        return_value=_directory_file_result(
+            source,
+            extraction_status="full",
+            spec_extracted=True,
+            success=True,
+        ),
+    ):
+        result = pipeline.audit_directory(tmp_path, "python")
+
+    assert result.extraction_summary is not None
+    assert result.extraction_summary["status"] == "full_success"
+    assert result.extraction_summary["failed_count"] == 0
+
+
+def test_directory_extraction_summary_all_failed_is_failed(tmp_path: Path) -> None:
+    source = tmp_path / "bad.py"
+    source.write_text("def bad():\n    return 0\n", encoding="utf-8")
+    pipeline = AuditPipeline(AgentConfig(api_key="test"))
+    with patch.object(
+        pipeline,
+        "audit_file",
+        return_value=_directory_file_result(
+            source,
+            extraction_status="failed",
+            spec_extracted=False,
+            success=False,
+        ),
+    ):
+        result = pipeline.audit_directory(tmp_path, "python")
+
+    assert result.extraction_summary is not None
+    assert result.extraction_summary["status"] == "failed"
+    assert result.extraction_summary["failed_files"] == [str(source)]
+
+
+def test_directory_extraction_summary_partial_file_without_failed_file_is_partial(tmp_path: Path) -> None:
+    full = tmp_path / "full.py"
+    partial = tmp_path / "partial.py"
+    full.write_text("def full():\n    return 1\n", encoding="utf-8")
+    partial.write_text("def partial():\n    return 2\n", encoding="utf-8")
+    pipeline = AuditPipeline(AgentConfig(api_key="test"))
+
+    def fake_audit_file(path: Path, *_args, **_kwargs) -> AuditResult:
+        return _directory_file_result(
+            path,
+            extraction_status="partial" if path == partial else "full",
+            spec_extracted=True,
+            success=True,
+        )
+
+    with patch.object(pipeline, "audit_file", side_effect=fake_audit_file):
+        result = pipeline.audit_directory(tmp_path, "python")
+
+    assert result.extraction_summary is not None
+    assert result.extraction_summary["status"] == "partial"
+    assert result.extraction_summary["partial_files"] == [str(partial)]
+    assert result.extraction_summary["failed_count"] == 0
+
+
 @pytest.mark.parametrize(
     "make_path, language, errors",
     [
