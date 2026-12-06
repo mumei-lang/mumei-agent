@@ -494,6 +494,45 @@ def _python_params_from_node(
     return params
 
 
+def _python_assigned_names(function_node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    assigned: set[str] = set()
+
+    def target_names(target: ast.AST) -> Iterable[str]:
+        for child in ast.walk(target):
+            if isinstance(child, ast.Name):
+                yield child.id
+
+    for child in ast.walk(function_node):
+        if isinstance(child, ast.Assign):
+            for target in child.targets:
+                assigned.update(target_names(target))
+        elif isinstance(child, (ast.AnnAssign, ast.AugAssign)):
+            assigned.update(target_names(child.target))
+        elif isinstance(child, (ast.For, ast.AsyncFor)):
+            assigned.update(target_names(child.target))
+        elif isinstance(child, (ast.With, ast.AsyncWith)):
+            for item in child.items:
+                if item.optional_vars is not None:
+                    assigned.update(target_names(item.optional_vars))
+        elif isinstance(child, ast.NamedExpr):
+            assigned.update(target_names(child.target))
+    return assigned
+
+
+def _python_return_uses_assigned_local(
+    function_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    return_expr: str,
+) -> bool:
+    try:
+        expression = ast.parse(return_expr, mode="eval")
+    except SyntaxError:
+        return False
+    returned_names = {
+        child.id for child in ast.walk(expression) if isinstance(child, ast.Name)
+    }
+    return bool(returned_names & _python_assigned_names(function_node))
+
+
 def _python_function_contract(
     function_node: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> tuple[str, str]:
@@ -507,7 +546,16 @@ def _python_function_contract(
     # string result predictably fails lowering downstream as encoding-gap
     # noise; emit the honest vacuous ensures instead.  ``Str`` is the
     # canonical Mumei spelling produced by ``_mumei_return_type``.
-    if _python_mumei_return_type(function_node) == "Str":
+    return_type = _python_mumei_return_type(function_node)
+    if return_type == "Str":
+        return "true", return_expr
+    if return_type == "bool" and _python_return_uses_assigned_local(function_node, return_expr):
+        # Ensures clauses may reference only inputs and ``result``. A local
+        # boolean accumulated in the body (for example ``has_ipv6 = False``
+        # followed by conditional mutation) is not an input, so copying the
+        # tail expression into the contract fabricates a free variable and
+        # predictably fails lowering. The vacuous clause is the honest
+        # boundary until dataflow extraction can express that mutation.
         return "true", return_expr
     if _call_with_string_literal_argument(return_expr):
         # Host calls with string/bytes literal arguments cannot be represented
@@ -2462,6 +2510,8 @@ def _foreign_signature_type(type_text: str) -> str:
         return "Str"
 
     if lowered in {"bool", "boolean"}:
+        return "bool"
+    if re.fullmatch(r"(?:(?:typing|t)\.)?Literal\[(?:True|False)\]", normalized.replace(" ", "")):
         return "bool"
     if lowered in {"float", "double", "f32", "f64"}:
         return "f64"
