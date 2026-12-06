@@ -2523,20 +2523,48 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                             same_node(scope, statement) or contains_node(scope, statement)
                         )
 
+                    def node_in_branch(branch, node) -> bool:
+                        return branch is not None and (
+                            same_node(branch, node) or contains_node(branch, node)
+                        )
+
+                    def mutually_exclusive_branches(first, second) -> bool:
+                        current = first.parent
+                        while current is not None:
+                            if current.type == "if_statement":
+                                consequence = current.child_by_field_name("consequence")
+                                alternative = current.child_by_field_name("alternative")
+                                if (
+                                    node_in_branch(consequence, first)
+                                    and node_in_branch(alternative, second)
+                                ) or (
+                                    node_in_branch(alternative, first)
+                                    and node_in_branch(consequence, second)
+                                ):
+                                    return True
+                            current = current.parent
+                        return False
+
+                    def binding_node_can_precede_statement(node, statement) -> bool:
+                        return (
+                            node.start_byte < statement.start_byte
+                            and not mutually_exclusive_branches(node, statement)
+                        )
+
                     def error_reassigned_before(statement) -> bool:
                         return any(
-                            node.start_byte < statement.start_byte for node in error_assignments
+                            binding_node_can_precede_statement(node, statement) for node in error_assignments
                         ) or any(
-                            node.start_byte < statement.start_byte
+                            binding_node_can_precede_statement(node, statement)
                             and declaration_visible_at_statement(node, statement)
                             for node in error_declarations
                         )
 
                     def resource_reassigned_before(statement) -> bool:
                         return any(
-                            node.start_byte < statement.start_byte for node in resource_assignments
+                            binding_node_can_precede_statement(node, statement) for node in resource_assignments
                         ) or any(
-                            node.start_byte < statement.start_byte
+                            binding_node_can_precede_statement(node, statement)
                             and declaration_visible_at_statement(node, statement)
                             for node in resource_declarations
                         )
