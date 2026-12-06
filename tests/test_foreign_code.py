@@ -14581,3 +14581,18 @@ def test_rust_shell_format_without_process_import_is_not_reported() -> None:
 def test_rust_shell_format_in_comment_is_not_reported() -> None:
     source = 'use std::process::Command;\nfn append() {\n // let cmd = format!("echo {}", label); Command::new("sh").arg("-c").arg(cmd).status();\n}\n'
     assert _shell_injection_issues(source, "rust") == []
+
+
+def test_go_commented_os_exec_import_is_not_reported() -> None:
+    source = 'package main\n// import "os/exec"\nfunc run(out string) { exec.Command("sh", "-c", "gzip "+out).Run() }\n'
+    assert _shell_injection_issues(source, "go") == []
+
+
+def test_typescript_commented_child_process_import_is_not_reported() -> None:
+    source = '// import { execSync } from "node:child_process";\ndeclare function execSync(command: string): void;\nfunction verify(path: string) { execSync("cat " + path); }\n'
+    assert _shell_injection_issues(source, "typescript") == []
+
+
+def test_rust_commented_process_import_is_not_reported() -> None:
+    source = '// use std::process::Command;\nfn append(label: &str) {\n let cmd = format!("echo {}", label);\n Command::new("sh").arg("-c").arg(cmd).status();\n}\n'
+    assert _shell_injection_issues(source, "rust") == []

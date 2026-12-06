@@ -3257,9 +3257,9 @@ def _python_shell_command_injection_issues(source: str) -> list[ForeignSafetyIss
 
 
 def _go_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue]:
-    if '"os/exec"' not in source:
-        return []
     clean = _strip_comments_preserve_strings(source, single_quoted=False)
+    if '"os/exec"' not in clean:
+        return []
     declarations = _go_function_declarations(clean)
     pattern = re.compile(
         r"\bexec\.Command\s*\(\s*\"(?:sh|bash)\"\s*,\s*\"-c\"\s*,\s*[^)]*?\+",
@@ -3282,14 +3282,14 @@ def _go_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue]:
 
 
 def _typescript_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue]:
+    clean = _strip_comments_preserve_strings(source)
     import_match = re.search(
         r"import\s*\{(?P<names>[^}]*)\}\s*from\s*[\"'](?:node:)?child_process[\"']",
-        source,
+        clean,
         re.DOTALL,
     )
     if import_match is None or not re.search(r"\b(?:exec|execSync)\b", import_match.group("names")):
         return []
-    clean = _strip_comments_preserve_strings(source)
     pattern = re.compile(
         r"\b(?:execSync|exec)\s*\(\s*(?:`(?:[^`\\]|\\.)*\$\{|\"(?:[^\"\\]|\\.)*\"\s*\+|'(?:[^'\\]|\\.)*'\s*\+)",
         re.DOTALL,
@@ -3311,9 +3311,9 @@ def _typescript_shell_command_injection_issues(source: str) -> list[ForeignSafet
 
 
 def _rust_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue]:
-    if "std::process::Command" not in source:
-        return []
     clean = _strip_comments_preserve_strings(source, single_quoted=False)
+    if "std::process::Command" not in clean:
+        return []
     issues: list[ForeignSafetyIssue] = []
     for name, body, _params in _rust_function_scopes(clean):
         format_vars: set[str] = set()
