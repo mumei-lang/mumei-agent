@@ -7217,6 +7217,14 @@ def _python_direct_get_default_exit_pair(test: ast.AST) -> tuple[str, str] | Non
             return container, key
         if (
             isinstance(test.ops[0], ast.Is)
+            and isinstance(default_node, ast.Constant)
+            and default_node.value in (None, True, False, Ellipsis)
+        ):
+            # None/bool/Ellipsis are singleton constants, so re-evaluating the
+            # same literal preserves identity unlike constructor/call syntax.
+            return container, key
+        if (
+            isinstance(test.ops[0], ast.Is)
             and isinstance(default_node, ast.Name)
             and isinstance(sides[1 - index], ast.Name)
             and sides[1 - index].id == default_node.id

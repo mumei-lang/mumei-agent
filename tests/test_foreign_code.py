@@ -13813,3 +13813,13 @@ def test_python_direct_get_default_negative_controls_remain_visible() -> None:
     for name, source in cases.items():
         issues = [issue for issue in _detect_python_safety_issues(source) if "can index" in issue.message]
         assert issues, name
+
+
+def test_python_direct_get_default_none_identity_exit_guard_suppresses() -> None:
+    source = (
+        "def f(cache, key):\n"
+        "    if cache.get(key, None) is None:\n"
+        "        return None\n"
+        "    return cache[key]\n"
+    )
+    assert not [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
