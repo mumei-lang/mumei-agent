@@ -3848,6 +3848,290 @@ def _typescript_weak_hash_issues(source: str) -> list[ForeignSafetyIssue]:
     return _typescript_weak_hash_issues_fallback(source)
 
 
+def _python_sql_injection_issues(source: str) -> list[ForeignSafetyIssue]:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    sql_keyword = re.compile(r"\b(?:select|insert|update|delete|where)\b", re.IGNORECASE)
+    execute_methods = {"execute", "executemany", "executescript"}
+
+    def static_sql_text(node: ast.AST) -> str:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.JoinedStr):
+            return "".join(
+                value.value
+                for value in node.values
+                if isinstance(value, ast.Constant) and isinstance(value.value, str)
+            )
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return static_sql_text(node.left) + static_sql_text(node.right)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+            return static_sql_text(node.left)
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "format"
+        ):
+            return static_sql_text(node.func.value)
+        return ""
+
+    def expression_is_dynamic(node: ast.AST) -> bool:
+        if isinstance(node, ast.Constant):
+            return False
+        if isinstance(node, ast.JoinedStr):
+            return any(isinstance(value, ast.FormattedValue) for value in node.values)
+        if isinstance(node, (ast.Tuple, ast.List)):
+            return any(expression_is_dynamic(elt) for elt in node.elts)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+            return expression_is_dynamic(node.right)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return expression_is_dynamic(node.left) or expression_is_dynamic(node.right)
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "format"
+        ):
+            return any(expression_is_dynamic(arg) for arg in node.args) or any(
+                expression_is_dynamic(keyword.value) for keyword in node.keywords
+            )
+        return isinstance(node, (ast.Name, ast.Attribute, ast.Subscript, ast.Call, ast.IfExp))
+
+    def dynamic_sql_expression(node: ast.AST) -> bool:
+        return bool(sql_keyword.search(static_sql_text(node))) and expression_is_dynamic(node)
+
+    issues: list[ForeignSafetyIssue] = []
+    function_stack: list[tuple[str, int]] = []
+
+    def block_definitely_exits(statements: list[ast.stmt]) -> bool:
+        if not statements:
+            return False
+        last = statements[-1]
+        if isinstance(last, (ast.Return, ast.Raise)):
+            return True
+        return (
+            isinstance(last, ast.If)
+            and bool(last.orelse)
+            and block_definitely_exits(last.body)
+            and block_definitely_exits(last.orelse)
+        )
+
+    class SqlConstructionVisitor(ast.NodeVisitor):
+        def __init__(self) -> None:
+            self.state: dict[tuple[int, str], bool] = {}
+            self.return_state: dict[tuple[int, str], bool] = {}
+            self.exception_state: dict[tuple[int, str], bool] = {}
+            self.terminal = False
+
+        def merge_abrupt(self, state: dict[tuple[int, str], bool], target: dict[tuple[int, str], bool]) -> None:
+            for key, dynamic in state.items():
+                target[key] = target.get(key, False) or dynamic
+
+        def run_block(
+            self,
+            statements: list[ast.stmt],
+            initial_state: dict[tuple[int, str], bool],
+        ) -> tuple[dict[tuple[int, str], bool], dict[tuple[int, str], bool], dict[tuple[int, str], bool], bool]:
+            outer_state = self.state
+            outer_return = self.return_state
+            outer_exception = self.exception_state
+            outer_terminal = self.terminal
+            self.state = dict(initial_state)
+            self.return_state = {}
+            self.exception_state = {}
+            self.terminal = False
+            for statement in statements:
+                if self.terminal:
+                    break
+                self.visit(statement)
+            result = (dict(self.state), dict(self.return_state), dict(self.exception_state), self.terminal)
+            self.state = outer_state
+            self.return_state = outer_return
+            self.exception_state = outer_exception
+            self.terminal = outer_terminal
+            return result
+
+        @staticmethod
+        def union_states(*states: dict[tuple[int, str], bool]) -> dict[tuple[int, str], bool]:
+            keys = set().union(*(state.keys() for state in states)) if states else set()
+            return {key: any(state.get(key, False) for state in states) for key in keys}
+
+        def record_assignment(self, target: ast.AST, value: ast.AST) -> None:
+            if not function_stack or not isinstance(target, ast.Name):
+                return
+            _name, scope = function_stack[-1]
+            self.state[(scope, target.id)] = dynamic_sql_expression(value)
+
+        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+            function_stack.append((node.name, id(node)))
+            outer_terminal = self.terminal
+            self.terminal = False
+            for statement in node.body:
+                if self.terminal:
+                    break
+                self.visit(statement)
+            self.terminal = outer_terminal
+            function_stack.pop()
+
+        def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+            function_stack.append((node.name, id(node)))
+            outer_terminal = self.terminal
+            self.terminal = False
+            for statement in node.body:
+                if self.terminal:
+                    break
+                self.visit(statement)
+            self.terminal = outer_terminal
+            function_stack.pop()
+
+        def visit_Assign(self, node: ast.Assign) -> None:
+            self.visit(node.value)
+            if len(node.targets) == 1:
+                self.record_assignment(node.targets[0], node.value)
+            for target in node.targets:
+                self.visit(target)
+
+        def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+            if node.value is not None:
+                self.visit(node.value)
+                self.record_assignment(node.target, node.value)
+            self.visit(node.target)
+            self.visit(node.annotation)
+
+        def visit_Return(self, node: ast.Return) -> None:
+            if node.value is not None:
+                self.visit(node.value)
+            self.merge_abrupt(self.state, self.return_state)
+            self.terminal = True
+
+        def visit_Raise(self, node: ast.Raise) -> None:
+            if node.exc is not None:
+                self.visit(node.exc)
+            if node.cause is not None:
+                self.visit(node.cause)
+            self.merge_abrupt(self.state, self.exception_state)
+            self.terminal = True
+
+        def visit_If(self, node: ast.If) -> None:
+            self.visit(node.test)
+            before = dict(self.state)
+            body_state, body_return, body_exception, body_terminal = self.run_block(node.body, before)
+            if node.orelse:
+                else_state, else_return, else_exception, else_terminal = self.run_block(node.orelse, before)
+            else:
+                else_state, else_return, else_exception, else_terminal = dict(before), {}, {}, False
+            self.merge_abrupt(body_return, self.return_state)
+            self.merge_abrupt(else_return, self.return_state)
+            self.merge_abrupt(body_exception, self.exception_state)
+            self.merge_abrupt(else_exception, self.exception_state)
+
+            continuations = []
+            if not body_terminal:
+                continuations.append(body_state)
+            if not else_terminal:
+                continuations.append(else_state)
+            if continuations:
+                self.state = self.union_states(*continuations)
+                self.terminal = False
+            else:
+                self.state = dict(before)
+                self.terminal = True
+
+        def visit_Try(self, node: ast.Try) -> None:
+            before = dict(self.state)
+            body_state, body_return, body_exception, body_terminal = self.run_block(node.body, before)
+            self.merge_abrupt(body_return, self.return_state)
+
+            normal_states: list[dict[tuple[int, str], bool]] = []
+            return_states = [body_return]
+            exception_states: list[dict[tuple[int, str], bool]] = []
+
+            if not body_terminal:
+                if node.orelse:
+                    else_state, else_return, else_exception, else_terminal = self.run_block(node.orelse, body_state)
+                    if not else_terminal:
+                        normal_states.append(else_state)
+                    return_states.append(else_return)
+                    exception_states.append(else_exception)
+                else:
+                    normal_states.append(body_state)
+
+            catches_all = any(
+                handler.type is None
+                or (isinstance(handler.type, ast.Name) and handler.type.id in {"Exception", "BaseException"})
+                for handler in node.handlers
+            )
+            handler_input = self.union_states(body_exception) if body_exception else {}
+            for handler in node.handlers:
+                if handler.type is not None:
+                    self.visit(handler.type)
+                if handler_input:
+                    handler_state, handler_return, handler_exception, handler_terminal = self.run_block(handler.body, handler_input)
+                    if not handler_terminal:
+                        normal_states.append(handler_state)
+                    return_states.append(handler_return)
+                    exception_states.append(handler_exception)
+            if not catches_all:
+                exception_states.append(body_exception)
+
+            for state in return_states:
+                self.merge_abrupt(state, self.return_state)
+            for state in exception_states:
+                self.merge_abrupt(state, self.exception_state)
+
+            normal_input = self.union_states(*normal_states) if normal_states else {}
+            pre_final_states = [*normal_states, *return_states, *exception_states]
+            if node.finalbody and pre_final_states:
+                final_input = self.union_states(*pre_final_states)
+                self.run_block(node.finalbody, final_input)
+                if normal_states:
+                    normal_state, normal_return, normal_exception, normal_terminal = self.run_block(node.finalbody, normal_input)
+                    self.merge_abrupt(normal_return, self.return_state)
+                    self.merge_abrupt(normal_exception, self.exception_state)
+                    self.state = normal_state if not normal_terminal else {}
+                    self.terminal = normal_terminal and not normal_states
+                else:
+                    self.state = {}
+                    self.terminal = True
+            elif normal_states:
+                self.state = normal_input
+                self.terminal = False
+            else:
+                self.state = {}
+                self.terminal = bool(return_states or exception_states)
+
+        def visit_Call(self, node: ast.Call) -> None:
+            if (
+                function_stack
+                and node.args
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in execute_methods
+            ):
+                function_name, scope = function_stack[-1]
+                query = node.args[0]
+                dynamic = dynamic_sql_expression(query)
+                if not dynamic and isinstance(query, ast.Name):
+                    dynamic = self.state.get((scope, query.id), False)
+                if dynamic:
+                    issues.append(
+                        ForeignSafetyIssue(
+                            function_name=function_name,
+                            message=(
+                                f"Python function `{function_name}` passes dynamically constructed SQL "
+                                "to a database execute method; possible SQL injection if any component is caller-controlled"
+                            ),
+                            line=node.lineno,
+                            confidence="medium",
+                            handled_pattern="sql_injection_construction_sink",
+                        )
+                    )
+            self.generic_visit(node)
+
+    SqlConstructionVisitor().visit(tree)
+    return issues
+
+
 _HTML_TAG_RE = re.compile(r"</?\s*[A-Za-z][^<>]*>")
 
 
@@ -4419,6 +4703,7 @@ def _detect_safety_issues(
     if normalized == "python":
         issues = _detect_python_safety_issues(source)
         issues.extend(_python_shell_command_injection_issues(source))
+        issues.extend(_python_sql_injection_issues(source))
         issues.extend(_python_html_injection_issues(source))
         return _with_hardcoded_secret_issues(issues, original_source, normalized)
     if normalized == "solidity":

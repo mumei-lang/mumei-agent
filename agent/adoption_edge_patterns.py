@@ -146,6 +146,20 @@ CATALOG: tuple[EdgePattern, ...] = (
         ),
     ),
     EdgePattern(
+        pattern="sql_injection_construction_sink",
+        classification="coverage_limitation",
+        semantics=(
+            "A database execute method is visibly passed SQL constructed by string interpolation, "
+            "concatenation, percent formatting or str.format. The row records the exact construction "
+            "shape only; caller trust boundaries, database API identity, quoting/validation elsewhere "
+            "and exploitability remain outside the model."
+        ),
+        remaining_limitation=(
+            "caller-controlled reachability and exploitability are not_established — the row is "
+            "never proof that SQL injection is present or absent"
+        ),
+    ),
+    EdgePattern(
         pattern="html_text_injection_sink",
         classification="coverage_limitation",
         semantics=(
