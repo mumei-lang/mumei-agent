@@ -13988,3 +13988,52 @@ def test_python_mapping_receiver_state_try_except_join_multiple_exact_handlers()
         issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
         assert len(issues) == 1, name
         assert issues[0].handled_pattern == "python_mapping_receiver_state", name
+
+
+def test_python_mapping_receiver_state_fresh_receiver_distinctness_preserves_fact() -> None:
+    sources = {
+        "fresh_mutated_other_preserves_parameter": "def f(cache: dict, key):\n    cache[key] = 1\n    fresh = {}\n    fresh.clear()\n    return cache[key]\n",
+        "parameter_mutated_preserves_fresh": "def f(cache: dict, fresh_key):\n    fresh = {}\n    fresh[fresh_key] = 1\n    cache.clear()\n    return fresh[fresh_key]\n",
+        "unknown_mutated_preserves_fresh": "def f(foo, fresh_key):\n    fresh = {}\n    fresh[fresh_key] = 1\n    foo.clear()\n    return fresh[fresh_key]\n",
+    }
+    for name, source in sources.items():
+        lookup = "cache[key]" if name == "fresh_mutated_other_preserves_parameter" else "fresh[fresh_key]"
+        issues = [issue for issue in _detect_python_safety_issues(source) if lookup in issue.message]
+        assert len(issues) == 1, name
+        assert issues[0].handled_pattern == "python_mapping_receiver_state", name
+
+
+def test_python_mapping_receiver_state_unknown_lossy_receiver_may_alias_parameter() -> None:
+    cases = {
+        "unknown_clear": "def f(cache: dict, foo, key):\n    cache[key] = 1\n    foo.clear()\n    return cache[key]\n",
+        "unknown_pop": "def f(cache: dict, foo, key, slot):\n    cache[key] = 1\n    foo.pop(slot)\n    return cache[key]\n",
+        "unknown_delete": "def f(cache: dict, foo, key, slot):\n    cache[key] = 1\n    del foo[slot]\n    return cache[key]\n",
+        "attribute_clear": "def f(cache: dict, box, key):\n    cache[key] = 1\n    box.value.clear()\n    return cache[key]\n",
+    }
+    for name, source in cases.items():
+        issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+        assert len(issues) == 1, name
+        assert issues[0].handled_pattern != "python_mapping_receiver_state", name
+
+
+def test_python_mapping_receiver_state_fresh_distinctness_lost_after_escape_or_alias() -> None:
+    cases = {
+        "fresh_exposed_then_unknown_clear": "def f(foo, fresh_key, publish):\n    fresh = {}\n    publish(fresh)\n    fresh[fresh_key] = 1\n    foo.clear()\n    return fresh[fresh_key]\n",
+        "fresh_unmodeled_alias_then_unknown_clear": "def f(foo, fresh_key):\n    fresh = {}\n    other = fresh\n    box = [other]\n    fresh[fresh_key] = 1\n    foo.clear()\n    return fresh[fresh_key]\n",
+        "fresh_modelled_alias_clear": "def f(foo, fresh_key):\n    fresh = {}\n    other = fresh\n    fresh[fresh_key] = 1\n    other.clear()\n    return fresh[fresh_key]\n",
+    }
+    for name, source in cases.items():
+        issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[fresh_key]" in issue.message]
+        assert len(issues) == 1, name
+        assert issues[0].handled_pattern != "python_mapping_receiver_state", name
+
+
+def test_python_mapping_receiver_state_return_unknown_lossy_mutation_may_alias() -> None:
+    source = (
+        "def f(cache: dict, foo, key):\n"
+        "    cache[key] = 1\n"
+        "    return foo.clear(), cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
