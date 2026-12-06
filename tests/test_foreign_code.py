@@ -13851,6 +13851,10 @@ def test_python_mapping_receiver_state_if_else_join_negative_controls() -> None:
         "key_rebound_after_join": 'def f(cache: dict, key, other, flag):\n    if flag:\n        cache[key] = 1\n    else:\n        cache[key] = 2\n    key = other\n    return cache[key]\n',
         "cache_cleared_after_join": 'def f(cache: dict, key, flag):\n    if flag:\n        cache[key] = 1\n    else:\n        cache[key] = 2\n    cache.clear()\n    return cache[key]\n',
         "unannotated_receiver": 'def f(cache, key, flag):\n    if flag:\n        cache[key] = 1\n    else:\n        cache[key] = 2\n    return cache[key]\n',
+        "pre_branch_alias": 'def f(cache: dict, key, flag):\n    alias = cache\n    if flag:\n        cache[key] = 1\n    else:\n        cache[key] = 2\n    return cache[key]\n',
+        "call_in_condition": 'def f(cache: dict, key, flag):\n    if bool(flag):\n        cache[key] = 1\n    else:\n        cache[key] = 2\n    return cache[key]\n',
+        "call_in_rhs": 'def f(cache: dict, key, flag, make):\n    if flag:\n        cache[key] = make()\n    else:\n        cache[key] = 2\n    return cache[key]\n',
+        "walrus_in_condition": 'def f(cache: dict, key, flag):\n    if alias := cache:\n        cache[key] = 1\n    else:\n        cache[key] = 2\n    return cache[key]\n',
     }
     for name, source in cases.items():
         issues = [issue for issue in _detect_python_safety_issues(source) if "can index" in issue.message]

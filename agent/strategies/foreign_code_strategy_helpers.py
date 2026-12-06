@@ -7305,6 +7305,7 @@ def _python_mapping_annotated_parameter_names(func: ast.FunctionDef) -> set[str]
 def _python_single_write_branch_join_pair(
     stmt: ast.If,
     known_receivers: set[str],
+    poisoned_receivers: set[str],
 ) -> tuple[tuple[str, str], int] | None:
     """Key fact joined when both sides of an ``if/else`` are exactly one write.
 
@@ -7317,6 +7318,11 @@ def _python_single_write_branch_join_pair(
     """
     if len(stmt.body) != 1 or len(stmt.orelse) != 1:
         return None
+    if any(isinstance(node, (ast.Call, ast.NamedExpr)) for node in ast.walk(stmt)):
+        # Calls/walrus binding in the condition or right-hand side can expose
+        # the receiver or create an alias that survives the join. The exact
+        # join has no interprocedural invalidation evidence for those effects.
+        return None
 
     def write_pair(branch_stmt: ast.stmt) -> tuple[str, str] | None:
         if not isinstance(branch_stmt, ast.Assign) or len(branch_stmt.targets) != 1:
@@ -7326,7 +7332,12 @@ def _python_single_write_branch_join_pair(
             return None
         receiver = _python_simple_name(target.value)
         key = _python_simple_name(target.slice)
-        if not receiver or not key or receiver not in known_receivers:
+        if (
+            not receiver
+            or not key
+            or receiver not in known_receivers
+            or receiver in poisoned_receivers
+        ):
             return None
         return receiver, key
 
@@ -7393,7 +7404,7 @@ def _python_receiver_state_pairs(
             # admitted is the exact single-write if/else lattice point above;
             # exception and partial-branch joins remain unknown.
             join = (
-                _python_single_write_branch_join_pair(stmt, known_receivers)
+                _python_single_write_branch_join_pair(stmt, known_receivers, poisoned_receivers)
                 if isinstance(stmt, ast.If)
                 else None
             )
