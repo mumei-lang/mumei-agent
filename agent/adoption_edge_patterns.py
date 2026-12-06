@@ -288,6 +288,14 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
     def bind_name(scope: ast.AST | None, name: str) -> None:
         scope_bindings.setdefault(scope, set()).add(name)
 
+    def enclosing_scopes(node: ast.AST):
+        scope = nearest_scope(node)
+        while True:
+            yield scope
+            if scope is None:
+                return
+            scope = nearest_scope(scope)
+
     typing_module_aliases: dict[str, str] = {}
     imported_type_names: dict[str, str] = {}
     type_module_names = {"typing", "typing_extensions", "collections.abc"}
@@ -323,14 +331,14 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
             # the assignment syntax is inside a function.
             for name in bound_node.names:
                 bind_name(None, name)
-
-    def enclosing_scopes(node: ast.AST):
-        scope = nearest_scope(node)
-        while True:
-            yield scope
-            if scope is None:
-                return
-            scope = nearest_scope(scope)
+        elif isinstance(bound_node, ast.Nonlocal):
+            # The exact owning function requires name-resolution order. Bind the
+            # name in every enclosing function/class scope instead; the extra
+            # visibility is conservative and never hides a runtime lookup.
+            for name in bound_node.names:
+                for scope in enclosing_scopes(bound_node):
+                    if scope is not None:
+                        bind_name(scope, name)
 
     def receiver_name_shadowed(node: ast.AST, name: str) -> bool:
         return any(name in scope_bindings.get(scope, set()) for scope in enclosing_scopes(node))
