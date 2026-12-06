@@ -18,7 +18,7 @@ A row is emitted only when tree-sitter Go parsing succeeds and all of the follow
 - both uses refer to the same simple identifier spelling;
 - the detector does not find a direct close that is guaranteed to execute after the open without an intervening control-flow bypass.
 
-For close suppression, the scan is limited to the declaration's lexical statement list and the enclosing loop-body statement list. A close in an `if` initializer counts, as does a close in a condition when it is not nested in a function literal and is not in the short-circuited right operand of `&&` or `||`. Rebinding the resource identifier before the close invalidates suppression. Error-branch control transfers are not treated as bypasses while they still match the original open failure shape; intervening direct `err` assignments invalidate that treatment.
+For close suppression, the scan is limited to lexical statement lists inside the opening declaration's scope, including the list containing the defer and the enclosing loop-body list when that list is in scope. A close in an `if` initializer counts, as does a close in a condition when it is not nested in a function literal and is not in the short-circuited right operand of `&&` or `||`. Rebinding the resource identifier before the close invalidates suppression. Control transfers in an open-failure consequence are not treated as success-path bypasses, but transfers in the success/`else` path are; direct `err` assignments before guard evaluation invalidate that treatment.
 
 ## Exclusions and limits
 
