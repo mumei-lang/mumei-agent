@@ -14841,3 +14841,20 @@ def test_typescript_same_named_methods_are_reported_independently() -> None:
 def test_typescript_anonymous_callback_hash_is_attributed_to_outer_function() -> None:
     source = 'import { createHash } from "node:crypto";\nfunction render(values: string[]) {\n  return values.map((value) => createHash("md5").update(value).digest("hex"));\n}\n'
     assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["render"]
+
+
+def test_typescript_callback_parameter_shadows_imported_create_hash() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction render(values: string[]) {\n  return values.map((createHash) => createHash("md5"));\n}\n'
+    assert [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == []
+
+
+def test_typescript_named_variable_function_expression_is_attributed() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction outer() {\n  const helper = function() { return createHash("sha1").digest("hex"); };\n  return helper();\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["helper"]
+
+
+def test_typescript_callback_parameter_does_not_shadow_outer_hash_import() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction render(values: string[]) {\n  const mapped = values.map((createHash) => createHash("md5"));\n  return createHash("sha1").update(String(mapped)).digest("hex");\n}\n'
+    issues = [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message]
+    assert len(issues) == 1
+    assert "SHA1" in issues[0].message

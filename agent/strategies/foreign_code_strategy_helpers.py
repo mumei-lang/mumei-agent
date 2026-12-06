@@ -3744,7 +3744,7 @@ def _typescript_weak_hash_issues_tree_sitter(source: str) -> list[ForeignSafetyI
                 if name_node is not None:
                     return text(name_node), current.start_byte
                 parent = current.parent
-                if current.type == "arrow_function" and parent is not None and parent.type == "variable_declarator":
+                if current.type in {"arrow_function", "function_expression"} and parent is not None and parent.type == "variable_declarator":
                     declarator_name = parent.child_by_field_name("name")
                     if declarator_name is not None:
                         return text(declarator_name), current.start_byte
@@ -3756,7 +3756,7 @@ def _typescript_weak_hash_issues_tree_sitter(source: str) -> list[ForeignSafetyI
     def nearest_lexical_scope(node):
         current = node
         while current is not None:
-            if current.type in {"statement_block", "program"}:
+            if current.type in {"statement_block", "program", "arrow_function", "function", "function_declaration", "function_expression", "method_definition"}:
                 return current
             current = current.parent
         return tree.root_node
@@ -3778,6 +3778,10 @@ def _typescript_weak_hash_issues_tree_sitter(source: str) -> list[ForeignSafetyI
         elif node.type == "function_declaration":
             name_node = node.child_by_field_name("name")
             if name_node is not None and text(name_node) == "createHash":
+                declarations.append(node)
+        elif node.type in {"required_parameter", "optional_parameter"}:
+            identifier = next((child for child in node.children if child.type == "identifier"), None)
+            if identifier is not None and text(identifier) == "createHash":
                 declarations.append(node)
 
     issues: list[ForeignSafetyIssue] = []
