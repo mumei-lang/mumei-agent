@@ -17,7 +17,7 @@ A dynamic-key coverage row is not emitted for a subscript whose receiver is mech
 - builtin parameterized type receivers: `dict`, `frozenset`, `list`, `set`, `tuple`, `type`;
 - `typing`, `typing_extensions`, or `collections.abc` receivers, including direct module aliases such as `import typing as t` and imported members such as `from collections.abc import Mapping`.
 
-The exclusion is fail-closed for rebinding: if the receiver name is lexically bound in an enclosing module, function, class, lambda, or comprehension scope as a function, class, argument, import, assignment target, comprehension target, exception binding, or deletion target, the subscript remains visible as a dynamic-key row. Scope resolution is deliberately conservative for class scopes and control-flow ordering. It does not prove that every remaining row is a real defect, and it does not suppress defect findings.
+The exclusion is fail-closed for rebinding: if the receiver name is lexically bound in an enclosing module, function, class, lambda, or comprehension scope as a function, class, argument, non-canonical import, assignment target, comprehension target, exception binding, or deletion target, the subscript remains visible as a dynamic-key row. Canonical `typing`/`typing_extensions`/`collections.abc`/`builtins`/`collections` imports establish the type namespace rather than rebinding it. Scope resolution is deliberately conservative for class scopes and control-flow ordering. It does not prove that every remaining row is a real defect, and it does not suppress defect findings.
 
 ## Scanner projection over pinned real-OSS trees
 
