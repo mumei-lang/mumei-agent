@@ -25,7 +25,7 @@ return mapping[key]
 
 The direct shape is mechanically stronger than the assignment-mediated shape because no statement can intervene between `.get` and the sentinel comparison. The guard still must be a top-level no-`else` exit guard whose final body statement is `return` or `raise`.
 
-Equality (`==`) is accepted only when the default is a builtin constant. Identity (`is`) is accepted for arbitrary default expressions. Attribute containers such as `obj.cache` remain outside the model because invalidation tracking does not model attribute-path rebinding or mutation.
+Equality (`==`) is accepted only when the default is a builtin constant. Identity (`is`) is accepted only when both sides are the same simple name; constructor/call expressions such as `object()` are rejected because repeated evaluation creates distinct objects. Attribute containers such as `obj.cache` remain outside the model because invalidation tracking does not model attribute-path rebinding or mutation.
 
 ## Boundary
 
