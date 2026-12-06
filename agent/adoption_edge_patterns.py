@@ -102,8 +102,8 @@ CATALOG: tuple[EdgePattern, ...] = (
         pattern="python_mapping_dynamic_keys",
         classification="coverage_limitation",
         semantics=(
-            "Mapping subscripts with data-dependent keys (variable, computed or star-unpacked) "
-            "have no finite key universe the contract model can enumerate. Narrow lexical key-presence "
+            "Runtime Mapping/sequence subscripts with data-dependent keys (variable, computed or "
+            "star-unpacked) have no finite key universe the contract model can enumerate. Narrow lexical key-presence "
             "shapes are modeled elsewhere, but general key presence, KeyError boundaries and aliasing "
             "between keys remain outside bounded contract semantics."
         ),
@@ -204,6 +204,101 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
         return []
 
     rows: list[dict[str, object]] = []
+
+    def dotted_name(node: ast.AST) -> str:
+        parts: list[str] = []
+        while isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        if not isinstance(node, ast.Name):
+            return ""
+        parts.append(node.id)
+        return ".".join(reversed(parts))
+
+    def annotated_receiver(node: ast.AST) -> bool:
+        if not isinstance(node, ast.Subscript):
+            return False
+        receiver = dotted_name(node.value)
+        return receiver in {"Annotated", "typing.Annotated", "typing_extensions.Annotated"}
+
+    def add_type_context(node: ast.AST | None, node_ids: set[int]) -> None:
+        if node is None:
+            return
+        stack = [node]
+        while stack:
+            current = stack.pop()
+            node_ids.add(id(current))
+            if annotated_receiver(current):
+                # Only the first Annotated operand is type syntax. Remaining
+                # metadata operands are runtime expressions: a dynamic subscript
+                # there (for example a validator registry lookup) must stay visible.
+                slice_node = current.slice
+                if isinstance(slice_node, ast.Tuple) and slice_node.elts:
+                    stack.append(slice_node.elts[0])
+                continue
+            stack.extend(ast.iter_child_nodes(current))
+
+    type_context_node_ids: set[int] = set()
+    type_alias_class = getattr(ast, "TypeAlias", None)
+
+    generic_base_receivers = {
+        "Callable",
+        "Generic",
+        "Iterable",
+        "Iterator",
+        "Mapping",
+        "MutableMapping",
+        "MutableSequence",
+        "Optional",
+        "Protocol",
+        "Sequence",
+        "Type",
+        "Union",
+        "dict",
+        "frozenset",
+        "list",
+        "set",
+        "tuple",
+        "type",
+    }
+
+    def type_parameterized_base(node: ast.AST) -> bool:
+        if not isinstance(node, ast.Subscript):
+            return False
+        receiver = dotted_name(node.value)
+        leaf = receiver.rsplit(".", 1)[-1]
+        if receiver.startswith("typing.") or receiver.startswith("collections.abc."):
+            return True
+        return "." not in receiver and leaf in generic_base_receivers
+
+    for context_node in ast.walk(tree):
+        if isinstance(context_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            add_type_context(context_node.returns, type_context_node_ids)
+            arguments = [
+                *context_node.args.posonlyargs,
+                *context_node.args.args,
+                *context_node.args.kwonlyargs,
+            ]
+            if context_node.args.vararg is not None:
+                arguments.append(context_node.args.vararg)
+            if context_node.args.kwarg is not None:
+                arguments.append(context_node.args.kwarg)
+            for argument in arguments:
+                add_type_context(argument.annotation, type_context_node_ids)
+        elif isinstance(context_node, ast.AnnAssign):
+            add_type_context(context_node.annotation, type_context_node_ids)
+            if dotted_name(context_node.annotation) in {
+                "TypeAlias",
+                "typing.TypeAlias",
+                "typing_extensions.TypeAlias",
+            }:
+                add_type_context(context_node.value, type_context_node_ids)
+        elif isinstance(context_node, ast.ClassDef):
+            for base in context_node.bases:
+                if type_parameterized_base(base):
+                    add_type_context(base, type_context_node_ids)
+        elif type_alias_class is not None and isinstance(context_node, type_alias_class):
+            add_type_context(context_node.value, type_context_node_ids)
 
     def exception_name(node: ast.AST | None) -> str:
         if isinstance(node, ast.Name):
@@ -314,7 +409,7 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
                         detail="negative index — wraparound indexing is deliberately narrowed",
                     )
                 )
-            elif is_dynamic_key(node):
+            elif is_dynamic_key(node) and id(node) not in type_context_node_ids:
                 rows.append(
                     _row(
                         "python_mapping_dynamic_keys",
