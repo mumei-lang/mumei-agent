@@ -693,3 +693,20 @@ def test_extract_from_file_non_provider_llm_failure_still_uses_deterministic_fal
     assert result.success is True
     assert result.forge_task_spec is not None
     assert any("used deterministic code parser" in warning for warning in result.warnings)
+
+
+def test_split_extraction_provider_error_does_not_become_partial_success(tmp_path: Path) -> None:
+    source = tmp_path / "split.py"
+    source.write_text(
+        "def first(a: int) -> int:\n    return a + 1\n\n"
+        "def second(b: int) -> int:\n    return b + 2\n",
+        encoding="utf-8",
+    )
+    client = MagicMock()
+    client.chat.completions.create.side_effect = FakeProviderError(403)
+    config = AgentConfig(api_key="sentinel-test-only", spec_split_chars=40)
+
+    result = CodeToSpecExtractor(config, client=client).extract_from_file(source)
+
+    assert result.success is False
+    assert result.errors == ["LLM provider error (status 403); requested LLM extraction did not run"]
