@@ -401,75 +401,66 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
             return module_binding_target_names(target.value)
         return set()
 
-    module_rebind_cache: dict[tuple[str, int], bool] = {}
+    module_binding_counts: dict[str, int] = {}
+
+    def count_module_binding(name: str) -> None:
+        module_binding_counts[name] = module_binding_counts.get(name, 0) + 1
+
+    module_scan_stack = list(tree.body)
+    while module_scan_stack:
+        node = module_scan_stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                count_module_binding(node.name)
+            continue
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                for name in module_binding_target_names(target):
+                    count_module_binding(name)
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            for name in module_binding_target_names(node.target):
+                count_module_binding(name)
+        elif isinstance(node, ast.AugAssign):
+            for name in module_binding_target_names(node.target):
+                count_module_binding(name)
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            for name in module_binding_target_names(node.target):
+                count_module_binding(name)
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                if item.optional_vars is not None:
+                    for name in module_binding_target_names(item.optional_vars):
+                        count_module_binding(name)
+        elif isinstance(node, ast.NamedExpr):
+            for name in module_binding_target_names(node.target):
+                count_module_binding(name)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            count_module_binding(node.name)
+        elif isinstance(node, ast.Delete):
+            for target in node.targets:
+                for name in module_binding_target_names(target):
+                    count_module_binding(name)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                count_module_binding(alias.asname or alias.name.split(".", 1)[0])
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                count_module_binding(alias.asname or alias.name)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            count_module_binding(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            count_module_binding(node.rest)
+        module_scan_stack.extend(ast.iter_child_nodes(node))
+
+    module_global_names = {
+        name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Global)
+        for name in node.names
+    }
 
     def module_level_rebinds(name: str, defining_class: ast.ClassDef) -> bool:
-        key = (name, id(defining_class))
-        if key in module_rebind_cache:
-            return module_rebind_cache[key]
-        if any(
-            isinstance(node, ast.Global) and name in node.names
-            for node in ast.walk(tree)
-        ):
-            module_rebind_cache[key] = True
-            return True
-        stack = list(tree.body)
-        result = False
-        while stack:
-            node = stack.pop()
-            if node is defining_class:
-                continue
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == name:
-                    result = True
-                    break
-                continue
-            if isinstance(node, ast.Assign) and any(
-                name in module_binding_target_names(target) for target in node.targets
-            ):
-                result = True
-                break
-            if isinstance(node, ast.AnnAssign) and node.value is not None and name in module_binding_target_names(node.target):
-                result = True
-                break
-            if isinstance(node, ast.AugAssign) and name in module_binding_target_names(node.target):
-                result = True
-                break
-            if isinstance(node, (ast.For, ast.AsyncFor)) and name in module_binding_target_names(node.target):
-                result = True
-                break
-            if isinstance(node, (ast.With, ast.AsyncWith)) and any(
-                item.optional_vars is not None and name in module_binding_target_names(item.optional_vars)
-                for item in node.items
-            ):
-                result = True
-                break
-            if isinstance(node, ast.NamedExpr) and name in module_binding_target_names(node.target):
-                result = True
-                break
-            if isinstance(node, ast.ExceptHandler) and node.name == name:
-                result = True
-                break
-            if isinstance(node, ast.Delete) and any(name in module_binding_target_names(target) for target in node.targets):
-                result = True
-                break
-            if isinstance(node, ast.Import) and any(
-                (alias.asname or alias.name.split(".", 1)[0]) == name for alias in node.names
-            ):
-                result = True
-                break
-            if isinstance(node, ast.ImportFrom) and any((alias.asname or alias.name) == name for alias in node.names):
-                result = True
-                break
-            if isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name == name:
-                result = True
-                break
-            if isinstance(node, ast.MatchMapping) and node.rest == name:
-                result = True
-                break
-            stack.extend(ast.iter_child_nodes(node))
-        module_rebind_cache[key] = result
-        return result
+        return name in module_global_names or module_binding_counts.get(name, 0) > 1
 
     def base_receiver_leaf(base: ast.AST) -> str:
         receiver_node = base.value if isinstance(base, ast.Subscript) else base
@@ -494,10 +485,10 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
         receiver = dotted_name(receiver_node)
         if receiver == "object":
             return not receiver_name_shadowed(base, "object")
-        if receiver.rsplit(".", 1)[-1] != "ABC":
-            return False
         if receiver in abc_type_names:
             return True
+        if receiver.rsplit(".", 1)[-1] != "ABC":
+            return False
         first, dot, rest = receiver.partition(".")
         return bool(dot) and first in abc_module_aliases and rest == "ABC"
 
@@ -525,12 +516,13 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
                 inherits_generic = True
             elif not safe_non_generic_base(base):
                 tainted = True
+        if not (defines_class_getitem or inherits_generic):
+            continue
         if module_level_rebinds(statement.name, statement):
             continue
-        if defines_class_getitem or inherits_generic:
-            module_generic_classes[statement.name] = statement
-            if tainted:
-                module_generic_tainted.add(statement.name)
+        module_generic_classes[statement.name] = statement
+        if tainted:
+            module_generic_tainted.add(statement.name)
 
     def local_generic_class_receiver(node: ast.AST) -> bool:
         if not isinstance(node, ast.Subscript) or not isinstance(node.value, ast.Name):
