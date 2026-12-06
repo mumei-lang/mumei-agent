@@ -14132,3 +14132,19 @@ def test_python_mapping_receiver_state_inplace_update_may_rebind_alias() -> None
     issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
     assert len(issues) == 1
     assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+
+def test_python_mapping_receiver_state_definite_alias_rebind_preserves_freshness() -> None:
+    source = (
+        "def f(key, unrelated):\n"
+        "    fresh = {}\n"
+        "    other = fresh\n"
+        "    fresh[key] = 1\n"
+        "    other = None\n"
+        "    unrelated.clear()\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern == "python_mapping_receiver_state"

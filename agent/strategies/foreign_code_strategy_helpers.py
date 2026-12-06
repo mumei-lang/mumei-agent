@@ -7541,7 +7541,26 @@ def _python_receiver_state_pairs(
                 continue
             remove_receiver(receiver)
 
-    def rebind_local_name(name: str) -> None:
+    def binding_execution_is_conditional(node: ast.AST, boundary: ast.stmt) -> bool:
+        current: ast.AST = node
+        while current is not boundary:
+            parent = parents.get(current)
+            if parent is None:
+                return False
+            if isinstance(parent, ast.Lambda):
+                if current is parent.args:
+                    current = parent
+                    continue
+                return True
+            if isinstance(
+                parent,
+                (ast.BoolOp, ast.IfExp, ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp),
+            ):
+                return True
+            current = parent
+        return False
+
+    def rebind_local_name(name: str, *, definite: bool = True) -> None:
         if name in known_receivers:
             drop_aliases_for_receiver(name)
             remove_receiver(name)
@@ -7549,7 +7568,7 @@ def _python_receiver_state_pairs(
             fresh_receivers.discard(name)
         else:
             aliased_receiver = alias_targets.pop(name, None)
-            if aliased_receiver is not None:
+            if aliased_receiver is not None and not definite:
                 # Conditional or short-circuited rebinding is not joined. The
                 # old binding can remain an alias on one path, so the receiver
                 # can no longer rely on being unreachable through that name.
@@ -7625,7 +7644,10 @@ def _python_receiver_state_pairs(
                     # Walrus binding rebinds the local name even when the value
                     # is a dictionary; the narrow lattice treats it as unknown.
                     # Lambda/class nested scopes bind their own locals instead.
-                    rebind_local_name(node.target.id)
+                    rebind_local_name(
+                        node.target.id,
+                        definite=not binding_execution_is_conditional(node, stmt),
+                    )
                 if not isinstance(node, ast.Call):
                     continue
                 call = node
@@ -7746,7 +7768,10 @@ def _python_receiver_state_pairs(
                     continue
                 if isinstance(value, ast.Name) and value.id in known_receivers:
                     poison_receiver(value.id)
-                rebind_local_name(name)
+                rebind_local_name(
+                    name,
+                    definite=not (isinstance(stmt, ast.AugAssign) and isinstance(stmt.op, ast.BitOr)),
+                )
             elif isinstance(target, ast.Subscript) and not isinstance(target.slice, ast.Slice):
                 raw_receiver = _python_simple_name(target.value)
                 receiver = canonical_receiver(raw_receiver) if raw_receiver else None
