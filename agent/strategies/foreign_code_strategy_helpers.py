@@ -2079,6 +2079,132 @@ def _typescript_swallowed_error_issues(source: str) -> list[ForeignSafetyIssue]:
     return issues
 
 
+def _python_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+
+    def receiver_name(call: ast.Call, method: str) -> str | None:
+        func = call.func
+        if not isinstance(func, ast.Attribute) or func.attr != method:
+            return None
+        if isinstance(func.value, ast.Name):
+            return func.value.id
+        return None
+
+    def nodes_in_scope(function: ast.AST) -> list[ast.AST]:
+        found: list[ast.AST] = []
+
+        def visit(node: ast.AST) -> None:
+            if node is not function and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                return
+            found.append(node)
+            for child in ast.iter_child_nodes(node):
+                visit(child)
+
+        visit(function)
+        return found
+
+    issues: list[ForeignSafetyIssue] = []
+    for function in [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+        nodes = nodes_in_scope(function)
+        calls = [node for node in nodes if isinstance(node, ast.Call)]
+        acquires = [
+            (node, receiver)
+            for node in calls
+            if (receiver := receiver_name(node, "acquire")) is not None
+        ]
+        if not acquires:
+            continue
+        returns = [node for node in nodes if isinstance(node, ast.Return)]
+        try_finally_receivers: set[str] = set()
+        for node in nodes:
+            if not isinstance(node, ast.Try):
+                continue
+            for child in ast.walk(ast.Module(body=node.finalbody, type_ignores=[])):
+                if isinstance(child, ast.Call):
+                    receiver = receiver_name(child, "release")
+                    if receiver is not None:
+                        try_finally_receivers.add(receiver)
+        for acquire, receiver in acquires:
+            if receiver in try_finally_receivers:
+                continue
+            releases = [
+                node
+                for node in calls
+                if receiver_name(node, "release") == receiver and node.lineno >= acquire.lineno
+            ]
+            first_release_line = min((node.lineno for node in releases), default=None)
+            leaking_return = next(
+                (
+                    node
+                    for node in sorted(returns, key=lambda item: item.lineno)
+                    if node.lineno > acquire.lineno
+                    and (first_release_line is None or node.lineno < first_release_line)
+                ),
+                None,
+            )
+            if leaking_return is None:
+                continue
+            issues.append(
+                ForeignSafetyIssue(
+                    function_name=function.name,
+                    message=(
+                        f"Python function `{function.name}` acquires `{receiver}` resource but has a return path "
+                        "before release, so the resource can leak"
+                    ),
+                    confidence="medium",
+                    line=leaking_return.lineno,
+                )
+            )
+            break
+    return issues
+
+
+def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
+    stripped = _strip_go_rust_literals_and_comments(source)
+    declarations = tree_sitter_extract.extract_functions(stripped, "go", _safe_identifier)
+    if declarations is not None:
+        blocks = [(fn.name, fn.body) for fn in declarations]
+    else:
+        blocks = [(name, body) for name, _params, _ret, body in _go_function_declarations(stripped)]
+    open_file = re.compile(
+        r"(?P<name>[A-Za-z_]\w*)\s*,\s*(?:err|_)\s*:=\s*os\.(?:Open|OpenFile)\s*\("
+    )
+    issues: list[ForeignSafetyIssue] = []
+    for function_name, body in blocks:
+        for match in open_file.finditer(body):
+            name = match.group("name")
+            suffix = body[match.end() :]
+            if re.search(rf"\b{re.escape(name)}\s*\.\s*Close\s*\(", suffix):
+                continue
+            if re.search(rf"\breturn\b[^;\n}}]*\b{re.escape(name)}\b", suffix):
+                continue
+            if re.search(rf"\b[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*\s*\([^)]*\b{re.escape(name)}\b", suffix, re.DOTALL):
+                continue
+            issues.append(
+                ForeignSafetyIssue(
+                    function_name=function_name,
+                    message=(
+                        f"Go function `{function_name}` opens `{name}` without a visible Close call, "
+                        "so the file resource can leak"
+                    ),
+                    confidence="medium",
+                )
+            )
+            break
+    return issues
+
+
+def _resource_lifecycle_issues(source: str, language: str) -> list[ForeignSafetyIssue]:
+    if language == "python":
+        return _python_resource_leak_issues(source)
+    if language == "go":
+        return _go_resource_leak_issues(source)
+    return []
+
+
 def _swallowed_error_issues(source: str, language: str) -> list[ForeignSafetyIssue]:
     if language == "python":
         return _python_swallowed_error_issues(source)
@@ -2101,6 +2227,7 @@ def _with_hardcoded_secret_issues(
         *_insecure_randomness_issues(source, language),
         *_split_index_issues(source, language),
         *_swallowed_error_issues(source, language),
+        *_resource_lifecycle_issues(source, language),
     ]
 
 

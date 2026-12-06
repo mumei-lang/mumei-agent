@@ -15628,3 +15628,96 @@ def test_python_match_case_broad_exception_parse_loop_is_error_evidence() -> Non
         "                pass\n"
     )
     assert [issue.function_name for issue in _swallowed_errors(source, "python")] == ["load"]
+
+
+def _resource_leaks(source: str, language: str):
+    return [issue for issue in _detect_safety_issues(source, language) if "resource can leak" in issue.message]
+
+
+def test_python_acquire_return_before_release_is_resource_leak_evidence() -> None:
+    source = (
+        "def create_expense():\n"
+        "    request_id, conn = DB.acquire()\n"
+        "    try:\n"
+        "        data = read_json()\n"
+        "    except Exception:\n"
+        "        return\n"
+        "    conn.execute('insert')\n"
+        "    DB.release(request_id)\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "python")] == ["create_expense"]
+
+
+def test_python_release_before_return_is_not_resource_leak_evidence() -> None:
+    source = (
+        "def create_expense():\n"
+        "    request_id, conn = DB.acquire()\n"
+        "    if invalid():\n"
+        "        DB.release(request_id)\n"
+        "        return\n"
+        "    DB.release(request_id)\n"
+    )
+    assert _resource_leaks(source, "python") == []
+
+
+def test_python_finally_release_is_not_resource_leak_evidence() -> None:
+    source = (
+        "def create_expense():\n"
+        "    request_id, conn = DB.acquire()\n"
+        "    try:\n"
+        "        if invalid():\n"
+        "            return\n"
+        "    finally:\n"
+        "        DB.release(request_id)\n"
+    )
+    assert _resource_leaks(source, "python") == []
+
+
+def test_python_nested_function_return_is_not_outer_resource_leak_evidence() -> None:
+    source = (
+        "def outer():\n"
+        "    request_id, conn = DB.acquire()\n"
+        "    def nested():\n"
+        "        return\n"
+        "    nested()\n"
+        "    DB.release(request_id)\n"
+    )
+    assert _resource_leaks(source, "python") == []
+
+
+def test_go_open_without_close_is_resource_leak_evidence() -> None:
+    source = (
+        "package p\n\n"
+        "import \"os\"\n\n"
+        "func audit() {\n"
+        "\tfile, _ := os.OpenFile(\"requests.log\", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)\n"
+        "\tif file != nil {\n"
+        "\t\t_, _ = file.WriteString(\"x\")\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["audit"]
+
+
+def test_go_open_close_and_escape_negative_controls() -> None:
+    closed = (
+        "package p\nfunc read() {\n"
+        "\tfile, err := os.Open(\"x\")\n"
+        "\tif err == nil { defer file.Close() }\n"
+        "}\n"
+    )
+    returned = (
+        "package p\nfunc open() *os.File {\n"
+        "\tfile, err := os.Open(\"x\")\n"
+        "\tif err != nil { return }\n"
+        "\treturn file\n"
+        "}\n"
+    )
+    passed = (
+        "package p\nfunc read() {\n"
+        "\tfile, err := os.Open(\"x\")\n"
+        "\tif err == nil { consume(file) }\n"
+        "}\n"
+    )
+    for source in (closed, returned, passed):
+        assert _resource_leaks(source, "go") == []
