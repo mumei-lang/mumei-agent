@@ -745,6 +745,8 @@ def _handled_pattern_coverage_rows(safety_issues: list[ForeignSafetyIssue]) -> l
                         if issue.handled_pattern == "shell_command_injection_sink"
                         else "exact SQL-construction sink shape observed; caller-controlled reachability not established; "
                         if issue.handled_pattern == "sql_injection_construction_sink"
+                        else "exact HTML-text interpolation shape observed; caller-controlled reachability not established; "
+                        if issue.handled_pattern == "html_text_injection_sink"
                         else "inside a narrowly modeled host-language receiver-state window; "
                     )
                     + "reclassified as handled-pattern coverage evidence rather than a defect finding"
