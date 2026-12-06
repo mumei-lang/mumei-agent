@@ -16,7 +16,7 @@ else:
 return cache[key]
 ```
 
-Both branches must consist of exactly one subscript write to the same simple receiver/key pair. In that shape there is no branch-local rebinding, deletion, opaque intervening statement, nested control flow, or aliasing window that could make the syntactic key mean different runtime values. The join therefore records fresh key presence after the `if/else`.
+Both branches must consist of exactly one subscript write to the same simple receiver/key pair, and the whole `if` statement must contain no call or walrus binding. The receiver must not already be poisoned by aliasing evidence. In that shape there is no branch-local rebinding, deletion, opaque intervening statement, nested control flow, or aliasing window that could make the syntactic key mean different runtime values. The join therefore records fresh key presence after the `if/else`.
 
 The control-flow condition is still treated as opaque: pre-existing facts are cleared across the branch boundary and are never preserved by this rule. Exception joins, partial branches, loops, `try`/`except`, and multi-statement branches remain unknown.
 
