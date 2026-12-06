@@ -351,15 +351,16 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
         return any(name in scope_bindings.get(scope, set()) for scope in enclosing_scopes(node))
 
     type_constructor_leaves = {
-        "Annotated", "Any", "AsyncGenerator", "AsyncIterable", "AsyncIterator",
-        "Awaitable", "ByteString", "Callable", "ChainMap", "ClassVar", "Collection",
+        "AbstractSet", "Annotated", "Any", "AsyncContextManager", "AsyncGenerator", "AsyncIterable", "AsyncIterator",
+        "Awaitable", "ByteString", "Callable", "ChainMap", "ClassVar", "Collection", "ContextManager",
         "Concatenate", "Container", "Coroutine", "Counter", "DefaultDict", "Deque",
         "Dict", "Final", "FrozenSet", "Generator", "Generic", "Hashable", "ItemsView",
         "Iterable", "Iterator", "KeysView", "List", "Literal", "LiteralString", "Mapping",
         "MappingView", "MutableMapping", "MutableSequence", "MutableSet", "Never",
         "NoReturn", "Optional", "OrderedDict", "ParamSpec", "Protocol", "Reversible",
-        "Self", "Sequence", "Set", "Sized", "Tuple", "Type", "TypeAlias", "TypeGuard",
-        "TypeVar", "TypeVarTuple", "Union", "ValuesView",
+        "NotRequired", "Pattern", "ReadOnly", "Required", "Self", "Sequence", "Set", "Sized",
+        "Tuple", "Type", "TypeAlias", "TypeGuard", "TypeVar", "TypeVarTuple", "Union", "Unpack",
+        "ValuesView", "Match",
     }
 
     def canonical_type_receiver(receiver: str, node: ast.AST) -> str:

@@ -221,6 +221,14 @@ class TestFixtureMatrix:
         rows = scan("from collections import abc\ndef f(index):\n    return abc.__all__[index]\n")
         assert "python_mapping_dynamic_keys" in patterns(rows)
 
+    def test_standard_context_manager_type_constructor_is_not_runtime_lookup(self):
+        rows = scan("import typing\nAlias = typing.ContextManager[str]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_standard_abstract_set_pattern_unpack_are_not_runtime_lookups(self):
+        rows = scan("import typing\nA = typing.AbstractSet[str]\nB = typing.Pattern[str]\nC = typing.Unpack[tuple[str, int]]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
     def test_maxsplit_detected(self):
         rows = scan("def f(s):\n    return s.split(',', 1)\n")
         rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]
