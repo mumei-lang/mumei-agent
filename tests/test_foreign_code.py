@@ -9366,6 +9366,235 @@ def test_typescript_contract_requires_skip_nonnullable_default_param() -> None:
     assert atom.requires == "true"
 
 
+def test_solidity_tx_origin_guard_reports_authentication_weakness() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    address owner;
+    uint256 fee;
+    function setFee(uint256 next) external {
+        require(tx.origin == owner, "not owner");
+        fee = next;
+    }
+}
+"""
+    issues = _detect_solidity_contract_issues(source)
+    assert any("tx.origin" in issue.message and issue.function_name == "setFee" for issue in issues)
+    assert not any("no access-control guard" in issue.message and issue.function_name == "setFee" for issue in issues)
+
+
+
+def test_solidity_tx_origin_reverting_if_reports_authentication_weakness() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    address owner;
+    uint256 fee;
+    function setFee(uint256 next) external {
+        if (tx.origin != owner) revert();
+        fee = next;
+    }
+}
+"""
+    issues = _detect_solidity_contract_issues(source)
+    assert any("tx.origin" in issue.message and issue.function_name == "setFee" for issue in issues)
+    assert not any("no access-control guard" in issue.message and issue.function_name == "setFee" for issue in issues)
+
+def test_solidity_tx_origin_reverse_require_reports_authentication_weakness() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    address owner;
+    uint256 fee;
+    function setFee(uint256 next) external {
+        require(owner == tx.origin, "not owner");
+        fee = next;
+    }
+}
+"""
+    issues = _detect_solidity_contract_issues(source)
+    assert any("tx.origin" in issue.message and issue.function_name == "setFee" for issue in issues)
+    assert not any("no access-control guard" in issue.message and issue.function_name == "setFee" for issue in issues)
+
+
+def test_solidity_tx_origin_non_guard_use_does_not_suppress_missing_guard() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    uint256 fee;
+    function setFee(uint256 next) external {
+        require(tx.origin != address(0), "zero origin");
+        fee = next;
+    }
+}
+"""
+    issues = _detect_solidity_contract_issues(source)
+    assert any("no access-control guard" in issue.message and issue.function_name == "setFee" for issue in issues)
+    assert not any("authorizes with `tx.origin`" in issue.message for issue in issues)
+
+
+
+def test_solidity_tx_origin_string_literal_is_not_guard_evidence() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    uint256 fee;
+    function setFee(uint256 next) external {
+        require(next > 0, "require(tx.origin == owner)");
+        fee = next;
+    }
+}
+"""
+    issues = _detect_solidity_contract_issues(source)
+    assert any("no access-control guard" in issue.message and issue.function_name == "setFee" for issue in issues)
+    assert not any("authorizes with `tx.origin`" in issue.message for issue in issues)
+
+
+def test_solidity_tx_origin_non_reverting_if_is_not_guard_evidence() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    address owner;
+    uint256 fee;
+    function setFee(uint256 next) external {
+        if (tx.origin != owner) { fee = 1; }
+        fee = next;
+    }
+}
+"""
+    issues = _detect_solidity_contract_issues(source)
+    assert any("no access-control guard" in issue.message and issue.function_name == "setFee" for issue in issues)
+    assert not any("authorizes with `tx.origin`" in issue.message for issue in issues)
+
+
+def test_solidity_tx_origin_single_quoted_literal_is_not_guard_evidence() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    uint256 fee;
+    function setFee(uint256 next) external {
+        require(next > 0, 'require(tx.origin == owner)');
+        fee = next;
+    }
+}
+"""
+    issues = _detect_solidity_contract_issues(source)
+    assert any("no access-control guard" in issue.message and issue.function_name == "setFee" for issue in issues)
+    assert not any("authorizes with `tx.origin`" in issue.message for issue in issues)
+
+
+def test_solidity_tx_origin_msg_sender_direct_call_check_is_not_auth_finding() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    uint256 fee;
+    function setFee(uint256 next) external {
+        require(tx.origin == msg.sender, "direct only");
+        fee = next;
+    }
+}
+"""
+    issues = _detect_solidity_contract_issues(source)
+    assert not any("authorizes with `tx.origin`" in issue.message for issue in issues)
+
+
+
+def test_solidity_parameter_increment_is_not_storage_mutation() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    function next(uint256 n) external pure returns (uint256) {
+        n++;
+        return n;
+    }
+}
+"""
+    assert not _detect_solidity_contract_issues(source)
+
+
+def test_solidity_storage_parameter_increment_is_storage_mutation() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    address owner;
+    function increment(uint256 storage count) external {
+        require(tx.origin == owner, "not owner");
+        count++;
+    }
+}
+"""
+    issues = _detect_solidity_contract_issues(source)
+    assert any("authorizes with `tx.origin`" in issue.message for issue in issues)
+
+def test_solidity_tx_origin_increment_only_mutation_is_scanned() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    address owner;
+    uint256 count;
+    function increment() external {
+        require(tx.origin == owner, "not owner");
+        count++;
+    }
+}
+"""
+    issues = _detect_solidity_contract_issues(source)
+    assert any("authorizes with `tx.origin`" in issue.message and issue.function_name == "increment" for issue in issues)
+
+
+def test_solidity_local_loop_increment_is_not_storage_mutation() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    function loop(uint256 n) external pure {
+        for (uint256 i = 0; i < n; i++) {
+        }
+    }
+}
+"""
+    assert not _detect_solidity_contract_issues(source)
+
+def test_solidity_msg_sender_guard_has_no_tx_origin_warning() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
+
+    source = """
+pragma solidity ^0.8.0;
+contract Vault {
+    address owner;
+    uint256 fee;
+    function setFee(uint256 next) external {
+        require(msg.sender == owner, "not owner");
+        fee = next;
+    }
+}
+"""
+    issues = _detect_solidity_contract_issues(source)
+    assert not any("tx.origin" in issue.message or "no access-control guard" in issue.message for issue in issues)
+
 def test_solidity_payable_caller_alias_scopes_caller_balance_withdrawal() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_solidity_contract_issues
 

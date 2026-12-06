@@ -53,6 +53,10 @@ _SOLIDITY_STORAGE_WRITE_PATTERN = re.compile(
     r"(?P<op>(?<![=!<>])=(?![=])|\+=|-=|\*=)",
     re.DOTALL | re.MULTILINE,
 )
+_SOLIDITY_STORAGE_INCREMENT_PATTERN = re.compile(
+    r"(?:^|;|\{|\})\s*(?P<lhs>[A-Za-z_][\w$]*(?:\[[^\]]+\]|\.[A-Za-z_][\w$]*)*)\s*(?P<op>\+\+|--)",
+    re.DOTALL | re.MULTILINE,
+)
 _SOLIDITY_LOCAL_DECLARATION_PATTERN = re.compile(
     r"^(?:"
     r"uint(?:8|16|32|64|128|256)?|"
@@ -67,6 +71,15 @@ _SOLIDITY_LOCAL_DECLARATION_PATTERN = re.compile(
     re.DOTALL,
 )
 _SOLIDITY_ACCESS_MODIFIER_PATTERN = re.compile(r"\bonly[A-Z]\w*|\bauth\b")
+_SOLIDITY_TX_ORIGIN_GUARD_PATTERNS = (
+    re.compile(r"require\s*\(\s*tx\.origin\s*==(?!\s*msg\.sender\b)\s*"),
+    re.compile(r"require\s*\(\s*(?:_?owner|owner\(\))\s*==\s*tx\.origin"),
+    re.compile(
+        r"if\s*\(\s*(?:tx\.origin\s*!=(?!\s*msg\.sender\b)\s*|(?:_?owner|owner\(\))\s*!=\s*tx\.origin)"
+        r"[^)]*\)\s*(?:revert\b|\{\s*revert\b)",
+        re.DOTALL,
+    ),
+)
 _SOLIDITY_ACCESS_GUARD_PATTERNS = (
     re.compile(r"require\s*\(\s*msg\.sender\s*=="),
     re.compile(r"require\s*\(\s*(?:_?owner|owner\(\))"),
@@ -13733,12 +13746,30 @@ def _detect_solidity_contract_issues(
         return []
     issues: list[ForeignSafetyIssue] = []
     for name, attrs, body, params in _solidity_function_blocks_with_attrs(source):
-        if _solidity_function_is_mutating_external(attrs, body):
+        if _solidity_function_is_mutating_external(attrs, body, params):
             maybe_cei_issue = _solidity_cei_issue(name, attrs, body)
             if maybe_cei_issue is not None:
                 issues.append(maybe_cei_issue)
+            has_tx_origin_guard = _solidity_function_has_tx_origin_guard(
+                _strip_go_rust_literals_and_comments(body, single_quoted_strings=True)
+            )
             if (
                 _solidity_function_is_externally_callable(attrs)
+                and has_tx_origin_guard
+            ):
+                issues.append(
+                    ForeignSafetyIssue(
+                        function_name=name,
+                        message=(
+                            f"Solidity function `{name}` authorizes with `tx.origin`; "
+                            "use `msg.sender` because `tx.origin` authentication is exploitable through intermediary contracts"
+                        ),
+                        confidence="medium",
+                    )
+                )
+            if (
+                _solidity_function_is_externally_callable(attrs)
+                and not has_tx_origin_guard
                 and not _solidity_function_has_access_guard(attrs, body)
                 and not _solidity_function_is_caller_scoped(body)
                 and not _solidity_function_is_protocol_settlement(params, body)
@@ -13762,14 +13793,24 @@ def _detect_solidity_contract_issues(
 def _solidity_function_is_externally_callable(attrs: str) -> bool:
     return bool(re.search(r"\b(?:public|external)\b", attrs))
 
-def _solidity_function_is_mutating_external(attrs: str, body: str) -> bool:
-    return _solidity_function_has_storage_write(body) or _solidity_function_has_external_call(body)
+def _solidity_function_is_mutating_external(attrs: str, body: str, params: str = "") -> bool:
+    return _solidity_function_has_storage_write(body, params) or _solidity_function_has_external_call(body)
 
 def _solidity_function_has_external_call(body: str) -> bool:
     return any(pattern.search(body) for pattern in _SOLIDITY_EXTERNAL_CALL_PATTERNS)
 
-def _solidity_function_has_storage_write(body: str) -> bool:
-    return _solidity_first_storage_write(body) is not None
+def _solidity_function_has_storage_write(body: str, params: str = "") -> bool:
+    parameter_names = _solidity_param_names(params)
+    storage_parameter_names = {
+        re.search(r"([A-Za-z_]\w*)\s*$", part.strip()).group(1)
+        for part in params.split(",")
+        if re.search(r"\bstorage\b", part) and re.search(r"([A-Za-z_]\w*)\s*$", part.strip())
+    }
+    return _solidity_first_storage_write(body, parameter_names=parameter_names - storage_parameter_names) is not None
+
+def _solidity_function_has_tx_origin_guard(body: str) -> bool:
+    return any(pattern.search(body) for pattern in _SOLIDITY_TX_ORIGIN_GUARD_PATTERNS)
+
 
 def _solidity_function_has_access_guard(attrs: str, body: str) -> bool:
     if _SOLIDITY_ACCESS_MODIFIER_PATTERN.search(attrs):
@@ -14564,8 +14605,17 @@ def _solidity_cei_theorem_goal(cei_ops: list[str], expected_outcome: str) -> str
 def _solidity_first_storage_write(
     body: str,
     minimum_offset: int = 0,
+    parameter_names: set[str] | None = None,
 ) -> tuple[str, int] | None:
-    for match in _SOLIDITY_STORAGE_WRITE_PATTERN.finditer(body, minimum_offset):
+    parameter_names = parameter_names or set()
+    candidates = sorted(
+        [
+            *list(_SOLIDITY_STORAGE_WRITE_PATTERN.finditer(body, minimum_offset)),
+            *list(_SOLIDITY_STORAGE_INCREMENT_PATTERN.finditer(body, minimum_offset)),
+        ],
+        key=lambda match: match.start(),
+    )
+    for match in candidates:
         lhs = match.group("lhs")
         statement_start = max(body.rfind(";", 0, match.start()), body.rfind("{", 0, match.start()))
         statement_start = max(statement_start, body.rfind("\n", 0, match.start()))
@@ -14573,6 +14623,15 @@ def _solidity_first_storage_write(
         if _solidity_statement_is_local_declaration(statement_prefix):
             continue
         if statement_prefix.startswith("emit"):
+            continue
+        write_root = re.split(r"[.\[]", lhs, maxsplit=1)[0]
+        if write_root in parameter_names:
+            continue
+        increment_root = write_root
+        if match.re is _SOLIDITY_STORAGE_INCREMENT_PATTERN and re.search(
+            rf"\b(?:u?int\d*|address(?:\s+payable)?|bool|bytes\d*|string)\s+(?:memory\s+|storage\s+|calldata\s+)?{re.escape(increment_root)}\b",
+            body[: match.start()],
+        ):
             continue
         return lhs, match.start()
     return None
