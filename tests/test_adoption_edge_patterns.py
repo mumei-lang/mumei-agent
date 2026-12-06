@@ -70,6 +70,178 @@ class TestFixtureMatrix:
         rows = scan("def f(d):\n    return d['fixed']\n")
         assert "python_mapping_dynamic_keys" not in patterns(rows)
 
+
+    def test_local_generic_class_base_is_not_mapping_row(self):
+        rows = scan(
+            "from typing import Generic, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "class Base(Generic[T]):\n"
+            "    pass\n"
+            "class Child(Base[T]):\n"
+            "    pass\n"
+        )
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_local_class_getitem_base_is_not_mapping_row(self):
+        rows = scan(
+            "class Base:\n"
+            "    def __class_getitem__(cls, params):\n"
+            "        return cls\n"
+            "class Child(Base[params]):\n"
+            "    pass\n"
+        )
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_transitive_local_generic_base_is_not_mapping_row(self):
+        rows = scan(
+            "from typing import Generic, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "class Base(Generic[T]):\n"
+            "    pass\n"
+            "class Middle(Base[T]):\n"
+            "    pass\n"
+            "class Child(Middle[T]):\n"
+            "    pass\n"
+        )
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_unknown_class_base_remains_mapping_row(self):
+        rows = scan("class Child(registry[key]):\n    pass\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_non_generic_local_class_base_remains_mapping_row(self):
+        rows = scan(
+            "class Base:\n"
+            "    pass\n"
+            "class Child(Base[key]):\n"
+            "    pass\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_rebound_local_generic_class_remains_mapping_row(self):
+        rows = scan(
+            "from typing import Generic, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "class Base(Generic[T]):\n"
+            "    pass\n"
+            "Base = registry\n"
+            "class Child(Base[key]):\n"
+            "    pass\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+
+    def test_nested_class_shadowed_generic_base_remains_mapping_row(self):
+        rows = scan(
+            "from typing import Generic, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "class Base(Generic[T]):\n"
+            "    pass\n"
+            "def factory(Base):\n"
+            "    class Child(Base[T]):\n"
+            "        pass\n"
+            "    return Child\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+
+    def test_global_rebound_generic_class_remains_mapping_row(self):
+        rows = scan(
+            "from typing import Generic, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "class Base(Generic[T]):\n"
+            "    pass\n"
+            "def initialize(mapping):\n"
+            "    global Base\n"
+            "    Base = mapping\n"
+            "class Child(Base[key]):\n"
+            "    pass\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_rebound_generic_parent_is_not_transitive_evidence(self):
+        rows = scan(
+            "from typing import Generic, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "class Base(Generic[T]):\n"
+            "    pass\n"
+            "Base = lookup_type\n"
+            "class Middle(Base):\n"
+            "    pass\n"
+            "class Child(Middle[key]):\n"
+            "    pass\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_explicit_metaclass_generic_base_remains_mapping_row(self):
+        rows = scan(
+            "from typing import Generic, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "class Meta(type):\n"
+            "    def __getitem__(cls, key):\n"
+            "        return registry[key]\n"
+            "class Base(Generic[T], metaclass=Meta):\n"
+            "    pass\n"
+            "class Child(Base[key]):\n"
+            "    pass\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_inherited_metaclass_generic_base_remains_mapping_row(self):
+        rows = scan(
+            "from typing import Generic, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "class Meta(type):\n"
+            "    def __getitem__(cls, key):\n"
+            "        return registry[key]\n"
+            "class Base(Generic[T], metaclass=Meta):\n"
+            "    pass\n"
+            "class Middle(Base):\n"
+            "    pass\n"
+            "class Child(Middle[key]):\n"
+            "    pass\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+
+    def test_abc_alias_base_does_not_block_generic_evidence(self):
+        rows = scan(
+            "from abc import ABC as AbstractBase\n"
+            "from typing import Generic, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "class Base(Generic[T], AbstractBase):\n"
+            "    pass\n"
+            "class Child(Base[T]):\n"
+            "    pass\n"
+        )
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+
+    def test_rebound_abc_alias_blocks_generic_evidence(self):
+        rows = scan(
+            "from abc import ABC as AbstractBase\n"
+            "from typing import Generic, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "AbstractBase = CustomBase\n"
+            "class Base(Generic[T], AbstractBase):\n"
+            "    pass\n"
+            "class Child(Base[T]):\n"
+            "    pass\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_generic_base_type_argument_lookup_remains_visible(self):
+        rows = scan(
+            "from typing import Generic, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "class Base(Generic[T]):\n"
+            "    pass\n"
+            "class Child(Base[registry[key]]):\n"
+            "    pass\n"
+        )
+        matching = [row for row in rows if row["pattern"] == "python_mapping_dynamic_keys"]
+        assert len(matching) == 1
+
     def test_direct_list_subclass_self_subscript_is_not_mapping_row(self):
         rows = scan("class Items(list):\n    def first_dynamic(self, index):\n        return self[index]\n")
         assert "python_mapping_dynamic_keys" not in patterns(rows)
