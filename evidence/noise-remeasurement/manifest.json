@@ -45,6 +45,15 @@
       "sha256": "a0215bccfa1ed801296a00109af6044572eb90122f421f84b7c6f4dc5d78d02f",
       "source_directory": "remeasure11"
     },
+    "sequence-subclass-remeasurement.tar.gz": {
+      "bytes": 706726,
+      "internal_manifest": "remeasure14/artifact-hashes.json",
+      "internal_manifest_bytes": 7175,
+      "internal_manifest_sha256": "b35a445419034ddce13ae7bedd92fa424c86819703ba231ff975acf0ce81e32b",
+      "report": "docs/analysis/2026-12-06-sequence-subclass-remeasurement.md",
+      "sha256": "4bfd93936cecdd38ef00d63aa88370dbc4bff644f0ba91306b303abd139c21ac",
+      "source_directory": "remeasure14"
+    },
     "type-constructor-remeasurement.tar.gz": {
       "bytes": 719305,
       "internal_manifest": "remeasure10/artifact-hashes.json",
