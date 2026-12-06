@@ -1,0 +1,11 @@
+.......                                                                  [100%]
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED tests/test_code_to_spec.py::test_extract_from_file_provider_403_fails_closed
+PASSED tests/test_code_to_spec.py::test_extract_from_file_provider_error_statuses_fail_closed
+PASSED tests/test_code_to_spec.py::test_extract_from_file_without_llm_key_keeps_deterministic_mode
+PASSED tests/test_code_to_spec.py::test_split_extraction_provider_error_does_not_become_partial_success
+PASSED tests/test_audit.py::test_audit_pipeline_provider_error_is_fail_closed
+PASSED tests/test_audit.py::test_audit_exit_code_provider_error_is_operational_failure
+PASSED tests/test_audit.py::test_audit_pipeline_provider_429_keeps_rate_limit_classification
+7 passed in 2.95s
