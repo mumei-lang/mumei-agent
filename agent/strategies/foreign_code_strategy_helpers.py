@@ -1782,6 +1782,315 @@ def _hardcoded_secret_issues(source: str, language: str) -> list[ForeignSafetyIs
     return []
 
 
+def _rust_swallowed_error_issues(source: str) -> list[ForeignSafetyIssue]:
+    stripped = _strip_go_rust_literals_and_comments(source)
+    issues: list[ForeignSafetyIssue] = []
+    parse_unwrap = re.compile(
+        r"\.\s*parse\s*::\s*<[^>]+>\s*\(\s*\)\s*\.\s*unwrap\s*\(",
+        re.DOTALL,
+    )
+    for function_name, body, _params in _rust_function_scopes(stripped):
+        match = parse_unwrap.search(body)
+        if match is None:
+            continue
+        issues.append(
+            ForeignSafetyIssue(
+                function_name=function_name,
+                message=(
+                    f"Rust function `{function_name}` uses `parse::<...>().unwrap()`, "
+                    "so malformed input reaches a panic path instead of a handled error"
+                ),
+                confidence="medium",
+            )
+        )
+    return issues
+
+
+def _go_swallowed_error_issues(source: str) -> list[ForeignSafetyIssue]:
+    stripped = _strip_go_rust_literals_and_comments(source)
+    declarations = tree_sitter_extract.extract_functions(stripped, "go", _safe_identifier)
+    tree, source_bytes = tree_sitter_extract.parse(stripped, "go")
+    condition_ranges: list[tuple[int, int]] = []
+    if tree is not None:
+        def byte_to_char(offset: int) -> int:
+            return len(source_bytes[:offset].decode("utf-8"))
+
+        def collect_condition_ranges(node) -> None:
+            if node.type == "if_statement":
+                condition = node.child_by_field_name("condition")
+                if condition is not None:
+                    condition_ranges.append(
+                        (byte_to_char(condition.start_byte), byte_to_char(condition.end_byte))
+                    )
+            for child in node.children:
+                collect_condition_ranges(child)
+
+        collect_condition_ranges(tree.root_node)
+    if declarations is not None:
+        blocks = [(fn.name, fn.body, fn.params_text, fn.body_start_char) for fn in declarations]
+    else:
+        blocks = [(name, body, params, 0) for name, params, _ret, body in _go_function_declarations(stripped)]
+    blank_error = re.compile(
+        r"(?:^|[\n;])\s*(?:[A-Za-z_]\w*\s*,\s*)+_\s*(?::=|=)\s*"
+        r"(?:time\.Parse(?:InLocation)?|strconv\.Parse\w+|(?:json|xml)\.Unmarshal)\s*\("
+    )
+    bare_unmarshal = re.compile(
+        r"(?:^|[\n;])\s*(?:_\s*=\s*)?(?:json|xml)\.Unmarshal\s*\("
+    )
+    direct_decode = re.compile(
+        r"(?:^|[\n;])\s*(?:_\s*=\s*)?"
+        r"(?P<receiver>[A-Za-z_]\w*)\s*\.\s*Decode\s*\("
+    )
+    issues: list[ForeignSafetyIssue] = []
+    for function_name, body, params_text, body_start_char in blocks:
+        decoder_names = set(
+            re.findall(
+                r"\b([A-Za-z_]\w*)\s+\*?(?:json|xml)\.Decoder\b",
+                params_text,
+            )
+        )
+        decoder_names.update(
+            re.findall(
+                r"\b([A-Za-z_]\w*)\s*:=\s*(?:json|xml)\.NewDecoder\s*\(",
+                body,
+            )
+        )
+        decoder_names.update(
+            re.findall(
+                r"\bvar\s+([A-Za-z_]\w*)\s+\*?(?:json|xml)\.Decoder\b",
+                body,
+            )
+        )
+        match = blank_error.search(body) or bare_unmarshal.search(body)
+        if match is None and tree is not None:
+            for decode in direct_decode.finditer(body):
+                receiver_pos = body_start_char + decode.start("receiver")
+                in_condition = any(start <= receiver_pos < end for start, end in condition_ranges)
+                if decode.group("receiver") in decoder_names and not in_condition:
+                    match = decode
+                    break
+        if match is None:
+            continue
+        issues.append(
+            ForeignSafetyIssue(
+                function_name=function_name,
+                message=(
+                    f"Go function `{function_name}` has an ignored error from parsing or decoding, "
+                    "so malformed input can be silently accepted or zero-valued"
+                ),
+                confidence="medium",
+            )
+        )
+    return issues
+
+
+def _python_swallowed_error_issues(source: str) -> list[ForeignSafetyIssue]:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+
+    def parse_like_call_present(root: ast.AST) -> bool:
+        for node in ast.walk(root):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if isinstance(func, ast.Name):
+                name = func.id
+            elif isinstance(func, ast.Attribute):
+                name = func.attr
+            else:
+                continue
+            lowered = name.lower()
+            if "parse" in lowered or "decode" in lowered or "load" in lowered or lowered in {"int", "float", "decimal", "fromisoformat"}:
+                return True
+        return False
+
+    def broad_exception_handler(handler: ast.ExceptHandler) -> bool:
+        if handler.type is None:
+            return True
+        return "Exception" in _python_exception_type_names(handler.type)
+
+    def silent_handler(handler: ast.ExceptHandler) -> bool:
+        return bool(handler.body) and all(
+            isinstance(stmt, (ast.Pass, ast.Break, ast.Continue))
+            for stmt in handler.body
+        )
+
+    issues: list[ForeignSafetyIssue] = []
+    for function in [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+        reported = False
+
+        def visit(statements: list[ast.stmt], inside_loop: bool) -> None:
+            nonlocal reported
+            if reported:
+                return
+            for stmt in statements:
+                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                    continue
+                if isinstance(stmt, ast.Try):
+                    if (
+                        inside_loop
+                        and any(parse_like_call_present(part) for part in stmt.body)
+                        and any(
+                            broad_exception_handler(handler) and silent_handler(handler)
+                            for handler in stmt.handlers
+                        )
+                    ):
+                        issues.append(
+                            ForeignSafetyIssue(
+                                function_name=function.name,
+                                message=(
+                                    f"Python function `{function.name}` swallows a broad exception "
+                                    "while parsing input inside a loop, so malformed entries can be silently skipped"
+                                ),
+                                confidence="medium",
+                                line=stmt.lineno,
+                            )
+                        )
+                        reported = True
+                        return
+                    visit(stmt.body, inside_loop)
+                    for handler in stmt.handlers:
+                        visit(handler.body, inside_loop)
+                    visit(stmt.orelse, inside_loop)
+                    visit(stmt.finalbody, inside_loop)
+                    continue
+                if isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
+                    visit(stmt.body, True)
+                    visit(stmt.orelse, inside_loop)
+                    continue
+                if isinstance(stmt, ast.Match):
+                    for case in stmt.cases:
+                        visit(case.body, inside_loop)
+                    continue
+                for field_name in ("body", "orelse", "finalbody"):
+                    child = getattr(stmt, field_name, None)
+                    if isinstance(child, list) and child and isinstance(child[0], ast.stmt):
+                        visit(child, inside_loop)
+
+        visit(function.body, False)
+    return issues
+
+
+def _typescript_swallowed_error_issues(source: str) -> list[ForeignSafetyIssue]:
+    tree, source_bytes = tree_sitter_extract.parse(source, "typescript")
+    if tree is None:
+        return []
+
+    def walk(node):
+        yield node
+        for child in node.children:
+            yield from walk(child)
+
+    def text(node) -> str:
+        return source_bytes[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
+
+    def containing_function(node) -> tuple[str, int] | None:
+        current = node.parent
+        while current is not None:
+            if current.type in {
+                "arrow_function",
+                "function",
+                "function_declaration",
+                "function_expression",
+                "generator_function",
+                "generator_function_declaration",
+                "method_definition",
+            }:
+                name_node = current.child_by_field_name("name")
+                if name_node is not None:
+                    return text(name_node), current.start_byte
+                parent = current.parent
+                if current.type in {"arrow_function", "function_expression"} and parent is not None and parent.type == "variable_declarator":
+                    declarator_name = parent.child_by_field_name("name")
+                    if declarator_name is not None:
+                        return text(declarator_name), current.start_byte
+                current = current.parent
+                continue
+            current = current.parent
+        return None
+
+    def inside_loop(node) -> bool:
+        current = node.parent
+        while current is not None:
+            if current.type in {"for_statement", "for_in_statement", "while_statement", "do_statement"}:
+                return True
+            if current.type in {
+                "arrow_function",
+                "function",
+                "function_declaration",
+                "function_expression",
+                "generator_function",
+                "generator_function_declaration",
+                "method_definition",
+            }:
+                return False
+            current = current.parent
+        return False
+
+    def parse_like_call(root) -> bool:
+        for node in walk(root):
+            if node.type != "call_expression":
+                continue
+            function_node = node.child_by_field_name("function")
+            if function_node is None:
+                continue
+            lowered = text(function_node).lower()
+            if "parse" in lowered or "decode" in lowered or "load" in lowered:
+                return True
+        return False
+
+    issues: list[ForeignSafetyIssue] = []
+    reported: set[tuple[str, int]] = set()
+    for node in walk(tree.root_node):
+        if node.type != "try_statement" or not inside_loop(node):
+            continue
+        catch_clause = next((child for child in node.children if child.type == "catch_clause"), None)
+        try_block = next((child for child in node.children if child.type == "statement_block"), None)
+        if catch_clause is None or try_block is None or not parse_like_call(try_block):
+            continue
+        catch_block = next((child for child in catch_clause.children if child.type == "statement_block"), None)
+        if catch_block is None:
+            continue
+        significant = [
+            child
+            for child in catch_block.children
+            if child.type not in {"{", "}", "comment"}
+        ]
+        if not all(child.type in {"break_statement", "continue_statement"} for child in significant):
+            continue
+        containing = containing_function(node)
+        if containing is None or containing in reported:
+            continue
+        function_name, function_start = containing
+        reported.add(containing)
+        issues.append(
+            ForeignSafetyIssue(
+                function_name=function_name,
+                message=(
+                    f"TypeScript function `{function_name}` swallows an exception while parsing input "
+                    "inside a loop, so malformed entries can be silently skipped"
+                ),
+                confidence="medium",
+                line=source_bytes[: node.start_byte].count(b"\n") + 1,
+            )
+        )
+    return issues
+
+
+def _swallowed_error_issues(source: str, language: str) -> list[ForeignSafetyIssue]:
+    if language == "python":
+        return _python_swallowed_error_issues(source)
+    if language == "go":
+        return _go_swallowed_error_issues(source)
+    if language == "rust":
+        return _rust_swallowed_error_issues(source)
+    if language == "typescript":
+        return _typescript_swallowed_error_issues(source)
+    return []
+
+
 def _with_hardcoded_secret_issues(
     issues: list[ForeignSafetyIssue], source: str, language: str
 ) -> list[ForeignSafetyIssue]:
@@ -1791,6 +2100,7 @@ def _with_hardcoded_secret_issues(
         *_timing_credential_issues(source, language),
         *_insecure_randomness_issues(source, language),
         *_split_index_issues(source, language),
+        *_swallowed_error_issues(source, language),
     ]
 
 

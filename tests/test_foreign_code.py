@@ -15287,3 +15287,344 @@ def test_typescript_multiline_mapped_html_rows_are_composed_html() -> None:
 def test_python_escape_parameter_defaulted_to_imported_escape_is_trusted() -> None:
     source = "from html import escape\ndef render(user, escape=escape):\n    return f'<p>{escape(user)}</p>'\n"
     assert _html_injection_issues(source, "python") == []
+
+
+def _swallowed_errors(source: str, language: str):
+    return [issue for issue in _detect_safety_issues(source, language) if "malformed input" in issue.message or "malformed entries" in issue.message]
+
+
+def test_python_broad_exception_parse_loop_is_error_evidence() -> None:
+    source = (
+        "def load_entries(rows):\n"
+        "    entries = []\n"
+        "    for row in rows:\n"
+        "        try:\n"
+        "            entries.append(parse_row(row))\n"
+        "        except Exception:\n"
+        "            break\n"
+        "    return entries\n"
+    )
+    issues = _swallowed_errors(source, "python")
+    assert [issue.function_name for issue in issues] == ["load_entries"]
+    assert issues[0].handled_pattern is None
+
+
+def test_python_bare_except_continue_parse_loop_is_error_evidence() -> None:
+    source = (
+        "def load(rows):\n"
+        "    for row in rows:\n"
+        "        try:\n"
+        "            yield parse_row(row)\n"
+        "        except:\n"
+        "            continue\n"
+    )
+    assert [issue.function_name for issue in _swallowed_errors(source, "python")] == ["load"]
+
+
+def test_python_specific_parse_exception_is_not_broad_swallow_evidence() -> None:
+    source = (
+        "def load(rows):\n"
+        "    for row in rows:\n"
+        "        try:\n"
+        "            parse_row(row)\n"
+        "        except ValueError:\n"
+        "            continue\n"
+    )
+    assert _swallowed_errors(source, "python") == []
+
+
+def test_python_broad_exception_outside_loop_is_not_reported() -> None:
+    source = (
+        "def load(row):\n"
+        "    try:\n"
+        "        return parse_row(row)\n"
+        "    except Exception:\n"
+        "        pass\n"
+    )
+    assert _swallowed_errors(source, "python") == []
+
+
+def test_python_broad_exception_with_logging_is_not_silent() -> None:
+    source = (
+        "def load(rows):\n"
+        "    for row in rows:\n"
+        "        try:\n"
+        "            parse_row(row)\n"
+        "        except Exception as exc:\n"
+        "            print(exc)\n"
+        "            continue\n"
+    )
+    assert _swallowed_errors(source, "python") == []
+
+
+def test_python_nonparse_broad_exception_is_not_reported() -> None:
+    source = (
+        "def load(rows):\n"
+        "    for row in rows:\n"
+        "        try:\n"
+        "            row.flush()\n"
+        "        except Exception:\n"
+        "            continue\n"
+    )
+    assert _swallowed_errors(source, "python") == []
+
+
+def test_go_bare_json_unmarshal_is_ignored_error_evidence() -> None:
+    source = (
+        "package p\n\n"
+        "import \"encoding/json\"\n\n"
+        "func create(body []byte) {\n"
+        "\tvar input itemInput\n"
+        "\tjson.Unmarshal(body, &input)\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _swallowed_errors(source, "go")] == ["create"]
+
+
+def test_go_blank_time_parse_error_is_ignored_error_evidence() -> None:
+    source = (
+        "package p\n\n"
+        "import \"time\"\n\n"
+        "func parseLine(field string) {\n"
+        "\ttimestamp, _ := time.Parse(time.RFC3339, field)\n"
+        "\t_ = timestamp\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _swallowed_errors(source, "go")] == ["parseLine"]
+
+
+def test_go_explicit_blank_decode_is_ignored_error_evidence() -> None:
+    source = (
+        "package p\n\n"
+        "import \"encoding/json\"\n\n"
+        "func create(body []byte) {\n"
+        "\tvar input itemInput\n"
+        "\t_ = json.Unmarshal(body, &input)\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _swallowed_errors(source, "go")] == ["create"]
+
+
+def test_go_chained_decode_without_error_use_is_ignored_error_evidence() -> None:
+    source = (
+        "package p\n\n"
+        "import \"encoding/json\"\n\n"
+        "func create(dec *json.Decoder) {\n"
+        "\tvar input itemInput\n"
+        "\tdec.Decode(&input)\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _swallowed_errors(source, "go")] == ["create"]
+
+
+def test_go_checked_decode_error_is_not_reported() -> None:
+    source = (
+        "package p\n\n"
+        "import \"encoding/json\"\n\n"
+        "func create(dec *json.Decoder) error {\n"
+        "\tvar input itemInput\n"
+        "\tif err := dec.Decode(&input); err != nil {\n"
+        "\t\treturn err\n"
+        "\t}\n"
+        "\treturn nil\n"
+        "}\n"
+    )
+    assert _swallowed_errors(source, "go") == []
+
+
+def test_go_checked_time_parse_error_is_not_reported() -> None:
+    source = (
+        "package p\n\n"
+        "import \"time\"\n\n"
+        "func parseLine(field string) error {\n"
+        "\ttimestamp, err := time.Parse(time.RFC3339, field)\n"
+        "\tif err != nil {\n"
+        "\t\treturn err\n"
+        "\t}\n"
+        "\t_ = timestamp\n"
+        "\treturn nil\n"
+        "}\n"
+    )
+    assert _swallowed_errors(source, "go") == []
+
+
+def test_rust_parse_unwrap_is_error_evidence() -> None:
+    source = (
+        "fn parse_cells(line: &str) -> Vec<i32> {\n"
+        "    line.split_whitespace().map(|tok| tok.parse::<i32>().unwrap()).collect()\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _swallowed_errors(source, "rust")] == ["parse_cells"]
+
+
+def test_rust_parse_unwrap_or_fallback_is_not_reported() -> None:
+    source = "fn parse_cell(tok: &str) -> i32 {\n    tok.parse::<i32>().unwrap_or(0)\n}\n"
+    assert _swallowed_errors(source, "rust") == []
+
+
+def test_rust_non_parse_unwrap_is_not_reported() -> None:
+    source = "fn first(values: Vec<i32>) -> i32 {\n    values.into_iter().next().unwrap()\n}\n"
+    assert _swallowed_errors(source, "rust") == []
+
+
+def test_typescript_continue_catch_parse_loop_is_error_evidence() -> None:
+    source = (
+        "function parseItems(entries: string[]) {\n"
+        "  const items = [];\n"
+        "  for (const entry of entries) {\n"
+        "    try { items.push(parseItem(entry)); } catch { continue; }\n"
+        "  }\n"
+        "  return items;\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _swallowed_errors(source, "typescript")] == ["parseItems"]
+
+
+def test_typescript_empty_catch_parse_loop_is_error_evidence() -> None:
+    source = (
+        "function parseItems(entries: string[]) {\n"
+        "  for (const entry of entries) {\n"
+        "    try { parseItem(entry); } catch { }\n"
+        "  }\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _swallowed_errors(source, "typescript")] == ["parseItems"]
+
+
+def test_typescript_catch_break_parse_loop_is_error_evidence() -> None:
+    source = (
+        "const parseItems = (entries: string[]) => {\n"
+        "  for (const entry of entries) {\n"
+        "    try { parseItem(entry); } catch (err) { break; }\n"
+        "  }\n"
+        "};\n"
+    )
+    assert [issue.function_name for issue in _swallowed_errors(source, "typescript")] == ["parseItems"]
+
+
+def test_typescript_rethrown_parse_exception_is_not_reported() -> None:
+    source = (
+        "function parseItems(entries: string[]) {\n"
+        "  for (const entry of entries) {\n"
+        "    try { parseItem(entry); } catch (err) { throw err; }\n"
+        "  }\n"
+        "}\n"
+    )
+    assert _swallowed_errors(source, "typescript") == []
+
+
+def test_typescript_catch_outside_loop_is_not_reported() -> None:
+    source = "function parseOne(entry: string) {\n  try { return parseItem(entry); } catch { }\n}\n"
+    assert _swallowed_errors(source, "typescript") == []
+
+
+def test_typescript_nonparse_catch_is_not_reported() -> None:
+    source = (
+        "function flushAll(items: {flush(): void}[]) {\n"
+        "  for (const item of items) {\n"
+        "    try { item.flush(); } catch { continue; }\n"
+        "  }\n"
+        "}\n"
+    )
+    assert _swallowed_errors(source, "typescript") == []
+
+
+def test_go_existing_variable_blank_parse_error_is_error_evidence() -> None:
+    source = (
+        "package p\n\n"
+        "import \"time\"\n\n"
+        "func parseLine(field string) {\n"
+        "\tvar timestamp time.Time\n"
+        "\ttimestamp, _ = time.Parse(time.RFC3339, field)\n"
+        "\t_ = timestamp\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _swallowed_errors(source, "go")] == ["parseLine"]
+
+
+def test_go_utf8_decode_rune_blank_width_is_not_error_evidence() -> None:
+    source = (
+        "package p\n\n"
+        "import \"unicode/utf8\"\n\n"
+        "func width(s string) {\n"
+        "\tr, _ := utf8.DecodeRuneInString(s)\n"
+        "\t_ = r\n"
+        "}\n"
+    )
+    assert _swallowed_errors(source, "go") == []
+
+
+def test_go_inline_decoder_error_check_is_not_reported() -> None:
+    source = (
+        "package p\n\n"
+        "import \"encoding/json\"\n\n"
+        "func create(decoderBody interface{}) error {\n"
+        "\tvar input itemInput\n"
+        "\tif err := json.NewDecoder(decoderBody).Decode(&input); err != nil {\n"
+        "\t\treturn err\n"
+        "\t}\n"
+        "\treturn nil\n"
+        "}\n"
+    )
+    assert _swallowed_errors(source, "go") == []
+
+
+def test_go_decoder_error_checked_in_if_condition_is_not_reported() -> None:
+    source = (
+        "package p\n\n"
+        "import \"encoding/json\"\n\n"
+        "func create(decoderBody interface{}) error {\n"
+        "\tvar input itemInput\n"
+        "\tif dec := json.NewDecoder(decoderBody); dec.Decode(&input) != nil {\n"
+        "\t\treturn errInvalidInput\n"
+        "\t}\n"
+        "\treturn nil\n"
+        "}\n"
+    )
+    assert _swallowed_errors(source, "go") == []
+
+
+def test_go_decode_inside_if_body_remains_error_evidence() -> None:
+    source = (
+        "package p\n\n"
+        "import \"encoding/json\"\n\n"
+        "func parse(dec *json.Decoder) {\n"
+        "\tvar input itemInput\n"
+        "\tif true {\n"
+        "\t\tdec.Decode(&input)\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _swallowed_errors(source, "go")] == ["parse"]
+
+
+def test_go_decode_fallback_does_not_report_direct_decode() -> None:
+    source = (
+        "package p\n\n"
+        "import \"encoding/json\"\n\n"
+        "func create(dec *json.Decoder) {\n"
+        "\tvar input itemInput\n"
+        "\tdec.Decode(&input)\n"
+        "}\n"
+    )
+    with (
+        patch("agent.strategies.foreign_code_strategy_helpers.tree_sitter_extract.extract_functions", return_value=None),
+        patch("agent.strategies.foreign_code_strategy_helpers.tree_sitter_extract.parse", return_value=(None, b"")),
+    ):
+        assert _swallowed_errors(source, "go") == []
+
+
+def test_python_match_case_broad_exception_parse_loop_is_error_evidence() -> None:
+    source = (
+        "def load(rows):\n"
+        "    for row in rows:\n"
+        "        match row:\n"
+        "            case dict():\n"
+        "                try:\n"
+        "                    parse_row(row)\n"
+        "                except Exception:\n"
+        "                    continue\n"
+        "            case _:\n"
+        "                pass\n"
+    )
+    assert [issue.function_name for issue in _swallowed_errors(source, "python")] == ["load"]
