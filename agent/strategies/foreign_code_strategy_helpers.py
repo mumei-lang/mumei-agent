@@ -2242,23 +2242,52 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                 if close_match is None:
                     continue
                 name = close_match.group("name")
+                def containing_func_literal(node):
+                    current = node.parent
+                    while current is not None and current.type not in {"function_declaration", "method_declaration"}:
+                        if current.type == "func_literal":
+                            return current
+                        current = current.parent
+                    return None
+
+                defer_literal = containing_func_literal(defer_node)
+                loop_literal = containing_func_literal(loop_node)
+                same_literal = (
+                    defer_literal is None
+                    and loop_literal is None
+                ) or (
+                    defer_literal is not None
+                    and loop_literal is not None
+                    and defer_literal.start_byte == loop_literal.start_byte
+                    and defer_literal.end_byte == loop_literal.end_byte
+                )
+                if not same_literal:
+                    continue
+
                 function_node = defer_node.parent
-                inside_func_literal = False
                 while function_node is not None and function_node.type not in {"function_declaration", "method_declaration"}:
-                    inside_func_literal = inside_func_literal or function_node.type == "func_literal"
                     function_node = function_node.parent
-                if function_node is None or inside_func_literal:
+                if function_node is None:
                     continue
 
                 def same_function(node) -> bool:
+                    declaration_literal = containing_func_literal(node)
+                    same_defer_literal = (
+                        declaration_literal is None
+                        and defer_literal is None
+                    ) or (
+                        declaration_literal is not None
+                        and defer_literal is not None
+                        and declaration_literal.start_byte == defer_literal.start_byte
+                        and declaration_literal.end_byte == defer_literal.end_byte
+                    )
+                    if not same_defer_literal:
+                        return False
                     current = node.parent
-                    nested_literal = False
                     while current is not None and current.type not in {"function_declaration", "method_declaration"}:
-                        nested_literal = nested_literal or current.type == "func_literal"
                         current = current.parent
                     return (
-                        not nested_literal
-                        and current is not None
+                        current is not None
                         and current.type == function_node.type
                         and current.start_byte == function_node.start_byte
                         and current.end_byte == function_node.end_byte

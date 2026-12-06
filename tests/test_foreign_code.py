@@ -16103,3 +16103,19 @@ def test_go_for_init_open_is_not_per_iteration_accumulation_evidence() -> None:
         "}\n"
     )
     assert _resource_leaks(source, "go") == []
+
+
+def test_go_worker_literal_loop_defer_is_accumulation_evidence() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tgo func() {\n"
+        "\t\tfor _, path := range paths {\n"
+        "\t\t\tfile, err := os.Open(path)\n"
+        "\t\t\tif err != nil { continue }\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t}\n"
+        "\t}()\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]
