@@ -172,6 +172,8 @@ def build_file_findings(result: AuditResult) -> list[dict]:
         for message in result.errors
     )
 
+    rows.extend(_spec_refinement_candidate_findings(result))
+
     # adoption edge-pattern coverage limitations (#1601/#1604): additive
     # report-only rows classified ``unsupported_extraction`` — static syntax
     # observation of an edge pattern means coverage there is limited, never
@@ -359,6 +361,70 @@ def build_directory_triage(result: AuditDirectoryResult) -> dict:
                 file_result.source_file
             )
     return _triage_dict(refuted, verified, unverifiable)
+
+
+def _is_spec_vacuity_signal(message: str) -> bool:
+    lowered = message.lower()
+    return (
+        "vacuity" in lowered
+        or "vacuous" in lowered
+        or "surviving mutant" in lowered
+        or "near-vacuous" in lowered
+    )
+
+
+def _spec_refinement_candidate_findings(result: AuditResult) -> list[dict]:
+    """Emit additive spec-refinement candidates already derivable from audit evidence.
+
+    These rows are review candidates only. A vacuity signal says the measured
+    postcondition discrimination is weak; a counterexample does not distinguish
+    implementation defect from specification defect. Neither row is proof,
+    approval, or an automatic rewrite.
+    """
+    rows: list[dict] = []
+    for message in result.spec_health_issues:
+        if _is_malformed(message) or _is_encoding_gap(message) or not _is_spec_vacuity_signal(message):
+            continue
+        rows.append(
+            _finding(
+                result.source_file,
+                category="spec",
+                severity="info",
+                confidence="medium",
+                verification_basis="refinement-vacuity",
+                evidence_tier="spec_refinement_candidate",
+                message=(
+                    "spec refinement candidate (resolve_vacuity; unreviewed proposal only, never proof): "
+                    + message
+                ),
+                triage_bucket="spec_review",
+            )
+        )
+    seen_counterexample_functions: set[str] = set()
+    for entry in result.counterexample_values:
+        if not isinstance(entry, dict):
+            continue
+        function_name = str(entry.get("function_name") or "<unknown>")
+        if function_name in seen_counterexample_functions:
+            continue
+        seen_counterexample_functions.add(function_name)
+        rows.append(
+            _finding(
+                result.source_file,
+                category="spec",
+                severity="info",
+                confidence="medium",
+                verification_basis="refinement-counterexample",
+                evidence_tier="spec_refinement_candidate",
+                message=(
+                    "spec refinement candidate (human_decision_required; counterexample does not distinguish "
+                    "implementation defect from specification defect; unreviewed proposal only, never proof): "
+                    + function_name
+                ),
+                triage_bucket="spec_review",
+            )
+        )
+    return rows
 
 
 def _finding(
