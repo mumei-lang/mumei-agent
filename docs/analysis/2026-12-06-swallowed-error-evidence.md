@@ -19,7 +19,8 @@ The implementation deliberately does not report:
 - Rust fallback paths such as `unwrap_or`/`unwrap_or_else`, or non-parse `unwrap()` calls;
 - Python narrow exception handlers such as `except ValueError`, handlers that log/re-raise/handle the error, non-loop code, or non-parse work;
 - TypeScript rethrown/logged errors, non-loop code, or non-parse work;
-- arbitrary callbacks, asynchronous error propagation, or cross-function proof that a particular input source is attacker-controlled.
+- arbitrary callbacks, asynchronous error propagation, or cross-function proof that a particular input source is attacker-controlled;
+- direct Go decoder `Decode` calls when the Go tree-sitter grammar is unavailable and regex fallback extraction is used, because multiline conditions cannot be distinguished fail-closed without the syntax tree.
 
 Those cases are outside the exact lexical model rather than proven safe.
 

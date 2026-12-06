@@ -15598,7 +15598,7 @@ def test_go_decode_inside_if_body_remains_error_evidence() -> None:
     assert [issue.function_name for issue in _swallowed_errors(source, "go")] == ["parse"]
 
 
-def test_go_decode_fallback_still_reports_newline_delimited_discard() -> None:
+def test_go_decode_fallback_does_not_report_direct_decode() -> None:
     source = (
         "package p\n\n"
         "import \"encoding/json\"\n\n"
@@ -15611,7 +15611,7 @@ def test_go_decode_fallback_still_reports_newline_delimited_discard() -> None:
         patch("agent.strategies.foreign_code_strategy_helpers.tree_sitter_extract.extract_functions", return_value=None),
         patch("agent.strategies.foreign_code_strategy_helpers.tree_sitter_extract.parse", return_value=(None, b"")),
     ):
-        assert [issue.function_name for issue in _swallowed_errors(source, "go")] == ["create"]
+        assert _swallowed_errors(source, "go") == []
 
 
 def test_python_match_case_broad_exception_parse_loop_is_error_evidence() -> None:
