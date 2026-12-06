@@ -2392,22 +2392,41 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                         return any(contains_control_transfer(child, True) for child in node.children)
                     return any(contains_control_transfer(child, nested_loop) for child in node.children)
 
+                def condition_call_is_guaranteed(call_node, condition) -> bool:
+                    current = call_node
+                    while current is not None and not same_node(current, condition):
+                        parent = current.parent
+                        if parent is not None and parent.type == "binary_expression":
+                            operator = parent.child_by_field_name("operator")
+                            right = parent.child_by_field_name("right")
+                            if (
+                                operator is not None
+                                and right is not None
+                                and _node_text(source_bytes, operator) in {"&&", "||"}
+                                and (same_node(right, current) or contains_node(right, current))
+                            ):
+                                return False
+                        current = parent
+                    return current is not None and same_node(current, condition)
+
                 def statement_guarantees_close(statement, close_pattern) -> bool:
                     if statement.type == "expression_statement":
                         return close_pattern.fullmatch(_node_text(source_bytes, statement).strip()) is not None
                     if statement.type != "if_statement":
                         return False
-                    body = next((child for child in statement.children if child.type == "block"), None)
-                    if body is None:
-                        return False
-                    header = source_bytes[statement.start_byte : body.start_byte].decode("utf-8", errors="ignore")
-                    initializer_end = header.find(";")
-                    if initializer_end < 0:
-                        return False
+                    initializer = statement.child_by_field_name("initializer")
+                    condition = statement.child_by_field_name("condition")
                     return any(
                         node.type == "call_expression"
-                        and node.start_byte - statement.start_byte < initializer_end
                         and close_pattern.fullmatch(_node_text(source_bytes, node).strip()) is not None
+                        and (
+                            (initializer is not None and contains_node(initializer, node))
+                            or (
+                                condition is not None
+                                and contains_node(condition, node)
+                                and condition_call_is_guaranteed(node, condition)
+                            )
+                        )
                         for node in _tree_nodes(statement)
                     )
 

@@ -16340,6 +16340,19 @@ def test_go_open_after_defer_does_not_count_as_loop_open() -> None:
     assert [issue for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == []
 
 
+def test_go_condition_close_suppresses_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif file.Close() != nil { report() }\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == []
+
 
 def test_go_error_log_text_does_not_invalidate_open_guard() -> None:
     source = (
