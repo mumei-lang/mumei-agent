@@ -14621,3 +14621,26 @@ def test_rust_shell_positional_argument_after_fixed_command_is_not_reported() ->
 def test_rust_shell_argument_in_next_statement_is_not_reported() -> None:
     source = 'use std::process::Command;\nfn append(label: &str) {\n Command::new("sh").arg("-c").arg("echo fixed").status();\n let cmd = format!("echo {}", label);\n Command::new("cat").arg(cmd).status();\n}\n'
     assert _shell_injection_issues(source, "rust") == []
+
+
+def test_shell_injection_sink_is_coverage_not_verification_error() -> None:
+    source = "import subprocess\ndef post_process(path):\n    subprocess.run(f'wc -l {path}', shell=True)\n"
+    mumei = MagicMock()
+    mumei.verify.return_value = {"success": True, "report": {"status": "verified"}, "stdout": "{}", "stderr": ""}
+    result = ForeignCodeVerifier(mumei_client=mumei).verify(source, "python")
+    assert result["success"] is True
+    assert result["errors"] == []
+    row = next(row for row in result["coverage_limitations"] if row["pattern"] == "shell_command_injection_sink")
+    assert "possible command injection" in row["detail"]
+    assert "caller-controlled reachability not established" in row["detail"]
+    assert "reclassified as handled-pattern coverage evidence" in row["detail"]
+
+
+def test_go_numeric_addition_inside_sprintf_is_not_shell_concat() -> None:
+    source = 'package main\nimport "os/exec"\nimport "fmt"\nfunc run(items []string) { exec.Command("sh", "-c", fmt.Sprintf("echo %d", len(items)+1)).Run() }\n'
+    assert _shell_injection_issues(source, "go") == []
+
+
+def test_rust_semicolon_inside_format_string_does_not_truncate_command() -> None:
+    source = 'use std::process::Command;\nfn append(label: &str) {\n let cmd = format!("echo {}; true", label);\n Command::new("sh").arg("-c").arg(cmd).status();\n}\n'
+    assert [i.function_name for i in _shell_injection_issues(source, "rust")] == ["append"]

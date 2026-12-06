@@ -20,3 +20,7 @@ The regression tests cover constant commands, non-shell subprocess invocation, d
 ## Boundary
 
 These rows are exact lexical evidence about visible sink construction. They do not establish caller control, exploitability, defect presence in context, correctness, adequacy, precision, recall, or false-alarm-zero behavior.
+
+## Evidence lane
+
+Shell-construction rows are emitted as cataloged `shell_command_injection_sink` coverage limitations, not verification violations. In audit JSON they are `category=coverage`, `severity=info`, `verification_basis=finite-static-observation`, and `evidence_tier=unsupported_extraction`. This separation is deliberate: the exact sink shape is visible, but caller-controlled reachability is not established and the row never launders into verified defect evidence.

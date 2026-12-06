@@ -3158,6 +3158,54 @@ def _rust_method_arg_expressions(segment: str) -> list[str]:
         pos = open_index + len(content) + 2
 
 
+def _mask_string_literals(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    quote: str | None = None
+    while i < len(text):
+        ch = text[i]
+        if quote is None and ch in {'\"', "'", "`"}:
+            quote = ch
+            out.append("S")
+            i += 1
+            continue
+        if quote is not None:
+            if ch == "\\" and quote != "`" and i + 1 < len(text):
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _has_string_concatenation(text: str) -> bool:
+    masked = _mask_string_literals(text)
+    return re.search(r"(?:\bS\s*\+|\+\s*S\b)", masked) is not None
+
+
+def _semicolon_outside_double_strings(text: str, start: int) -> int:
+    quote = False
+    escaped = False
+    for index in range(start, len(text)):
+        ch = text[index]
+        if quote:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '\"':
+                quote = False
+        elif ch == '\"':
+            quote = True
+        elif ch == ";":
+            return index
+    return -1
+
+
 def _plus_outside_string(text: str) -> bool:
     quote: str | None = None
     i = 0
@@ -3270,6 +3318,7 @@ def _python_shell_command_injection_issues(source: str) -> list[ForeignSafetyIss
                 ),
                 line=node.lineno,
                 confidence="medium",
+                handled_pattern="shell_command_injection_sink",
             )
         )
     return issues
@@ -3292,7 +3341,7 @@ def _go_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue]:
                 continue
             if args[0].strip() not in {'"sh"', '"bash"'} or args[1].strip() != '"-c"':
                 continue
-            if _plus_outside_string(args[2]):
+            if _has_string_concatenation(args[2]):
                 vulnerable = True
                 break
         if vulnerable:
@@ -3304,6 +3353,7 @@ def _go_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue]:
                         "to a shell; possible command injection if any component is caller-controlled"
                     ),
                     confidence="medium",
+                    handled_pattern="shell_command_injection_sink",
                 )
             )
     return issues
@@ -3333,6 +3383,7 @@ def _typescript_shell_command_injection_issues(source: str) -> list[ForeignSafet
                         "to child_process exec; possible command injection if any component is caller-controlled"
                     ),
                     confidence="medium",
+                    handled_pattern="shell_command_injection_sink",
                 )
             )
     return issues
@@ -3362,7 +3413,7 @@ def _rust_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue
             terminator = re.search(r"\.(?:status|output|spawn)\s*\(", body[command.end() :])
             if terminator is not None:
                 end = command.end() + terminator.start()
-            semicolon = body.find(";", command.end())
+            semicolon = _semicolon_outside_double_strings(body, command.end())
             if semicolon != -1:
                 end = min(end, semicolon)
             segment = body[command.end() : end]
@@ -3382,6 +3433,7 @@ def _rust_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue
                                 "to a shell; possible command injection if any component is caller-controlled"
                             ),
                             confidence="medium",
+                            handled_pattern="shell_command_injection_sink",
                         )
                     )
                     break
