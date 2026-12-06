@@ -7440,6 +7440,17 @@ def _python_receiver_state_pairs(
             current = parent
         return False
 
+    def binding_is_in_current_function(node: ast.AST, boundary: ast.stmt) -> bool:
+        current: ast.AST = node
+        while current is not boundary:
+            parent = parents.get(current)
+            if parent is None:
+                return True
+            if isinstance(parent, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                return False
+            current = parent
+        return True
+
     def has_conditional_execution_ancestor(node: ast.AST) -> bool:
         current = node
         while current is not func:
@@ -7594,9 +7605,14 @@ def _python_receiver_state_pairs(
         targets, value = assignment_names(stmt)
         if isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Delete)):
             for node in ast.walk(stmt):
-                if isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name):
+                if (
+                    isinstance(node, ast.NamedExpr)
+                    and isinstance(node.target, ast.Name)
+                    and binding_is_in_current_function(node, stmt)
+                ):
                     # Walrus binding rebinds the local name even when the value
                     # is a dictionary; the narrow lattice treats it as unknown.
+                    # Lambda/class nested scopes bind their own locals instead.
                     rebind_local_name(node.target.id)
                 if not isinstance(node, ast.Call):
                     continue
@@ -7698,11 +7714,17 @@ def _python_receiver_state_pairs(
         for target in expanded_targets:
             if isinstance(target, ast.Name):
                 name = target.id
-                if isinstance(stmt, ast.AugAssign) and isinstance(stmt.op, ast.BitOr):
-                    # `dict |= other` updates in place and never removes keys,
-                    # so it is neither a fresh rebinding nor key-lossy.
+                if (
+                    isinstance(stmt, ast.AugAssign)
+                    and isinstance(stmt.op, ast.BitOr)
+                    and name in known_receivers
+                ):
+                    # `dict |= other` updates the receiver in place and never
+                    # removes keys, so it is neither a fresh rebinding nor
+                    # key-lossy. Augmented assignment to any other local can
+                    # still rebind or mutate a key object and falls through.
                     continue
-                if isinstance(value, ast.Dict):
+                if isinstance(value, ast.Dict) and isinstance(stmt, (ast.Assign, ast.AnnAssign)):
                     drop_aliases_for_receiver(name)
                     known_receivers.add(name)
                     poisoned_receivers.discard(name)

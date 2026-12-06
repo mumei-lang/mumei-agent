@@ -14052,3 +14052,27 @@ def test_python_mapping_receiver_state_distinctness_rebinding_negative_controls(
         issues = [issue for issue in _detect_python_safety_issues(source) if lookup in issue.message]
         assert len(issues) == 1, name
         assert issues[0].handled_pattern != "python_mapping_receiver_state", name
+
+
+def test_python_mapping_receiver_state_lambda_walrus_does_not_rebind_outer_key() -> None:
+    source = (
+        "def f(cache: dict, key):\n"
+        "    cache[key] = 1\n"
+        "    callback = lambda: (key := 2)\n"
+        "    return cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern == "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_key_augassign_invalidates_key_fact() -> None:
+    source = (
+        "def f(cache: dict, key):\n"
+        "    cache[key] = 1\n"
+        "    key |= 2\n"
+        "    return cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
