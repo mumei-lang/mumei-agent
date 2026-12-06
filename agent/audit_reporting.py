@@ -12,6 +12,7 @@ from typing import Collection, Literal, Mapping, Sequence
 
 from agent.audit_findings import (
     build_directory_findings,
+    capture_mutation_evidence,
     build_directory_triage,
     build_file_findings,
     build_file_triage,
@@ -944,9 +945,29 @@ def _result_report(result: AuditResult | AuditDirectoryResult) -> str:
         return result.summary
     return result.report
 
+
+
+def _omit_absent_mutation_evidence(value: object) -> object:
+    """Omit the additive mutation key wherever its value is absent.
+
+    ``None`` means no parseable mutation diagnostic, not a measured empty
+    mutation result. The key must therefore disappear recursively in nested
+    directory file results as well as at a single-file audit root.
+    """
+    if isinstance(value, dict):
+        return {
+            key: _omit_absent_mutation_evidence(item)
+            for key, item in value.items()
+            if not (key == "mutation_evidence" and item is None)
+        }
+    if isinstance(value, list):
+        return [_omit_absent_mutation_evidence(item) for item in value]
+    return value
+
+
 def _format_result(result: AuditResult | AuditDirectoryResult, output_format: str) -> str:
     if output_format == "json":
-        payload = asdict(result)
+        payload = _omit_absent_mutation_evidence(asdict(result))
         # specification_quality is additive opt-in evidence (#1501): when the
         # audit ran without --spec-quality-evidence-dir the key must not appear
         # at all, keeping existing audit output byte-compatible.
@@ -1030,6 +1051,7 @@ def _finalize_audit_result(
         result.cross_validation_gaps,
         result.errors,
     )
+    result.mutation_evidence = capture_mutation_evidence(result.spec_health_issues)
     result.findings = build_file_findings(result)
     result.triage = build_file_triage(result)
     result.finding_summary = build_finding_summary(

@@ -6832,8 +6832,10 @@ def scan_and_fix(
 
                 conformance_verification["report"] = format_result_report(conformance, "human")
 
+        from agent.audit_reporting import _omit_absent_mutation_evidence
+
         payload = {
-            "audit": asdict(result),
+            "audit": _omit_absent_mutation_evidence(asdict(result)),
             "next_steps": result.next_steps,
             "spec_alignment": spec_alignment,
             "conformance_verification": conformance_verification,

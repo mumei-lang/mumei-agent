@@ -65,6 +65,64 @@ _COVERAGE_ROW_REQUIRED_KEYS = {
     "not_established",
     "never",
 }
+
+_MUTATION_MESSAGE_RE = re.compile(
+    r"surviving mutants \[([^\]]*)\];\s*tested (\d+), killed (\d+), unanalyzable (\d+)"
+)
+_MUTANT_TOKEN_RE = re.compile(
+    r"^(?P<operator>[A-Za-z_][A-Za-z0-9_-]*):(?P<before>[^@\s]+)->(?P<after>[^@\s]+)@(?P<site>\d+)$"
+)
+
+
+def capture_mutation_evidence(messages: list[str]) -> list[dict] | None:
+    """Capture structured mutation counts/operator identities from solver text.
+
+    The solver currently exposes mutation evidence only inside diagnostic
+    strings. Parsing is deliberately exact-shape and additive: malformed or
+    absent text produces no row and never relaxes any spec-health finding.
+    ``none`` is an explicit empty survivor list, not a mutant operator.
+    """
+    entries: list[dict] = []
+    for message in messages:
+        match = _MUTATION_MESSAGE_RE.search(message)
+        if match is None:
+            continue
+        survivors: list[dict] = []
+        unparsed: list[str] = []
+        for token in (part.strip() for part in match.group(1).split(",")):
+            if not token or token == "none":
+                continue
+            mutant = _MUTANT_TOKEN_RE.match(token)
+            if mutant is None:
+                unparsed.append(token)
+                continue
+            survivors.append(
+                {
+                    "token": token,
+                    "operator": mutant.group("operator"),
+                    "before": mutant.group("before"),
+                    "after": mutant.group("after"),
+                    "site": int(mutant.group("site")),
+                }
+            )
+        entries.append(
+            {
+                "schema": "mumei-agent.mutation-evidence/v0",
+                "source_message": message,
+                "mutants_tested": int(match.group(2)),
+                "mutants_killed": int(match.group(3)),
+                "mutants_unanalyzable": int(match.group(4)),
+                "surviving_mutants": survivors,
+                "unparsed_survivor_tokens": unparsed,
+                "interpretation_ceiling": (
+                    "solver mutation diagnostic only: evidence about postcondition discrimination in the "
+                    "rendered specification, never proof of implementation correctness or spec adequacy"
+                ),
+            }
+        )
+    return entries or None
+
+
 _COVERAGE_ROW_SCHEMA = "mumei-agent.adoption-coverage-limitation/v0"
 _COVERAGE_CLASSIFICATIONS = frozenset(
     {
@@ -382,24 +440,33 @@ def _spec_refinement_candidate_findings(result: AuditResult) -> list[dict]:
     approval, or an automatic rewrite.
     """
     rows: list[dict] = []
+    mutation_entries = capture_mutation_evidence(result.spec_health_issues) or []
+    mutation_by_message = {
+        str(entry.get("source_message")): entry for entry in mutation_entries
+    }
     for message in result.spec_health_issues:
         if _is_malformed(message) or _is_encoding_gap(message) or not _is_spec_vacuity_signal(message):
             continue
-        rows.append(
-            _finding(
-                result.source_file,
-                category="spec",
-                severity="info",
-                confidence="medium",
-                verification_basis="refinement-vacuity",
-                evidence_tier="spec_refinement_candidate",
-                message=(
-                    "spec refinement candidate (resolve_vacuity; unreviewed proposal only, never proof): "
-                    + message
-                ),
-                triage_bucket="spec_review",
-            )
+        mutation = mutation_by_message.get(message)
+        row = _finding(
+            result.source_file,
+            category="spec",
+            severity="info",
+            confidence="medium",
+            verification_basis="refinement-vacuity",
+            evidence_tier="spec_refinement_candidate",
+            message=(
+                "spec refinement candidate (resolve_vacuity; unreviewed proposal only, never proof): "
+                + message
+            ),
+            triage_bucket="spec_review",
         )
+        if mutation is not None:
+            # Additive evidence payload, deliberately outside the stable
+            # fingerprint inputs: structured capture improves reviewability
+            # without re-opening consumer baselines for the same text finding.
+            row["mutation_evidence"] = mutation
+        rows.append(row)
     seen_counterexample_functions: set[str] = set()
     for entry in result.counterexample_values:
         if not isinstance(entry, dict):

@@ -100,6 +100,12 @@ class AuditResult:
     # projection only — the ``findings`` rows and their fingerprints are
     # unchanged. ``None`` when no findings projection was built.
     finding_summary: dict | None = field(default=None, kw_only=True)
+    # Structured mutation-analysis evidence captured from solver vacuity
+    # diagnostics. Entries are report-only extraction of counts/operator
+    # identities, never proof that the implementation or specification is
+    # correct and never approval to rewrite a contract. ``None`` when no
+    # parseable mutation diagnostic was present.
+    mutation_evidence: list[dict] | None = field(default=None, kw_only=True)
     # Whether an LLM contributed to this file's spec extraction. Additive
     # provenance used only by the evidence-tier projection: solver-backed
     # violation rows are evidence about the extracted model, and when the
