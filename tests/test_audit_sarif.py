@@ -169,11 +169,13 @@ def test_cli_writes_sarif_independently_of_primary_output(tmp_path: Path) -> Non
     source = tmp_path / "payment.py"
     sarif_path = tmp_path / "reports" / "audit.sarif"
     source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
-    result = _file_result(
-        source_file=str(source),
-        success=False,
-        verification_status="refuted",
-        verification_violations=["balance can go negative"],
+    result = _finalize_audit_result(
+        _file_result(
+            source_file=str(source),
+            success=False,
+            verification_status="refuted",
+            verification_violations=["balance can go negative"],
+        )
     )
 
     with patch("agent.audit.AuditPipeline") as pipeline_cls:
@@ -224,10 +226,12 @@ def test_cli_rejects_sarif_output_conflicts(tmp_path: Path) -> None:
 
 
 def test_python_module_dispatch_exits_with_audit_classification(monkeypatch) -> None:
-    result = _file_result(
-        success=False,
-        verification_status="refuted",
-        verification_violations=["balance can go negative"],
+    result = _finalize_audit_result(
+        _file_result(
+            success=False,
+            verification_status="refuted",
+            verification_violations=["balance can go negative"],
+        )
     )
 
     with patch("agent.audit.AuditPipeline") as pipeline_cls:

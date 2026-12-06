@@ -12,6 +12,7 @@ import jsonschema
 
 from agent.audit import AuditPipeline, build_parser, main
 from agent.audit_models import AuditResult
+from agent.audit_reporting import _finalize_audit_result
 from agent.migration_execution import SCHEMA, _is_credential_name, build_migration_execution, migration_output_key
 
 
@@ -195,7 +196,7 @@ def test_cli_execution_output_enables_existing_heal_flow_and_adds_next_step(tmp_
     source = tmp_path / "payment.py"
     source.write_text("def withdraw() -> int:\n    pass\n", encoding="utf-8")
     output = tmp_path / "execution.json"
-    result = _result(source, [_hint("withdraw")])
+    result = _finalize_audit_result(_result(source, [_hint("withdraw")]))
     execution_report = {"summary": {"ready_for_human_review": 0, "blocked": 1, "operational_error": 0}}
 
     with patch("agent.audit.AuditPipeline") as pipeline_cls, patch("agent.audit.build_migration_execution", return_value=execution_report) as build:
