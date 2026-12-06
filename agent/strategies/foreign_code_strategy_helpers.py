@@ -2229,7 +2229,7 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
             function_name = _node_text(source_bytes, name_node) if name_node is not None else ""
             return_nodes[function_name] = [node for node in _tree_nodes(function_node) if node.type == "return_statement"]
 
-        reported_loop_functions: set[str] = set()
+        reported_loop_functions: set[tuple[str, int, int]] = set()
         for loop_node in [node for node in _tree_nodes(tree.root_node) if node.type == "for_statement"]:
             for defer_node in [node for node in _tree_nodes(loop_node) if node.type == "defer_statement"]:
                 call_node = next((child for child in defer_node.children if child.type == "call_expression"), None)
@@ -2243,9 +2243,11 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                     continue
                 name = close_match.group("name")
                 function_node = defer_node.parent
+                inside_func_literal = False
                 while function_node is not None and function_node.type not in {"function_declaration", "method_declaration"}:
+                    inside_func_literal = inside_func_literal or function_node.type == "func_literal"
                     function_node = function_node.parent
-                if function_node is None:
+                if function_node is None or inside_func_literal:
                     continue
 
                 def same_function(node) -> bool:
@@ -2263,7 +2265,15 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                     )
 
                 def opens_in_loop(declaration) -> bool:
-                    if declaration.start_byte >= defer_node.start_byte or not same_function(declaration):
+                    if (
+                        declaration.start_byte >= defer_node.start_byte
+                        or not same_function(declaration)
+                        or declaration.parent is None
+                        or defer_node.parent is None
+                        or declaration.parent.type != defer_node.parent.type
+                        or declaration.parent.start_byte != defer_node.parent.start_byte
+                        or declaration.parent.end_byte != defer_node.parent.end_byte
+                    ):
                         return False
                     expression_lists = [child for child in declaration.children if child.type == "expression_list"]
                     if len(expression_lists) < 2:
@@ -2287,9 +2297,10 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                     continue
                 name_node = function_node.child_by_field_name("name")
                 function_name = _node_text(source_bytes, name_node) if name_node is not None else ""
-                if not function_name or function_name in reported_loop_functions:
+                function_key = (function_name, function_node.start_byte, function_node.end_byte)
+                if not function_name or function_key in reported_loop_functions:
                     continue
-                reported_loop_functions.add(function_name)
+                reported_loop_functions.add(function_key)
                 issues.append(
                     ForeignSafetyIssue(
                         function_name=function_name,

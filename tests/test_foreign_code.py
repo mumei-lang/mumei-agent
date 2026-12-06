@@ -16019,3 +16019,60 @@ def test_go_nested_function_literal_open_does_not_match_outer_loop_defer() -> No
         "}\n"
     )
     assert _resource_leaks(source, "go") == []
+
+
+def test_go_defer_inside_func_literal_is_not_outer_loop_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfunc() {\n"
+        "\t\t\tfile, err := os.Open(path)\n"
+        "\t\t\tif err != nil { return }\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t}()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_shadowed_open_in_inner_block_does_not_match_outer_defer() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfile, err := os.Open(\"outer\")\n"
+        "\tif err != nil { return }\n"
+        "\tfor _, path := range paths {\n"
+        "\t\t{\n"
+        "\t\t\tfile, err := os.Open(path)\n"
+        "\t\t\tif err != nil { continue }\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t\tfile.Close()\n"
+        "\t\t}\n"
+        "\t\tdefer file.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_same_named_methods_on_different_types_are_each_reported() -> None:
+    source = (
+        "package p\n"
+        "type a struct{}\ntype b struct{}\n"
+        "func (a) read(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t}\n"
+        "}\n"
+        "func (b) read(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert len(_resource_leaks(source, "go")) == 2
