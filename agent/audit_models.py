@@ -87,6 +87,11 @@ class AuditResult:
     # audited source; never guesses — unknown provenance is ``none``.
     # ``None`` when no atoms were extracted.
     spec_provenance: dict[str, dict[str, list[dict]]] | None = field(default=None, kw_only=True)
+    # Additive machine-readable clause-level extraction gaps. A row records
+    # exactly which clause was omitted because the extractor emitted garbled
+    # comparison-operator text; it is evidence about extraction coverage, never
+    # a defect verdict or an inferred replacement clause.
+    spec_extraction_gaps: list[dict] = field(default_factory=list, kw_only=True)
     # Additive finding-triage summary projection: counts of ``findings``
     # rows by triage bucket plus actionable/non-actionable totals.
     # ``actionable`` rows (code_review, spec_review) are findings a

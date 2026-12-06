@@ -184,6 +184,76 @@ def _atom_has_malformed_clauses(atom: dict) -> bool:
     return False
 
 
+def _extract_garbled_operator_clauses(
+    spec: dict[str, object],
+) -> tuple[dict[str, object], list[dict[str, object]]]:
+    """Omit only clauses corrupted by garbled comparison operators.
+
+    The replacement ``true`` is not an inferred contract and not an operator
+    normalization: it is the neutral absence of a constraint. The additive gap
+    rows are the evidence that the original clause was not extracted, so a
+    successful verification of the remaining atom is never full-postcondition
+    coverage. Clauses that also contain split hexadecimal literals stay on the
+    stricter whole-atom blocking path because their corruption is not isolated
+    to the comparison operator.
+    """
+    atoms = _spec_atoms(spec)
+    transformed_atoms: list[dict[str, object]] = []
+    gaps: list[dict[str, object]] = []
+    changed = False
+    for atom in atoms:
+        transformed = dict(atom)
+        atom_name = _safe_identifier(_string_value(atom.get("name"), "audited_atom"))
+        for clause_name in ("requires", "ensures"):
+            clause = _contract_text(atom.get(clause_name), "true")
+            operator_matches = [match.group(0) for match in _MALFORMED_OPERATOR_RE.finditer(clause)]
+            if not operator_matches or _MALFORMED_HEX_LITERAL_RE.search(clause):
+                continue
+            transformed[clause_name] = "true"
+            changed = True
+            gaps.append(
+                {
+                    "schema": "mumei-agent.spec-extraction-gap/v0",
+                    "kind": "garbled_comparison_operators",
+                    "atom": atom_name,
+                    "clause": clause_name,
+                    "operators": operator_matches,
+                    "action": "clause_not_extracted",
+                    "boundary": (
+                        "the original clause was omitted rather than normalized or interpreted; "
+                        "remaining clauses may still be checked, but this atom is not fully verified"
+                    ),
+                }
+            )
+        transformed_atoms.append(transformed)
+    if not changed:
+        return spec, []
+
+    if "atoms" in spec:
+        transformed_spec = dict(spec)
+        transformed_spec["atoms"] = transformed_atoms
+        return transformed_spec, gaps
+    if len(atoms) == 1 and atoms[0] is spec:
+        return transformed_atoms[0], gaps
+    transformed_spec = dict(spec)
+    transformed_spec["atoms"] = transformed_atoms
+    return transformed_spec, gaps
+
+
+def _garbled_operator_gap_issue_strings(gaps: list[dict[str, object]]) -> list[str]:
+    issues: list[str] = []
+    for gap in gaps:
+        operators = ", ".join(
+            repr(operator) for operator in gap.get("operators", []) if isinstance(operator, str)
+        )
+        issues.append(
+            "not-extracted: "
+            f"{gap.get('atom', 'audited_atom')} {gap.get('clause', 'clause')}: "
+            f"garbled comparison operators {operators}; clause omitted from verification input"
+        )
+    return issues
+
+
 def _partition_spec_by_malformed_atoms(
     spec: dict[str, object],
 ) -> tuple[dict[str, object], list[str]]:

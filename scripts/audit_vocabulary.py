@@ -166,6 +166,8 @@ REVIEWED_ALLOWLIST = {
     'verified|for key in ("all_verified", "success", "verified"):': 'operational_verifier_verdict',
     'verified|if cached and cached.get("verified") and cached.get("code"):': 'operational_verifier_verdict',
     'verified|if missing_requirements and verification_status == "verified":': 'operational_verifier_verdict',
+    'verified|if spec_extraction_gaps and verification_status == "verified":': 'operational_verifier_verdict',
+    'verified|if function_verification.get(atom_name) == "verified":': 'operational_verifier_verdict',
     'verified|if not completed[dependency].get("verified")': 'negated_or_ceiling',
     'verified|if not isinstance(atom, dict) or atom.get("status") in {"pass", "passed", "success", "verified"}:': 'negated_or_ceiling',
     'verified|if not result.get("verified") or not result.get("code"):': 'negated_or_ceiling',
