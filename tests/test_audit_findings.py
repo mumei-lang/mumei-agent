@@ -640,6 +640,29 @@ def test_mutation_evidence_absent_key_is_omitted_from_json_projection() -> None:
     assert "mutation_evidence" not in json.loads(_format_result(result, "json"))
 
 
+def test_directory_json_omits_absent_mutation_key_recursively() -> None:
+    file_result = _finalize(verification_status="unverifiable")
+    directory = AuditDirectoryResult(
+        success=True,
+        source_dir="src",
+        language="python",
+        file_results=[file_result],
+    )
+
+    payload = json.loads(_format_result(directory, "json"))
+
+    assert "mutation_evidence" not in payload
+    assert "mutation_evidence" not in payload["file_results"][0]
+
+    present_file = _finalize(
+        verification_status="unverifiable",
+        spec_health_issues=["surviving mutants [constant:0->1@0]; tested 1, killed 0, unanalyzable 0"],
+    )
+    directory.file_results = [present_file]
+    payload = json.loads(_format_result(directory, "json"))
+    assert payload["file_results"][0]["mutation_evidence"][0]["mutants_tested"] == 1
+
+
 def test_mutation_evidence_handles_none_empty_and_unparsed_tokens() -> None:
     messages = [
         "surviving mutants [none]; tested 3, killed 3, unanalyzable 0",

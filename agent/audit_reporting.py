@@ -945,16 +945,34 @@ def _result_report(result: AuditResult | AuditDirectoryResult) -> str:
         return result.summary
     return result.report
 
+
+
+def _omit_absent_mutation_evidence(value: object) -> object:
+    """Omit the additive mutation key wherever its value is absent.
+
+    ``None`` means no parseable mutation diagnostic, not a measured empty
+    mutation result. The key must therefore disappear recursively in nested
+    directory file results as well as at a single-file audit root.
+    """
+    if isinstance(value, dict):
+        return {
+            key: _omit_absent_mutation_evidence(item)
+            for key, item in value.items()
+            if not (key == "mutation_evidence" and item is None)
+        }
+    if isinstance(value, list):
+        return [_omit_absent_mutation_evidence(item) for item in value]
+    return value
+
+
 def _format_result(result: AuditResult | AuditDirectoryResult, output_format: str) -> str:
     if output_format == "json":
-        payload = asdict(result)
+        payload = _omit_absent_mutation_evidence(asdict(result))
         # specification_quality is additive opt-in evidence (#1501): when the
         # audit ran without --spec-quality-evidence-dir the key must not appear
         # at all, keeping existing audit output byte-compatible.
         if payload.get("specification_quality") is None:
             payload.pop("specification_quality", None)
-        if payload.get("mutation_evidence") is None:
-            payload.pop("mutation_evidence", None)
         if payload.get("extraction_status") is None:
             payload.pop("extraction_status", None)
         if payload.get("extraction_summary") is None:
