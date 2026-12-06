@@ -13645,7 +13645,7 @@ def test_python_mapping_receiver_state_write_classifies_lookup_as_visible_covera
     assert len(issues) == 1
     assert issues[0].handled_pattern == "python_mapping_receiver_state"
     assert issues[0].confidence == "low"
-    assert "dominating write at line 2" in issues[0].message
+    assert "dominating write or exact branch join at line 2" in issues[0].message
     assert "return line 3" in issues[0].message
 
 
@@ -13736,7 +13736,7 @@ def test_python_mapping_receiver_state_foreign_verifier_emits_coverage_row() -> 
     rows = result["coverage_limitations"]
     row = next(row for row in rows if row["pattern"] == "python_mapping_receiver_state")
     assert row["line"] == 3
-    assert "dominating write at line 2" in row["detail"]
+    assert "dominating write or exact branch join at line 2" in row["detail"]
     assert "reclassified as handled-pattern coverage evidence" in row["detail"]
 
 
@@ -13823,3 +13823,55 @@ def test_python_direct_get_default_none_identity_exit_guard_suppresses() -> None
         "    return cache[key]\n"
     )
     assert not [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+
+
+def test_python_mapping_receiver_state_single_write_if_else_join_classifies_lookup() -> None:
+    source = (
+        "def f(cache: dict, key, flag):\n"
+        "    if flag:\n"
+        "        cache[key] = 1\n"
+        "    else:\n"
+        "        cache[key] = 2\n"
+        "    return cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern == "python_mapping_receiver_state"
+    assert issues[0].confidence == "low"
+    assert "dominating write or exact branch join at line 5" in issues[0].message
+
+
+def test_python_mapping_receiver_state_if_else_join_negative_controls() -> None:
+    cases = {
+        "no_else": 'def f(cache: dict, key, flag):\n    if flag:\n        cache[key] = 1\n    return cache[key]\n',
+        "missing_else_write": 'def f(cache: dict, key, flag):\n    if flag:\n        cache[key] = 1\n    else:\n        pass\n    return cache[key]\n',
+        "mismatched_key": 'def f(cache: dict, key, other, flag):\n    if flag:\n        cache[key] = 1\n    else:\n        cache[other] = 2\n    return cache[key]\n',
+        "mismatched_receiver": 'def f(cache: dict, other: dict, key, flag):\n    if flag:\n        cache[key] = 1\n    else:\n        other[key] = 2\n    return cache[key]\n',
+        "extra_branch_statement": 'def f(cache: dict, key, flag):\n    if flag:\n        print(flag)\n        cache[key] = 1\n    else:\n        cache[key] = 2\n    return cache[key]\n',
+        "key_rebound_after_join": 'def f(cache: dict, key, other, flag):\n    if flag:\n        cache[key] = 1\n    else:\n        cache[key] = 2\n    key = other\n    return cache[key]\n',
+        "cache_cleared_after_join": 'def f(cache: dict, key, flag):\n    if flag:\n        cache[key] = 1\n    else:\n        cache[key] = 2\n    cache.clear()\n    return cache[key]\n',
+        "unannotated_receiver": 'def f(cache, key, flag):\n    if flag:\n        cache[key] = 1\n    else:\n        cache[key] = 2\n    return cache[key]\n',
+        "pre_branch_alias": 'def f(cache: dict, key, flag):\n    alias = cache\n    if flag:\n        cache[key] = 1\n    else:\n        cache[key] = 2\n    return cache[key]\n',
+        "call_in_condition": 'def f(cache: dict, key, flag):\n    if bool(flag):\n        cache[key] = 1\n    else:\n        cache[key] = 2\n    return cache[key]\n',
+        "call_in_rhs": 'def f(cache: dict, key, flag, make):\n    if flag:\n        cache[key] = make()\n    else:\n        cache[key] = 2\n    return cache[key]\n',
+        "walrus_in_condition": 'def f(cache: dict, key, flag):\n    if alias := cache:\n        cache[key] = 1\n    else:\n        cache[key] = 2\n    return cache[key]\n',
+    }
+    for name, source in cases.items():
+        issues = [issue for issue in _detect_python_safety_issues(source) if "can index" in issue.message]
+        assert issues, name
+        assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues), name
+
+
+def test_python_mapping_receiver_state_if_else_join_does_not_preserve_prior_facts() -> None:
+    source = (
+        "def f(cache: dict, key, other_key, flag):\n"
+        "    cache[other_key] = 0\n"
+        "    if flag:\n"
+        "        cache[key] = 1\n"
+        "    else:\n"
+        "        cache[key] = 2\n"
+        "    return cache[other_key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[other_key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
