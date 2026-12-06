@@ -7459,6 +7459,13 @@ def _python_receiver_state_pairs(
         for pair in [pair for pair in facts if pair[1] == key]:
             facts.pop(pair, None)
 
+    def remove_aliased_receiver_facts() -> None:
+        # Distinct parameter names may still reference the same dict at runtime.
+        # Until the lattice has distinctness evidence, lossy mutation through
+        # one receiver invalidates the current facts of every known receiver.
+        for receiver in list(known_receivers):
+            remove_receiver(receiver)
+
     def assignment_names(stmt: ast.stmt) -> tuple[list[ast.expr], ast.AST | None]:
         if isinstance(stmt, ast.Assign):
             return list(stmt.targets), stmt.value
@@ -7529,7 +7536,7 @@ def _python_receiver_state_pairs(
                         ):
                             facts[(receiver, key)] = call.lineno
                     elif call.func.attr in {"pop", "popitem", "clear"}:
-                        remove_receiver(receiver)
+                        remove_aliased_receiver_facts()
                 exposed = {
                     canonical_receiver(exposed_node.id)
                     for exposed_node in ast.walk(call)
@@ -7552,6 +7559,7 @@ def _python_receiver_state_pairs(
                     poisoned_receivers.update(exposed)
                     for receiver in exposed:
                         remove_receiver(receiver)
+                    remove_aliased_receiver_facts()
         for node in ast.walk(stmt):
             if not isinstance(node, ast.Name) or not isinstance(node.ctx, ast.Load):
                 continue
@@ -7652,8 +7660,9 @@ def _python_receiver_state_pairs(
                     if receiver in known_receivers:
                         # Equality, not variable identity, decides dictionary key
                         # membership. A delete through any key expression can
-                        # therefore remove an apparently different key fact.
-                        remove_receiver(receiver)
+                        # therefore remove an apparently different key fact, and
+                        # distinct receiver names may still be runtime aliases.
+                        remove_aliased_receiver_facts()
     def return_expression_has_receiver_effect() -> bool:
         for node in ast.walk(ret.value):
             if not isinstance(node, ast.Call):
