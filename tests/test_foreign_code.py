@@ -13364,3 +13364,33 @@ def test_python_bool_return_unassigned_param_keeps_exact_equality() -> None:
 
     atoms = _infer_python_contracts("def identity(flag: bool) -> bool:\n    return flag\n")
     assert atoms[0].ensures == "result == flag"
+
+
+def test_python_string_key_subscript_does_not_emit_integer_bounds() -> None:
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    atoms = _infer_python_contracts(
+        "def lookup(env, key: str):\n"
+        "    return env[key]\n"
+    )
+    assert atoms[0].requires == "true"
+
+
+def test_python_int_index_subscript_keeps_integer_bounds() -> None:
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    atoms = _infer_python_contracts(
+        "def lookup(values, index: int):\n"
+        "    return values[index]\n"
+    )
+    assert atoms[0].requires == "index >= 0 && index < len_values"
+
+
+def test_python_unannotated_index_subscript_keeps_integer_bounds_for_recall() -> None:
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    atoms = _infer_python_contracts(
+        "def lookup(values, index):\n"
+        "    return values[index]\n"
+    )
+    assert atoms[0].requires == "index >= 0 && index < len_values"
