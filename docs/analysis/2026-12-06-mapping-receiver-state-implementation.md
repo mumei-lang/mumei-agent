@@ -24,8 +24,9 @@ only when all conditions hold:
 4. control-flow statements invalidate earlier facts rather than joining them,
    while a later write in the same straight-line suffix can establish a fresh
    dominating fact only when the intervening control-flow body has no lexical
-   receiver capture or deferred receiver use. The exact single-write if/else
-   join remains the sole branch join.
+   receiver capture or deferred receiver use. Exact single-write if/else and
+   try/except joins are admitted only when every branch or handler consists of
+   the same simple receiver/key write and no ``else``/``finally`` effects.
 
 A simple local alias such as `alias = cache` can participate in the same
 lattice when every later use in that straight-line window is a direct
@@ -54,7 +55,8 @@ rows:
 - deletion or lossy mutation after the write;
 - receiver self-capture, same-line alias escape, lambda/generator capture, and
   nested-function receiver capture;
-- branch-created aliases or control-flow boundaries after the write.
+- branch-created aliases or control-flow boundaries after the write;
+- partial exception handlers, mismatched exception writes, or `else`/`finally` effects.
 
 ## Honest boundaries
 
@@ -74,7 +76,9 @@ rows:
   objects, so those shapes remain visible instead of becoming receiver-state
   evidence.
 - Exceptions inside writer operations mean the later lookup is not reached on
-  that path, so they do not invalidate the normal-completion fact. Exception
-  control flow itself remains outside the broader contract model.
+  that path, so they do not invalidate the normal-completion fact. The narrow
+  try/except join applies only when the try body and every handler are exactly
+  the same simple write; generalized exception control flow remains outside the
+  broader contract model.
 - The row never proves value correctness, absence of other mutation defects,
   thread safety, adequacy, or correctness of the audited project.

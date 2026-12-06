@@ -7348,6 +7348,49 @@ def _python_single_write_branch_join_pair(
     return None
 
 
+def _python_single_write_exception_join_pair(
+    stmt: ast.Try,
+    known_receivers: set[str],
+    poisoned_receivers: set[str],
+) -> tuple[tuple[str, str], int] | None:
+    """Key fact joined when ``try`` and every handler are exactly one write.
+
+    Normal completion either means the try write completed, or an exception
+    reached a handler whose sole write completed. Uncaught exceptions and
+    raising handlers do not reach the later lookup. ``else``/``finally`` are
+    rejected because their extra effects are outside this narrow lattice.
+    """
+    if len(stmt.body) != 1 or not stmt.handlers or stmt.orelse or stmt.finalbody:
+        return None
+    if any(isinstance(node, (ast.Call, ast.NamedExpr)) for node in ast.walk(stmt)):
+        return None
+
+    def write_pair(write_stmt: ast.stmt) -> tuple[str, str] | None:
+        if not isinstance(write_stmt, ast.Assign) or len(write_stmt.targets) != 1:
+            return None
+        target = write_stmt.targets[0]
+        if not isinstance(target, ast.Subscript) or isinstance(target.slice, ast.Slice):
+            return None
+        receiver = _python_simple_name(target.value)
+        key = _python_simple_name(target.slice)
+        if (
+            not receiver
+            or not key
+            or receiver not in known_receivers
+            or receiver in poisoned_receivers
+        ):
+            return None
+        return receiver, key
+
+    try_pair = write_pair(stmt.body[0])
+    if try_pair is None:
+        return None
+    for handler in stmt.handlers:
+        if len(handler.body) != 1 or write_pair(handler.body[0]) != try_pair:
+            return None
+    return try_pair, stmt.end_lineno or stmt.lineno
+
+
 def _python_receiver_state_pairs(
     func: ast.FunctionDef,
     ret: ast.Return,
@@ -7493,9 +7536,9 @@ def _python_receiver_state_pairs(
             ),
         ):
             # Pre-control-flow writes are invalidated because the condition and
-            # branch bodies may contain opaque effects. The only join currently
-            # admitted is the exact single-write if/else lattice point above;
-            # exception and partial-branch joins remain unknown.
+            # branch bodies may contain opaque effects. The only joins currently
+            # admitted are exact single-write if/else and try/except lattice
+            # points; partial-branch and generalized exception joins remain unknown.
             facts.clear()
             for node in ast.walk(stmt):
                 if not isinstance(node, ast.Name) or not isinstance(node.ctx, ast.Load):
@@ -7506,11 +7549,12 @@ def _python_receiver_state_pairs(
             for aliased_receiver in set(alias_targets.values()):
                 poison_receiver(aliased_receiver)
             alias_targets.clear()
-            join = (
-                _python_single_write_branch_join_pair(stmt, known_receivers, poisoned_receivers)
-                if isinstance(stmt, ast.If)
-                else None
-            )
+            if isinstance(stmt, ast.If):
+                join = _python_single_write_branch_join_pair(stmt, known_receivers, poisoned_receivers)
+            elif isinstance(stmt, ast.Try):
+                join = _python_single_write_exception_join_pair(stmt, known_receivers, poisoned_receivers)
+            else:
+                join = None
             if join is not None:
                 pair, line = join
                 facts[pair] = line
