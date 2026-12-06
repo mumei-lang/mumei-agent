@@ -3609,6 +3609,7 @@ def test_audit_implication_transformation_tracks_leading_underscore_function(tmp
     spec = _forge_spec()
     atoms = cast(list[dict[str, object]], spec["atoms"])
     atoms[0]["name"] = "_calc"
+    atoms[0]["requires"] = "balance == amount ==> amount >= 0"
     atoms[0]["ensures"] = "balance == amount ==> result >= 0"
     extractor = MagicMock()
     extractor.extract_from_file.return_value = CodeToSpecResult(

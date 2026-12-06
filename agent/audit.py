@@ -781,8 +781,9 @@ class AuditPipeline:
             for extraction_row in [*spec_extraction_gaps, *spec_extraction_transformations]:
                 atom_name = str(extraction_row.get("atom", ""))
                 raw_atom_name = str(extraction_row.get("source_atom") or atom_name)
-                if function_verification.get(raw_atom_name) == "verified":
-                    function_verification[raw_atom_name] = "unverifiable"
+                if raw_atom_name in function_verification:
+                    if function_verification[raw_atom_name] == "verified":
+                        function_verification[raw_atom_name] = "unverifiable"
                     continue
                 normalized_atom_name = _safe_identifier(raw_atom_name)
                 for function_name, status in list(function_verification.items()):
