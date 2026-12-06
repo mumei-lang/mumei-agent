@@ -14738,3 +14738,32 @@ def test_python_annotated_dynamic_sql_alias_reports_injection() -> None:
 def test_python_annotated_static_sql_reassignment_clears_alias() -> None:
     source = "def f(conn, user):\n    query = 'SELECT * FROM users WHERE name = ' + user\n    query: str = 'SELECT * FROM users'\n    conn.execute(query)\n"
     assert _sql_injection_issues(source) == []
+
+
+def test_python_sql_execute_in_assignment_rhs_uses_previous_binding() -> None:
+    source = "def f(conn, user):\n    query = 'SELECT * FROM users WHERE name = ' + user\n    query = conn.execute(query).fetchone()\n"
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["f"]
+
+
+def test_python_same_named_methods_have_distinct_sql_alias_state() -> None:
+    source = (
+        "class A:\n"
+        "    def run(self, conn, user):\n"
+        "        query: str = 'SELECT * FROM users WHERE name = ' + user\n"
+        "class B:\n"
+        "    def run(self, conn, query):\n"
+        "        conn.execute(query)\n"
+    )
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_else_branch_does_not_inherit_if_branch_sql_assignment() -> None:
+    source = (
+        "def f(conn, user, cond):\n"
+        "    query = 'SELECT * FROM users'\n"
+        "    if cond:\n"
+        "        query: str = 'SELECT * FROM users WHERE name = ' + user\n"
+        "    else:\n"
+        "        conn.execute(query)\n"
+    )
+    assert _sql_injection_issues(source) == []

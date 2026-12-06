@@ -3499,36 +3499,58 @@ def _python_sql_injection_issues(source: str) -> list[ForeignSafetyIssue]:
     def dynamic_sql_expression(node: ast.AST) -> bool:
         return bool(sql_keyword.search(static_sql_text(node))) and expression_is_dynamic(node)
 
-    assignments: dict[tuple[str, str], list[bool]] = {}
     issues: list[ForeignSafetyIssue] = []
-    function_stack: list[str] = []
-
-    def record_assignment(target: ast.AST, value: ast.AST) -> None:
-        if not function_stack or not isinstance(target, ast.Name):
-            return
-        key = (function_stack[-1], target.id)
-        assignments.setdefault(key, []).append(dynamic_sql_expression(value))
+    function_stack: list[tuple[str, int]] = []
 
     class SqlConstructionVisitor(ast.NodeVisitor):
+        def __init__(self) -> None:
+            self.state: dict[tuple[int, str], bool] = {}
+
+        def record_assignment(self, target: ast.AST, value: ast.AST) -> None:
+            if not function_stack or not isinstance(target, ast.Name):
+                return
+            _name, scope = function_stack[-1]
+            self.state[(scope, target.id)] = dynamic_sql_expression(value)
+
         def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-            function_stack.append(node.name)
+            function_stack.append((node.name, id(node)))
             self.generic_visit(node)
             function_stack.pop()
 
         def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-            function_stack.append(node.name)
+            function_stack.append((node.name, id(node)))
             self.generic_visit(node)
             function_stack.pop()
 
         def visit_Assign(self, node: ast.Assign) -> None:
+            self.visit(node.value)
             if len(node.targets) == 1:
-                record_assignment(node.targets[0], node.value)
-            self.generic_visit(node)
+                self.record_assignment(node.targets[0], node.value)
+            for target in node.targets:
+                self.visit(target)
 
         def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
             if node.value is not None:
-                record_assignment(node.target, node.value)
-            self.generic_visit(node)
+                self.visit(node.value)
+                self.record_assignment(node.target, node.value)
+            self.visit(node.target)
+            self.visit(node.annotation)
+
+        def visit_If(self, node: ast.If) -> None:
+            self.visit(node.test)
+            before = dict(self.state)
+            self.state = dict(before)
+            for statement in node.body:
+                self.visit(statement)
+            body_state = dict(self.state)
+            self.state = dict(before)
+            for statement in node.orelse:
+                self.visit(statement)
+            else_state = dict(self.state)
+            self.state = {
+                key: body_state.get(key, False) or else_state.get(key, False)
+                for key in body_state.keys() | else_state.keys()
+            }
 
         def visit_Call(self, node: ast.Call) -> None:
             if (
@@ -3537,12 +3559,11 @@ def _python_sql_injection_issues(source: str) -> list[ForeignSafetyIssue]:
                 and isinstance(node.func, ast.Attribute)
                 and node.func.attr in execute_methods
             ):
-                function_name = function_stack[-1]
+                function_name, scope = function_stack[-1]
                 query = node.args[0]
                 dynamic = dynamic_sql_expression(query)
                 if not dynamic and isinstance(query, ast.Name):
-                    history = assignments.get((function_name, query.id), [])
-                    dynamic = bool(history and history[-1])
+                    dynamic = self.state.get((scope, query.id), False)
                 if dynamic:
                     issues.append(
                         ForeignSafetyIssue(
