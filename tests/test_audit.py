@@ -7002,3 +7002,62 @@ def test_lane_c_style_garbled_clause_transform_preserves_normal_clauses() -> Non
     assert len(gaps) == 1
     assert gaps[0]["operators"] == ["==>"]
     assert gaps[0]["action"] == "clause_not_extracted"
+
+
+def test_directory_audit_propagates_lane_c_partial_extraction_to_machine_artifact(tmp_path: Path) -> None:
+    """Synthetic multi-file Lane C shape reaches directory extraction metadata."""
+    good = tmp_path / "good.rs"
+    partial = tmp_path / "partial.rs"
+    good.write_text("// synthetic good fixture\n", encoding="utf-8")
+    partial.write_text("// synthetic garbled fixture\n", encoding="utf-8")
+
+    def extraction_for(path: Path, *_args, **_kwargs) -> CodeToSpecResult:
+        spec = copy.deepcopy(_forge_spec())
+        if path == partial:
+            atoms = cast(list[dict[str, object]], spec["atoms"])
+            atoms[0]["ensures"] = "balance ==> result >= 0"
+        return CodeToSpecResult(
+            success=True,
+            natural_language_spec="synthetic Lane C multi-file fixture",
+            forge_task_spec=spec,
+            detected_language="rust",
+        )
+
+    extractor = MagicMock()
+    extractor.extract_from_file.side_effect = extraction_for
+    foreign_verifier = MagicMock()
+    foreign_verifier.verify.return_value = {
+        "success": True,
+        "specs": [{"function_name": "withdraw"}],
+        "verification": {"success": True, "report": {"status": "satisfiable", "diagnostics": []}},
+    }
+    mumei = MagicMock()
+    mumei.verify.side_effect = _healthy_verify
+    pipeline = AuditPipeline(
+        AgentConfig(api_key="test"),
+        code_to_spec_extractor=extractor,
+        foreign_code_verifier=foreign_verifier,
+        cross_validator=MagicMock(),
+        mumei_client=mumei,
+    )
+
+    result = pipeline.audit_directory(tmp_path, "rust")
+
+    assert result.extraction_summary is not None
+    assert result.extraction_summary["status"] == "partial"
+    assert result.extraction_summary["full_files"] == [str(good)]
+    assert result.extraction_summary["partial_files"] == [str(partial)]
+    assert result.extraction_summary["failed_count"] == 0
+    file_results = {row.source_file: row for row in result.file_results}
+    assert file_results[str(good)].extraction_status == "full"
+    assert file_results[str(good)].spec_extraction_gaps == []
+    assert file_results[str(partial)].extraction_status == "partial"
+    assert len(file_results[str(partial)].spec_extraction_gaps) == 1
+    assert file_results[str(partial)].spec_extraction_gaps[0]["operators"] == ["==>"]
+
+    payload = json.loads(_format_result(result, "json"))
+    assert payload["extraction_summary"]["status"] == "partial"
+    file_payloads = {row["source_file"]: row for row in payload["file_results"]}
+    assert file_payloads[str(good)]["extraction_status"] == "full"
+    assert file_payloads[str(partial)]["extraction_status"] == "partial"
+    assert file_payloads[str(partial)]["spec_extraction_gaps"][0]["action"] == "clause_not_extracted"
