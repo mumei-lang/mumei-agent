@@ -56,7 +56,7 @@ rows:
 - receiver self-capture, same-line alias escape, lambda/generator capture, and
   nested-function receiver capture;
 - branch-created aliases or control-flow boundaries after the write;
-- partial exception handlers, mismatched exception writes, or `else`/`finally` effects.
+- partial or named exception handlers, mismatched exception writes, or `else`/`finally` effects.
 
 ## Honest boundaries
 
@@ -77,8 +77,8 @@ rows:
   evidence.
 - Exceptions inside writer operations mean the later lookup is not reached on
   that path, so they do not invalidate the normal-completion fact. The narrow
-  try/except join applies only when the try body and every handler are exactly
-  the same simple write; generalized exception control flow remains outside the
-  broader contract model.
+  try/except join applies only when the try body and every unnamed handler are
+  exactly the same simple write; generalized exception control flow and handler
+  binding deletion remain outside the broader contract model.
 - The row never proves value correctness, absence of other mutation defects,
   thread safety, adequacy, or correctness of the audited project.

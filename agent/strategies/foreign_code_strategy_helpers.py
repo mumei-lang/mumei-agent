@@ -7362,6 +7362,11 @@ def _python_single_write_exception_join_pair(
     """
     if len(stmt.body) != 1 or not stmt.handlers or stmt.orelse or stmt.finalbody:
         return None
+    if any(handler.name is not None for handler in stmt.handlers):
+        # `except ... as name` deletes that local binding when the handler
+        # finishes. The lattice does not model binding deletion inside the
+        # handler boundary, so named handlers remain unknown.
+        return None
     if any(isinstance(node, (ast.Call, ast.NamedExpr)) for node in ast.walk(stmt)):
         return None
 

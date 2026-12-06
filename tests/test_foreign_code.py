@@ -13954,6 +13954,8 @@ def test_python_mapping_receiver_state_try_except_join_negative_controls() -> No
         "else_rejected": 'def f(cache: dict, key):\n    try:\n        cache[key] = 1\n    except Exception:\n        cache[key] = 2\n    else:\n        pass\n    return cache[key]\n',
         "call_in_rhs": 'def f(cache: dict, key, make):\n    try:\n        cache[key] = make()\n    except Exception:\n        cache[key] = 2\n    return cache[key]\n',
         "one_handler_misses_write": 'def f(cache: dict, key, exc):\n    try:\n        cache[key] = 1\n    except KeyError:\n        cache[key] = 2\n    except Exception:\n        pass\n    return cache[key]\n',
+        "handler_binds_key": 'def f(cache: dict, key):\n    try:\n        cache[key] = 1\n    except Exception as key:\n        cache[key] = 2\n    return cache[key]\n',
+        "handler_binds_receiver": 'def f(cache: dict, key):\n    try:\n        cache[key] = 1\n    except Exception as cache:\n        cache[key] = 2\n    return cache[key]\n',
         "unannotated_receiver": 'def f(cache, key):\n    try:\n        cache[key] = 1\n    except Exception:\n        cache[key] = 2\n    return cache[key]\n',
     }
     for name, source in cases.items():
