@@ -14818,3 +14818,21 @@ def test_go_same_named_methods_are_checked_independently() -> None:
     assert len(issues) == 2
     assert {i.function_name for i in issues} == {"digest"}
     assert any("SHA1" in i.message for i in issues)
+
+
+def test_typescript_tsx_component_hash_call_is_reported() -> None:
+    source = 'import { createHash } from "node:crypto";\nexport function Badge(props: { value: string }) {\n  const digest = createHash("md5").update(props.value).digest("hex");\n  return <span>{digest}</span>;\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["Badge"]
+
+
+def test_typescript_multiple_arrows_in_one_declaration_are_attributed_separately() -> None:
+    source = 'import { createHash } from "node:crypto";\nconst first = () => 1, second = () => createHash("md5").digest("hex");\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["second"]
+
+
+def test_typescript_same_named_methods_are_reported_independently() -> None:
+    source = 'import { createHash } from "node:crypto";\nclass A { digest() { return createHash("md5").digest("hex"); } }\nclass B { digest() { return createHash("sha1").digest("hex"); } }\n'
+    issues = [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message]
+    assert len(issues) == 2
+    assert any("MD5" in i.message for i in issues)
+    assert any("SHA1" in i.message for i in issues)

@@ -3698,13 +3698,8 @@ def _typescript_weak_hash_issues_fallback(source: str) -> list[ForeignSafetyIssu
 
 
 def _typescript_weak_hash_issues_tree_sitter(source: str) -> list[ForeignSafetyIssue] | None:
-    parser = tree_sitter_extract._get_parser("typescript")
-    if parser is None:
-        return None
-    source_bytes = source.encode()
-    try:
-        tree = parser.parse(source_bytes)
-    except Exception:
+    tree, source_bytes = tree_sitter_extract.parse(source, "typescript")
+    if tree is None or source_bytes is None:
         return None
 
     def text(node) -> str:
@@ -3733,17 +3728,29 @@ def _typescript_weak_hash_issues_tree_sitter(source: str) -> list[ForeignSafetyI
     if not imported:
         return []
 
-    functions = tree_sitter_extract.extract_functions(source, "typescript", _safe_identifier) or []
-
-    def containing_function(call_node) -> str | None:
-        containing = [
-            function
-            for function in functions
-            if function.start_byte <= call_node.start_byte <= function.end_byte
-        ]
-        if not containing:
-            return None
-        return min(containing, key=lambda function: function.end_byte - function.start_byte).name
+    def containing_function(call_node) -> tuple[str, int] | None:
+        current = call_node.parent
+        while current is not None:
+            if current.type in {
+                "arrow_function",
+                "function",
+                "function_declaration",
+                "function_expression",
+                "generator_function",
+                "generator_function_declaration",
+                "method_definition",
+            }:
+                name_node = current.child_by_field_name("name")
+                if name_node is not None:
+                    return text(name_node), current.start_byte
+                parent = current.parent
+                if current.type == "arrow_function" and parent is not None and parent.type == "variable_declarator":
+                    declarator_name = parent.child_by_field_name("name")
+                    if declarator_name is not None:
+                        return text(declarator_name), current.start_byte
+                return None
+            current = current.parent
+        return None
 
     def nearest_lexical_scope(node):
         current = node
@@ -3773,7 +3780,7 @@ def _typescript_weak_hash_issues_tree_sitter(source: str) -> list[ForeignSafetyI
                 declarations.append(node)
 
     issues: list[ForeignSafetyIssue] = []
-    reported: set[str] = set()
+    reported: set[tuple[str, int]] = set()
     for node in walk(tree.root_node):
         if node.type != "call_expression":
             continue
@@ -3803,10 +3810,11 @@ def _typescript_weak_hash_issues_tree_sitter(source: str) -> list[ForeignSafetyI
                 break
         if shadowed:
             continue
-        function_name = containing_function(node)
-        if function_name is None or function_name in reported:
+        containing = containing_function(node)
+        if containing is None or containing in reported:
             continue
-        reported.add(function_name)
+        function_name, _function_start = containing
+        reported.add(containing)
         issues.append(
             ForeignSafetyIssue(
                 function_name=function_name,
