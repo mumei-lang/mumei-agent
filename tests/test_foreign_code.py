@@ -52,6 +52,90 @@ def test_extract_python_function_contracts_from_ast_docstrings() -> None:
     assert specs[1].postconditions == ["result == (x > 0)"]
 
 
+def test_extract_python_skips_type_checking_only_functions() -> None:
+    source = (
+        "import typing\n"
+        "if typing.TYPE_CHECKING:\n"
+        "    from typing import Protocol\n"
+        "    class BaseHTTPConnection(Protocol):\n"
+        "        def connect(self) -> None:\n"
+        "            return None\n"
+        "        def is_closed(self) -> bool:\n"
+        "            return True\n"
+        "else:\n"
+        "    def runtime_else():\n"
+        "        return 2\n"
+        "def runtime():\n"
+        "    return 3\n"
+    )
+
+    specs = ForeignCodeExtractor().extract_python(source)
+
+    assert sorted(spec.function_name for spec in specs) == ["runtime", "runtime_else"]
+
+
+def test_extract_python_type_checking_only_module_has_no_specs() -> None:
+    source = (
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n"
+        "    class ProtocolLike:\n"
+        "        def connect(self):\n"
+        "            return None\n"
+    )
+
+    assert ForeignCodeExtractor().extract_python(source) == []
+
+
+def test_type_checking_boolean_or_runtime_branch_not_skipped() -> None:
+    source = (
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING or DEBUG:\n"
+        "    def sometimes_runtime():\n"
+        "        return 1\n"
+    )
+
+    assert [spec.function_name for spec in ForeignCodeExtractor().extract_python(source)] == ["sometimes_runtime"]
+
+
+def test_type_checking_else_branch_is_runtime() -> None:
+    source = (
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n"
+        "    def typing_only():\n"
+        "        return 1\n"
+        "else:\n"
+        "    def runtime_impl():\n"
+        "        return 2\n"
+    )
+
+    assert [spec.function_name for spec in ForeignCodeExtractor().extract_python(source)] == ["runtime_impl"]
+
+
+def test_source_has_function_declarations_ignores_type_checking_only_python() -> None:
+    source = (
+        "import typing\n"
+        "if typing.TYPE_CHECKING:\n"
+        "    class ProtocolLike:\n"
+        "        def connect(self):\n"
+        "            return None\n"
+    )
+
+    assert _source_has_function_declarations(source, "python") is False
+
+
+def test_source_has_function_declarations_keeps_runtime_sibling() -> None:
+    source = (
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n"
+        "    def typing_only():\n"
+        "        return 1\n"
+        "def runtime():\n"
+        "    return 2\n"
+    )
+
+    assert _source_has_function_declarations(source, "python") is True
+
+
 def test_extract_typescript_function_contracts_from_jsdoc() -> None:
     source = (FIXTURES / "sample_typescript.ts").read_text(encoding="utf-8")
 

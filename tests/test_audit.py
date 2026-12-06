@@ -2006,6 +2006,89 @@ def test_audit_pipeline_handles_spec_extraction_failure(tmp_path: Path) -> None:
     cross_validator.validate_spec_vs_impl.assert_not_called()
 
 
+def test_audit_type_checking_only_module_is_coverage_limitation_not_extraction_failure(tmp_path: Path) -> None:
+    source = tmp_path / "_base_connection.py"
+    source.write_text(
+        "import typing\n"
+        "if typing.TYPE_CHECKING:\n"
+        "    class BaseHTTPConnection:\n"
+        "        def connect(self):\n"
+        "            return None\n",
+        encoding="utf-8",
+    )
+    extractor = MagicMock()
+    extractor.extract_from_file.return_value = CodeToSpecResult(
+        success=True,
+        natural_language_spec="typing-only protocol declarations",
+        forge_task_spec={"atoms": []},
+        detected_language="python",
+    )
+    foreign_verifier = MagicMock()
+    foreign_verifier.verify.return_value = {
+        "success": True,
+        "verification": {"success": True, "report": {"status": "verified"}},
+        "errors": [],
+        "warnings": ["No function signatures were extracted; source contains no function declarations."],
+        "coverage_limitations": [],
+    }
+
+    result = AuditPipeline(
+        AgentConfig(api_key="test"),
+        code_to_spec_extractor=extractor,
+        foreign_code_verifier=foreign_verifier,
+        cross_validator=MagicMock(),
+        mumei_client=MagicMock(),
+    ).audit_file(source, "python")
+
+    assert result.errors == []
+    assert len(result.coverage_limitations) == 1
+    row = result.coverage_limitations[0]
+    assert row["pattern"] == "python_type_checking_only_imports"
+    assert row["classification"] == "coverage_limitation"
+    assert "no runtime function implementations" in row["detail"]
+    from agent.audit_findings import _coverage_row_valid, build_file_findings
+    from agent.audit_sarif import audit_exit_code
+
+    assert _coverage_row_valid(row)
+    assert audit_exit_code(result) == 0
+    findings = build_file_findings(result)
+    coverage = [finding for finding in findings if finding.get("category") == "coverage"]
+    assert len(coverage) == 1
+    assert coverage[0]["severity"] == "info"
+
+
+def test_audit_runtime_module_without_atoms_still_extraction_failure(tmp_path: Path) -> None:
+    source = tmp_path / "runtime_module.py"
+    source.write_text("def runtime():\n    return 1\n", encoding="utf-8")
+    extractor = MagicMock()
+    extractor.extract_from_file.return_value = CodeToSpecResult(
+        success=True,
+        natural_language_spec="runtime function",
+        forge_task_spec={"atoms": []},
+        detected_language="python",
+    )
+    foreign_verifier = MagicMock()
+    foreign_verifier.verify.return_value = {
+        "success": True,
+        "verification": {"success": True, "report": {"status": "verified"}},
+        "errors": [],
+        "warnings": [],
+        "coverage_limitations": [],
+    }
+
+    result = AuditPipeline(
+        AgentConfig(api_key="test"),
+        code_to_spec_extractor=extractor,
+        foreign_code_verifier=foreign_verifier,
+        cross_validator=MagicMock(),
+        mumei_client=MagicMock(),
+    ).audit_file(source, "python")
+
+    assert "No Mumei atoms were generated from the extracted forge task spec." in result.errors
+    assert result.coverage_limitations == []
+    assert result.success is False
+
+
 def test_audit_pipeline_marks_rate_limited_extraction_failure(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
     source.write_text("def withdraw(x: int) -> int:\n    return x\n", encoding="utf-8")
