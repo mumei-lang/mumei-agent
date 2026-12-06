@@ -3563,7 +3563,7 @@ def test_audit_canonical_implication_surface_is_recovered_with_machine_readable_
     source.write_text("def calc(offset, length):\n    return 0\n", encoding="utf-8")
     spec = _forge_spec()
     atoms = cast(list[dict[str, object]], spec["atoms"])
-    atoms[0]["ensures"] = "overflow == true ==> result >= 0"
+    atoms[0]["ensures"] = "balance == amount ==> result >= 0"
     extractor = MagicMock()
     extractor.extract_from_file.return_value = CodeToSpecResult(
         success=True,
@@ -3605,12 +3605,12 @@ def test_audit_canonical_implication_surface_is_recovered_with_machine_readable_
 def test_canonical_implication_normalization_requires_boolean_shaped_segments() -> None:
     spec = _forge_spec()
     atoms = cast(list[dict[str, object]], spec["atoms"])
-    atoms[0]["ensures"] = "overflow == true ==> result >= 0"
+    atoms[0]["ensures"] = "balance == amount ==> result >= 0"
 
     transformed, gaps, transformations = _extract_garbled_operator_clauses(spec)
 
     transformed_atoms = cast(list[dict[str, object]], transformed["atoms"])
-    assert transformed_atoms[0]["ensures"] == "overflow == true => result >= 0"
+    assert transformed_atoms[0]["ensures"] == "balance == amount => result >= 0"
     assert gaps == []
     assert len(transformations) == 1
 
