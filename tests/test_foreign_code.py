@@ -10981,7 +10981,7 @@ def test_python_index_guard_negative_controls_remain_visible() -> None:
         "reassigned_container": 'def f(items, i):\n    if i < 0 or i >= len(items):\n        raise IndexError()\n    items = []\n    return items[i]\n',
         "nested_negative_exit_not_dominating": 'def f(mapping, key, cond):\n    if cond:\n        if key not in mapping:\n            return None\n    return mapping[key]\n',
         "non_exiting_bounds_guard": 'def f(items, i):\n    if i < 0 or i >= len(items):\n        print("bad")\n    return items[i]\n',
-        "try_except_not_suppressed": 'def f(items, i):\n    try:\n        return items[i]\n    except IndexError:\n        return None\n',
+        "try_except_unrelated_exception_not_suppressed": 'def f(items, i):\n    try:\n        return items[i]\n    except TypeError:\n        return None\n',
         "positive_reassignment_inside_guard": 'def f(mapping, key, other):\n    if key in mapping:\n        key = other\n        return mapping[key]\n    return None\n',
         "non_immediate_attribute_shape_not_normalized": 'def f(self, key):\n    if key in self.mapping:\n        pass\n        return self.mapping[key]\n    return None\n',
         "tuple_reassignment_inside_guard": 'def f(mapping, key, other):\n    if key in mapping:\n        key, _ = other, None\n        return mapping[key]\n    return None\n',
@@ -11679,9 +11679,7 @@ def test_python_populate_loop_in_body_still_suppresses() -> None:
     assert not any("cache" in str(getattr(issue, "message", "")) for issue in issues)
 
 
-def test_python_eafp_try_except_still_flags() -> None:
-    # EAFP transforms the missing-key crash into another exception rather than
-    # eliminating it, so it is intentionally not suppressed.
+def test_python_eafp_try_except_reclassifies_index_noise() -> None:
     source = (
         "def f(env, key):\n"
         "    try:\n"
@@ -11689,8 +11687,126 @@ def test_python_eafp_try_except_still_flags() -> None:
         "    except KeyError:\n"
         "        raise ValueError(key)\n"
     )
-    issues = _detect_python_safety_issues(source)
-    assert any("env" in str(getattr(issue, "message", "")) for issue in issues)
+    issues = [issue for issue in _detect_python_safety_issues(source) if "env" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern == "python_eafp_exception_flow"
+    assert issues[0].confidence == "low"
+    assert issues[0].line == 3
+
+
+def test_python_eafp_handler_matrix() -> None:
+    handled = {
+        "tuple": "except (KeyError, IndexError):",
+        "attribute": "except builtins.KeyError:",
+        "index": "except IndexError:",
+        "attribute_error": "except AttributeError:",
+    }
+    for name, handler in handled.items():
+        source = (
+            "def f(env, key):\n"
+            "    try:\n"
+            "        return env[key]\n"
+            f"    {handler}\n"
+            "        return None\n"
+        )
+        issues = [issue for issue in _detect_python_safety_issues(source) if "env" in issue.message]
+        assert len(issues) == 1, name
+        assert issues[0].handled_pattern == "python_eafp_exception_flow", name
+
+
+def test_python_eafp_unprotected_regions_remain_defects() -> None:
+    cases = {
+        "else": "def f(env, key):\n    try:\n        pass\n    except KeyError:\n        pass\n    else:\n        return env[key]\n",
+        "finally": "def f(env, key):\n    try:\n        pass\n    except KeyError:\n        pass\n    finally:\n        return env[key]\n",
+        "handler": "def f(env, key):\n    try:\n        pass\n    except KeyError:\n        return env[key]\n",
+        "wrong_exception": "def f(env, key):\n    try:\n        return env[key]\n    except TypeError:\n        return None\n",
+        "nested_function": "def f(env, key):\n    try:\n        def inner():\n            return env[key]\n    except KeyError:\n        pass\n    return inner()\n",
+    }
+    for name, source in cases.items():
+        issues = [issue for issue in _detect_python_safety_issues(source) if "env" in issue.message]
+        assert issues, name
+        assert all(issue.handled_pattern is None for issue in issues), name
+
+
+def test_python_eafp_non_index_issue_not_reclassified() -> None:
+    source = (
+        "def f(x, y):\n"
+        "    try:\n"
+        "        return x / y\n"
+        "    except IndexError:\n"
+        "        return 0\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "divide" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern is None
+
+
+def test_python_eafp_split_result_reclassified() -> None:
+    source = (
+        "def name_from_string(s):\n"
+        "    try:\n"
+        "        return s.split(' ')[3]\n"
+        "    except IndexError:\n"
+        "        raise ValueError('Malformed timezone string.')\n"
+    )
+    issues = _python_split_index_issues(source)
+    assert len(issues) == 1
+    assert issues[0].handled_pattern == "python_eafp_exception_flow"
+    assert issues[0].confidence == "low"
+
+
+def test_python_eafp_split_mixed_unhandled_use_remains_defect() -> None:
+    source = (
+        "def f(s):\n"
+        "    try:\n"
+        "        first = s.split('/')[1]\n"
+        "    except IndexError:\n"
+        "        first = ''\n"
+        "    return s.split('/')[2]\n"
+    )
+    issues = _python_split_index_issues(source)
+    assert len(issues) == 1
+    assert issues[0].handled_pattern is None
+    assert issues[0].confidence == "medium"
+
+
+def test_foreign_verifier_eafp_noise_is_report_only_coverage_row() -> None:
+    source = (
+        "def _lookup_environment(environment, key):\n"
+        "    try:\n"
+        "        return environment[key]\n"
+        "    except KeyError:\n"
+        "        raise ValueError(key)\n"
+    )
+    mumei = MagicMock()
+    mumei.verify.return_value = {"success": True, "report": {"status": "verified"}, "stdout": "{}", "stderr": ""}
+    result = ForeignCodeVerifier(mumei_client=mumei).verify(source, "python")
+    assert result["success"] is True
+    assert result["errors"] == []
+    rows = result["coverage_limitations"]
+    assert len(rows) == 1
+    assert rows[0]["pattern"] == "python_eafp_exception_flow"
+    assert rows[0]["line"] == 3
+    assert "reclassified as handled-pattern coverage evidence" in rows[0]["detail"]
+    from agent.audit_findings import _coverage_row_valid
+
+    assert _coverage_row_valid(rows[0])
+
+
+def test_foreign_verifier_eafp_wrong_exception_stays_defect() -> None:
+    source = (
+        "def f(environment, key):\n"
+        "    try:\n"
+        "        return environment[key]\n"
+        "    except TypeError:\n"
+        "        return None\n"
+    )
+    mumei = MagicMock()
+    mumei.verify.return_value = {"success": True, "report": {"status": "verified"}, "stdout": "{}", "stderr": ""}
+    result = ForeignCodeVerifier(mumei_client=mumei).verify(source, "python")
+    assert result["success"] is False
+    assert any("without a bounds contract" in error for error in result["errors"])
+    assert result["coverage_limitations"] == []
 
 
 def test_python_populate_container_base_rebinding_still_flags() -> None:

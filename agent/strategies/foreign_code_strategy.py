@@ -13,6 +13,7 @@ from typing import Iterable
 import z3
 
 from agent import tree_sitter_extract
+from agent.adoption_edge_patterns import coverage_row
 from agent.cross_validation import (
     _dedupe_strings,
     _infer_foreign_source_line_map,
@@ -678,6 +679,25 @@ def _source_has_function_declarations(source: str, language: str) -> bool | None
     return None
 
 
+def _handled_pattern_coverage_rows(safety_issues: list[ForeignSafetyIssue]) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for issue in safety_issues:
+        if issue.handled_pattern is None:
+            continue
+        observed = issue.message.split(" (Z3 counterexample", 1)[0]
+        rows.append(
+            coverage_row(
+                issue.handled_pattern,
+                line=issue.line or None,
+                detail=(
+                    f"{observed} — inside a try/except KeyError/IndexError/AttributeError EAFP region; "
+                    "reclassified as handled-pattern coverage evidence rather than a defect finding"
+                ),
+            )
+        )
+    return rows
+
+
 class ForeignCodeVerifier:
     """Verify extracted foreign-code atoms with ``mumei verify --json``."""
 
@@ -706,6 +726,7 @@ class ForeignCodeVerifier:
                 "verification": {"success": True, "report": {"status": "verified"}},
                 "errors": [],
                 "warnings": ["Go test-helper file skipped from foreign-code verification."],
+                "coverage_limitations": [],
                 **_first_counterexample_payload([]),
             }
         specs = self.extractor.extract(source_code, normalized_language)
@@ -713,6 +734,10 @@ class ForeignCodeVerifier:
             _detect_safety_issues(source_code, normalized_language, source_file=source_file),
             specs,
         )
+        active_safety_issues = [
+            issue for issue in safety_issues if issue.handled_pattern is None
+        ]
+        handled_coverage_rows = _handled_pattern_coverage_rows(safety_issues)
         # V1-B-2: language-pattern advisories ride the warnings channel —
         # they are heuristics, not contract violations, so they never gate
         # `success` or land in `errors`.
@@ -728,7 +753,7 @@ class ForeignCodeVerifier:
             has_functions = _source_has_function_declarations(
                 source_code, normalized_language
             )
-            if has_functions is False and not safety_issues:
+            if has_functions is False and not active_safety_issues:
                 return {
                     "success": True,
                     "language": normalized_language,
@@ -742,6 +767,7 @@ class ForeignCodeVerifier:
                         "No function signatures were extracted; source contains no function declarations.",
                         *pattern_warnings,
                     ],
+                    "coverage_limitations": handled_coverage_rows,
                     **_first_counterexample_payload([]),
                 }
             # Extraction failure stays fail-closed when the source plausibly
@@ -762,10 +788,11 @@ class ForeignCodeVerifier:
                 "verification": None,
                 "errors": [
                     *extraction_errors,
-                    *[issue.message for issue in safety_issues],
+                    *[issue.message for issue in active_safety_issues],
                 ],
                 "warnings": pattern_warnings,
-                **_first_counterexample_payload(safety_issues),
+                "coverage_limitations": handled_coverage_rows,
+                **_first_counterexample_payload(active_safety_issues),
             }
 
         with tempfile.TemporaryDirectory(prefix="mumei-foreign-code-") as tmp:
@@ -777,14 +804,14 @@ class ForeignCodeVerifier:
                 report_dir=str(report_dir),
             )
 
-        errors = [issue.message for issue in safety_issues]
+        errors = [issue.message for issue in active_safety_issues]
         # A `trusted` / `satisfiable_with_skips` verify with no failed atoms and
         # no counterexample is inconclusive (an accepted proof hole), not an
         # actual code-safety failure, so it must not add "mumei verify failed".
         if not verification.get("success") and not _is_inconclusive_verify(verification):
             errors.append("mumei verify failed")
         return {
-            "success": bool(verification.get("success")) and not safety_issues,
+            "success": bool(verification.get("success")) and not active_safety_issues,
             "language": normalized_language,
             "specs": [asdict(spec) for spec in specs],
             "atoms": atoms,
@@ -793,7 +820,8 @@ class ForeignCodeVerifier:
             "verification": verification,
             "errors": errors,
             "warnings": pattern_warnings,
-            **_first_counterexample_payload(safety_issues),
+            "coverage_limitations": handled_coverage_rows,
+            **_first_counterexample_payload(active_safety_issues),
         }
 
 def build_parser(parser: argparse.ArgumentParser | None = None) -> argparse.ArgumentParser:
