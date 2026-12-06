@@ -24,6 +24,7 @@ from agent.audit_findings import (
     _is_encoding_gap,
     _is_malformed,
     _violation_tier,
+    canonical_fingerprint_message,
 )
 from agent.audit_models import AuditDirectoryResult, AuditResult
 
@@ -463,8 +464,9 @@ def _finding_result(
 ) -> dict:
     text = str(message)
     artifact_uri = _artifact_uri(source_file)
+    fingerprint_text = canonical_fingerprint_message(text)
     fingerprint = hashlib.sha256(
-        f"{rule_id}\0{artifact_uri}\0{line}\0{text}".encode("utf-8", errors="replace")
+        f"{rule_id}\0{artifact_uri}\0{line}\0{fingerprint_text}".encode("utf-8", errors="replace")
     ).hexdigest()
     physical_location = {"artifactLocation": {"uri": artifact_uri}}
     if line is not None:

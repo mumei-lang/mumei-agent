@@ -362,7 +362,7 @@ def test_suggest_fix_verification_keyword_precision() -> None:
         ),
         (
             "python",
-            "Python function `divide` can divide by `b` without a non-zero contract",
+            "Python function `divide` can divide by `b` without an enforced non-zero precondition",
             1,
             "b != 0",
         ),
