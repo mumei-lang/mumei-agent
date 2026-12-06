@@ -14220,3 +14220,29 @@ def test_python_mapping_receiver_state_setdefault_with_unrelated_walrus_default(
     issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
     assert len(issues) == 1
     assert issues[0].handled_pattern == "python_mapping_receiver_state"
+
+
+
+def test_python_mapping_receiver_state_compare_short_circuited_setdefault_is_not_joined() -> None:
+    source = (
+        "def f(key):\n"
+        "    fresh = {}\n"
+        "    result = 1 > 2 > fresh.setdefault(key, default := 1)\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_nested_pop_after_setdefault_is_not_joined() -> None:
+    source = (
+        "def f(key):\n"
+        "    fresh = {}\n"
+        "    fresh[key] = 1\n"
+        "    fresh.pop(key, fresh.setdefault(key, default := 1))\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"

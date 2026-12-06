@@ -7466,7 +7466,7 @@ def _python_receiver_state_pairs(
                 return False
             if isinstance(
                 parent,
-                (ast.BoolOp, ast.IfExp, ast.Lambda, ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp),
+                (ast.BoolOp, ast.Compare, ast.IfExp, ast.Lambda, ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp),
             ):
                 return True
             current = parent
@@ -7644,6 +7644,7 @@ def _python_receiver_state_pairs(
                 and isinstance(node.target, ast.Name)
                 and binding_is_in_current_function(node, stmt)
             ]
+            statement_calls = [node for node in ast.walk(stmt) if isinstance(node, ast.Call)]
             for node in ast.walk(stmt):
                 if not isinstance(node, ast.Call):
                     continue
@@ -7660,6 +7661,7 @@ def _python_receiver_state_pairs(
                             key
                             and receiver not in poisoned_receivers
                             and not has_conditional_execution_ancestor(call)
+                            and len(statement_calls) == 1
                             and not any(
                                 node.target.id in known_receivers or node.target.id in alias_targets
                                 for node in walrus_rebinds
