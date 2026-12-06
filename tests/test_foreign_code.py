@@ -13304,3 +13304,63 @@ def test_python_real_implementations_still_count_as_declarations():
 def test_python_mixed_stub_and_implementation_counts_as_declarations():
     mixed = "def stub(x):\n    ...\n\ndef real(x):\n    return x\n"
     assert _source_has_function_declarations(mixed, "python") is True
+
+
+def test_python_literal_boolean_annotation_maps_to_bool() -> None:
+    from agent.cross_validation_foreign import _infer_python_contracts
+    from agent.strategies.foreign_code_strategy_helpers import _mumei_type
+
+    assert _mumei_type("t.Literal[True]") == "bool"
+    assert _mumei_type("typing.Literal[False]") == "bool"
+
+    atoms = _infer_python_contracts(
+        "import typing as t\n"
+        "def isatty() -> t.Literal[True]:\n"
+        "    return True\n"
+    )
+    assert atoms[0].return_type == "bool"
+    assert atoms[0].ensures == "result == true"
+
+
+def test_python_literal_boolean_false_annotation_maps_to_bool() -> None:
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    atoms = _infer_python_contracts(
+        "import typing as t\n"
+        "def missing() -> t.Literal[False]:\n"
+        "    return False\n"
+    )
+    assert atoms[0].return_type == "bool"
+    assert atoms[0].ensures == "result == false"
+
+
+def test_python_bool_return_assigned_local_does_not_fabricate_contract_input() -> None:
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    atoms = _infer_python_contracts(
+        "def probe(host: str) -> bool:\n"
+        "    available = False\n"
+        "    if host:\n"
+        "        available = True\n"
+        "    return available\n"
+    )
+    assert atoms[0].return_type == "bool"
+    assert atoms[0].ensures == "true"
+
+
+def test_python_bool_return_reassigned_param_does_not_fabricate_input_equality() -> None:
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    atoms = _infer_python_contracts(
+        "def normalize(flag: bool) -> bool:\n"
+        "    flag = bool(flag)\n"
+        "    return flag\n"
+    )
+    assert atoms[0].ensures == "true"
+
+
+def test_python_bool_return_unassigned_param_keeps_exact_equality() -> None:
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    atoms = _infer_python_contracts("def identity(flag: bool) -> bool:\n    return flag\n")
+    assert atoms[0].ensures == "result == flag"

@@ -619,6 +619,12 @@ def _mumei_type(type_name: str) -> str:
     if array_type is not None:
         return array_type
     normalized = normalized.removesuffix("[]").strip()
+    literal_probe = normalized.replace(" ", "")
+    if re.fullmatch(r"(?:t\.)?Literal\[(?:True|False)\]", literal_probe):
+        # ``Literal[True]``/``Literal[False]`` are boolean singleton return
+        # annotations; preserving them as ``bool`` avoids fabricating an
+        # integer equality that cannot lower.
+        return "bool"
     normalized_lower = normalized.lower()
     if normalized_lower in {"int", "integer", "number", "i8", "i16", "i32", "i64", "isize"}:
         return "i64"
