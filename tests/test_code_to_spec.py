@@ -631,3 +631,124 @@ def test_extract_from_file_cache_misses_when_temperature_changes(tmp_path: Path)
     assert extract.call_count == 2
     assert not any("served from cache" in w for w in pinned_run.warnings)
     assert any("served from cache" in w for w in pinned_again.warnings)
+
+
+class FakeProviderError(Exception):
+    def __init__(self, status_code: int):
+        super().__init__("provider rejected request")
+        self.status_code = status_code
+
+
+def test_extract_from_file_provider_403_fails_closed(tmp_path: Path, capsys) -> None:
+    source = tmp_path / "simple_add.py"
+    source.write_text("def simple_add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+    client = MagicMock()
+    client.chat.completions.create.side_effect = FakeProviderError(403)
+    cache_dir = tmp_path / "spec-cache"
+    config = AgentConfig(api_key="sentinel-test-only", model="test-model", spec_cache_dir=str(cache_dir))
+    extractor = CodeToSpecExtractor(config, client=client)
+
+    result = extractor.extract_from_file(source)
+
+    assert result.success is False
+    assert result.forge_task_spec is None
+    assert result.errors == ["LLM provider error (status 403); requested LLM extraction did not run"]
+    assert "used deterministic code parser" not in " ".join(result.warnings)
+    captured = capsys.readouterr()
+    assert "sentinel-test-only" not in json.dumps(result.__dict__)
+    assert "sentinel-test-only" not in captured.out
+    assert "sentinel-test-only" not in captured.err
+    assert not cache_dir.exists() or not list(cache_dir.iterdir())
+
+
+def test_extract_from_file_provider_error_statuses_fail_closed(tmp_path: Path) -> None:
+    for status in (401, 403, 429, 500, 503):
+        source = tmp_path / f"simple_add_{status}.py"
+        source.write_text("def simple_add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+        client = MagicMock()
+        client.chat.completions.create.side_effect = FakeProviderError(status)
+        result = CodeToSpecExtractor(
+            AgentConfig(api_key="sentinel-test-only"), client=client
+        ).extract_from_file(source)
+        assert result.success is False
+        assert f"status {status}" in result.errors[0]
+
+
+def test_extract_from_file_without_llm_key_keeps_deterministic_mode(tmp_path: Path) -> None:
+    source = tmp_path / "simple_add.py"
+    source.write_text("def simple_add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+
+    result = CodeToSpecExtractor(AgentConfig(api_key=None)).extract_from_file(source)
+
+    assert result.success is True
+    assert result.forge_task_spec is not None
+    assert any("LLM extraction skipped" in warning for warning in result.warnings)
+
+
+def test_extract_from_file_non_provider_llm_failure_still_uses_deterministic_fallback(tmp_path: Path) -> None:
+    source = tmp_path / "simple_add.py"
+    source.write_text("def simple_add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+    client = MagicMock()
+    client.chat.completions.create.side_effect = RuntimeError("malformed local transport")
+
+    result = CodeToSpecExtractor(
+        AgentConfig(api_key="sentinel-test-only"), client=client
+    ).extract_from_file(source)
+
+    assert result.success is True
+    assert result.forge_task_spec is not None
+    assert any("used deterministic code parser" in warning for warning in result.warnings)
+
+
+def test_split_extraction_provider_error_does_not_become_partial_success(tmp_path: Path) -> None:
+    source = tmp_path / "split.py"
+    source.write_text(
+        "def first(a: int) -> int:\n    return a + 1\n\n"
+        "def second(b: int) -> int:\n    return b + 2\n",
+        encoding="utf-8",
+    )
+    client = MagicMock()
+    client.chat.completions.create.side_effect = FakeProviderError(403)
+    config = AgentConfig(api_key="sentinel-test-only", spec_split_chars=40)
+
+    result = CodeToSpecExtractor(config, client=client).extract_from_file(source)
+
+    assert result.success is False
+    assert result.errors == ["LLM provider error (status 403); requested LLM extraction did not run"]
+
+
+def test_spec_cache_schema_invalidates_pre_fail_closed_entries() -> None:
+    import agent.code_to_spec as code_to_spec
+
+    assert code_to_spec._SPEC_CACHE_SCHEMA_VERSION >= 3
+
+
+def test_stale_schema_cache_entry_is_not_reused(tmp_path: Path) -> None:
+    source = tmp_path / "simple_add.py"
+    source.write_text("def simple_add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    import agent.code_to_spec as code_to_spec
+
+    # Construct the version-2 key directly: stale entries must not satisfy a
+    # version-3 lookup even though their payload shape is otherwise valid.
+    import hashlib
+
+    digest = hashlib.sha256()
+    for part in ("2", "test-model", "python", "", source.read_text()):
+        digest.update(str(part).encode())
+        digest.update(b"\x00")
+    old_key = digest.hexdigest()
+    (cache_dir / f"{old_key}.json").write_text(json.dumps({
+        "natural_language_spec": "partial stale spec",
+        "forge_task_spec": {"atoms": []},
+    }))
+    client = MagicMock()
+    client.chat.completions.create.side_effect = FakeProviderError(403)
+    config = AgentConfig(api_key="sentinel-test-only", model="test-model", spec_cache_dir=str(cache_dir))
+
+    result = CodeToSpecExtractor(config, client=client).extract_from_file(source)
+
+    assert result.success is False
+    assert result.natural_language_spec != "partial stale spec"
+    assert result.errors[0].startswith("LLM provider error (status 403)")

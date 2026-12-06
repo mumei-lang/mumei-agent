@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 import chardet
-from openai import OpenAI
+from openai import APIConnectionError, APIError, OpenAI
 
 from agent import telemetry
 from agent.config import AgentConfig
@@ -32,7 +32,10 @@ logger = logging.getLogger(__name__)
 
 #: Bump when the extraction prompt or spec-alignment logic changes so stale
 #: cache entries are not mistaken for current output.
-_SPEC_CACHE_SCHEMA_VERSION = 2
+# Version 3 invalidates entries produced before provider failures became
+# fail-closed: older partial chunk extractions are indistinguishable from
+# complete cached specs and must not be reused as successful LLM evidence.
+_SPEC_CACHE_SCHEMA_VERSION = 3
 
 
 def _spec_cache_key(
@@ -483,6 +486,16 @@ def _align_llm_spec_with_source(
     return forge_task_spec
 
 
+def _llm_provider_error_detail(exc: Exception) -> str | None:
+    """Stable, secret-free provider-error description for fail-closed extraction."""
+    status_code = getattr(exc, "status_code", None)
+    is_status_error = isinstance(status_code, int) and 400 <= status_code < 600
+    if not isinstance(exc, (APIError, APIConnectionError)) and not is_status_error:
+        return None
+    status = f"status {status_code}" if is_status_error else type(exc).__name__
+    return f"LLM provider error ({status}); requested LLM extraction did not run"
+
+
 class CodeToSpecExtractor:
     """Extract natural language specifications from existing code."""
 
@@ -745,6 +758,8 @@ class CodeToSpecExtractor:
                             client, chunk, detected_language
                         ).strip()
                     except Exception as exc:  # keep other chunks' results
+                        if _llm_provider_error_detail(exc) is not None:
+                            raise
                         logger.debug("spec split chunk extraction failed: %s", exc)
                         return "", None
                     try:
@@ -763,6 +778,8 @@ class CodeToSpecExtractor:
                             else None
                         )
                     except Exception as exc:
+                        if _llm_provider_error_detail(exc) is not None:
+                            raise
                         logger.debug("spec split chunk forge extraction failed: %s", exc)
                         spec = None
                     return nl, spec
@@ -828,6 +845,16 @@ class CodeToSpecExtractor:
                 errors=[],
             )
         except Exception as exc:
+            provider_error = _llm_provider_error_detail(exc)
+            if provider_error is not None:
+                return CodeToSpecResult(
+                    success=False,
+                    natural_language_spec="",
+                    forge_task_spec=None,
+                    detected_language=detected_language,
+                    warnings=warnings,
+                    errors=[provider_error],
+                )
             if deterministic.success:
                 warnings.extend(deterministic.warnings)
                 warnings.append(f"LLM extraction failed; used deterministic code parser: {exc}")
