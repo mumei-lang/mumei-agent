@@ -1522,7 +1522,7 @@ def _go_insecure_randomness_issues(source: str) -> list[ForeignSafetyIssue]:
     if not {"fmt", "time"} <= imported:
         return []
     issues: list[ForeignSafetyIssue] = []
-    for function_node in [node for node in _tree_nodes(tree.root_node) if node.type == "function_declaration"]:
+    for function_node in [node for node in _tree_nodes(tree.root_node) if node.type in {"function_declaration", "method_declaration"}]:
         if _go_function_shadowed_package_names(function_node, source_bytes):
             continue
         name_node = function_node.child_by_field_name("name")
@@ -2079,6 +2079,200 @@ def _typescript_swallowed_error_issues(source: str) -> list[ForeignSafetyIssue]:
     return issues
 
 
+def _python_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+
+    def receiver_name(call: ast.Call, method: str) -> str | None:
+        func = call.func
+        if not isinstance(func, ast.Attribute) or func.attr != method:
+            return None
+        if isinstance(func.value, ast.Name):
+            return func.value.id
+        return None
+
+    def nodes_in_scope(function: ast.AST) -> list[ast.AST]:
+        found: list[ast.AST] = []
+
+        def visit(node: ast.AST) -> None:
+            if node is not function and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                return
+            found.append(node)
+            for child in ast.iter_child_nodes(node):
+                visit(child)
+
+        visit(function)
+        return found
+
+    issues: list[ForeignSafetyIssue] = []
+    for function in [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+        nodes = nodes_in_scope(function)
+        calls = [node for node in nodes if isinstance(node, ast.Call)]
+        acquires = [
+            (node, receiver)
+            for node in calls
+            if (receiver := receiver_name(node, "acquire")) is not None
+        ]
+        if not acquires:
+            continue
+        returns = [node for node in nodes if isinstance(node, ast.Return)]
+        parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
+        try_finally_receivers: set[str] = set()
+        for node in nodes:
+            if not isinstance(node, ast.Try):
+                continue
+            for child in ast.walk(ast.Module(body=node.finalbody, type_ignores=[])):
+                if isinstance(child, ast.Call):
+                    receiver = receiver_name(child, "release")
+                    if receiver is not None:
+                        try_finally_receivers.add(receiver)
+        for acquire, receiver in acquires:
+            if receiver in try_finally_receivers:
+                continue
+            result_names: set[str] = set()
+            for node in nodes:
+                if isinstance(node, ast.Assign) and node.value is acquire and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                    result_names.add(node.targets[0].id)
+                elif isinstance(node, ast.AnnAssign) and node.value is acquire and isinstance(node.target, ast.Name):
+                    result_names.add(node.target.id)
+            def returns_acquire(node: ast.Return) -> bool:
+                return any(
+                    child is acquire or (isinstance(child, ast.Name) and child.id in result_names)
+                    for child in ast.walk(node)
+                )
+
+            def failure_guarded_return(node: ast.Return) -> bool:
+                cursor = parents.get(node)
+                while cursor is not None and cursor is not function:
+                    if isinstance(cursor, (ast.If, ast.While, ast.Assert)):
+                        test = getattr(cursor, "test", None)
+                        if test is not None and any(
+                            child is acquire or (isinstance(child, ast.Name) and child.id in result_names)
+                            for child in ast.walk(test)
+                        ):
+                            return True
+                    cursor = parents.get(cursor)
+                return False
+
+            def after_success_escape(node: ast.Return) -> bool:
+                for candidate in nodes:
+                    if not isinstance(candidate, ast.If):
+                        continue
+                    test_hit = any(
+                        child is acquire or (isinstance(child, ast.Name) and child.id in result_names)
+                        for child in ast.walk(candidate.test)
+                    )
+                    escape_hit = any(
+                        isinstance(child, ast.Return) and returns_acquire(child)
+                        for body_node in candidate.body
+                        for child in ast.walk(body_node)
+                    )
+                    if test_hit and escape_hit and node not in list(ast.walk(candidate)) and node.lineno > (candidate.end_lineno or 0):
+                        return True
+                return False
+
+            visible_returns = [
+                node
+                for node in returns
+                if not returns_acquire(node) and not failure_guarded_return(node) and not after_success_escape(node)
+            ]
+            releases = [
+                node
+                for node in calls
+                if receiver_name(node, "release") == receiver and node.lineno >= acquire.lineno
+            ]
+            first_release_line = min((node.lineno for node in releases), default=None)
+            leaking_return = next(
+                (
+                    node
+                    for node in sorted(visible_returns, key=lambda item: item.lineno)
+                    if node.lineno > acquire.lineno
+                    and (first_release_line is None or node.lineno < first_release_line)
+                ),
+                None,
+            )
+            if leaking_return is None:
+                continue
+            issues.append(
+                ForeignSafetyIssue(
+                    function_name=function.name,
+                    message=(
+                        f"Python function `{function.name}` acquires `{receiver}` resource but has a return path "
+                        "before release, so the resource can leak"
+                    ),
+                    confidence="medium",
+                    line=leaking_return.lineno,
+                )
+            )
+            break
+    return issues
+
+
+def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
+    stripped = _strip_go_rust_literals_and_comments(source)
+    declarations = tree_sitter_extract.extract_functions(stripped, "go", _safe_identifier)
+    if declarations is not None:
+        blocks = [(fn.name, fn.body) for fn in declarations]
+    else:
+        blocks = [(name, body) for name, _params, _ret, body in _go_function_declarations(stripped)]
+    open_file = re.compile(
+        r"(?P<name>[A-Za-z_]\w*)\s*,\s*(?:err|_)\s*:=\s*os\.(?:Open|OpenFile)\s*\("
+    )
+    tree, source_bytes = tree_sitter_extract.parse(stripped, "go")
+    issues: list[ForeignSafetyIssue] = []
+    return_nodes: dict[str, list] = {}
+    if tree is not None and source_bytes is not None:
+        for function_node in [node for node in _tree_nodes(tree.root_node) if node.type in {"function_declaration", "method_declaration"}]:
+            name_node = function_node.child_by_field_name("name")
+            function_name = _node_text(source_bytes, name_node) if name_node is not None else ""
+            return_nodes[function_name] = [node for node in _tree_nodes(function_node) if node.type == "return_statement"]
+
+    def returns_file(function_name: str, name: str) -> bool:
+        if tree is None or source_bytes is None:
+            return False
+        for node in return_nodes.get(function_name, []):
+            expressions = next((child for child in node.children if child.type == "expression_list"), None)
+            if expressions is not None and any(
+                (child.type == "identifier" and _node_text(source_bytes, child) == name) or (child.type == "unary_expression" and _node_text(source_bytes, child) == "&" + name)
+                for child in expressions.named_children
+            ):
+                return True
+        return False
+
+    for function_name, body in blocks:
+        for match in open_file.finditer(body):
+            name = match.group("name")
+            suffix = body[match.end() :]
+            if re.search(rf"\b{re.escape(name)}\s*\.\s*Close\s*\(", suffix):
+                continue
+            if returns_file(function_name, name):
+                continue
+            if re.search(rf"(?:\(|,)\s*(?:&\s*)?{re.escape(name)}\s*(?:,|\))", suffix):
+                continue
+            issues.append(
+                ForeignSafetyIssue(
+                    function_name=function_name,
+                    message=(
+                        f"Go function `{function_name}` opens `{name}` without a visible Close call, "
+                        "so the file resource can leak"
+                    ),
+                    confidence="medium",
+                )
+            )
+            break
+    return issues
+
+
+def _resource_lifecycle_issues(source: str, language: str) -> list[ForeignSafetyIssue]:
+    if language == "python":
+        return _python_resource_leak_issues(source)
+    if language == "go":
+        return _go_resource_leak_issues(source)
+    return []
+
+
 def _swallowed_error_issues(source: str, language: str) -> list[ForeignSafetyIssue]:
     if language == "python":
         return _python_swallowed_error_issues(source)
@@ -2101,6 +2295,7 @@ def _with_hardcoded_secret_issues(
         *_insecure_randomness_issues(source, language),
         *_split_index_issues(source, language),
         *_swallowed_error_issues(source, language),
+        *_resource_lifecycle_issues(source, language),
     ]
 
 
