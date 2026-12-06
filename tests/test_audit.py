@@ -3548,6 +3548,7 @@ def test_audit_garbled_operator_clause_is_partial_extraction_not_operational_err
     assert result.finding_counts["code"] == 0
     assert len(result.spec_extraction_gaps) == 1
     assert result.spec_extraction_gaps[0]["action"] == "clause_not_extracted"
+    assert result.extraction_status == "partial"
     assert any(
         issue.startswith("not-extracted: withdraw ensures:")
         for issue in result.spec_health_issues

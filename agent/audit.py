@@ -797,7 +797,9 @@ class AuditPipeline:
             spec_extracted=True,
             extraction_status=(
                 "partial"
-                if blocked_function_names or malformed_extraction_issues
+                if blocked_function_names
+                or malformed_extraction_issues
+                or spec_extraction_gaps
                 else "full"
             ),
             verification_status=verification_status
