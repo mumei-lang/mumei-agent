@@ -255,3 +255,29 @@ class TestPolicyHonesty:
         # zero-count tiers are explicit — absence is never collapsed away
         assert summary["by_tier"]["environment"] == 0
         assert summary["by_tier"]["spec_refinement_candidate"] == 0
+
+
+def test_emitted_spec_refinement_candidate_rows_validate() -> None:
+    result = _finalize_audit_result(
+        AuditResult(
+            success=False,
+            source_file="src/example.py",
+            language="python",
+            spec_extracted=True,
+            verification_status="refuted",
+            spec_health_issues=["vacuity: postcondition mutation survived"],
+            verification_violations=["counterexample {'x': 1}"],
+            counterexample_values=[{"function_name": "withdraw", "counterexample": {"x": 1}}],
+        )
+    )
+
+    candidates = [
+        row for row in result.findings
+        if row["evidence_tier"] == "spec_refinement_candidate"
+    ]
+    assert {row["verification_basis"] for row in candidates} == {
+        "refinement-vacuity",
+        "refinement-counterexample",
+    }
+    report = validate_report({"findings": result.findings, "summary": result.finding_summary})
+    assert report["status"] == "validated", report["problems"]

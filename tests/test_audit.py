@@ -6130,8 +6130,12 @@ def test_redundant_counterexample_suppression_reduces_projection_cardinality() -
     sarif = sarif_document(result)
 
     assert len(result.verification_violations) == 1
-    assert len(result.findings) == 1
-    assert len({row["fingerprint"] for row in result.findings}) == 1
+    assert len([row for row in result.findings if row["category"] == "code"]) == 1
+    assert len(result.findings) == 2
+    assert len({row["fingerprint"] for row in result.findings}) == 2
+    assert [row["evidence_tier"] for row in result.findings].count("spec_refinement_candidate") == 1
+    # SARIF remains derived from the fixed audit keys; the additive
+    # refinement-candidate projection does not duplicate the SARIF row.
     assert len(sarif["runs"][0]["results"]) == 1
 
 

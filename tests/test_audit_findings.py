@@ -597,3 +597,57 @@ def test_human_report_includes_evidence_tier_summary() -> None:
     assert "evidence_tiers:" in result.report
     assert "verified_defect_evidence=1" in result.report
     assert "unsupported_extraction=1" in result.report
+
+
+def test_vacuity_signal_emits_spec_refinement_candidate_row() -> None:
+    result = _finalize(
+        verification_status="unverifiable",
+        spec_health_issues=["vacuity: postcondition mutation survived"],
+    )
+
+    candidates = [
+        row for row in result.findings
+        if row["evidence_tier"] == "spec_refinement_candidate"
+    ]
+    assert len(candidates) == 1
+    row = candidates[0]
+    assert row["verification_basis"] == "refinement-vacuity"
+    assert row["severity"] == "info"
+    assert row["triage_bucket"] == "spec_review"
+    assert "resolve_vacuity" in row["message"]
+    assert "never proof" in row["message"]
+    assert result.finding_summary["by_tier"]["spec_refinement_candidate"] == 1
+
+
+def test_counterexample_emits_human_decision_candidate_without_erasing_defect_row() -> None:
+    result = _finalize(
+        success=False,
+        verification_status="refuted",
+        verification_violations=["counterexample {'x': 1}"],
+        counterexample_values=[
+            {"function_name": "withdraw", "counterexample": {"x": 1}},
+            {"function_name": "withdraw", "counterexample": {"x": 2}},
+        ],
+    )
+
+    candidates = [
+        row for row in result.findings
+        if row["evidence_tier"] == "spec_refinement_candidate"
+    ]
+    assert len(candidates) == 1
+    assert candidates[0]["verification_basis"] == "refinement-counterexample"
+    assert "human_decision_required" in candidates[0]["message"]
+    assert "does not distinguish implementation defect from specification defect" in candidates[0]["message"]
+    assert any(row["category"] == "code" for row in result.findings)
+
+
+def test_non_vacuity_spec_issue_does_not_emit_refinement_candidate() -> None:
+    result = _finalize(
+        verification_status="unverifiable",
+        spec_health_issues=["ensures clause is weaker than the docstring intent"],
+    )
+
+    assert not [
+        row for row in result.findings
+        if row["evidence_tier"] == "spec_refinement_candidate"
+    ]
