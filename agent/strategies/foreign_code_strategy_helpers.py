@@ -7172,6 +7172,70 @@ def _python_get_default_exit_pair(
     return None
 
 
+def _python_direct_get_default_exit_pair(test: ast.AST) -> tuple[str, str] | None:
+    """Pair guarded by ``if mapping.get(key, default) is default: exit``.
+
+    The direct shape is stronger than the assignment-mediated shape because no
+    statement can intervene between the lookup and the comparison. Equality is
+    accepted only for builtin constants, matching the assignment-mediated
+    boundary; identity is sound for arbitrary default objects.
+    """
+    if not (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and len(test.comparators) == 1
+        and isinstance(test.ops[0], (ast.Is, ast.Eq))
+    ):
+        return None
+    sides = [test.left, test.comparators[0]]
+    for index, side in enumerate(sides):
+        if not (
+            isinstance(side, ast.Call)
+            and isinstance(side.func, ast.Attribute)
+            and side.func.attr == "get"
+            and side.args
+        ):
+            continue
+        container = _python_simple_name(side.func.value)
+        key = _python_simple_name(side.args[0])
+        default_node: ast.AST | None = side.args[1] if len(side.args) >= 2 else None
+        if default_node is None:
+            for keyword in side.keywords:
+                if keyword.arg == "default":
+                    default_node = keyword.value
+                    break
+        if not container or not key or default_node is None:
+            continue
+        try:
+            default_text = ast.unparse(default_node)
+            other_text = ast.unparse(sides[1 - index])
+        except ValueError:
+            continue
+        if other_text != default_text:
+            continue
+        if isinstance(test.ops[0], ast.Eq) and isinstance(default_node, ast.Constant):
+            return container, key
+        if (
+            isinstance(test.ops[0], ast.Is)
+            and isinstance(default_node, ast.Constant)
+            and default_node.value in (None, True, False, Ellipsis)
+        ):
+            # None/bool/Ellipsis are singleton constants, so re-evaluating the
+            # same literal preserves identity unlike constructor/call syntax.
+            return container, key
+        if (
+            isinstance(test.ops[0], ast.Is)
+            and isinstance(default_node, ast.Name)
+            and isinstance(sides[1 - index], ast.Name)
+            and sides[1 - index].id == default_node.id
+        ):
+            # Identity is meaningful only when both sides evaluate the same
+            # simple name. Re-evaluating a constructor/call such as object()
+            # creates a distinct object, so textual equality would be unsound.
+            return container, key
+    return None
+
+
 def _python_get_default_exit_guards(func: ast.FunctionDef) -> list[tuple[int, tuple[str, str]]]:
     """Immediate top-level guards established through ``.get(key, default)``.
 
@@ -7181,6 +7245,17 @@ def _python_get_default_exit_guards(func: ast.FunctionDef) -> list[tuple[int, tu
     lexical instead of claiming that dataflow.
     """
     guards: list[tuple[int, tuple[str, str]]] = []
+    for stmt in func.body:
+        if not (
+            isinstance(stmt, ast.If)
+            and not stmt.orelse
+            and stmt.body
+            and isinstance(stmt.body[-1], (ast.Return, ast.Raise))
+        ):
+            continue
+        pair = _python_direct_get_default_exit_pair(stmt.test)
+        if pair is not None:
+            guards.append((stmt.end_lineno or stmt.lineno, pair))
     for index, stmt in enumerate(func.body[:-1]):
         if (facts := _python_get_default_assignment(stmt)) is None:
             continue
