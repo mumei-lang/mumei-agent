@@ -3499,48 +3499,66 @@ def _python_sql_injection_issues(source: str) -> list[ForeignSafetyIssue]:
     def dynamic_sql_expression(node: ast.AST) -> bool:
         return bool(sql_keyword.search(static_sql_text(node))) and expression_is_dynamic(node)
 
-    assignments: dict[tuple[str, str], list[tuple[int, bool]]] = {}
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Assign) or len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
-            continue
-        function_name = _python_enclosing_function(tree, node.lineno)
-        if function_name is None:
-            continue
-        key = (function_name, node.targets[0].id)
-        assignments.setdefault(key, []).append((node.lineno, dynamic_sql_expression(node.value)))
-
+    assignments: dict[tuple[str, str], list[bool]] = {}
     issues: list[ForeignSafetyIssue] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or not node.args:
-            continue
-        if not (
-            isinstance(node.func, ast.Attribute)
-            and node.func.attr in execute_methods
-        ):
-            continue
-        function_name = _python_enclosing_function(tree, node.lineno)
-        if function_name is None:
-            continue
-        query = node.args[0]
-        dynamic = dynamic_sql_expression(query)
-        if not dynamic and isinstance(query, ast.Name):
-            history = assignments.get((function_name, query.id), [])
-            before = [is_dynamic for line, is_dynamic in history if line < node.lineno]
-            dynamic = bool(before and before[-1])
-        if not dynamic:
-            continue
-        issues.append(
-            ForeignSafetyIssue(
-                function_name=function_name,
-                message=(
-                    f"Python function `{function_name}` passes dynamically constructed SQL "
-                    "to a database execute method; possible SQL injection if any component is caller-controlled"
-                ),
-                line=node.lineno,
-                confidence="medium",
-                handled_pattern="sql_injection_construction_sink",
-            )
-        )
+    function_stack: list[str] = []
+
+    def record_assignment(target: ast.AST, value: ast.AST) -> None:
+        if not function_stack or not isinstance(target, ast.Name):
+            return
+        key = (function_stack[-1], target.id)
+        assignments.setdefault(key, []).append(dynamic_sql_expression(value))
+
+    class SqlConstructionVisitor(ast.NodeVisitor):
+        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+            function_stack.append(node.name)
+            self.generic_visit(node)
+            function_stack.pop()
+
+        def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+            function_stack.append(node.name)
+            self.generic_visit(node)
+            function_stack.pop()
+
+        def visit_Assign(self, node: ast.Assign) -> None:
+            if len(node.targets) == 1:
+                record_assignment(node.targets[0], node.value)
+            self.generic_visit(node)
+
+        def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+            if node.value is not None:
+                record_assignment(node.target, node.value)
+            self.generic_visit(node)
+
+        def visit_Call(self, node: ast.Call) -> None:
+            if (
+                function_stack
+                and node.args
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in execute_methods
+            ):
+                function_name = function_stack[-1]
+                query = node.args[0]
+                dynamic = dynamic_sql_expression(query)
+                if not dynamic and isinstance(query, ast.Name):
+                    history = assignments.get((function_name, query.id), [])
+                    dynamic = bool(history and history[-1])
+                if dynamic:
+                    issues.append(
+                        ForeignSafetyIssue(
+                            function_name=function_name,
+                            message=(
+                                f"Python function `{function_name}` passes dynamically constructed SQL "
+                                "to a database execute method; possible SQL injection if any component is caller-controlled"
+                            ),
+                            line=node.lineno,
+                            confidence="medium",
+                            handled_pattern="sql_injection_construction_sink",
+                        )
+                    )
+            self.generic_visit(node)
+
+    SqlConstructionVisitor().visit(tree)
     return issues
 
 

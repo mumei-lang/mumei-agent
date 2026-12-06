@@ -14723,3 +14723,18 @@ def test_python_sql_injection_sink_is_coverage_not_verification_error() -> None:
     row = next(row for row in result["coverage_limitations"] if row["pattern"] == "sql_injection_construction_sink")
     assert "possible SQL injection" in row["detail"]
     assert "caller-controlled reachability not established" in row["detail"]
+
+
+def test_python_sql_with_block_assignment_order_is_source_ordered() -> None:
+    source = "def f(conn, user, cm):\n    with cm:\n        query = 'SELECT * FROM users WHERE name = ' + user\n    query = 'SELECT * FROM users'\n    conn.execute(query)\n"
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_annotated_dynamic_sql_alias_reports_injection() -> None:
+    source = "def f(conn, user):\n    query: str = 'SELECT * FROM users WHERE name = ' + user\n    conn.execute(query)\n"
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["f"]
+
+
+def test_python_annotated_static_sql_reassignment_clears_alias() -> None:
+    source = "def f(conn, user):\n    query = 'SELECT * FROM users WHERE name = ' + user\n    query: str = 'SELECT * FROM users'\n    conn.execute(query)\n"
+    assert _sql_injection_issues(source) == []
