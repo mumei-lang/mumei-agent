@@ -342,8 +342,13 @@ class ForeignCodeExtractor:
             return []
 
         specs: list[ForeignCodeSpec] = []
+        typing_only_functions = _python_type_checking_function_ids(tree)
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if id(node) in typing_only_functions:
+                # TYPE_CHECKING-only declarations do not exist at runtime, so
+                # atoms extracted from them would be false coverage.
                 continue
             params = {
                 arg.arg: _python_type(arg.annotation)
@@ -602,6 +607,42 @@ def _is_rust_test_function(source: str, name: str) -> bool:
     )
 
 
+def _python_type_checking_test(test: ast.AST) -> bool:
+    """Exact ``TYPE_CHECKING`` / ``typing.TYPE_CHECKING`` guard test."""
+    return (
+        isinstance(test, ast.Name)
+        and test.id == "TYPE_CHECKING"
+    ) or (
+        isinstance(test, ast.Attribute)
+        and test.attr == "TYPE_CHECKING"
+    )
+
+
+def _python_type_checking_function_ids(tree: ast.Module) -> set[int]:
+    """Ids of function nodes lexically inside an exact TYPE_CHECKING block.
+
+    Only the positive ``if TYPE_CHECKING:`` body is typing-only. Its ``else``
+    arm executes at runtime, and broader boolean tests are not statically
+    typing-only, so both stay in the runtime extraction lane.
+    """
+    typing_only: set[int] = set()
+
+    def visit(node: ast.AST, in_type_checking: bool) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and in_type_checking:
+            typing_only.add(id(node))
+        if isinstance(node, ast.If) and _python_type_checking_test(node.test):
+            for statement in node.body:
+                visit(statement, True)
+            for statement in node.orelse:
+                visit(statement, in_type_checking)
+            return
+        for child in ast.iter_child_nodes(node):
+            visit(child, in_type_checking)
+
+    visit(tree, False)
+    return typing_only
+
+
 def _python_function_has_implementation(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     """Whether a python function declaration carries a verifiable implementation.
 
@@ -660,10 +701,12 @@ def _source_has_function_declarations(source: str, language: str) -> bool | None
             tree = ast.parse(source)
         except SyntaxError:
             return None
+        typing_only_functions = _python_type_checking_function_ids(tree)
         functions = [
             node
             for node in ast.walk(tree)
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and id(node) not in typing_only_functions
         ]
         return any(_python_function_has_implementation(node) for node in functions)
 

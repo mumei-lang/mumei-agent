@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import cast
 
 from agent import evidence_check_schedule, telemetry
+from agent.adoption_edge_patterns import scan_source
 from agent.audit_sarif import write_sarif
 from agent.secret_redaction import redact_secrets
 from agent.audit_models import (
@@ -247,6 +248,34 @@ def _trusted_atom_entries(
     return entries
 
 
+def _type_checking_only_coverage_rows(source_code: str, language: str) -> list[dict[str, object]]:
+    """Coverage rows for a Python module whose only functions are TYPE_CHECKING-only.
+
+    The row is additive evidence about missing runtime extraction coverage. It
+    does not weaken malformed-source or fail-closed extraction behavior for
+    modules that do have runtime function implementations.
+    """
+    if language != "python":
+        return []
+    rows = [
+        row
+        for row in scan_source(source_code, language)
+        if row.get("pattern") == "python_type_checking_only_imports"
+    ]
+    if not rows or _source_has_function_declarations(source_code, language) is not False:
+        return []
+    return [
+        {
+            **row,
+            "detail": (
+                f"{row['detail']} — no runtime function implementations were found, "
+                "so atom extraction has no runtime coverage input"
+            ),
+        }
+        for row in rows
+    ]
+
+
 class AuditPipeline:
     """Run code-to-spec, spec-health, foreign verification, and cross-validation."""
 
@@ -466,11 +495,19 @@ class AuditPipeline:
             python_non_module_names=python_non_module_names,
             python_method_names=python_method_names,
         )
+        type_checking_coverage_rows = _type_checking_only_coverage_rows(
+            source_code, audit_language
+        )
         if not spec_source and not blocked_function_names:
             # All-blocked files already explain themselves through the
             # blocked-function findings; this error is for extractions that
-            # produced no atoms at all.
-            if _source_has_function_declarations(source_code, audit_language) is not False:
+            # produced no atoms at all. A TYPE_CHECKING-only module is not an
+            # extraction failure: it honestly has no runtime functions to atomize,
+            # so it is recorded as report-only coverage evidence instead.
+            if (
+                not type_checking_coverage_rows
+                and _source_has_function_declarations(source_code, audit_language) is not False
+            ):
                 errors.append(
                     "No Mumei atoms were generated from the extracted forge task spec."
                 )
@@ -736,11 +773,14 @@ class AuditPipeline:
             native_replays=native_replays,
             scheduled_verification=scheduled_document,
             scheduled_verification_check=scheduled_check,
-            coverage_limitations=(
-                list(foreign_result.get("coverage_limitations") or [])
-                if isinstance(foreign_result, dict)
-                else []
-            ),
+            coverage_limitations=[
+                *type_checking_coverage_rows,
+                *(
+                    list(foreign_result.get("coverage_limitations") or [])
+                    if isinstance(foreign_result, dict)
+                    else []
+                ),
+            ],
         )
         if auto_migrate or auto_heal:
             # #1508: discovery is no longer defect-triggered only. Defect-driven
