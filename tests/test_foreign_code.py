@@ -14193,3 +14193,17 @@ def test_python_mapping_receiver_state_compare_short_circuit_can_keep_alias() ->
     issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
     assert len(issues) == 1
     assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+
+def test_python_mapping_receiver_state_walrus_rebind_before_setdefault_is_not_joined() -> None:
+    source = (
+        "def f(key):\n"
+        "    fresh = {}\n"
+        "    other = fresh\n"
+        "    result = (other := {}) or other.setdefault(key, 1)\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"

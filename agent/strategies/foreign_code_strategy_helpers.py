@@ -7637,17 +7637,14 @@ def _python_receiver_state_pairs(
             continue
         targets, value = assignment_names(stmt)
         if isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Delete)):
-            walrus_rebinds: list[ast.NamedExpr] = []
+            walrus_rebinds = [
+                node
+                for node in ast.walk(stmt)
+                if isinstance(node, ast.NamedExpr)
+                and isinstance(node.target, ast.Name)
+                and binding_is_in_current_function(node, stmt)
+            ]
             for node in ast.walk(stmt):
-                if (
-                    isinstance(node, ast.NamedExpr)
-                    and isinstance(node.target, ast.Name)
-                    and binding_is_in_current_function(node, stmt)
-                ):
-                    # Walrus binding rebinds the local name even when the value
-                    # is a dictionary; apply it after call effects because the
-                    # value expression is evaluated before the binding changes.
-                    walrus_rebinds.append(node)
                 if not isinstance(node, ast.Call):
                     continue
                 call = node
@@ -7663,6 +7660,7 @@ def _python_receiver_state_pairs(
                             key
                             and receiver not in poisoned_receivers
                             and not has_conditional_execution_ancestor(call)
+                            and not walrus_rebinds
                         ):
                             facts[(receiver, key)] = call.lineno
                     elif isinstance(call.func, ast.Attribute) and call.func.attr in {"pop", "popitem", "clear"}:
