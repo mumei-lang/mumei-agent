@@ -245,7 +245,7 @@ def test_directory_next_steps_aggregate_only_top_level_underspecified_rows() -> 
     assert aggregate[0]["command"] == validate_command
     assert aggregate[0]["action"] == (
         "underspecified な意図を明文化（推測で補完しない）: "
-        "5件 / 2ファイル。完全な対象一覧は file_results[].next_steps を参照"
+        "5件（5グループ） / 2ファイル。完全な対象一覧は file_results[].next_steps を参照"
     )
     assert all("alpha.requires" not in step["action"] and "beta.requires" not in step["action"] for step in steps)
     assert sum(step == high_step for step in steps) == 1
@@ -303,7 +303,7 @@ def test_directory_next_steps_single_file_directory_keeps_file_detail() -> None:
     )
 
     assert len(steps) == 1
-    assert "2件 / 1ファイル" in steps[0]["action"]
+    assert "2件（2グループ） / 1ファイル" in steps[0]["action"]
     assert "only.requires" not in steps[0]["action"]
     assert file_result.next_steps == [detail]
 
@@ -344,7 +344,7 @@ def test_record_underspecified_intent_single_file_detail_remains_complete() -> N
 
     _record_underspecified_intent(result, ambiguities)
 
-    assert result.next_steps[-1]["action"].endswith("alpha.requires, alpha.ensures")
+    assert result.next_steps[-1]["action"].endswith("alpha.requires+ensures")
     assert "file_results[].next_steps" not in result.next_steps[-1]["action"]
 
 
@@ -6532,3 +6532,115 @@ def test_directory_aggregate_propagates_function_verification(tmp_path: Path) ->
     )
     _aggregate_directory_fixed_keys(no_mappings)
     assert no_mappings.function_verification is None
+
+
+def _underspecified(subject: str) -> SpecAmbiguity:
+    return SpecAmbiguity(
+        classification="underspecified_intent",
+        subject=subject,
+        evidence="stated but trivial",
+        clarification="state it explicitly",
+        affects_contract=True,
+    )
+
+
+def test_underspecified_pair_grouping_is_presentational_not_suppression() -> None:
+    result = AuditResult(success=True, source_file="one.py", language="python", spec_extracted=True)
+
+    _record_underspecified_intent(
+        result,
+        [_underspecified("alpha.requires"), _underspecified("alpha.ensures"), _underspecified("beta.requires")],
+    )
+
+    step = result.next_steps[-1]
+    assert "alpha.requires+ensures" in step["action"]
+    assert "beta.requires" in step["action"]
+    assert step["subjects"] == ["alpha.requires", "alpha.ensures", "beta.requires"]
+    assert step["subject_count"] == 3
+    assert step["subject_group_count"] == 2
+    assert step["subject_groups"][0] == {
+        "function": "alpha",
+        "clauses": ["requires", "ensures"],
+        "subjects": ["alpha.requires", "alpha.ensures"],
+        "display": "alpha.requires+ensures",
+    }
+
+
+def test_underspecified_pair_grouping_preserves_unpaired_clause_rows() -> None:
+    result = AuditResult(success=True, source_file="one.py", language="python", spec_extracted=True)
+
+    _record_underspecified_intent(result, [_underspecified("alpha.ensures")])
+
+    step = result.next_steps[-1]
+    assert step["subject_groups"][0]["display"] == "alpha.ensures"
+    assert step["subjects"] == ["alpha.ensures"]
+
+
+def test_underspecified_protocol_context_row_is_additive() -> None:
+    result = AuditResult(success=True, source_file="one.py", language="python", spec_extracted=True)
+    subjects = [
+        "__enter__.requires",
+        "__enter__.ensures",
+        "__exit__.requires",
+        "__iter__.requires",
+        "__next__.ensures",
+        "__getitem__.requires",
+        "__len__.ensures",
+        "ordinary.requires",
+    ]
+
+    _record_underspecified_intent(result, [_underspecified(subject) for subject in subjects])
+
+    main = result.next_steps[-2]
+    context = result.next_steps[-1]
+    assert main["subject_count"] == len(subjects)
+    assert main["subjects"] == sorted(subjects, key=lambda subject: subject.startswith("_"))
+    assert context["priority"] == "info"
+    assert context["protocol_contexts"]["context_manager_protocol"] == [
+        "__enter__.requires",
+        "__enter__.ensures",
+        "__exit__.requires",
+    ]
+    assert context["protocol_contexts"]["iterator_protocol"] == ["__iter__.requires", "__next__.ensures"]
+    assert context["protocol_contexts"]["sequence_protocol"] == ["__getitem__.requires", "__len__.ensures"]
+    assert "ordinary.requires" not in str(context["protocol_contexts"])
+    assert "never suppresses" in context["never"]
+
+
+def test_underspecified_non_protocol_dunder_has_no_context_row() -> None:
+    result = AuditResult(success=True, source_file="one.py", language="python", spec_extracted=True)
+
+    _record_underspecified_intent(result, [_underspecified("__repr__.requires")])
+
+    assert len(result.next_steps) == 1
+    assert "protocol_contexts" not in result.next_steps[0]
+
+
+def test_underspecified_protocol_context_does_not_complete_contracts() -> None:
+    result = AuditResult(success=True, source_file="one.py", language="python", spec_extracted=True)
+
+    _record_underspecified_intent(result, [_underspecified("__getitem__.requires"), _underspecified("__getitem__.ensures")])
+
+    assert result.next_steps[0]["subjects"] == ["__getitem__.requires", "__getitem__.ensures"]
+    assert result.cross_validation_gaps == []
+    assert result.spec_health_issues == []
+    assert "never completes" in result.next_steps[1]["never"]
+
+
+def test_directory_underspecified_aggregate_uses_group_count_without_changing_subject_count() -> None:
+    detail = {
+        "priority": "medium",
+        "action": "underspecified な意図を明文化（推測で補完しない）: alpha.requires+ensures",
+        "command": "mumei-agent validate-spec --input <spec> --format human",
+        "subjects": ["alpha.requires", "alpha.ensures"],
+        "subject_count": 2,
+        "subject_group_count": 1,
+    }
+    file_result = _file_result_with_steps("only.py", [detail])
+
+    steps = _generate_directory_next_steps(
+        AuditDirectoryResult(success=True, source_dir="src", language="python", file_results=[file_result])
+    )
+
+    assert "2件（1グループ） / 1ファイル" in steps[0]["action"]
+    assert file_result.next_steps == [detail]

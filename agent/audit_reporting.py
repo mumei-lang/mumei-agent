@@ -1049,6 +1049,75 @@ _UNDERSPECIFIED_DISPLAY_CAP = 10
 _VALIDATE_SPEC_COMMAND = "mumei-agent validate-spec --input <spec> --format human"
 
 
+def _underspecified_function_and_clause(subject: str) -> tuple[str, str]:
+    if "." not in subject:
+        return subject, ""
+    function_name, clause = subject.rsplit(".", 1)
+    return function_name, clause
+
+
+def _underspecified_subject_groups(subjects: Sequence[str]) -> list[dict[str, object]]:
+    """Group exact trivial-clause pairs without dropping row-level subjects.
+
+    The group labels are a presentation projection only. ``subjects`` remains
+    the complete ungrouped machine-readable list, so this is never suppression.
+    """
+    grouped: dict[str, list[str]] = {}
+    order: list[str] = []
+    for subject in subjects:
+        function_name, clause = _underspecified_function_and_clause(subject)
+        if function_name not in grouped:
+            grouped[function_name] = []
+            order.append(function_name)
+        if clause not in grouped[function_name]:
+            grouped[function_name].append(clause)
+    rows: list[dict[str, object]] = []
+    for function_name in order:
+        clauses = grouped[function_name]
+        clause_set = set(clauses)
+        if clause_set == {"requires", "ensures"}:
+            display = f"{function_name}.requires+ensures"
+        elif clauses == ["requires"]:
+            display = f"{function_name}.requires"
+        elif clauses == ["ensures"]:
+            display = f"{function_name}.ensures"
+        else:
+            display = function_name
+        rows.append(
+            {
+                "function": function_name,
+                "clauses": clauses,
+                "subjects": [
+                    f"{function_name}.{clause}" if clause else function_name
+                    for clause in clauses
+                ],
+                "display": display,
+            }
+        )
+    return rows
+
+
+def _underspecified_protocol_contexts(subjects: Sequence[str]) -> dict[str, list[str]]:
+    """Mechanically recognize explicit Python protocol-shaped subjects.
+
+    Name recognition is additive triage context only. It never completes a
+    clause, never adjudicates intent, and never removes a subject from review.
+    """
+    vocabulary = {
+        "context_manager_protocol": {"__enter__", "__exit__"},
+        "iterator_protocol": {"__iter__", "__next__"},
+        "sequence_protocol": {"__getitem__", "__len__", "__contains__"},
+    }
+    contexts: dict[str, list[str]] = {name: [] for name in vocabulary}
+    for subject in subjects:
+        function_name, _clause = _underspecified_function_and_clause(subject)
+        base_name = function_name.rsplit(".", 1)[-1]
+        for context, names in vocabulary.items():
+            if base_name in names and subject not in contexts[context]:
+                contexts[context].append(subject)
+    return {name: rows for name, rows in contexts.items() if rows}
+
+
 def _record_underspecified_intent(
     result: AuditResult,
     ambiguities: Sequence[SpecAmbiguity],
@@ -1073,22 +1142,46 @@ def _record_underspecified_intent(
     # triage priority than intent a consumer of the module relies on. Within
     # each tier the declaration order is kept (stable, deterministic).
     ordered = sorted(subjects, key=lambda subject: subject.startswith("_"))
-    display = ordered[:_UNDERSPECIFIED_DISPLAY_CAP]
-    overflow = len(ordered) - len(display)
+    groups = _underspecified_subject_groups(ordered)
+    display = [str(group["display"]) for group in groups[:_UNDERSPECIFIED_DISPLAY_CAP]]
+    overflow = len(groups) - len(display)
     action = _UNDERSPECIFIED_STEP_PREFIX + ", ".join(display)
     if overflow:
-        action += f" 他{overflow}件（subjectsキーに全件）"
+        action += f" 他{overflow}グループ（subjects/subject_groupsキーに全件）"
     result.next_steps.append(
         {
             "priority": "medium",
             "action": action,
             "command": _VALIDATE_SPEC_COMMAND,
-            # Machine-readable keys are additive: the full subject list is
-            # never truncated here even when the display string is capped.
+            # Machine-readable keys are additive: the full ungrouped subject
+            # list is never truncated or replaced by the grouped projection.
             "subjects": ordered,
             "subject_count": len(ordered),
+            "subject_groups": groups,
+            "subject_group_count": len(groups),
         }
     )
+    protocol_contexts = _underspecified_protocol_contexts(ordered)
+    if protocol_contexts:
+        context_text = "; ".join(
+            f"{name}: " + ", ".join(rows[:5]) + (f" 他{len(rows) - 5}件" if len(rows) > 5 else "")
+            for name, rows in protocol_contexts.items()
+        )
+        result.next_steps.append(
+            {
+                "priority": "info",
+                "action": (
+                    "protocol-shaped underspecified subjects（additive contextのみ・自動補完/抑制なし）: "
+                    + context_text
+                ),
+                "command": "",
+                "protocol_contexts": protocol_contexts,
+                "never": (
+                    "protocol name recognition never completes a contract, never adjudicates intent, "
+                    "and never suppresses an underspecified-intent subject"
+                ),
+            }
+        )
 
 
 def _underspecified_subject_count(step: dict) -> int:
@@ -1103,12 +1196,21 @@ def _underspecified_subject_count(step: dict) -> int:
     return len([subject for subject in subjects.split(", ") if subject])
 
 
+def _underspecified_subject_group_count(step: dict) -> int:
+    """Count grouped presentation units, falling back to row count for older rows."""
+    structured = step.get("subject_group_count")
+    if type(structured) is int and structured > 0:
+        return structured
+    return _underspecified_subject_count(step)
+
+
 def _generate_directory_next_steps(result: AuditDirectoryResult) -> list[dict]:
     aggregated: list[dict] = []
     seen: set[tuple[str, str, str]] = set()
     underspecified_insert_at: int | None = None
     underspecified_file_count = 0
     underspecified_subject_count = 0
+    underspecified_group_count = 0
     for file_result in result.file_results:
         file_steps = file_result.next_steps or _generate_next_steps(file_result)
         file_has_underspecified = False
@@ -1118,6 +1220,7 @@ def _generate_directory_next_steps(result: AuditDirectoryResult) -> list[dict]:
                 if underspecified_insert_at is None:
                     underspecified_insert_at = len(aggregated)
                 underspecified_subject_count += subject_count
+                underspecified_group_count += _underspecified_subject_group_count(step)
                 file_has_underspecified = True
                 continue
             key = (
@@ -1138,7 +1241,7 @@ def _generate_directory_next_steps(result: AuditDirectoryResult) -> list[dict]:
                 "priority": "medium",
                 "action": (
                     _UNDERSPECIFIED_STEP_PREFIX
-                    + f"{underspecified_subject_count}件 / {underspecified_file_count}ファイル。"
+                    + f"{underspecified_subject_count}件（{underspecified_group_count}グループ） / {underspecified_file_count}ファイル。"
                     + "完全な対象一覧は file_results[].next_steps を参照"
                 ),
                 "command": _VALIDATE_SPEC_COMMAND,
