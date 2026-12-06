@@ -59,6 +59,8 @@ from agent.audit_reporting import (
     _format_result,
     _generate_directory_next_steps,
     _generate_next_steps,
+    _garbled_operator_gap_issue_strings,
+    _extract_garbled_operator_clauses,
     _markdown_bullet_lines,
     _markdown_cell,
     _markdown_findings_row,
@@ -471,17 +473,25 @@ class AuditPipeline:
             )
             return _finalize_audit_result(result)
 
-        malformed_extraction_issues = _malformed_extraction_issue_strings(
+        operator_partial_spec, spec_extraction_gaps = _extract_garbled_operator_clauses(
             extraction.forge_task_spec
+        )
+        malformed_extraction_issues = _malformed_extraction_issue_strings(
+            operator_partial_spec
+        )
+        garbled_operator_issues = _garbled_operator_gap_issue_strings(
+            spec_extraction_gaps
         )
         # Partitioned emission: malformed clauses corrupt only their own atom,
         # so exclude just those atoms and keep verifying the rest of the file
         # instead of skipping every lane. The blocked functions surface as
         # blocked-function findings; exit-code and verification-status
         # semantics are unchanged (the file still cannot be `verified` while
-        # any of its functions went unchecked).
+        # any of its functions went unchecked). Garbled comparison operators
+        # use the narrower clause-level path above: the unknown clause is
+        # honestly omitted while the rest of the atom remains checkable.
         extraction_spec, blocked_function_names = _partition_spec_by_malformed_atoms(
-            extraction.forge_task_spec
+            operator_partial_spec
         )
         blocked_function_issues = [
             "blocked-function: "
@@ -514,7 +524,11 @@ class AuditPipeline:
                     "No Mumei atoms were generated from the extracted forge task spec."
                 )
 
-        spec_health_issues: list[str] = [*malformed_extraction_issues, *blocked_function_issues]
+        spec_health_issues: list[str] = [
+            *malformed_extraction_issues,
+            *garbled_operator_issues,
+            *blocked_function_issues,
+        ]
         verification_violations: list[str] = []
         verification_function_names: dict[str, str] = {}
         counterexample_values: list[dict] = []
@@ -735,6 +749,8 @@ class AuditPipeline:
         )
         if missing_requirements and verification_status == "verified":
             verification_status = "unverifiable"
+        if spec_extraction_gaps and verification_status == "verified":
+            verification_status = "unverifiable"
 
         # Spec diagnostics (spec_health_issues, cross_validation_gaps) are
         # evidence against the extracted spec, not the code, so they are
@@ -753,6 +769,11 @@ class AuditPipeline:
             counterexample_values=counterexample_values,
             native_replays=native_replays,
         )
+        if function_verification:
+            for gap in spec_extraction_gaps:
+                atom_name = str(gap.get("atom", ""))
+                if function_verification.get(atom_name) == "verified":
+                    function_verification[atom_name] = "unverifiable"
         spec_provenance = derive_spec_provenance(
             (extraction.forge_task_spec or {}).get("atoms") or [],
             source_code,
@@ -774,6 +795,7 @@ class AuditPipeline:
             or _verification_status_from_foreign_result(None),
             function_verification=function_verification,
             spec_provenance=spec_provenance,
+            spec_extraction_gaps=spec_extraction_gaps,
             spec_health_issues=spec_health_issues,
             verification_violations=verification_violations,
             counterexample_values=counterexample_values,

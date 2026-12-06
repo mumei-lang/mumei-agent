@@ -35,6 +35,7 @@ from agent.audit_reporting import (
     _finding_counts,
     _finding_counts_text,
     _cross_validation_gap_strings,
+    _extract_garbled_operator_clauses,
     _malformed_extraction_issue_strings,
     _spec_health_issue_strings,
     _generate_directory_next_steps,
@@ -527,6 +528,52 @@ def test_malformed_extraction_detector_flags_dogfood_clause_corruption() -> None
     assert any("split hexadecimal literal" in issue for issue in issues)
     assert any("garbled comparison operators" in issue for issue in issues)
     assert not any(issue.startswith("contradiction:") for issue in issues)
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "balance ==> result >= 0",
+        "balance == > result",
+        "balance <= > result",
+    ],
+)
+def test_garbled_operator_clause_is_omitted_with_machine_readable_gap(clause: str) -> None:
+    spec = _forge_spec()
+    atoms = cast(list[dict[str, object]], spec["atoms"])
+    original_requires = atoms[0]["requires"]
+    atoms[0]["ensures"] = clause
+
+    transformed, gaps = _extract_garbled_operator_clauses(spec)
+
+    transformed_atoms = cast(list[dict[str, object]], transformed["atoms"])
+    assert transformed_atoms[0]["ensures"] == "true"
+    assert transformed_atoms[0]["requires"] == original_requires
+    assert atoms[0]["ensures"] == clause  # input spec is never rewritten in place
+    assert len(gaps) == 1
+    assert gaps[0]["action"] == "clause_not_extracted"
+    assert gaps[0]["clause"] == "ensures"
+    assert gaps[0]["operators"]
+
+
+def test_garbled_operator_helper_preserves_normal_clauses() -> None:
+    spec = _forge_spec()
+
+    transformed, gaps = _extract_garbled_operator_clauses(spec)
+
+    assert transformed is spec
+    assert gaps == []
+
+
+def test_garbled_operator_with_split_hex_stays_on_atom_blocking_path() -> None:
+    spec = _forge_spec()
+    atoms = cast(list[dict[str, object]], spec["atoms"])
+    atoms[0]["ensures"] = "x ==> int(0 xFF)"
+
+    transformed, gaps = _extract_garbled_operator_clauses(spec)
+
+    assert transformed is spec
+    assert gaps == []
 
 
 def test_malformed_extraction_detector_ignores_valid_clauses() -> None:
@@ -3465,12 +3512,12 @@ def test_finding_counts_count_malformed_extraction_as_errors(
     assert _finding_counts(issues, [], [], []) == expected
 
 
-def test_audit_malformed_extraction_counts_as_an_error(tmp_path: Path) -> None:
+def test_audit_garbled_operator_clause_is_partial_extraction_not_operational_error(tmp_path: Path) -> None:
     source = tmp_path / "common.py"
     source.write_text("def calc(offset, length):\n    return 0\n", encoding="utf-8")
     malformed_spec = _forge_spec()
     malformed_atoms = cast(list[dict[str, object]], malformed_spec["atoms"])
-    malformed_atoms[0]["ensures"] = "overflow == true <= >(offset > 0)"
+    malformed_atoms[0]["ensures"] = "overflow == true ==> result >= 0"
     extractor = MagicMock()
     extractor.extract_from_file.return_value = CodeToSpecResult(
         success=True,
@@ -3481,7 +3528,8 @@ def test_audit_malformed_extraction_counts_as_an_error(tmp_path: Path) -> None:
     foreign_verifier = MagicMock()
     foreign_verifier.verify.return_value = {
         "success": True,
-        "verification": {"success": True, "report": {"status": "satisfiable"}},
+        "specs": [{"function_name": "withdraw"}],
+        "verification": {"success": True, "report": {"status": "satisfiable", "diagnostics": []}},
     }
     mumei = MagicMock()
     mumei.verify.side_effect = _healthy_verify
@@ -3494,11 +3542,18 @@ def test_audit_malformed_extraction_counts_as_an_error(tmp_path: Path) -> None:
         mumei_client=mumei,
     ).audit_file(source, "python")
 
-    assert result.success is False
-    assert result.finding_counts["errors"] >= 1
+    assert result.success is True
+    assert result.verification_status == "unverifiable"
+    assert result.finding_counts["errors"] == 0
     assert result.finding_counts["code"] == 0
+    assert len(result.spec_extraction_gaps) == 1
+    assert result.spec_extraction_gaps[0]["action"] == "clause_not_extracted"
+    assert any(
+        issue.startswith("not-extracted: withdraw ensures:")
+        for issue in result.spec_health_issues
+    )
     assert not any(
-        issue.startswith("malformed-extraction:") for issue in result.errors
+        issue.startswith("malformed-extraction:") for issue in result.spec_health_issues
     )
 
 
