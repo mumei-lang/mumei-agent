@@ -201,8 +201,8 @@ def test_llm_temperature_reaches_the_wire(monkeypatch):
     """With the real SDK, temperature 0 is in the JSON request body."""
     import json as json_module
 
-    import httpx
-    import openai
+    httpx = pytest.importorskip("httpx")
+    openai = pytest.importorskip("openai")
 
     import agent.config as config_module
 

@@ -596,3 +596,38 @@ def test_llm_profile_unknown_rejected(monkeypatch) -> None:
 
     with pytest.raises(ValueError, match="MUMEI_LLM_PROFILE"):
         AgentConfig()
+
+
+def test_spec_cache_key_includes_pinned_temperature_only() -> None:
+    code, lang, model = "fn f() {}", "rust", "m"
+    unpinned = _spec_cache_key(code, lang, model, "")
+    assert _spec_cache_key(code, lang, model, "", None) == unpinned
+    zero = _spec_cache_key(code, lang, model, "", 0.0)
+    assert zero != unpinned
+    assert zero != _spec_cache_key(code, lang, model, "", 0.7)
+    assert zero == _spec_cache_key(code, lang, model, "", 0.0)
+
+
+def test_extract_from_file_cache_misses_when_temperature_changes(tmp_path: Path) -> None:
+    source = tmp_path / "simple_add.rs"
+    source.write_text("pub fn simple_add(a: i64, b: i64) -> i64 { a + b }\n", encoding="utf-8")
+    atom = {"name": "simple_add", "inputs": [{"name": "a", "type": "i64"}, {"name": "b", "type": "i64"}],
+            "return_type": "i64", "requires": "true", "ensures": "result == a + b"}
+    client = MagicMock()
+    client.chat.completions.create.return_value = _make_response("simple_add: ensures result == a + b.")
+
+    def extractor(temperature):
+        config = AgentConfig(api_key="sentinel-test-only", model="test-model",
+                             spec_cache_dir=str(tmp_path / "cache"))
+        config.llm_temperature = temperature
+        return CodeToSpecExtractor(config, client=client)
+
+    with patch("agent.spec_extractor.extract_spec", return_value={"atoms": [atom]}) as extract:
+        default_run = extractor(None).extract_from_file(source)
+        pinned_run = extractor(0.0).extract_from_file(source)
+        pinned_again = extractor(0.0).extract_from_file(source)
+
+    assert default_run.success and pinned_run.success and pinned_again.success
+    assert extract.call_count == 2
+    assert not any("served from cache" in w for w in pinned_run.warnings)
+    assert any("served from cache" in w for w in pinned_again.warnings)
