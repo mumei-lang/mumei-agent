@@ -10547,7 +10547,16 @@ contract Vault {
     }
 }
 '''
-    for source in (other_contract, nonzero_expression):
+    semicolon_message = '''
+contract Vault {
+    uint256 public totalShares;
+    function sharePrice(uint256 assets) external view returns (uint256) {
+        require(totalShares != 0, 'bad;message');
+        return assets / totalShares;
+    }
+}
+'''
+    for source in (other_contract, nonzero_expression, semicolon_message):
         assert not [i for i in _detect_solidity_contract_issues(source) if "mutable state variable" in i.message]
 
 

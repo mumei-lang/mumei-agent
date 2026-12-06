@@ -15630,8 +15630,34 @@ def _solidity_zero_guarded_before(body: str, denominator: str, position: int) ->
     escaped = re.escape(denominator)
     comparison = re.compile(rf"\b(?:{escaped}\s*(?:!=|>)\s*0\b|0\s*<\s*{escaped}\b)")
     positive_guard = False
-    for call in re.finditer(r"\b(?:require|assert)\s*\((?P<args>[^;]*)\)", prefix, re.DOTALL):
-        args = call.group("args")
+    for call in re.finditer(r"\b(?:require|assert)\s*\(", prefix):
+        depth = 1
+        quote: str | None = None
+        escaped = False
+        index = call.end()
+        end = -1
+        while index < len(prefix):
+            char = prefix[index]
+            if quote is not None:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == quote:
+                    quote = None
+            elif char in {'"', "'"}:
+                quote = char
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    end = index
+                    break
+            index += 1
+        if end < 0:
+            continue
+        args = prefix[call.end() : end]
         if comparison.search(args) and "||" not in args:
             positive_guard = True
             break
