@@ -16181,3 +16181,18 @@ def test_go_switch_init_open_in_loop_is_accumulation_evidence() -> None:
         "}\n"
     )
     assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]
+
+
+def test_go_direct_close_and_redundant_defer_is_not_accumulation_evidence() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tconsume(file)\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []

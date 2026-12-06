@@ -2376,6 +2376,41 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                 innermost_visible = max(visible_declarations, key=lambda item: (item[0], item[1]), default=None)
                 if innermost_visible is None or not opens_file(innermost_visible[2]):
                     continue
+
+                def inside_defer(node) -> bool:
+                    current = node.parent
+                    while current is not None and not same_node(current, loop_node):
+                        if current.type == "defer_statement":
+                            return True
+                        current = current.parent
+                    return False
+
+                def synchronous_close_before_iteration_end() -> bool:
+                    if loop_body is None:
+                        return False
+                    for call in _tree_nodes(loop_body):
+                        if call.type != "call_expression" or inside_defer(call):
+                            continue
+                        if re.fullmatch(
+                            rf"{re.escape(name)}\s*\.\s*Close\s*\(\s*\)",
+                            _node_text(source_bytes, call).strip(),
+                        ) is None:
+                            continue
+                        call_literal = containing_func_literal(call)
+                        if (
+                            call_literal is None
+                            and defer_literal is None
+                        ) or (
+                            call_literal is not None
+                            and defer_literal is not None
+                            and call_literal.start_byte == defer_literal.start_byte
+                            and call_literal.end_byte == defer_literal.end_byte
+                        ):
+                            return True
+                    return False
+
+                if synchronous_close_before_iteration_end():
+                    continue
                 name_node = function_node.child_by_field_name("name")
                 function_name = _node_text(source_bytes, name_node) if name_node is not None else ""
                 owner_node = defer_literal if defer_literal is not None else function_node
