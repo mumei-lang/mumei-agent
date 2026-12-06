@@ -23,7 +23,7 @@ The exclusion is fail-closed for rebinding: if the receiver name is lexically bo
 
 Raw artifact: `/home/ubuntu/typector-measure/scan-counts.json`
 
-- sha256: `fec75f0ef7089bd24f6ed98095da2df4984f00a429c188b5cd3e3c1a5fd713ae`
+- sha256: `ab4fd399b0d271303ff60b4dd4ccfa580688b78548c11d1503f3316a09bd8c8b`
 - bytes: `825`
 
 The same pinned source trees were scanned with the pre-change scanner and the post-change scanner. Counts are scanner rows, not audit verdicts.
@@ -32,8 +32,8 @@ The same pinned source trees were scanned with the pre-change scanner and the po
 |---|---:|---:|---:|---:|---:|
 | packaging | 218 | 188 | 103 | 73 | 30 |
 | requests | 134 | 134 | 45 | 45 | 0 |
-| click | 195 | 173 | 80 | 58 | 22 |
-| urllib3 | 210 | 165 | 90 | 45 | 45 |
+| click | 195 | 175 | 80 | 60 | 20 |
+| urllib3 | 210 | 166 | 90 | 46 | 44 |
 | dateutil | 328 | 328 | 243 | 243 | 0 |
 
 ## Boundary
