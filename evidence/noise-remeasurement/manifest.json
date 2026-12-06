@@ -1,0 +1,33 @@
+{
+  "archives": {
+    "adoption-noise-reduction-remeasurement.tar.gz": {
+      "bytes": 189149,
+      "internal_manifest": "adoption-remeasure-controlled/artifact-hashes.json",
+      "internal_manifest_bytes": 6902,
+      "internal_manifest_sha256": "0e8753e9511f4c1f5610dc683d2e91bebb35570b8186625903ac0a5ce966de1e",
+      "report": "docs/analysis/2026-12-06-adoption-noise-reduction-remeasurement.md",
+      "sha256": "f2f3f012ecbfa06512d93089a25f452a11040b598e010c8b48ea8f2d75593b81",
+      "source_directory": "adoption-remeasure-controlled"
+    },
+    "post-noise-batch-remeasurement.tar.gz": {
+      "bytes": 1097273,
+      "internal_manifest": "remeasure8/artifact-hashes.json",
+      "internal_manifest_bytes": 7182,
+      "internal_manifest_sha256": "fd50d4eba7c9711fafcd88414eea9722a3d3c5059b9a4d9a230b3878194ace3e",
+      "report": "docs/analysis/2026-12-06-post-noise-batch-remeasurement.md",
+      "sha256": "0dc94149c00b9e92c1b41eb9fc1c2cc6d3d699a68fe0dc05878c5a2f728525be",
+      "source_directory": "remeasure8"
+    },
+    "type-context-remeasurement.tar.gz": {
+      "bytes": 926605,
+      "internal_manifest": "remeasure9/artifact-hashes.json",
+      "internal_manifest_bytes": 7180,
+      "internal_manifest_sha256": "b50f5f4c38562a98fcaafb09966524ee78c1ea98add0cf13a26dd12466765094",
+      "report": "docs/analysis/2026-12-06-type-context-remeasurement.md",
+      "sha256": "2f019b961c95f7b8e04136aac05af51a1740cfa8bbb0d58c62ba59a902aa1a21",
+      "source_directory": "remeasure9"
+    }
+  },
+  "boundary": "byte preservation and hash pinning only; never correctness, adequacy, precision, recall, false-alarm, or defect-absence evidence",
+  "schema": "mumei-agent.noise-remeasurement-evidence/v0"
+}
