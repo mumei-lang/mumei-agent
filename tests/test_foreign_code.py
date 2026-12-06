@@ -15811,3 +15811,10 @@ def test_go_composite_literal_file_string_still_leaks() -> None:
         "}\n"
     )
     assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["name"]
+
+
+def test_go_method_and_address_return_are_not_resource_leaks() -> None:
+    method = "package p\nfunc (s server) open() *os.File {\n\tfile, err := os.Open(\"x\")\n\tif err == nil { return file}\n\treturn nil\n}\n"
+    address = "package p\nfunc open() **os.File {\n\tfile, err := os.Open(\"x\")\n\tif err == nil { return &file }\n\treturn nil\n}\n"
+    assert _resource_leaks(method, "go") == []
+    assert _resource_leaks(address, "go") == []

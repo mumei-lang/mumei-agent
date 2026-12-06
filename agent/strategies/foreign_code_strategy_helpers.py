@@ -1522,7 +1522,7 @@ def _go_insecure_randomness_issues(source: str) -> list[ForeignSafetyIssue]:
     if not {"fmt", "time"} <= imported:
         return []
     issues: list[ForeignSafetyIssue] = []
-    for function_node in [node for node in _tree_nodes(tree.root_node) if node.type == "function_declaration"]:
+    for function_node in [node for node in _tree_nodes(tree.root_node) if node.type in {"function_declaration", "method_declaration"}]:
         if _go_function_shadowed_package_names(function_node, source_bytes):
             continue
         name_node = function_node.child_by_field_name("name")
@@ -2224,7 +2224,7 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
     issues: list[ForeignSafetyIssue] = []
     return_nodes: dict[str, list] = {}
     if tree is not None and source_bytes is not None:
-        for function_node in [node for node in _tree_nodes(tree.root_node) if node.type == "function_declaration"]:
+        for function_node in [node for node in _tree_nodes(tree.root_node) if node.type in {"function_declaration", "method_declaration"}]:
             name_node = function_node.child_by_field_name("name")
             function_name = _node_text(source_bytes, name_node) if name_node is not None else ""
             return_nodes[function_name] = [node for node in _tree_nodes(function_node) if node.type == "return_statement"]
@@ -2235,7 +2235,7 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
         for node in return_nodes.get(function_name, []):
             expressions = next((child for child in node.children if child.type == "expression_list"), None)
             if expressions is not None and any(
-                child.type == "identifier" and _node_text(source_bytes, child) == name
+                (child.type == "identifier" and _node_text(source_bytes, child) == name) or (child.type == "unary_expression" and _node_text(source_bytes, child) == "&" + name)
                 for child in expressions.named_children
             ):
                 return True
