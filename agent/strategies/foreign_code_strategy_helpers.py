@@ -3446,6 +3446,376 @@ def _rust_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue
     return issues
 
 
+_HTML_TAG_RE = re.compile(r"</?\s*[A-Za-z][^<>]*>")
+
+
+def _scan_html_context_char(ch: str, in_tag: bool, quote: str | None) -> tuple[bool, str | None]:
+    if in_tag:
+        if quote is not None:
+            if ch == quote:
+                quote = None
+        elif ch in {'"', "'"}:
+            quote = ch
+        elif ch == ">":
+            in_tag = False
+    return in_tag, quote
+
+
+def _html_context_after(text: str, in_tag: bool, quote: str | None) -> tuple[bool, str | None]:
+    index = 0
+    while index < len(text):
+        ch = text[index]
+        if not in_tag and ch == "<" and index + 1 < len(text) and (
+            text[index + 1].isalpha() or text[index + 1] in {"/", "!"}
+        ):
+            in_tag = True
+            quote = None
+        else:
+            in_tag, quote = _scan_html_context_char(ch, in_tag, quote)
+        index += 1
+    return in_tag, quote
+
+
+def _python_html_escape_expression(node: ast.AST) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    if isinstance(node.func, ast.Name):
+        return node.func.id in {"escape", "escape_html", "html_escape", "escapeHtml"}
+    if isinstance(node.func, ast.Attribute):
+        return node.func.attr in {"escape", "escape_html", "html_escape", "escapeHtml"}
+    return False
+
+
+def _python_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    issues: list[ForeignSafetyIssue] = []
+    function_stack: list[str] = []
+    reported: set[str] = set()
+    assigned_names: dict[str, set[str]] = {}
+
+    class HtmlConstructionVisitor(ast.NodeVisitor):
+        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+            function_stack.append(node.name)
+            self.generic_visit(node)
+            function_stack.pop()
+
+        def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+            function_stack.append(node.name)
+            self.generic_visit(node)
+            function_stack.pop()
+
+        def visit_Assign(self, node: ast.Assign) -> None:
+            if function_stack:
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        assigned_names.setdefault(function_stack[-1], set()).add(target.id)
+            self.generic_visit(node)
+
+        def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+            if function_stack and isinstance(node.target, ast.Name):
+                assigned_names.setdefault(function_stack[-1], set()).add(node.target.id)
+            self.generic_visit(node)
+
+        def visit_JoinedStr(self, node: ast.JoinedStr) -> None:
+            if function_stack and function_stack[-1] not in reported:
+                static_text = "".join(
+                    value.value
+                    for value in node.values
+                    if isinstance(value, ast.Constant) and isinstance(value.value, str)
+                )
+                if _HTML_TAG_RE.search(static_text):
+                    in_tag = False
+                    quote: str | None = None
+                    vulnerable: ast.FormattedValue | None = None
+                    for value in node.values:
+                        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                            in_tag, quote = _html_context_after(value.value, in_tag, quote)
+                        elif isinstance(value, ast.FormattedValue):
+                            assigned = assigned_names.get(function_stack[-1], set())
+                            assigned_html = isinstance(value.value, ast.Name) and value.value.id in assigned
+                            if not in_tag and not assigned_html and not _python_html_escape_expression(value.value):
+                                vulnerable = value
+                                break
+                    if vulnerable is not None:
+                        function_name = function_stack[-1]
+                        issues.append(
+                            ForeignSafetyIssue(
+                                function_name=function_name,
+                                message=(
+                                    f"Python function `{function_name}` interpolates unescaped dynamic data "
+                                    "into HTML text; possible XSS if the data is caller-controlled"
+                                ),
+                                line=vulnerable.lineno,
+                                confidence="medium",
+                                handled_pattern="html_text_injection_sink",
+                            )
+                        )
+                        reported.add(function_name)
+            self.generic_visit(node)
+
+    HtmlConstructionVisitor().visit(tree)
+    return issues
+
+
+def _brace_expression_end(text: str, opening_brace: int) -> int | None:
+    depth = 0
+    quote: str | None = None
+    escaped = False
+    index = opening_brace
+    while index < len(text):
+        ch = text[index]
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+        elif ch in {'"', "'", "`"}:
+            if ch == "`":
+                return None
+            quote = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
+def _typescript_template_parts(text: str) -> list[list[tuple[str, str]]]:
+    templates: list[list[tuple[str, str]]] = []
+    index = 0
+    while index < len(text):
+        if text[index] != "`":
+            index += 1
+            continue
+        parts: list[tuple[str, str]] = []
+        start = index + 1
+        cursor = start
+        valid = False
+        while cursor < len(text):
+            ch = text[cursor]
+            if ch == "\\":
+                cursor += 2
+                continue
+            if ch == "`":
+                parts.append(("static", text[start:cursor]))
+                valid = True
+                index = cursor + 1
+                break
+            if ch == "$" and cursor + 1 < len(text) and text[cursor + 1] == "{":
+                end = _brace_expression_end(text, cursor + 1)
+                if end is None:
+                    break
+                parts.append(("static", text[start:cursor]))
+                parts.append(("expr", text[cursor + 2 : end]))
+                cursor = end + 1
+                start = cursor
+                continue
+            cursor += 1
+        if valid:
+            templates.append(parts)
+        else:
+            index += 1
+    return templates
+
+
+def _typescript_html_escape_expression(expression: str) -> bool:
+    if re.search(r"\.join\s*\(", expression):
+        return True
+    return re.match(r"\s*(?:escape|escapeHtml|escapeHTML|htmlEscape)\s*\(", expression) is not None
+
+
+def _typescript_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
+    clean = _strip_comments_preserve_strings(source)
+    issues: list[ForeignSafetyIssue] = []
+    for name, body in _typescript_function_blocks(clean):
+        vulnerable = False
+        for parts in _typescript_template_parts(body):
+            static_text = "".join(value for kind, value in parts if kind == "static")
+            if not _HTML_TAG_RE.search(static_text):
+                continue
+            in_tag = False
+            quote: str | None = None
+            for kind, value in parts:
+                if kind == "static":
+                    in_tag, quote = _html_context_after(value, in_tag, quote)
+                elif not in_tag and not _typescript_html_escape_expression(value):
+                    vulnerable = True
+                    break
+            if vulnerable:
+                break
+        if vulnerable:
+            issues.append(
+                ForeignSafetyIssue(
+                    function_name=name,
+                    message=(
+                        f"TypeScript function `{name}` interpolates unescaped dynamic data "
+                        "into HTML text; possible XSS if the data is caller-controlled"
+                    ),
+                    confidence="medium",
+                    handled_pattern="html_text_injection_sink",
+                )
+            )
+    return issues
+
+
+def _go_html_escape_expression(expression: str) -> bool:
+    return re.search(r"\b(?:html\.EscapeString|template\.HTMLEscapeString)\s*\(", expression) is not None
+
+
+def _go_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
+    clean = _strip_comments_preserve_strings(source, single_quoted=False)
+    issues: list[ForeignSafetyIssue] = []
+    for name, body in _go_function_blocks(clean):
+        vulnerable = False
+        for match in re.finditer(r"\bfmt\.Fprintf\s*\(", body):
+            open_index = match.end() - 1
+            args_text = _balanced_parenthesized_text(body, open_index)
+            if args_text is None:
+                continue
+            args = _split_top_level_commas(args_text)
+            if len(args) < 3:
+                continue
+            try:
+                format_text = json.loads(args[1].strip())
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if not isinstance(format_text, str) or not _HTML_TAG_RE.search(format_text):
+                continue
+            in_tag = False
+            quote: str | None = None
+            arg_index = 2
+            index = 0
+            while index < len(format_text):
+                if format_text[index] == "%":
+                    if index + 1 < len(format_text) and format_text[index + 1] == "%":
+                        index += 2
+                        continue
+                    verb = re.match(r"%[#0\- +]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[svq]", format_text[index:])
+                    if verb is not None:
+                        if arg_index < len(args):
+                            argument = args[arg_index].strip()
+                            constant = re.fullmatch(r"(?:\"(?:\\.|[^\"\\])*\"|\d+(?:\.\d+)?)", argument) is not None
+                            if not in_tag and not constant and not _go_html_escape_expression(argument):
+                                vulnerable = True
+                                break
+                        arg_index += 1
+                        index += len(verb.group(0))
+                        continue
+                ch = format_text[index]
+                if not in_tag and ch == "<" and index + 1 < len(format_text) and (
+                    format_text[index + 1].isalpha() or format_text[index + 1] in {"/", "!"}
+                ):
+                    in_tag = True
+                    quote = None
+                else:
+                    in_tag, quote = _scan_html_context_char(ch, in_tag, quote)
+                index += 1
+            if vulnerable:
+                break
+        if vulnerable:
+            issues.append(
+                ForeignSafetyIssue(
+                    function_name=name,
+                    message=(
+                        f"Go function `{name}` writes unescaped dynamic data into HTML text; "
+                        "possible XSS if the data is caller-controlled"
+                    ),
+                    confidence="medium",
+                    handled_pattern="html_text_injection_sink",
+                )
+            )
+    return issues
+
+
+def _rust_html_escape_expression(expression: str) -> bool:
+    return re.search(r"\b[A-Za-z_][A-Za-z0-9_]*escape[A-Za-z0-9_]*\s*\(", expression, re.IGNORECASE) is not None
+
+
+def _rust_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
+    clean = _strip_comments_preserve_strings(source)
+    issues: list[ForeignSafetyIssue] = []
+    for name, body in _rust_function_blocks(clean):
+        vulnerable = False
+        for match in re.finditer(r"\bformat!\s*\(", body):
+            open_index = match.end() - 1
+            args_text = _balanced_parenthesized_text(body, open_index)
+            if args_text is None:
+                continue
+            args = _split_top_level_commas(args_text)
+            if not args:
+                continue
+            try:
+                format_text = json.loads(args[0].strip())
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if not isinstance(format_text, str) or not _HTML_TAG_RE.search(format_text):
+                continue
+            in_tag = False
+            quote: str | None = None
+            positional = 1
+            index = 0
+            while index < len(format_text):
+                if format_text.startswith("{{", index) or format_text.startswith("}}", index):
+                    index += 2
+                    continue
+                if format_text[index] == "{":
+                    end = format_text.find("}", index + 1)
+                    if end == -1:
+                        break
+                    placeholder = format_text[index + 1 : end]
+                    expression: str | None = None
+                    if re.fullmatch(r"[A-Za-z_]\w*", placeholder):
+                        ident = placeholder
+                        if not (ident.isupper() or "_" in ident and ident.upper() == ident):
+                            expression = ident
+                    elif placeholder == "":
+                        if positional < len(args):
+                            expression = args[positional].strip()
+                        positional += 1
+                    if (
+                        expression is not None
+                        and not in_tag
+                        and not re.fullmatch(r"\"(?:\\.|[^\"\\])*\"|\d+(?:\.\d+)?", expression)
+                        and not _rust_html_escape_expression(expression)
+                    ):
+                        vulnerable = True
+                        break
+                    index = end + 1
+                    continue
+                ch = format_text[index]
+                if not in_tag and ch == "<" and index + 1 < len(format_text) and (
+                    format_text[index + 1].isalpha() or format_text[index + 1] in {"/", "!"}
+                ):
+                    in_tag = True
+                    quote = None
+                else:
+                    in_tag, quote = _scan_html_context_char(ch, in_tag, quote)
+                index += 1
+            if vulnerable:
+                break
+        if vulnerable:
+            issues.append(
+                ForeignSafetyIssue(
+                    function_name=name,
+                    message=(
+                        f"Rust function `{name}` formats unescaped dynamic data into HTML text; "
+                        "possible XSS if the data is caller-controlled"
+                    ),
+                    confidence="medium",
+                    handled_pattern="html_text_injection_sink",
+                )
+            )
+    return issues
+
+
 def _split_index_issues(source: str, language: str) -> list[ForeignSafetyIssue]:
     if language == "python":
         return _python_split_index_issues(source)
@@ -3528,6 +3898,7 @@ def _detect_safety_issues(
             if not _is_rust_usize_cast_array_issue(issue, source, blocks)
         ]
         filtered.extend(_rust_shell_command_injection_issues(source))
+        filtered.extend(_rust_html_injection_issues(source))
         return _with_hardcoded_secret_issues(filtered, original_source, normalized)
     if normalized == "typescript":
         blocks = _typescript_function_blocks(source)
@@ -3542,6 +3913,7 @@ def _detect_safety_issues(
             nullable_params=nullable_params,
         )
         issues.extend(_typescript_shell_command_injection_issues(source))
+        issues.extend(_typescript_html_injection_issues(source))
         return _with_hardcoded_secret_issues(issues, original_source, normalized)
     if normalized == "go":
         if (
@@ -3566,10 +3938,12 @@ def _detect_safety_issues(
         stripped_source = _strip_go_rust_literals_and_comments(source)
         issues = _detect_go_safety_issues(stripped_source, known_constants=known_constants, original_source=original_source, source_file=source_file)
         issues.extend(_go_shell_command_injection_issues(source))
+        issues.extend(_go_html_injection_issues(source))
         return _with_hardcoded_secret_issues(issues, original_source, normalized)
     if normalized == "python":
         issues = _detect_python_safety_issues(source)
         issues.extend(_python_shell_command_injection_issues(source))
+        issues.extend(_python_html_injection_issues(source))
         return _with_hardcoded_secret_issues(issues, original_source, normalized)
     if normalized == "solidity":
         mapping_names = _solidity_mapping_names(source)
