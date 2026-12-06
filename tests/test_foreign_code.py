@@ -15790,3 +15790,24 @@ def test_go_same_line_returned_file_is_not_resource_leak_evidence() -> None:
         "}\n"
     )
     assert _resource_leaks(source, "go") == []
+
+def test_python_success_escape_tail_failure_return_is_not_leak() -> None:
+    source = (
+        "def resource():\n"
+        "    resource = DB.acquire()\n"
+        "    if resource:\n"
+        "        return resource\n"
+        "    return None\n"
+    )
+    assert _resource_leaks(source, "python") == []
+
+
+def test_go_composite_literal_file_string_still_leaks() -> None:
+    source = (
+        "package p\nfunc name() string {\n"
+        "\tfile, err := os.Open(\"x\")\n"
+        "\tif err != nil { return \"\" }\n"
+        "\treturn struct{ string }{file.Name()}.string\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["name"]

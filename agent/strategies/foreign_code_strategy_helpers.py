@@ -2156,8 +2156,27 @@ def _python_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                     cursor = parents.get(cursor)
                 return False
 
+            def after_success_escape(node: ast.Return) -> bool:
+                for candidate in nodes:
+                    if not isinstance(candidate, ast.If):
+                        continue
+                    test_hit = any(
+                        child is acquire or (isinstance(child, ast.Name) and child.id in result_names)
+                        for child in ast.walk(candidate.test)
+                    )
+                    escape_hit = any(
+                        isinstance(child, ast.Return) and returns_acquire(child)
+                        for body_node in candidate.body
+                        for child in ast.walk(body_node)
+                    )
+                    if test_hit and escape_hit and node not in list(ast.walk(candidate)) and node.lineno > (candidate.end_lineno or 0):
+                        return True
+                return False
+
             visible_returns = [
-                node for node in returns if not returns_acquire(node) and not failure_guarded_return(node)
+                node
+                for node in returns
+                if not returns_acquire(node) and not failure_guarded_return(node) and not after_success_escape(node)
             ]
             releases = [
                 node
@@ -2208,7 +2227,7 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
             suffix = body[match.end() :]
             if re.search(rf"\b{re.escape(name)}\s*\.\s*Close\s*\(", suffix):
                 continue
-            if re.search(rf"\breturn\s+(?:[^;\n]*,\s*)?(?:&\s*)?{re.escape(name)}\s*(?:,|;|\n|\}}|$)", suffix):
+            if re.search(rf"\breturn\s+(?:[^;\n]*,\s*)?(?:&\s*)?{re.escape(name)}\s*(?:,|;|\n|$|\s+\}})", suffix):
                 continue
             if re.search(rf"(?:\(|,)\s*(?:&\s*)?{re.escape(name)}\s*(?:,|\))", suffix):
                 continue
