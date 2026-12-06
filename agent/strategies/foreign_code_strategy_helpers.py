@@ -7357,13 +7357,85 @@ def _python_receiver_state_pairs(
     This intentionally tracks only simple-name receivers whose mapping nature is
     syntactically established by a parameter annotation or a fresh ``{}`` local.
     Control-flow statements stop the straight-line window rather than joining
-    facts; rebinding, aliasing, deletion, opaque calls, and lossy mutation make
-    the affected receiver unknown. The result is evidence for visible
+    facts; rebinding, escaping aliases, deletion, opaque calls, and lossy
+    mutation make the affected receiver unknown. A simple local alias is
+    admitted only while every later use in the same straight-line window is a
+    direct subscript access, a modeled mutation method, or a return. The result
+    is evidence for visible
     classification, never proof of general Mapping semantics.
     """
     known_receivers = _python_mapping_annotated_parameter_names(func)
     poisoned_receivers: set[str] = set()
     facts: dict[tuple[str, str], int] = {}
+    alias_targets: dict[str, str] = {}
+    parents = {
+        child: node
+        for node in ast.walk(func)
+        for child in ast.iter_child_nodes(node)
+    }
+
+    def canonical_receiver(name: str) -> str:
+        return alias_targets.get(name, name)
+
+    def has_deferred_execution_ancestor(node: ast.AST) -> bool:
+        current = node
+        while current is not func:
+            parent = parents.get(current)
+            if parent is None or isinstance(parent, ast.stmt):
+                return False
+            if isinstance(
+                parent,
+                (ast.Lambda, ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp),
+            ):
+                return True
+            current = parent
+        return False
+
+    def drop_aliases_for_receiver(receiver: str) -> None:
+        for alias, target in list(alias_targets.items()):
+            if target == receiver or alias == receiver:
+                alias_targets.pop(alias, None)
+
+    def poison_receiver(receiver: str) -> None:
+        poisoned_receivers.add(receiver)
+        remove_receiver(receiver)
+
+    def control_flow_reference_is_local(node: ast.Name, boundary: ast.stmt) -> bool:
+        if isinstance(boundary, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return False
+        current: ast.AST = node
+        while current is not boundary:
+            ancestor = parents.get(current)
+            if ancestor is None:
+                break
+            if isinstance(
+                ancestor,
+                (
+                    ast.Lambda,
+                    ast.GeneratorExp,
+                    ast.ListComp,
+                    ast.SetComp,
+                    ast.DictComp,
+                    ast.FunctionDef,
+                    ast.AsyncFunctionDef,
+                    ast.ClassDef,
+                ),
+            ):
+                return False
+            current = ancestor
+        parent = parents.get(node)
+        if isinstance(parent, ast.Subscript) and parent.value is node:
+            return True
+        if isinstance(parent, ast.Return):
+            return True
+        if isinstance(parent, ast.Attribute) and parent.value is node:
+            grandparent = parents.get(parent)
+            return (
+                isinstance(grandparent, ast.Call)
+                and grandparent.func is parent
+                and parent.attr in {"setdefault", "pop", "popitem", "clear"}
+            )
+        return False
 
     def remove_receiver(receiver: str) -> None:
         for pair in [pair for pair in facts if pair[0] == receiver]:
@@ -7403,12 +7475,21 @@ def _python_receiver_state_pairs(
             # branch bodies may contain opaque effects. The only join currently
             # admitted is the exact single-write if/else lattice point above;
             # exception and partial-branch joins remain unknown.
+            facts.clear()
+            for node in ast.walk(stmt):
+                if not isinstance(node, ast.Name) or not isinstance(node.ctx, ast.Load):
+                    continue
+                receiver = canonical_receiver(node.id)
+                if receiver in known_receivers and not control_flow_reference_is_local(node, stmt):
+                    poison_receiver(receiver)
+            for aliased_receiver in set(alias_targets.values()):
+                poison_receiver(aliased_receiver)
+            alias_targets.clear()
             join = (
                 _python_single_write_branch_join_pair(stmt, known_receivers, poisoned_receivers)
                 if isinstance(stmt, ast.If)
                 else None
             )
-            facts.clear()
             if join is not None:
                 pair, line = join
                 facts[pair] = line
@@ -7422,9 +7503,9 @@ def _python_receiver_state_pairs(
                 if (
                     isinstance(call.func, ast.Attribute)
                     and isinstance(call.func.value, ast.Name)
-                    and call.func.value.id in known_receivers
+                    and canonical_receiver(call.func.value.id) in known_receivers
                 ):
-                    receiver = call.func.value.id
+                    receiver = canonical_receiver(call.func.value.id)
                     if call.func.attr == "setdefault" and call.args:
                         key = _python_simple_name(call.args[0])
                         if key and receiver not in poisoned_receivers:
@@ -7432,22 +7513,67 @@ def _python_receiver_state_pairs(
                     elif call.func.attr in {"pop", "popitem", "clear"}:
                         remove_receiver(receiver)
                 exposed = {
-                    exposed_node.id
+                    canonical_receiver(exposed_node.id)
                     for exposed_node in ast.walk(call)
-                    if isinstance(exposed_node, ast.Name) and exposed_node.id in known_receivers
+                    if isinstance(exposed_node, ast.Name)
+                    and canonical_receiver(exposed_node.id) in known_receivers
+                    and not (
+                        isinstance(parents.get(exposed_node), ast.Subscript)
+                        and parents[exposed_node].value is exposed_node
+                    )
                 }
                 # Method calls are modeled above. Any other direct exposure of
                 # the receiver to a call may mutate it interprocedurally.
                 is_modelled_method = (
                     isinstance(call.func, ast.Attribute)
                     and isinstance(call.func.value, ast.Name)
-                    and call.func.value.id in exposed
+                    and canonical_receiver(call.func.value.id) in exposed
                     and call.func.attr in {"setdefault", "pop", "popitem", "clear"}
                 )
                 if exposed and not is_modelled_method:
                     poisoned_receivers.update(exposed)
                     for receiver in exposed:
                         remove_receiver(receiver)
+        for node in ast.walk(stmt):
+            if not isinstance(node, ast.Name) or not isinstance(node.ctx, ast.Load):
+                continue
+            receiver = canonical_receiver(node.id)
+            if receiver not in known_receivers:
+                continue
+            parent = parents.get(node)
+            deferred_capture = has_deferred_execution_ancestor(node)
+            reference_is_local = not deferred_capture and (
+                (
+                    isinstance(parent, ast.Subscript)
+                    and parent.value is node
+                )
+                or isinstance(parent, ast.Return)
+            )
+            assignment_targets_are_simple_names = (
+                isinstance(parent, ast.AnnAssign)
+                and isinstance(parent.target, ast.Name)
+            ) or (
+                isinstance(parent, ast.Assign)
+                and all(isinstance(target, ast.Name) for target in parent.targets)
+            )
+            if (
+                not deferred_capture
+                and isinstance(parent, (ast.Assign, ast.AnnAssign))
+                and parent.value is node
+                and node.id in known_receivers
+                and assignment_targets_are_simple_names
+            ):
+                reference_is_local = True
+            if not deferred_capture and isinstance(parent, ast.Attribute) and parent.value is node:
+                grandparent = parents.get(parent)
+                reference_is_local = (
+                    isinstance(grandparent, ast.Call)
+                    and grandparent.func is parent
+                    and parent.attr in {"setdefault", "pop", "popitem", "clear"}
+                )
+            if not reference_is_local:
+                poison_receiver(receiver)
+
         expanded_targets: list[ast.expr] = []
         for target in targets:
             if isinstance(target, (ast.Tuple, ast.List)):
@@ -7458,19 +7584,33 @@ def _python_receiver_state_pairs(
             if isinstance(target, ast.Name):
                 name = target.id
                 if isinstance(value, ast.Dict):
+                    drop_aliases_for_receiver(name)
                     known_receivers.add(name)
                     poisoned_receivers.discard(name)
                     remove_receiver(name)
                     continue
+                if (
+                    isinstance(value, ast.Name)
+                    and value.id in known_receivers
+                    and name not in known_receivers
+                    and _python_alias_uses_are_modelled(func, parents, name, stmt, ret)
+                ):
+                    alias_targets.pop(name, None)
+                    alias_targets[name] = value.id
+                    remove_key(name)
+                    continue
                 if isinstance(value, ast.Name) and value.id in known_receivers:
-                    poisoned_receivers.add(value.id)
-                    remove_receiver(value.id)
+                    poison_receiver(value.id)
                 if name in known_receivers:
+                    drop_aliases_for_receiver(name)
                     remove_receiver(name)
                     known_receivers.discard(name)
+                else:
+                    alias_targets.pop(name, None)
                 remove_key(name)
             elif isinstance(target, ast.Subscript) and not isinstance(target.slice, ast.Slice):
-                receiver = _python_simple_name(target.value)
+                raw_receiver = _python_simple_name(target.value)
+                receiver = canonical_receiver(raw_receiver) if raw_receiver else None
                 key = _python_simple_name(target.slice)
                 if (
                     receiver in known_receivers
@@ -7482,18 +7622,101 @@ def _python_receiver_state_pairs(
             for target in stmt.targets:
                 if isinstance(target, ast.Name):
                     if target.id in known_receivers:
+                        drop_aliases_for_receiver(target.id)
                         remove_receiver(target.id)
                         known_receivers.discard(target.id)
+                    alias_targets.pop(target.id, None)
                     remove_key(target.id)
                 elif isinstance(target, ast.Subscript) and not isinstance(target.slice, ast.Slice):
-                    receiver = _python_simple_name(target.value)
+                    raw_receiver = _python_simple_name(target.value)
+                    receiver = canonical_receiver(raw_receiver) if raw_receiver else None
                     key = _python_simple_name(target.slice)
                     if receiver in known_receivers:
                         if key is None:
                             remove_receiver(receiver)
                         else:
                             facts.pop((receiver, key), None)
-    return dict(facts)
+    expanded_facts = dict(facts)
+    for alias, receiver in alias_targets.items():
+        for pair, line in facts.items():
+            if pair[0] == receiver:
+                expanded_facts[(alias, pair[1])] = line
+    return expanded_facts
+
+
+def _python_alias_uses_are_modelled(
+    func: ast.FunctionDef,
+    parents: dict[ast.AST, ast.AST],
+    alias: str,
+    start_stmt: ast.stmt,
+    ret: ast.Return,
+) -> bool:
+    """Whether a new simple alias has only non-escaping uses in this window.
+
+    The alias lattice admits only direct subscript access, modeled mutation
+    methods, and returning the alias itself. Any other use is treated as an
+    escape because a container or nested consumer could mutate through it in a
+    way this intraprocedural lexical lattice cannot observe.
+    """
+    control_flow = (
+        ast.If,
+        ast.For,
+        ast.AsyncFor,
+        ast.While,
+        ast.Try,
+        ast.With,
+        ast.AsyncWith,
+        ast.Match,
+        ast.FunctionDef,
+        ast.AsyncFunctionDef,
+        ast.ClassDef,
+    )
+    modelled_methods = {"setdefault", "pop", "popitem", "clear"}
+
+    def allowed_reference(node: ast.Name) -> bool:
+        current: ast.AST = node
+        while current is not func:
+            ancestor = parents.get(current)
+            if ancestor is None or isinstance(ancestor, ast.stmt):
+                break
+            if isinstance(
+                ancestor,
+                (ast.Lambda, ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp),
+            ):
+                return False
+            current = ancestor
+        parent = parents.get(node)
+        if isinstance(parent, ast.Subscript) and parent.value is node:
+            return True
+        if isinstance(parent, ast.Return):
+            return True
+        if isinstance(parent, ast.Attribute) and parent.value is node:
+            grandparent = parents.get(parent)
+            return (
+                isinstance(grandparent, ast.Call)
+                and grandparent.func is parent
+                and parent.attr in modelled_methods
+            )
+        return False
+
+    after_start = False
+    for stmt in func.body:
+        if stmt is start_stmt:
+            after_start = True
+            continue
+        if not after_start:
+            continue
+        if stmt is ret or isinstance(stmt, control_flow):
+            break
+        for node in ast.walk(stmt):
+            if (
+                isinstance(node, ast.Name)
+                and node.id == alias
+                and isinstance(node.ctx, ast.Load)
+                and not allowed_reference(node)
+            ):
+                return False
+    return True
 
 
 def _python_negative_index_exit_guards(func: ast.FunctionDef) -> list[tuple[int, tuple[str, str]]]:
