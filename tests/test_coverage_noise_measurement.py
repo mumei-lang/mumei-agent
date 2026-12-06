@@ -182,6 +182,7 @@ class TestNoiseRemeasurementEvidencePublication:
             ("exception-join-remeasurement.tar.gz", "remeasure12"),
             ("fresh-distinctness-remeasurement.tar.gz", "remeasure13"),
             ("sequence-subclass-remeasurement.tar.gz", "remeasure14"),
+            ("generic-class-base-remeasurement.tar.gz", "remeasure15"),
         ]:
             meta = self._manifest()["archives"][archive_name]
             with self._archive(archive_name) as archive:
@@ -223,6 +224,7 @@ class TestNoiseRemeasurementEvidencePublication:
             ("exception-join-remeasurement.tar.gz", "2026-12-06-exception-join-remeasurement.md"),
             ("fresh-distinctness-remeasurement.tar.gz", "2026-12-06-fresh-distinctness-remeasurement.md"),
             ("sequence-subclass-remeasurement.tar.gz", "2026-12-06-sequence-subclass-remeasurement.md"),
+            ("generic-class-base-remeasurement.tar.gz", "2026-12-06-generic-class-base-remeasurement.md"),
         ]:
             meta = self._manifest()["archives"][archive_name]
             with tarfile.open(self.ROOT / archive_name, "r:gz") as archive:
