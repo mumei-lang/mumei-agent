@@ -13684,6 +13684,56 @@ def test_python_mapping_receiver_state_setdefault_classifies_lookup() -> None:
     assert issues[0].handled_pattern == "python_mapping_receiver_state"
 
 
+def test_python_mapping_receiver_state_exact_local_alias_classifies_lookup() -> None:
+    cases = {
+        "unused_alias": "def f(cache: dict, key):\n    cache[key] = 1\n    other = cache\n    return cache[key]\n",
+        "lookup_through_alias": "def f(cache: dict, key):\n    cache[key] = 1\n    other = cache\n    return other[key]\n",
+        "write_through_alias": "def f(cache: dict, key):\n    other = cache\n    other[key] = 1\n    return cache[key]\n",
+        "setdefault_through_alias": "def f(cache: dict, key):\n    other = cache\n    other.setdefault(key, 1)\n    return cache[key]\n",
+        "alias_rebound_without_mutation": "def f(cache: dict, key):\n    cache[key] = 1\n    other = cache\n    other = {}\n    return cache[key]\n",
+        "lookup_value_passed_to_call": "def f(cache: dict, key):\n    cache[key] = 1\n    print(cache[key])\n    return cache[key]\n",
+    }
+    for name, source in cases.items():
+        issues = [issue for issue in _detect_python_safety_issues(source) if "can index" in issue.message]
+        assert len(issues) == 1, name
+        assert issues[0].handled_pattern == "python_mapping_receiver_state", name
+        assert issues[0].confidence == "low", name
+
+
+def test_python_mapping_receiver_state_alias_negative_controls_remain_defects() -> None:
+    cases = {
+        "alias_container_capture": "def f(cache: dict, key):\n    cache[key] = 1\n    other = cache\n    box = [other]\n    return cache[key]\n",
+        "root_container_capture": "def f(cache: dict, key):\n    cache[key] = 1\n    box = [cache]\n    return cache[key]\n",
+        "transitive_alias_mutation": "def f(cache: dict, key):\n    cache[key] = 1\n    other = cache\n    transitive = other\n    transitive.clear()\n    return cache[key]\n",
+        "alias_opaque_call": "def f(cache: dict, key):\n    cache[key] = 1\n    other = cache\n    publish(other)\n    return cache[key]\n",
+        "alias_clear_after_write": "def f(cache: dict, key):\n    cache[key] = 1\n    other = cache\n    other.clear()\n    return cache[key]\n",
+        "tuple_destructured_alias_capture": "def f(cache: dict, key):\n    cache[key] = 1\n    other, _ = cache, 1\n    return cache[key]\n",
+        "post_control_alias_mutation": "def f(cache: dict, key, flag):\n    other = cache\n    if flag:\n        pass\n    cache[key] = 1\n    other.clear()\n    return cache[key]\n",
+        "alias_key_mismatch": "def f(cache: dict, key, other_key):\n    cache[key] = 1\n    other = cache\n    return other[other_key]\n",
+        "control_flow_after_alias_write": "def f(cache: dict, key, flag):\n    other = cache\n    other[key] = 1\n    if flag:\n        pass\n    return cache[key]\n",
+        "lambda_alias_capture": "def f(cache: dict, key):\n    cache[key] = 1\n    other = cache\n    callback = lambda: other.clear()\n    return cache[key]\n",
+        "lambda_root_capture": "def f(cache: dict, key):\n    cache[key] = 1\n    callback = lambda: cache.clear()\n    cache[key] = 2\n    callback()\n    return cache[key]\n",
+        "generator_alias_capture": "def f(cache: dict, key):\n    cache[key] = 1\n    other = cache\n    pending = (other.clear() for _ in [0])\n    return cache[key]\n",
+        "branch_created_alias_mutation": "def f(cache: dict, key, flag):\n    if flag:\n        other = cache\n    cache[key] = 1\n    other.clear()\n    return cache[key]\n",
+        "receiver_self_capture": "def f(cache: dict, key, slot):\n    cache[key] = 1\n    cache[slot] = cache\n    return cache[key]\n",
+        "same_line_alias_escape": "def f(cache: dict, key):\n    cache[key] = 1\n    other = cache; box = [other]\n    return cache[key]\n",
+        "nested_function_receiver_capture": "def f(cache: dict, key):\n    def inner():\n        cache.clear()\n    cache[key] = 1\n    inner()\n    return cache[key]\n",
+        "return_expression_clears_before_lookup": "def f(cache: dict, key):\n    other = cache\n    other[key] = 1\n    return other.clear(), cache[key]\n",
+        "return_expression_exposes_receiver": "def f(cache: dict, key):\n    cache[key] = 1\n    return publish(cache), cache[key]\n",
+        "conditional_alias_setdefault": "def f(cache: dict, key, flag):\n    other = cache\n    flag and other.setdefault(key, 1)\n    return cache[key]\n",
+        "conditional_receiver_setdefault": "def f(cache: dict, key, flag):\n    flag and cache.setdefault(key, 1)\n    return cache[key]\n",
+        "comprehension_receiver_setdefault": "def f(cache: dict, key, items):\n    [cache.setdefault(key, 1) for _ in items]\n    return cache[key]\n",
+        "delete_through_equal_valued_key_name": "def f(cache: dict, key, slot):\n    other = cache\n    other[key] = 1\n    del other[slot]\n    return cache[key]\n",
+        "delete_other_key_invalidates_conservatively": "def f(cache: dict, key, slot):\n    cache[key] = 1\n    del cache[slot]\n    return cache[key]\n",
+        "cross_receiver_clear_may_alias": "def f(cache: dict, other: dict, key):\n    cache[key] = 1\n    other.clear()\n    return cache[key]\n",
+        "cross_receiver_delete_may_alias": "def f(cache: dict, other: dict, key, slot):\n    cache[key] = 1\n    del other[slot]\n    return cache[key]\n",
+    }
+    for name, source in cases.items():
+        issues = [issue for issue in _detect_python_safety_issues(source) if "can index" in issue.message]
+        assert issues, name
+        assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues), name
+
+
 def test_python_mapping_receiver_state_negative_controls_remain_defects() -> None:
     cases = {
         "clear_after_write": "def f(cache: dict, key):\n    cache[key] = 1\n    cache.clear()\n    return cache[key]\n",
@@ -13691,7 +13741,7 @@ def test_python_mapping_receiver_state_negative_controls_remain_defects() -> Non
         "delete_same_key": "def f(cache: dict, key):\n    cache[key] = 1\n    del cache[key]\n    return cache[key]\n",
         "key_rebound": "def f(cache: dict, key, other):\n    cache[key] = 1\n    key = other\n    return cache[key]\n",
         "receiver_rebound": "def f(cache: dict, key, other):\n    cache[key] = 1\n    cache = other\n    return cache[key]\n",
-        "alias_created": "def f(cache: dict, key):\n    cache[key] = 1\n    other = cache\n    return cache[key]\n",
+        "escaped_alias_created": "def f(cache: dict, key):\n    cache[key] = 1\n    other = cache\n    box = [other]\n    return cache[key]\n",
         "opaque_call": "def f(cache: dict, key):\n    cache[key] = 1\n    publish(cache)\n    return cache[key]\n",
         "unannotated_param": "def f(cache, key):\n    cache[key] = 1\n    return cache[key]\n",
         "attribute_receiver": "class R:\n    def f(self, key):\n        self.cache = {}\n        self.cache[key] = 1\n        return self.cache[key]\n",

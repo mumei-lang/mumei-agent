@@ -20,10 +20,19 @@ only when all conditions hold:
    `cache.setdefault(key, ...)` uses the same simple key name;
 3. no modeled invalidating operation occurs between that write and the return:
    key rebinding, receiver rebinding, deletion, `pop`, `popitem`, `clear`,
-   aliasing exposure, or opaque interprocedural use;
+   escaping alias use, or opaque interprocedural use;
 4. control-flow statements invalidate earlier facts rather than joining them,
    while a later write in the same straight-line suffix can establish a fresh
-   dominating fact.
+   dominating fact only when the intervening control-flow body has no lexical
+   receiver capture or deferred receiver use. The exact single-write if/else
+   join remains the sole branch join.
+
+A simple local alias such as `alias = cache` can participate in the same
+lattice when every later use in that straight-line window is a direct
+subscript access, a modeled mutation method, rebinding/deletion of the alias
+binding, or returning the alias. Writes and modeled mutations through the
+alias are applied to the canonical receiver. Passing only a lookup value (for
+example `print(cache[key])`) does not expose the receiver itself.
 
 The emitted row is report-only coverage evidence. The defect row is not silently
 deleted: the coverage detail cites the dominating write line and the return line
@@ -39,9 +48,13 @@ rows:
 - attribute receivers such as `self.cache`;
 - mismatched receiver or key;
 - key or receiver rebinding, including tuple destructuring;
-- direct aliasing and opaque calls exposing the receiver;
+- aliases captured by containers, transitive aliases, tuple-destructured
+  aliases, aliases passed to opaque calls, and aliases mutated through modeled
+  lossy methods;
 - deletion or lossy mutation after the write;
-- control-flow boundaries after the write.
+- receiver self-capture, same-line alias escape, lambda/generator capture, and
+  nested-function receiver capture;
+- branch-created aliases or control-flow boundaries after the write.
 
 ## Honest boundaries
 
@@ -50,7 +63,16 @@ rows:
   abstract mapping types, because implementation-specific mutation behavior is
   not established by the interface annotation.
 - Aliasing detection is deliberately lexical and conservative; it is not a
-  whole-program alias proof.
+  whole-program alias proof. A simple `alias = receiver` binding is admitted
+  only when later uses in the same straight-line window are direct subscript
+  accesses, modeled mutation methods, rebinding/deletion of the local alias
+  binding, or returning the alias. Container capture, transitive aliasing,
+  tuple destructuring, opaque calls, deferred lambda/comprehension captures,
+  nested-function captures, and control-flow boundaries remain unknown and
+  invalidate or suppress the evidence. The lattice is deliberately narrow: it
+  does not track aliases created inside opaque branches or stored inside other
+  objects, so those shapes remain visible instead of becoming receiver-state
+  evidence.
 - Exceptions inside writer operations mean the later lookup is not reached on
   that path, so they do not invalidate the normal-completion fact. Exception
   control flow itself remains outside the broader contract model.
