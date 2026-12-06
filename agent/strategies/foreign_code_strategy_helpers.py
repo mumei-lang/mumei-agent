@@ -3158,6 +3158,25 @@ def _rust_method_arg_expressions(segment: str) -> list[str]:
         pos = open_index + len(content) + 2
 
 
+def _plus_outside_string(text: str) -> bool:
+    quote: str | None = None
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote is not None:
+            if ch == "\\" and quote != "`":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in {'\"', "'", "`"}:
+            quote = ch
+        elif ch == "+":
+            return True
+        i += 1
+    return False
+
+
 def _python_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue]:
     try:
         tree = ast.parse(source)
@@ -3261,13 +3280,22 @@ def _go_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue]:
     if '"os/exec"' not in clean:
         return []
     declarations = _go_function_declarations(clean)
-    pattern = re.compile(
-        r"\bexec\.Command\s*\(\s*\"(?:sh|bash)\"\s*,\s*\"-c\"\s*,\s*[^)]*?\+",
-        re.DOTALL,
-    )
     issues: list[ForeignSafetyIssue] = []
     for name, _params, _ret, body in declarations:
-        if pattern.search(body):
+        vulnerable = False
+        for call in re.finditer(r"\bexec\.Command\s*\(", body):
+            args_text = _balanced_parenthesized_text(body, call.end() - 1)
+            if args_text is None:
+                continue
+            args = _split_top_level_commas(args_text)
+            if len(args) < 3:
+                continue
+            if args[0].strip() not in {'"sh"', '"bash"'} or args[1].strip() != '"-c"':
+                continue
+            if _plus_outside_string(args[2]):
+                vulnerable = True
+                break
+        if vulnerable:
             issues.append(
                 ForeignSafetyIssue(
                     function_name=name,

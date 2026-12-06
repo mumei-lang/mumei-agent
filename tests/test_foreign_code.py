@@ -14596,3 +14596,28 @@ def test_typescript_commented_child_process_import_is_not_reported() -> None:
 def test_rust_commented_process_import_is_not_reported() -> None:
     source = '// use std::process::Command;\nfn append(label: &str) {\n let cmd = format!("echo {}", label);\n Command::new("sh").arg("-c").arg(cmd).status();\n}\n'
     assert _shell_injection_issues(source, "rust") == []
+
+
+def test_go_shell_concat_in_later_argument_is_not_reported() -> None:
+    source = 'package main\nimport "os/exec"\nfunc run(out string) { exec.Command("sh", "-c", "gzip fixed.txt", out+"x").Run() }\n'
+    assert _shell_injection_issues(source, "go") == []
+
+
+def test_go_shell_concat_after_nested_call_is_reported() -> None:
+    source = 'package main\nimport "os/exec"\nimport "fmt"\nfunc run(out string) { exec.Command("sh", "-c", fmt.Sprintf("gzip %s", out)+" --keep").Run() }\n'
+    assert [i.function_name for i in _shell_injection_issues(source, "go")] == ["run"]
+
+
+def test_go_shell_plus_inside_constant_string_is_not_reported() -> None:
+    source = 'package main\nimport "os/exec"\nfunc run() { exec.Command("sh", "-c", "echo a+b").Run() }\n'
+    assert _shell_injection_issues(source, "go") == []
+
+
+def test_rust_shell_positional_argument_after_fixed_command_is_not_reported() -> None:
+    source = 'use std::process::Command;\nfn append(label: &str) {\n let cmd = format!("echo {}", label);\n Command::new("sh").arg("-c").arg("echo fixed").arg(cmd).status();\n}\n'
+    assert _shell_injection_issues(source, "rust") == []
+
+
+def test_rust_shell_argument_in_next_statement_is_not_reported() -> None:
+    source = 'use std::process::Command;\nfn append(label: &str) {\n Command::new("sh").arg("-c").arg("echo fixed").status();\n let cmd = format!("echo {}", label);\n Command::new("cat").arg(cmd).status();\n}\n'
+    assert _shell_injection_issues(source, "rust") == []
