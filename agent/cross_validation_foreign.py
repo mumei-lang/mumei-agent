@@ -432,7 +432,10 @@ def _infer_python_contracts(code: str) -> list[MumeiContractAtom]:
             continue
         params = _python_params_from_node(node, in_class)
         ensures, return_expr = _python_function_contract(node)
-        requires = _safety_requires_for_expression(return_expr)
+        requires = _safety_requires_for_expression(
+            return_expr,
+            non_integer_indices={param.name for param in params if param.type == "Str"},
+        )
         return_type = _python_mumei_return_type(node)
         atoms.append(
             MumeiContractAtom(
@@ -1148,6 +1151,7 @@ def _safety_requires_for_expression(
     known_constants: dict[str, int] | None = None,
     nullable_params: set[str] | None = None,
     associative_containers: set[str] | None = None,
+    non_integer_indices: set[str] | None = None,
 ) -> str:
     known_constants = known_constants or {}
     if not expression:
@@ -1164,7 +1168,7 @@ def _safety_requires_for_expression(
             )
             return " && ".join(_dedupe_strings(requirements)) if requirements else "true"
         requirements = _generic_safety_requires_for_expression(
-            expression, known_constants, canonical, nullable_params, associative_containers
+            expression, known_constants, canonical, nullable_params, associative_containers, non_integer_indices
         )
         return " && ".join(_dedupe_strings(requirements)) if requirements else "true"
     requirements: list[str] = []
@@ -1178,12 +1182,14 @@ def _safety_requires_for_expression(
     except (SyntaxError, ValueError):
         requirements.extend(
             _generic_safety_requires_for_expression(
-                expression, known_constants, canonical
+                expression, known_constants, canonical, non_integer_indices=non_integer_indices
             )
         )
         return " && ".join(_dedupe_strings(requirements)) if requirements else "true"
     requirements.extend(
-        _generic_safety_requires_for_expression(expression, known_constants, canonical)
+        _generic_safety_requires_for_expression(
+            expression, known_constants, canonical, non_integer_indices=non_integer_indices
+        )
     )
     return " && ".join(_dedupe_strings(requirements)) if requirements else "true"
 
@@ -1272,9 +1278,11 @@ def _generic_safety_requires_for_expression(
     language: str = "typescript",
     nullable_params: set[str] | None = None,
     associative_containers: set[str] | None = None,
+    non_integer_indices: set[str] | None = None,
 ) -> list[str]:
     known_constants = known_constants or {}
     associative_containers = associative_containers or set()
+    non_integer_indices = non_integer_indices or set()
     requirements: list[str] = []
     # JavaScript / TypeScript division/modulo by zero is not an exception.
     if language not in {"typescript", "javascript"}:
@@ -1291,6 +1299,11 @@ def _generic_safety_requires_for_expression(
         if container == "map" or container in associative_containers:
             # ``map[K]V{...}`` is a Go map type/composite literal, not an index;
             # declared associative containers are key lookups, not array indexing.
+            continue
+        if index in non_integer_indices:
+            # A statically string-typed key is a mapping lookup key, not an
+            # integer sequence index. Numeric bounds over it cannot lower and
+            # would fabricate a type-incorrect contract.
             continue
         if semantic_safety.known_nonnegative_index(index, known_constants) is None:
             requirements.append(f"{index} >= 0")
