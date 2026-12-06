@@ -1809,10 +1809,27 @@ def _rust_swallowed_error_issues(source: str) -> list[ForeignSafetyIssue]:
 def _go_swallowed_error_issues(source: str) -> list[ForeignSafetyIssue]:
     stripped = _strip_go_rust_literals_and_comments(source)
     declarations = tree_sitter_extract.extract_functions(stripped, "go", _safe_identifier)
+    tree, source_bytes = tree_sitter_extract.parse(stripped, "go")
+    condition_ranges: list[tuple[int, int]] = []
+    if tree is not None:
+        def byte_to_char(offset: int) -> int:
+            return len(source_bytes[:offset].decode("utf-8"))
+
+        def collect_condition_ranges(node) -> None:
+            if node.type == "if_statement":
+                condition = node.child_by_field_name("condition")
+                if condition is not None:
+                    condition_ranges.append(
+                        (byte_to_char(condition.start_byte), byte_to_char(condition.end_byte))
+                    )
+            for child in node.children:
+                collect_condition_ranges(child)
+
+        collect_condition_ranges(tree.root_node)
     if declarations is not None:
-        blocks = [(fn.name, fn.body, fn.params_text) for fn in declarations]
+        blocks = [(fn.name, fn.body, fn.params_text, fn.body_start_char) for fn in declarations]
     else:
-        blocks = [(name, body, params) for name, params, _ret, body in _go_function_declarations(stripped)]
+        blocks = [(name, body, params, 0) for name, params, _ret, body in _go_function_declarations(stripped)]
     blank_error = re.compile(
         r"(?:^|[\n;])\s*(?:[A-Za-z_]\w*\s*,\s*)+_\s*(?::=|=)\s*"
         r"(?:time\.Parse(?:InLocation)?|strconv\.Parse\w+|(?:json|xml)\.Unmarshal)\s*\("
@@ -1824,14 +1841,8 @@ def _go_swallowed_error_issues(source: str) -> list[ForeignSafetyIssue]:
         r"(?:^|[\n;])\s*(?:_\s*=\s*)?"
         r"(?P<receiver>[A-Za-z_]\w*)\s*\.\s*Decode\s*\("
     )
-    def in_if_condition(match: re.Match[str], body: str) -> bool:
-        if match.start() >= len(body) or body[match.start()] != ";":
-            return False
-        line_start = body.rfind("\n", 0, match.start()) + 1
-        return re.search(r"\bif\b", body[line_start : match.start()]) is not None
-
     issues: list[ForeignSafetyIssue] = []
-    for function_name, body, params_text in blocks:
+    for function_name, body, params_text, body_start_char in blocks:
         decoder_names = set(
             re.findall(
                 r"\b([A-Za-z_]\w*)\s+\*?(?:json|xml)\.Decoder\b",
@@ -1851,9 +1862,11 @@ def _go_swallowed_error_issues(source: str) -> list[ForeignSafetyIssue]:
             )
         )
         match = blank_error.search(body) or bare_unmarshal.search(body)
-        if match is None:
+        if match is None and tree is not None:
             for decode in direct_decode.finditer(body):
-                if decode.group("receiver") in decoder_names and not in_if_condition(decode, body):
+                receiver_pos = body_start_char + decode.start("receiver")
+                in_condition = any(start <= receiver_pos < end for start, end in condition_ranges)
+                if decode.group("receiver") in decoder_names and not in_condition:
                     match = decode
                     break
         if match is None:

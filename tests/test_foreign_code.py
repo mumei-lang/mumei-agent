@@ -15584,6 +15584,20 @@ def test_go_decoder_error_checked_in_if_condition_is_not_reported() -> None:
     assert _swallowed_errors(source, "go") == []
 
 
+def test_go_decode_inside_if_body_remains_error_evidence() -> None:
+    source = (
+        "package p\n\n"
+        "import \"encoding/json\"\n\n"
+        "func parse(dec *json.Decoder) {\n"
+        "\tvar input itemInput\n"
+        "\tif true {\n"
+        "\t\tdec.Decode(&input)\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _swallowed_errors(source, "go")] == ["parse"]
+
+
 def test_python_match_case_broad_exception_parse_loop_is_error_evidence() -> None:
     source = (
         "def load(rows):\n"
