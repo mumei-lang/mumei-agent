@@ -1,0 +1,22 @@
+{
+  "command.txt": {
+    "bytes": 737,
+    "sha256": "cd16521aeaf5efb03e590ded819e3d344091098dca567a6f5554b37017c0466c"
+  },
+  "exit-code.txt": {
+    "bytes": 2,
+    "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+  },
+  "pytest-stderr.txt": {
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "pytest-stdout.txt": {
+    "bytes": 899,
+    "sha256": "35d5c0d9389d5684200b75da8bd45109e0f89687bc59dbc424147de6625173ce"
+  },
+  "source-commit.txt": {
+    "bytes": 41,
+    "sha256": "4081198d6ee06fa15de988dcd6164e440c81107ca186e38cccdb0f6e5407e5f3"
+  }
+}
