@@ -14475,3 +14475,182 @@ def test_python_mapping_receiver_state_nested_pop_after_setdefault_is_not_joined
     issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
     assert len(issues) == 1
     assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def _shell_injection_issues(source: str, language: str):
+    return [issue for issue in _detect_safety_issues(source, language) if "command injection" in issue.message]
+
+
+def test_python_shell_true_interpolated_command_reports_injection() -> None:
+    source = "import subprocess\ndef post_process(path):\n    subprocess.run(f'wc -l {path}', shell=True)\n"
+    issues = _shell_injection_issues(source, "python")
+    assert len(issues) == 1
+    assert issues[0].function_name == "post_process"
+
+
+def test_python_shell_true_concatenated_command_reports_injection() -> None:
+    source = "import subprocess as sp\ndef f(path):\n    sp.check_output('cat ' + path, shell=True)\n"
+    assert [i.function_name for i in _shell_injection_issues(source, "python")] == ["f"]
+
+
+def test_python_shell_true_constant_command_is_not_reported() -> None:
+    source = "import subprocess\ndef f():\n    subprocess.run('wc -l fixed.txt', shell=True)\n"
+    assert _shell_injection_issues(source, "python") == []
+
+
+def test_python_shell_false_interpolated_command_is_not_reported() -> None:
+    source = "import subprocess\ndef f(path):\n    subprocess.run(f'wc -l {path}', shell=False)\n"
+    assert _shell_injection_issues(source, "python") == []
+
+
+def test_python_shell_true_list_command_is_not_reported() -> None:
+    source = "import subprocess\ndef f(path):\n    subprocess.run(['wc', '-l', path], shell=True)\n"
+    assert _shell_injection_issues(source, "python") == []
+
+
+def test_python_shell_true_shlex_quote_is_not_reported() -> None:
+    source = "import shlex, subprocess\ndef f(path):\n    subprocess.run(f'wc -l {shlex.quote(path)}', shell=True)\n"
+    assert _shell_injection_issues(source, "python") == []
+
+
+def test_python_shell_injection_uses_innermost_function_name() -> None:
+    source = "import subprocess\ndef outer():\n    def inner(path):\n        subprocess.run(f'cat {path}', shell=True)\n"
+    assert [i.function_name for i in _shell_injection_issues(source, "python")] == ["inner"]
+
+
+def test_go_shell_concatenated_command_reports_injection() -> None:
+    source = 'package main\nimport "os/exec"\nfunc run(out string) { exec.Command("sh", "-c", "gzip "+out).Run() }\n'
+    assert [i.function_name for i in _shell_injection_issues(source, "go")] == ["run"]
+
+
+def test_go_shell_constant_command_is_not_reported() -> None:
+    source = 'package main\nimport "os/exec"\nfunc run() { exec.Command("sh", "-c", "gzip fixed.txt").Run() }\n'
+    assert _shell_injection_issues(source, "go") == []
+
+
+def test_go_shell_concat_without_os_exec_import_is_not_reported() -> None:
+    source = 'package main\nfunc run(out string) { exec.Command("sh", "-c", "gzip "+out).Run() }\n'
+    assert _shell_injection_issues(source, "go") == []
+
+
+def test_go_shell_shape_in_comment_is_not_reported() -> None:
+    source = 'package main\nimport "os/exec"\nfunc run() { // exec.Command("sh", "-c", "gzip "+out)\n }\n'
+    assert _shell_injection_issues(source, "go") == []
+
+
+def test_typescript_exec_string_concat_reports_injection() -> None:
+    source = 'import { execSync } from "node:child_process";\nfunction writeInvoice(path: string) { execSync("cat " + path); }\n'
+    assert [i.function_name for i in _shell_injection_issues(source, "typescript")] == ["writeInvoice"]
+
+
+def test_typescript_exec_template_interpolation_reports_injection() -> None:
+    source = 'import { exec } from "child_process";\nfunction verify(path: string) { exec(`cat ${path}`); }\n'
+    assert [i.function_name for i in _shell_injection_issues(source, "typescript")] == ["verify"]
+
+
+def test_typescript_exec_constant_command_is_not_reported() -> None:
+    source = 'import { execSync } from "node:child_process";\nfunction verify() { execSync("cat fixed.txt"); }\n'
+    assert _shell_injection_issues(source, "typescript") == []
+
+
+def test_typescript_exec_without_child_process_import_is_not_reported() -> None:
+    source = 'declare function execSync(command: string): void;\nfunction verify(path: string) { execSync("cat " + path); }\n'
+    assert _shell_injection_issues(source, "typescript") == []
+
+
+def test_rust_shell_format_alias_reports_injection() -> None:
+    source = 'use std::process::Command;\nfn append(label: &str) {\n let cmd = format!("echo {} >> out", label);\n Command::new("sh").arg("-c").arg(cmd).status();\n}\n'
+    assert [i.function_name for i in _shell_injection_issues(source, "rust")] == ["append"]
+
+
+def test_rust_shell_direct_format_reports_injection() -> None:
+    source = 'use std::process::Command;\nfn append(label: &str) {\n Command::new("sh").arg("-c").arg(format!("echo {}", label)).status();\n}\n'
+    assert [i.function_name for i in _shell_injection_issues(source, "rust")] == ["append"]
+
+
+def test_rust_shell_constant_command_is_not_reported() -> None:
+    source = 'use std::process::Command;\nfn append() {\n Command::new("sh").arg("-c").arg("echo fixed").status();\n}\n'
+    assert _shell_injection_issues(source, "rust") == []
+
+
+def test_rust_shell_format_without_process_import_is_not_reported() -> None:
+    source = 'fn append(label: &str) {\n let cmd = format!("echo {}", label);\n Command::new("sh").arg("-c").arg(cmd).status();\n}\n'
+    assert _shell_injection_issues(source, "rust") == []
+
+
+def test_rust_shell_format_in_comment_is_not_reported() -> None:
+    source = 'use std::process::Command;\nfn append() {\n // let cmd = format!("echo {}", label); Command::new("sh").arg("-c").arg(cmd).status();\n}\n'
+    assert _shell_injection_issues(source, "rust") == []
+
+
+def test_go_commented_os_exec_import_is_not_reported() -> None:
+    source = 'package main\n// import "os/exec"\nfunc run(out string) { exec.Command("sh", "-c", "gzip "+out).Run() }\n'
+    assert _shell_injection_issues(source, "go") == []
+
+
+def test_typescript_commented_child_process_import_is_not_reported() -> None:
+    source = '// import { execSync } from "node:child_process";\ndeclare function execSync(command: string): void;\nfunction verify(path: string) { execSync("cat " + path); }\n'
+    assert _shell_injection_issues(source, "typescript") == []
+
+
+def test_rust_commented_process_import_is_not_reported() -> None:
+    source = '// use std::process::Command;\nfn append(label: &str) {\n let cmd = format!("echo {}", label);\n Command::new("sh").arg("-c").arg(cmd).status();\n}\n'
+    assert _shell_injection_issues(source, "rust") == []
+
+
+def test_go_shell_concat_in_later_argument_is_not_reported() -> None:
+    source = 'package main\nimport "os/exec"\nfunc run(out string) { exec.Command("sh", "-c", "gzip fixed.txt", out+"x").Run() }\n'
+    assert _shell_injection_issues(source, "go") == []
+
+
+def test_go_shell_concat_after_nested_call_is_reported() -> None:
+    source = 'package main\nimport "os/exec"\nimport "fmt"\nfunc run(out string) { exec.Command("sh", "-c", fmt.Sprintf("gzip %s", out)+" --keep").Run() }\n'
+    assert [i.function_name for i in _shell_injection_issues(source, "go")] == ["run"]
+
+
+def test_go_shell_plus_inside_constant_string_is_not_reported() -> None:
+    source = 'package main\nimport "os/exec"\nfunc run() { exec.Command("sh", "-c", "echo a+b").Run() }\n'
+    assert _shell_injection_issues(source, "go") == []
+
+
+def test_rust_shell_positional_argument_after_fixed_command_is_not_reported() -> None:
+    source = 'use std::process::Command;\nfn append(label: &str) {\n let cmd = format!("echo {}", label);\n Command::new("sh").arg("-c").arg("echo fixed").arg(cmd).status();\n}\n'
+    assert _shell_injection_issues(source, "rust") == []
+
+
+def test_rust_shell_argument_in_next_statement_is_not_reported() -> None:
+    source = 'use std::process::Command;\nfn append(label: &str) {\n Command::new("sh").arg("-c").arg("echo fixed").status();\n let cmd = format!("echo {}", label);\n Command::new("cat").arg(cmd).status();\n}\n'
+    assert _shell_injection_issues(source, "rust") == []
+
+
+def test_shell_injection_sink_is_coverage_not_verification_error() -> None:
+    source = "import subprocess\ndef post_process(path):\n    subprocess.run(f'wc -l {path}', shell=True)\n"
+    mumei = MagicMock()
+    mumei.verify.return_value = {"success": True, "report": {"status": "verified"}, "stdout": "{}", "stderr": ""}
+    result = ForeignCodeVerifier(mumei_client=mumei).verify(source, "python")
+    assert result["success"] is True
+    assert result["errors"] == []
+    row = next(row for row in result["coverage_limitations"] if row["pattern"] == "shell_command_injection_sink")
+    assert "possible command injection" in row["detail"]
+    assert "caller-controlled reachability not established" in row["detail"]
+    assert "reclassified as handled-pattern coverage evidence" in row["detail"]
+
+
+def test_go_numeric_addition_inside_sprintf_is_not_shell_concat() -> None:
+    source = 'package main\nimport "os/exec"\nimport "fmt"\nfunc run(items []string) { exec.Command("sh", "-c", fmt.Sprintf("echo %d", len(items)+1)).Run() }\n'
+    assert _shell_injection_issues(source, "go") == []
+
+
+def test_rust_semicolon_inside_format_string_does_not_truncate_command() -> None:
+    source = 'use std::process::Command;\nfn append(label: &str) {\n let cmd = format!("echo {}; true", label);\n Command::new("sh").arg("-c").arg(cmd).status();\n}\n'
+    assert [i.function_name for i in _shell_injection_issues(source, "rust")] == ["append"]
+
+
+def test_rust_double_quote_char_literal_does_not_merge_next_process_args() -> None:
+    source = 'use std::process::Command;\nfn append(label: &str) {\n let cmd = format!("echo {}", label);\n Command::new("sh").arg("-c").arg("echo fixed").arg(\'"\').status();\n Command::new("grep").arg("-c").arg(cmd).status();\n}\n'
+    assert _shell_injection_issues(source, "rust") == []
+
+
+def test_rust_dynamic_command_before_quote_char_literal_is_still_reported() -> None:
+    source = 'use std::process::Command;\nfn append(label: &str) {\n let cmd = format!("echo {}", label);\n Command::new("sh").arg("-c").arg(cmd).arg(\'"\').status();\n}\n'
+    assert [i.function_name for i in _shell_injection_issues(source, "rust")] == ["append"]

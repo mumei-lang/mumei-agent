@@ -3040,6 +3040,412 @@ def _rust_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
     return issues
 
 
+def _strip_comments_preserve_strings(text: str, *, single_quoted: bool = True) -> str:
+    out: list[str] = []
+    i = 0
+    quote: str | None = None
+    while i < len(text):
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < len(text) else ""
+        if quote is not None:
+            out.append(ch)
+            if ch == "\\" and quote != "`" and i + 1 < len(text):
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            end = text.find("\n", i)
+            if end == -1:
+                break
+            out.append("\n")
+            i = end + 1
+            continue
+        if ch == "/" and nxt == "*":
+            end = text.find("*/", i + 2)
+            if end == -1:
+                break
+            out.extend("\n" for c in text[i : end + 2] if c == "\n")
+            i = end + 2
+            continue
+        if ch in {'"', "`"} or (single_quoted and ch == "'"):
+            quote = ch
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _split_top_level_commas(text: str) -> list[str]:
+    parts: list[str] = []
+    start = 0
+    depth = 0
+    quote: str | None = None
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote is not None:
+            if ch == "\\" and quote != "`":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in {'"', "'", "`"}:
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[start:i].strip())
+            start = i + 1
+        i += 1
+    parts.append(text[start:].strip())
+    return parts
+
+
+def _balanced_parenthesized_text(text: str, open_index: int) -> str | None:
+    depth = 0
+    quote: str | None = None
+    i = open_index
+    while i < len(text):
+        ch = text[i]
+        if quote is not None:
+            if ch == "\\" and quote != "`":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in {'"', "'", "`"}:
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_index + 1 : i]
+        i += 1
+    return None
+
+
+def _format_macro_is_dynamic(expression: str) -> bool:
+    expression = expression.strip()
+    if not expression.startswith("format!"):
+        return False
+    open_index = expression.find("(", expression.index("format!"))
+    if open_index == -1:
+        return False
+    args_text = _balanced_parenthesized_text(expression, open_index)
+    return args_text is not None and len(_split_top_level_commas(args_text)) > 1
+
+
+def _rust_method_arg_expressions(segment: str) -> list[str]:
+    args: list[str] = []
+    pos = 0
+    while True:
+        match = re.search(r"\.arg\s*\(", segment[pos:])
+        if match is None:
+            return args
+        open_index = pos + match.end() - 1
+        content = _balanced_parenthesized_text(segment, open_index)
+        if content is None:
+            return args
+        args.append(content.strip())
+        pos = open_index + len(content) + 2
+
+
+def _mask_string_literals(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    quote: str | None = None
+    while i < len(text):
+        ch = text[i]
+        if quote is None and ch in {'\"', "'", "`"}:
+            quote = ch
+            out.append("S")
+            i += 1
+            continue
+        if quote is not None:
+            if ch == "\\" and quote != "`" and i + 1 < len(text):
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _has_string_concatenation(text: str) -> bool:
+    masked = _mask_string_literals(text)
+    return re.search(r"(?:\bS\s*\+|\+\s*S\b)", masked) is not None
+
+
+def _semicolon_outside_double_strings(text: str, start: int) -> int:
+    quote: str | None = None
+    escaped = False
+    index = start
+    while index < len(text):
+        ch = text[index]
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+        elif ch == '"':
+            quote = ch
+        elif ch == "'" and index + 2 < len(text) and (text[index + 1] == "\\" or text[index + 2] == "'"):
+            # Rust char literals may contain a double quote. Lifetimes such as
+            # `'a` have no closing quote at this position and must not start one.
+            quote = ch
+        elif ch == ";":
+            return index
+        index += 1
+    return -1
+
+
+def _plus_outside_string(text: str) -> bool:
+    quote: str | None = None
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote is not None:
+            if ch == "\\" and quote != "`":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in {'\"', "'", "`"}:
+            quote = ch
+        elif ch == "+":
+            return True
+        i += 1
+    return False
+
+
+def _python_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue]:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    subprocess_modules: set[str] = set()
+    subprocess_functions: set[str] = set()
+    shlex_modules: set[str] = set()
+    shlex_functions: set[str] = set()
+    methods = {"run", "call", "check_call", "check_output", "Popen"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "subprocess":
+                    subprocess_modules.add(alias.asname or "subprocess")
+                if alias.name == "shlex":
+                    shlex_modules.add(alias.asname or "shlex")
+        elif isinstance(node, ast.ImportFrom):
+            if node.module == "subprocess":
+                for alias in node.names:
+                    if alias.name in methods:
+                        subprocess_functions.add(alias.asname or alias.name)
+            elif node.module == "shlex":
+                for alias in node.names:
+                    if alias.name == "quote":
+                        shlex_functions.add(alias.asname or alias.name)
+    if not subprocess_modules and not subprocess_functions:
+        return []
+
+    def is_quote_call(node: ast.AST) -> bool:
+        if not isinstance(node, ast.Call):
+            return False
+        func = node.func
+        return (
+            isinstance(func, ast.Name)
+            and func.id in shlex_functions
+            or isinstance(func, ast.Attribute)
+            and func.attr == "quote"
+            and isinstance(func.value, ast.Name)
+            and func.value.id in shlex_modules
+        )
+
+    def has_unquoted_dynamic(node: ast.AST) -> bool:
+        if isinstance(node, ast.Constant):
+            return False
+        if isinstance(node, ast.JoinedStr):
+            return any(
+                isinstance(value, ast.FormattedValue) and not is_quote_call(value.value)
+                for value in node.values
+            )
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+            if isinstance(node.op, ast.Mod) and isinstance(node.right, (ast.Tuple, ast.List)):
+                return any(has_unquoted_dynamic(elt) for elt in node.right.elts)
+            return has_unquoted_dynamic(node.left) or has_unquoted_dynamic(node.right)
+        if isinstance(node, (ast.Tuple, ast.List)):
+            return any(has_unquoted_dynamic(elt) for elt in node.elts)
+        if is_quote_call(node):
+            return False
+        return isinstance(node, (ast.Name, ast.Attribute, ast.Call, ast.Subscript, ast.IfExp))
+
+    def is_subprocess_shell_call(node: ast.Call) -> bool:
+        func = node.func
+        imported = (
+            isinstance(func, ast.Attribute)
+            and func.attr in methods
+            and isinstance(func.value, ast.Name)
+            and func.value.id in subprocess_modules
+        ) or (isinstance(func, ast.Name) and func.id in subprocess_functions)
+        return imported and any(
+            keyword.arg == "shell" and isinstance(keyword.value, ast.Constant) and keyword.value.value is True
+            for keyword in node.keywords
+        )
+
+    issues: list[ForeignSafetyIssue] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args or not is_subprocess_shell_call(node):
+            continue
+        if isinstance(node.args[0], (ast.List, ast.Tuple)):
+            continue
+        if not has_unquoted_dynamic(node.args[0]):
+            continue
+        function_name = _python_enclosing_function(tree, node.lineno)
+        if function_name is None:
+            continue
+        issues.append(
+            ForeignSafetyIssue(
+                function_name=function_name,
+                message=(
+                    f"Python function `{function_name}` passes a dynamically constructed command string "
+                    "to subprocess with shell=True; possible command injection if any component is caller-controlled"
+                ),
+                line=node.lineno,
+                confidence="medium",
+                handled_pattern="shell_command_injection_sink",
+            )
+        )
+    return issues
+
+
+def _go_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue]:
+    clean = _strip_comments_preserve_strings(source, single_quoted=False)
+    if '"os/exec"' not in clean:
+        return []
+    declarations = _go_function_declarations(clean)
+    issues: list[ForeignSafetyIssue] = []
+    for name, _params, _ret, body in declarations:
+        vulnerable = False
+        for call in re.finditer(r"\bexec\.Command\s*\(", body):
+            args_text = _balanced_parenthesized_text(body, call.end() - 1)
+            if args_text is None:
+                continue
+            args = _split_top_level_commas(args_text)
+            if len(args) < 3:
+                continue
+            if args[0].strip() not in {'"sh"', '"bash"'} or args[1].strip() != '"-c"':
+                continue
+            if _has_string_concatenation(args[2]):
+                vulnerable = True
+                break
+        if vulnerable:
+            issues.append(
+                ForeignSafetyIssue(
+                    function_name=name,
+                    message=(
+                        f"Go function `{name}` passes a dynamically concatenated command string "
+                        "to a shell; possible command injection if any component is caller-controlled"
+                    ),
+                    confidence="medium",
+                    handled_pattern="shell_command_injection_sink",
+                )
+            )
+    return issues
+
+
+def _typescript_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue]:
+    clean = _strip_comments_preserve_strings(source)
+    import_match = re.search(
+        r"import\s*\{(?P<names>[^}]*)\}\s*from\s*[\"'](?:node:)?child_process[\"']",
+        clean,
+        re.DOTALL,
+    )
+    if import_match is None or not re.search(r"\b(?:exec|execSync)\b", import_match.group("names")):
+        return []
+    pattern = re.compile(
+        r"\b(?:execSync|exec)\s*\(\s*(?:`(?:[^`\\]|\\.)*\$\{|\"(?:[^\"\\]|\\.)*\"\s*\+|'(?:[^'\\]|\\.)*'\s*\+)",
+        re.DOTALL,
+    )
+    issues: list[ForeignSafetyIssue] = []
+    for name, body in _typescript_function_blocks(clean):
+        if pattern.search(body):
+            issues.append(
+                ForeignSafetyIssue(
+                    function_name=name,
+                    message=(
+                        f"TypeScript function `{name}` passes a dynamically constructed command string "
+                        "to child_process exec; possible command injection if any component is caller-controlled"
+                    ),
+                    confidence="medium",
+                    handled_pattern="shell_command_injection_sink",
+                )
+            )
+    return issues
+
+
+def _rust_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue]:
+    clean = _strip_comments_preserve_strings(source, single_quoted=False)
+    if "std::process::Command" not in clean:
+        return []
+    issues: list[ForeignSafetyIssue] = []
+    for name, body, _params in _rust_function_scopes(clean):
+        format_vars: set[str] = set()
+        for assign in re.finditer(
+            r"\blet\s+(?:mut\s+)?([A-Za-z_]\w*)\s*=\s*(format!\s*\()",
+            body,
+            re.DOTALL,
+        ):
+            open_index = assign.end() - 1
+            args_text = _balanced_parenthesized_text(body, open_index)
+            if args_text is not None and len(_split_top_level_commas(args_text)) > 1:
+                format_vars.add(assign.group(1))
+        for command in re.finditer(
+            r"\bCommand::new\s*\(\s*\"(?:sh|bash)\"\s*\)",
+            body,
+        ):
+            end = len(body)
+            terminator = re.search(r"\.(?:status|output|spawn)\s*\(", body[command.end() :])
+            if terminator is not None:
+                end = command.end() + terminator.start()
+            semicolon = _semicolon_outside_double_strings(body, command.end())
+            if semicolon != -1:
+                end = min(end, semicolon)
+            segment = body[command.end() : end]
+            args = _rust_method_arg_expressions(segment)
+            if '"-c"' not in args:
+                continue
+            shell_index = args.index('"-c"')
+            if shell_index + 1 >= len(args):
+                continue
+            for arg in args[shell_index + 1 : shell_index + 2]:
+                if _format_macro_is_dynamic(arg) or arg in format_vars:
+                    issues.append(
+                        ForeignSafetyIssue(
+                            function_name=name,
+                            message=(
+                                f"Rust function `{name}` passes a dynamically formatted command string "
+                                "to a shell; possible command injection if any component is caller-controlled"
+                            ),
+                            confidence="medium",
+                            handled_pattern="shell_command_injection_sink",
+                        )
+                    )
+                    break
+    return issues
+
+
 def _split_index_issues(source: str, language: str) -> list[ForeignSafetyIssue]:
     if language == "python":
         return _python_split_index_issues(source)
@@ -3121,6 +3527,7 @@ def _detect_safety_issues(
             for issue in issues
             if not _is_rust_usize_cast_array_issue(issue, source, blocks)
         ]
+        filtered.extend(_rust_shell_command_injection_issues(source))
         return _with_hardcoded_secret_issues(filtered, original_source, normalized)
     if normalized == "typescript":
         blocks = _typescript_function_blocks(source)
@@ -3134,6 +3541,7 @@ def _detect_safety_issues(
             ),
             nullable_params=nullable_params,
         )
+        issues.extend(_typescript_shell_command_injection_issues(source))
         return _with_hardcoded_secret_issues(issues, original_source, normalized)
     if normalized == "go":
         if (
@@ -3157,11 +3565,12 @@ def _detect_safety_issues(
         known_constants.update(_go_imported_package_constants(source, source_file))
         stripped_source = _strip_go_rust_literals_and_comments(source)
         issues = _detect_go_safety_issues(stripped_source, known_constants=known_constants, original_source=original_source, source_file=source_file)
+        issues.extend(_go_shell_command_injection_issues(source))
         return _with_hardcoded_secret_issues(issues, original_source, normalized)
     if normalized == "python":
-        return _with_hardcoded_secret_issues(
-            _detect_python_safety_issues(source), original_source, normalized
-        )
+        issues = _detect_python_safety_issues(source)
+        issues.extend(_python_shell_command_injection_issues(source))
+        return _with_hardcoded_secret_issues(issues, original_source, normalized)
     if normalized == "solidity":
         mapping_names = _solidity_mapping_names(source)
         solidity_constants = _solidity_declared_constants(
