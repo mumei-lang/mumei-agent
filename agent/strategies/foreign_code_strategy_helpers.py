@@ -3362,11 +3362,17 @@ def _rust_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue
             terminator = re.search(r"\.(?:status|output|spawn)\s*\(", body[command.end() :])
             if terminator is not None:
                 end = command.end() + terminator.start()
+            semicolon = body.find(";", command.end())
+            if semicolon != -1:
+                end = min(end, semicolon)
             segment = body[command.end() : end]
             args = _rust_method_arg_expressions(segment)
             if '"-c"' not in args:
                 continue
-            for arg in args[args.index('"-c"') + 1 :]:
+            shell_index = args.index('"-c"')
+            if shell_index + 1 >= len(args):
+                continue
+            for arg in args[shell_index + 1 : shell_index + 2]:
                 if _format_macro_is_dynamic(arg) or arg in format_vars:
                     issues.append(
                         ForeignSafetyIssue(
