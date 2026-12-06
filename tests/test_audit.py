@@ -7288,7 +7288,7 @@ def test_directory_audit_propagates_lane_c_partial_extraction_to_machine_artifac
     assert file_payloads[str(partial)]["spec_extraction_gaps"][0]["action"] == "clause_not_extracted"
 
 
-def test_audit_pipeline_provider_error_is_fail_closed(tmp_path: Path) -> None:
+def test_audit_pipeline_provider_error_is_fail_closed(tmp_path: Path, capsys) -> None:
     source = tmp_path / "payment.py"
     source.write_text("def withdraw(x: int) -> int:\n    return x\n", encoding="utf-8")
 
@@ -7298,8 +7298,9 @@ def test_audit_pipeline_provider_error_is_fail_closed(tmp_path: Path) -> None:
     client = MagicMock()
     client.chat.completions.create.side_effect = Provider403("quota exceeded")
     foreign_verifier = MagicMock()
+    cache_dir = tmp_path / "audit-spec-cache"
     pipeline = AuditPipeline(
-        AgentConfig(api_key="sentinel-test-only"),
+        AgentConfig(api_key="sentinel-test-only", spec_cache_dir=str(cache_dir)),
         foreign_code_verifier=foreign_verifier,
         cross_validator=MagicMock(),
         mumei_client=MagicMock(),
@@ -7313,7 +7314,11 @@ def test_audit_pipeline_provider_error_is_fail_closed(tmp_path: Path) -> None:
     assert result.verification_status != "verified"
     assert result.errors == ["LLM provider error (status 403); requested LLM extraction did not run"]
     foreign_verifier.verify.assert_not_called()
+    captured = capsys.readouterr()
     assert "sentinel-test-only" not in str(result.errors)
+    assert "sentinel-test-only" not in captured.out
+    assert "sentinel-test-only" not in captured.err
+    assert not cache_dir.exists() or not list(cache_dir.iterdir())
 
 
 def test_audit_exit_code_provider_error_is_operational_failure(tmp_path: Path) -> None:

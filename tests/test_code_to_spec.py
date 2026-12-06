@@ -639,12 +639,13 @@ class FakeProviderError(Exception):
         self.status_code = status_code
 
 
-def test_extract_from_file_provider_403_fails_closed(tmp_path: Path) -> None:
+def test_extract_from_file_provider_403_fails_closed(tmp_path: Path, capsys) -> None:
     source = tmp_path / "simple_add.py"
     source.write_text("def simple_add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
     client = MagicMock()
     client.chat.completions.create.side_effect = FakeProviderError(403)
-    config = AgentConfig(api_key="sentinel-test-only", model="test-model")
+    cache_dir = tmp_path / "spec-cache"
+    config = AgentConfig(api_key="sentinel-test-only", model="test-model", spec_cache_dir=str(cache_dir))
     extractor = CodeToSpecExtractor(config, client=client)
 
     result = extractor.extract_from_file(source)
@@ -653,7 +654,11 @@ def test_extract_from_file_provider_403_fails_closed(tmp_path: Path) -> None:
     assert result.forge_task_spec is None
     assert result.errors == ["LLM provider error (status 403); requested LLM extraction did not run"]
     assert "used deterministic code parser" not in " ".join(result.warnings)
+    captured = capsys.readouterr()
     assert "sentinel-test-only" not in json.dumps(result.__dict__)
+    assert "sentinel-test-only" not in captured.out
+    assert "sentinel-test-only" not in captured.err
+    assert not cache_dir.exists() or not list(cache_dir.iterdir())
 
 
 def test_extract_from_file_provider_error_statuses_fail_closed(tmp_path: Path) -> None:
