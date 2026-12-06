@@ -7660,7 +7660,10 @@ def _python_receiver_state_pairs(
                             key
                             and receiver not in poisoned_receivers
                             and not has_conditional_execution_ancestor(call)
-                            and not walrus_rebinds
+                            and not any(
+                                node.target.id in known_receivers or node.target.id in alias_targets
+                                for node in walrus_rebinds
+                            )
                         ):
                             facts[(receiver, key)] = call.lineno
                     elif isinstance(call.func, ast.Attribute) and call.func.attr in {"pop", "popitem", "clear"}:

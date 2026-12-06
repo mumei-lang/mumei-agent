@@ -14207,3 +14207,16 @@ def test_python_mapping_receiver_state_walrus_rebind_before_setdefault_is_not_jo
     issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
     assert len(issues) == 1
     assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+
+def test_python_mapping_receiver_state_setdefault_with_unrelated_walrus_default() -> None:
+    source = (
+        "def f(key):\n"
+        "    fresh = {}\n"
+        "    fresh.setdefault(key, default := 1)\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern == "python_mapping_receiver_state"
