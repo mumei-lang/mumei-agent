@@ -74,6 +74,45 @@ class TestFixtureMatrix:
         rows = scan("def f(d, i):\n    return d[i + 1]\n")
         assert "python_mapping_dynamic_keys" in patterns(rows)
 
+    def test_function_annotations_are_not_runtime_dynamic_key_rows(self):
+        rows = scan("def f(items: list[str], key: str) -> dict[str, int]:\n    return {}\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_explicit_type_alias_value_is_not_runtime_dynamic_key_row(self):
+        rows = scan("from typing import TypeAlias, Callable\nHook: TypeAlias = Callable[[str], int]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_typing_extensions_type_alias_value_is_not_runtime_dynamic_key_row(self):
+        rows = scan("import typing_extensions\nHook: typing_extensions.TypeAlias = dict[str, int]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_generic_class_bases_are_not_runtime_dynamic_key_rows(self):
+        rows = scan("from typing import Generic, TypeVar\nT = TypeVar('T')\nclass Box(Generic[T]):\n    pass\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_runtime_subscript_inside_function_remains_dynamic_key_row(self):
+        rows = scan("def f(d: dict[str, int], key: str) -> int:\n    return d[key]\n")
+        rows = [row for row in rows if row["pattern"] == "python_mapping_dynamic_keys"]
+        assert len(rows) == 1
+        assert rows[0]["line"] == 2
+        assert "subscript with a data-dependent" in rows[0]["detail"]
+
+    def test_annotation_context_does_not_hide_later_runtime_lookup(self):
+        rows = scan("def f(d: dict[str, int], key: str) -> int:\n    x = d[key]\n    return x\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_non_type_alias_assignment_remains_visible(self):
+        rows = scan("def f(factory, key):\n    value = factory[key]\n    return value\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_non_generic_class_base_subscript_remains_visible(self):
+        rows = scan("def build(registry, key):\n    class Local(registry[key]):\n        pass\n    return Local\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_unknown_qualified_class_base_receiver_remains_visible(self):
+        rows = scan("def build(registry, key):\n    class Local(registry.Mapping[key]):\n        pass\n    return Local\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
     def test_maxsplit_detected(self):
         rows = scan("def f(s):\n    return s.split(',', 1)\n")
         rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]
