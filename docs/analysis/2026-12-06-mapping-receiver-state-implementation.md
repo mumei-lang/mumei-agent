@@ -71,8 +71,10 @@ rows:
 - Aliasing detection is deliberately lexical and conservative; it is not a
   whole-program alias proof. Fresh-receiver distinctness is narrower still:
   assignment of a dict literal proves only object-creation distinctness, not
-  immunity after exposure, rebinding, control-flow capture, or unmodeled
-  aliasing. Lossy method calls and subscript deletion on otherwise unknown
+  immunity after exposure, rebinding, control-flow capture, chained assignment,
+  walrus rebinding, or unmodeled aliasing. In-place `|=` update is not a fresh
+  rebinding; it preserves existing key presence but adds no distinctness
+  evidence. Lossy method calls and subscript deletion on otherwise unknown
   objects remain invalidating for non-fresh receivers because parameters may
   be runtime aliases. A simple `alias = receiver` binding is admitted
   only when later uses in the same straight-line window are direct subscript

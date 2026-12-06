@@ -14037,3 +14037,18 @@ def test_python_mapping_receiver_state_return_unknown_lossy_mutation_may_alias()
     issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
     assert len(issues) == 1
     assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_distinctness_rebinding_negative_controls() -> None:
+    cases = {
+        "chained_fresh_assignment_aliases": "def f(key):\n    fresh = other = {}\n    fresh[key] = 1\n    other.clear()\n    return fresh[key]\n",
+        "branch_rebinds_fresh_to_parameter": "def f(cache: dict, key, flag):\n    fresh = {}\n    fresh[key] = 1\n    if flag:\n        fresh = cache\n    cache.clear()\n    return fresh[key]\n",
+        "walrus_rebinds_fresh_to_parameter": "def f(cache: dict, key):\n    fresh = {}\n    fresh[key] = 1\n    if (fresh := cache):\n        pass\n    cache.clear()\n    return fresh[key]\n",
+        "statement_walrus_rebinds_fresh_to_parameter": "def f(cache: dict, key):\n    fresh = {}\n    fresh[key] = 1\n    x = (fresh := cache)\n    cache.clear()\n    return fresh[key]\n",
+        "ior_update_parameter_is_not_fresh": "def f(cache: dict, other: dict, key):\n    cache |= {'x': 2}\n    cache[key] = 1\n    other.clear()\n    return cache[key]\n",
+    }
+    for name, source in cases.items():
+        lookup = "cache[key]" if name == "ior_update_parameter_is_not_fresh" else "fresh[key]"
+        issues = [issue for issue in _detect_python_safety_issues(source) if lookup in issue.message]
+        assert len(issues) == 1, name
+        assert issues[0].handled_pattern != "python_mapping_receiver_state", name

@@ -7523,6 +7523,16 @@ def _python_receiver_state_pairs(
                 continue
             remove_receiver(receiver)
 
+    def rebind_local_name(name: str) -> None:
+        if name in known_receivers:
+            drop_aliases_for_receiver(name)
+            remove_receiver(name)
+            known_receivers.discard(name)
+            fresh_receivers.discard(name)
+        else:
+            alias_targets.pop(name, None)
+        remove_key(name)
+
     def assignment_names(stmt: ast.stmt) -> tuple[list[ast.expr], ast.AST | None]:
         if isinstance(stmt, ast.Assign):
             return list(stmt.targets), stmt.value
@@ -7555,9 +7565,17 @@ def _python_receiver_state_pairs(
             # points; partial-branch and generalized exception joins remain unknown.
             facts.clear()
             for node in ast.walk(stmt):
-                if not isinstance(node, ast.Name) or not isinstance(node.ctx, ast.Load):
+                if not isinstance(node, ast.Name):
                     continue
                 receiver = canonical_receiver(node.id)
+                if isinstance(node.ctx, (ast.Store, ast.Del)):
+                    # Bindings inside opaque control flow are not joined. A
+                    # fresh receiver that may have been rebound there no longer
+                    # has creation-time distinctness evidence.
+                    fresh_receivers.discard(receiver)
+                    continue
+                if not isinstance(node.ctx, ast.Load):
+                    continue
                 if receiver in known_receivers and not control_flow_reference_is_local(node, stmt):
                     poison_receiver(receiver)
             for aliased_receiver in set(alias_targets.values()):
@@ -7576,6 +7594,10 @@ def _python_receiver_state_pairs(
         targets, value = assignment_names(stmt)
         if isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Delete)):
             for node in ast.walk(stmt):
+                if isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name):
+                    # Walrus binding rebinds the local name even when the value
+                    # is a dictionary; the narrow lattice treats it as unknown.
+                    rebind_local_name(node.target.id)
                 if not isinstance(node, ast.Call):
                     continue
                 call = node
@@ -7669,14 +7691,23 @@ def _python_receiver_state_pairs(
                 expanded_targets.extend(target.elts)
             else:
                 expanded_targets.append(target)
+        fresh_dict_assignment = (
+            isinstance(stmt, (ast.Assign, ast.AnnAssign))
+            and len(expanded_targets) == 1
+        )
         for target in expanded_targets:
             if isinstance(target, ast.Name):
                 name = target.id
+                if isinstance(stmt, ast.AugAssign) and isinstance(stmt.op, ast.BitOr):
+                    # `dict |= other` updates in place and never removes keys,
+                    # so it is neither a fresh rebinding nor key-lossy.
+                    continue
                 if isinstance(value, ast.Dict):
                     drop_aliases_for_receiver(name)
                     known_receivers.add(name)
                     poisoned_receivers.discard(name)
-                    fresh_receivers.add(name)
+                    if fresh_dict_assignment:
+                        fresh_receivers.add(name)
                     remove_receiver(name)
                     continue
                 if (
