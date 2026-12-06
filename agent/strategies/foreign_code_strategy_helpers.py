@@ -2229,6 +2229,48 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
             function_name = _node_text(source_bytes, name_node) if name_node is not None else ""
             return_nodes[function_name] = [node for node in _tree_nodes(function_node) if node.type == "return_statement"]
 
+        reported_loop_functions: set[str] = set()
+        for loop_node in [node for node in _tree_nodes(tree.root_node) if node.type == "for_statement"]:
+            loop_text = _node_text(source_bytes, loop_node)
+            for defer_node in [node for node in _tree_nodes(loop_node) if node.type == "defer_statement"]:
+                call_node = next((child for child in defer_node.children if child.type == "call_expression"), None)
+                if call_node is None:
+                    continue
+                close_match = re.fullmatch(
+                    r"(?P<name>[A-Za-z_]\w*)\s*\.\s*Close\s*\(\s*\)",
+                    _node_text(source_bytes, call_node).strip(),
+                )
+                if close_match is None:
+                    continue
+                name = close_match.group("name")
+                open_match = re.search(
+                    rf"(?<![A-Za-z0-9_]){re.escape(name)}\s*,\s*(?:err|_)\s*:=\s*os\.(?:Open|OpenFile)\s*\(",
+                    loop_text,
+                )
+                if open_match is None or loop_node.start_byte + open_match.start() >= defer_node.start_byte:
+                    continue
+                function_node = defer_node.parent
+                while function_node is not None and function_node.type not in {"function_declaration", "method_declaration"}:
+                    function_node = function_node.parent
+                if function_node is None:
+                    continue
+                name_node = function_node.child_by_field_name("name")
+                function_name = _node_text(source_bytes, name_node) if name_node is not None else ""
+                if not function_name or function_name in reported_loop_functions:
+                    continue
+                reported_loop_functions.add(function_name)
+                issues.append(
+                    ForeignSafetyIssue(
+                        function_name=function_name,
+                        message=(
+                            f"Go function `{function_name}` defers closing `{name}` inside a loop, "
+                            "so resources can accumulate until the loop owner returns and the resource can leak"
+                        ),
+                        confidence="medium",
+                        line=defer_node.start_point[0] + 1,
+                    )
+                )
+
     def returns_file(function_name: str, name: str) -> bool:
         if tree is None or source_bytes is None:
             return False

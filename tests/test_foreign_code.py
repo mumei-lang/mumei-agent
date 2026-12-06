@@ -15944,3 +15944,60 @@ def test_go_method_and_address_return_are_not_resource_leaks() -> None:
     address = "package p\nfunc open() **os.File {\n\tfile, err := os.Open(\"x\")\n\tif err == nil { return &file }\n\treturn nil\n}\n"
     assert _resource_leaks(method, "go") == []
     assert _resource_leaks(address, "go") == []
+
+
+def test_go_loop_deferred_close_is_resource_accumulation_evidence() -> None:
+    source = (
+        "package p\n\n"
+        "import \"os\"\n\n"
+        "func readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil {\n"
+        "\t\t\tcontinue\n"
+        "\t\t}\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tconsume(file)\n"
+        "\t}\n"
+        "}\n"
+    )
+    issues = _resource_leaks(source, "go")
+    assert [issue.function_name for issue in issues] == ["readFiles"]
+    assert "inside a loop" in issues[0].message
+
+
+def test_go_loop_direct_close_is_not_resource_accumulation_evidence() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tconsume(file)\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_function_scope_defer_after_open_is_not_loop_accumulation_evidence() -> None:
+    source = (
+        "package p\nfunc read(path string) {\n"
+        "\tfile, err := os.Open(path)\n"
+        "\tif err != nil { return }\n"
+        "\tdefer file.Close()\n"
+        "\tfor _, line := range lines(file) { consume(line) }\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_loop_deferred_close_without_open_is_not_resource_evidence() -> None:
+    source = (
+        "package p\nfunc closeAll(files []*os.File) {\n"
+        "\tfor _, file := range files {\n"
+        "\t\tdefer file.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
