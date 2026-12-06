@@ -118,7 +118,7 @@ class TestFixtureMatrix:
         assert "python_mapping_dynamic_keys" in patterns(rows)
 
     def test_annotated_metadata_runtime_lookup_remains_visible(self):
-        rows = scan("from typing import Annotated\ndef f(validators, name):\n    x: Annotated[int, validators[name]] = 1\n    return x\n")
+        rows = scan("from typing import Annotated\nvalidators = {}\nname = 'x'\nx: Annotated[int, validators[name]] = 1\n")
         assert "python_mapping_dynamic_keys" in patterns(rows)
 
     def test_annotated_type_operand_remains_type_context(self):
@@ -129,6 +129,141 @@ class TestFixtureMatrix:
         annotation = " | ".join(["int"] * 3000)
         rows = scan(f"def f():\n    x: {annotation}\n    return 1\n")
         assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_implicit_builtin_type_constructor_expression_is_not_runtime_lookup(self):
+        rows = scan("State = tuple[str, str]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_aliased_typing_generic_base_is_not_runtime_lookup(self):
+        rows = scan("import typing as t\nT = t.TypeVar('T')\nclass Box(t.Generic[T]):\n    pass\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_imported_collections_abc_receiver_is_not_runtime_lookup(self):
+        rows = scan("from collections.abc import Mapping\nSource = Mapping[str, str]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_rebound_builtin_type_name_remains_visible(self):
+        rows = scan("tuple = {}\ndef f(key):\n    return tuple[key]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_shadowed_typing_alias_remains_visible(self):
+        rows = scan("import typing as t\ndef f(t, key):\n    return t[key]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_runtime_lookup_inside_cast_value_remains_visible(self):
+        rows = scan("import typing\ndef f(registry, key):\n    return typing.cast(dict[str, int], registry[key])\n")
+        rows = [row for row in rows if row["pattern"] == "python_mapping_dynamic_keys"]
+        assert len(rows) == 1
+
+    def test_comprehension_target_shadowing_builtin_remains_visible(self):
+        rows = scan("def f(records, key):\n    return [list[key] for list in records]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_unrelated_annotated_parameter_does_not_hide_metadata_lookup(self):
+        rows = scan(
+            "from typing import Annotated\n"
+            "def unrelated(Annotated):\n    return Annotated\n"
+            "registry = {}\n"
+            "key = 'x'\n"
+            "x: Annotated[int, registry[key]] = 1\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_runtime_type_argument_lookup_in_generic_base_remains_visible(self):
+        rows = scan("import typing as t\nclass C(t.Sequence[models[name]]):\n    pass\n")
+        rows = [row for row in rows if row["pattern"] == "python_mapping_dynamic_keys"]
+        assert len(rows) == 1
+
+    def test_nonlocal_rebinding_of_type_alias_remains_visible(self):
+        rows = scan(
+            "def outer(key):\n"
+            "    import typing as t\n"
+            "    def inner():\n"
+            "        nonlocal t\n"
+            "        t = {}\n"
+            "    return t[key]\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_builtin_module_type_constructor_is_not_runtime_lookup(self):
+        rows = scan("import builtins\nState = builtins.tuple[int, str]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_collections_module_type_constructor_is_not_runtime_lookup(self):
+        rows = scan("import collections\nimport collections.abc\nSource = collections.abc.Mapping[str, str]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_from_builtins_type_import_is_not_runtime_lookup(self):
+        rows = scan("from builtins import tuple\nState = tuple[int, str]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_collections_abc_imported_module_alias_is_not_runtime_lookup(self):
+        rows = scan("from collections import abc\nSource = abc.Mapping[str, str]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_collections_module_runtime_attribute_lookup_remains_visible(self):
+        rows = scan("import collections\nimport collections.abc\ndef f(key):\n    return collections.__dict__[key]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_relative_builtins_import_does_not_canonicalize_container(self):
+        rows = scan("from .builtins import dict as registry\ndef f(registry, key):\n    return registry[key]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_relative_collections_abc_import_does_not_canonicalize_container(self):
+        rows = scan("from .collections import abc\ndef f(abc, key):\n    return abc.handlers[key]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_collections_abc_module_dunder_lookup_remains_visible(self):
+        rows = scan("from collections import abc\ndef f(key):\n    return abc.__dict__[key]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_collections_abc_module_all_lookup_remains_visible(self):
+        rows = scan("from collections import abc\ndef f(index):\n    return abc.__all__[index]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_standard_context_manager_type_constructor_is_not_runtime_lookup(self):
+        rows = scan("import typing\nAlias = typing.ContextManager[str]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_standard_abstract_set_pattern_unpack_are_not_runtime_lookups(self):
+        rows = scan("import typing\nA = typing.AbstractSet[str]\nB = typing.Pattern[str]\nC = typing.Unpack[tuple[str, int]]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_relative_annotated_metadata_lookup_remains_visible(self):
+        rows = scan(
+            "from .typing import Annotated\n"
+            "def f(registry, key, x: Annotated[int, registry[key]]):\n"
+            "    return x\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_local_variable_annotation_is_not_runtime_evaluated(self):
+        rows = scan(
+            "from .typing import Annotated\n"
+            "def f(registry, key):\n"
+            "    x: Annotated[int, registry[key]] = 1\n"
+            "    return x\n"
+        )
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_postponed_annotated_metadata_lookup_remains_visible(self):
+        rows = scan(
+            "from __future__ import annotations\n"
+            "from typing import Annotated\n"
+            "validators = {}\n"
+            "name = 'x'\n"
+            "x: Annotated[int, validators[name]] = 1\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_postponed_function_annotation_metadata_lookup_remains_visible(self):
+        rows = scan(
+            "from __future__ import annotations\n"
+            "from typing import Annotated\n"
+            "def f(validators, name, x: Annotated[int, validators[name]]):\n"
+            "    return x\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
 
     def test_maxsplit_detected(self):
         rows = scan("def f(s):\n    return s.split(',', 1)\n")
