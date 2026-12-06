@@ -25,6 +25,7 @@ A bare `python -m agent <file>` invocation uses `heal` mode. The `mumei-heal`,
 | `scale-report` | 5 | Report large-scale composability and trust-surface measurements through the fixed verification_status / verification_violations / next_steps keys. |
 | `health` | 3 | Measure proof health metrics for the mumei std library (SI-5 Phase 3-A). |
 | `audit` | 43 | Audit existing code by extracting specs, verifying contracts, emitting cross_validation_gaps, and optionally producing migration_hints. |
+| `validate-audit-tiers` | 2 | Validate evidence-tier metadata consistency in a mumei audit JSON artifact. |
 | `extract-spec` | 22 | Extract Mumei specifications from natural language text. Optionally generate and verify code in one step. |
 | `mine-requirements` | 2 | Mine atomic requirement candidates from Markdown/plain text. Output is discovery input for human review, not approved specification. |
 | `discover-spec` | 16 | Run the Specification Discovery pipeline: mine requirement candidates, acquire a spec, emit the traceability artifact. Output is discovery evidence requiring human review, not approved specification. |
@@ -327,6 +328,18 @@ Audit existing code by extracting specs, verifying contracts, emitting cross_val
 | `--schedule-core` | `<PATH>` | no | — | Optional Core executable: when a scheduled verification selects an attempt, run the Core representation check on its captured output and record the mumei.evidence-check-acceptance/v1 descriptor on the schedule record; also record Core's schedule representation and consistency diagnostic under scheduled_verification_check (advisory only, not a verdict or Evidence acceptance). Use --json for the full record; text output shows the schedule outcome and check status. |
 | `--schedule-core-requirement` | `<PATH>` | no | — | Optional mumei.evidence-requirement/v1 document: with --schedule-core, run the Core evidence-acceptance check (`core evidence accept --stdin --json --requirement PATH`) on the selected attempt's captured output instead of the representation check, and record Core's declared verdict as the evidence_check outcome. |
 | `--schedule-core-requirement-list` | `<PATH>` | no | — | Optional mumei.evidence-requirement-list/v1 document: with --schedule-core, run the conjunctive Core evidence-acceptance check (`core evidence accept --stdin --json --requirement-list PATH`) on the selected attempt's captured output instead of the representation check, and record Core's declared verdict as the evidence_check outcome. Conflicts with --schedule-core-requirement. |
+
+
+## `mumei-agent validate-audit-tiers`
+
+Validate evidence-tier metadata consistency in a mumei audit JSON artifact.
+
+### Options
+
+| Option | Value | Required | Default | Description |
+|---|---|---|---|---|
+| `--input` | `<PATH>` | yes | — | Audit JSON artifact to validate. |
+| `--format` | `{json, human}` | no | json | Validation output format (default: json). |
 
 
 ## `mumei-agent extract-spec`

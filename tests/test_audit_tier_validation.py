@@ -8,6 +8,10 @@ policy loosening, absent not_established counting.
 """
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
+
 import pytest
 
 from agent.audit_findings import FINDINGS_SCHEMA, build_finding_summary
@@ -17,6 +21,7 @@ from agent.audit_tier_validation import (
     TIER_POLICY,
     validate_finding_row,
     validate_finding_rows,
+    validate_audit_payload,
     validate_report,
     validate_summary,
 )
@@ -281,3 +286,81 @@ def test_emitted_spec_refinement_candidate_rows_validate() -> None:
     }
     report = validate_report({"findings": result.findings, "summary": result.finding_summary})
     assert report["status"] == "validated", report["problems"]
+
+
+def _valid_audit_payload():
+    rows = [_row("verified_defect_evidence", "z3")]
+    summary = build_finding_summary(rows, not_established_files=0)
+    return {"findings": rows, "finding_summary": summary}
+
+
+class TestProductionPayloadValidation:
+    def test_single_file_payload_validates(self):
+        verdict = validate_audit_payload(_valid_audit_payload())
+        assert verdict["status"] == "validated", verdict["problems"]
+        assert verdict["report_count"] == 1
+
+    def test_directory_payload_validates_file_and_aggregate_units(self):
+        file_payload = _valid_audit_payload()
+        file_payload["source_file"] = "src/example.py"
+        payload = {"file_results": [file_payload], **_valid_audit_payload()}
+        verdict = validate_audit_payload(payload)
+        assert verdict["status"] == "validated", verdict["problems"]
+        assert verdict["report_count"] == 2
+
+    def test_nested_file_problem_is_prefixed_and_fails_closed(self):
+        file_payload = _valid_audit_payload()
+        file_payload["findings"][0]["verification_basis"] = "operational"
+        payload = {"file_results": [file_payload], **_valid_audit_payload()}
+        verdict = validate_audit_payload(payload)
+        assert verdict["status"] == "not_established"
+        assert any("contradictory" in problem for problem in verdict["problems"])
+
+    def test_unidentified_shape_is_input_error_not_validation_pass(self):
+        verdict = validate_audit_payload({"hello": "world"})
+        assert verdict["status"] == "input_shape_error"
+        assert verdict["report_count"] == 0
+
+
+class TestValidateAuditTiersCli:
+    def _run(self, path):
+        return subprocess.run(
+            [sys.executable, "-m", "agent", "validate-audit-tiers", "--input", str(path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_valid_input_exits_zero_with_machine_verdict(self, tmp_path):
+        path = tmp_path / "audit.json"
+        path.write_text(json.dumps(_valid_audit_payload()), encoding="utf-8")
+        result = self._run(path)
+        assert result.returncode == 0, result.stderr
+        verdict = json.loads(result.stdout)
+        assert verdict["schema"] == "mumei.audit-tier-validation/v1"
+        assert verdict["status"] == "validated"
+
+    def test_inconsistent_metadata_exits_one_without_rewrite(self, tmp_path):
+        payload = _valid_audit_payload()
+        payload["findings"][0]["verification_basis"] = "operational"
+        path = tmp_path / "audit.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        result = self._run(path)
+        assert result.returncode == 1
+        verdict = json.loads(result.stdout)
+        assert verdict["status"] == "not_established"
+        assert payload["findings"][0]["evidence_tier"] == "verified_defect_evidence"
+
+    def test_malformed_json_exits_two(self, tmp_path):
+        path = tmp_path / "audit.json"
+        path.write_text("{not json", encoding="utf-8")
+        result = self._run(path)
+        assert result.returncode == 2
+        assert "input error" in result.stderr
+
+    def test_unidentified_shape_exits_two(self, tmp_path):
+        path = tmp_path / "audit.json"
+        path.write_text(json.dumps({"hello": "world"}), encoding="utf-8")
+        result = self._run(path)
+        assert result.returncode == 2
+        assert "input shape error" in result.stderr
