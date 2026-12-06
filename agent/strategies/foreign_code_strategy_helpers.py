@@ -2118,12 +2118,7 @@ def _python_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
         if not acquires:
             continue
         returns = [node for node in nodes if isinstance(node, ast.Return)]
-        tests = []
-        for node in nodes:
-            if isinstance(node, (ast.If, ast.While)):
-                tests.append(node.test)
-            elif isinstance(node, ast.Assert):
-                tests.append(node.test)
+        parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
         try_finally_receivers: set[str] = set()
         for node in nodes:
             if not isinstance(node, ast.Try):
@@ -2142,17 +2137,28 @@ def _python_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                     result_names.add(node.targets[0].id)
                 elif isinstance(node, ast.AnnAssign) and node.value is acquire and isinstance(node.target, ast.Name):
                     result_names.add(node.target.id)
-            acquire_is_checked = any(
-                any(child is acquire for child in ast.walk(test))
-                or any(isinstance(child, ast.Name) and child.id in result_names for child in ast.walk(test))
-                for test in tests
-            )
-            acquire_escapes = any(
-                any(child is acquire or (isinstance(child, ast.Name) and child.id in result_names) for child in ast.walk(node))
-                for node in returns
-            )
-            if acquire_is_checked or acquire_escapes:
-                continue
+            def returns_acquire(node: ast.Return) -> bool:
+                return any(
+                    child is acquire or (isinstance(child, ast.Name) and child.id in result_names)
+                    for child in ast.walk(node)
+                )
+
+            def failure_guarded_return(node: ast.Return) -> bool:
+                cursor = parents.get(node)
+                while cursor is not None and cursor is not function:
+                    if isinstance(cursor, (ast.If, ast.While, ast.Assert)):
+                        test = getattr(cursor, "test", None)
+                        if test is not None and any(
+                            child is acquire or (isinstance(child, ast.Name) and child.id in result_names)
+                            for child in ast.walk(test)
+                        ):
+                            return True
+                    cursor = parents.get(cursor)
+                return False
+
+            visible_returns = [
+                node for node in returns if not returns_acquire(node) and not failure_guarded_return(node)
+            ]
             releases = [
                 node
                 for node in calls
@@ -2162,7 +2168,7 @@ def _python_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
             leaking_return = next(
                 (
                     node
-                    for node in sorted(returns, key=lambda item: item.lineno)
+                    for node in sorted(visible_returns, key=lambda item: item.lineno)
                     if node.lineno > acquire.lineno
                     and (first_release_line is None or node.lineno < first_release_line)
                 ),
@@ -2202,7 +2208,7 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
             suffix = body[match.end() :]
             if re.search(rf"\b{re.escape(name)}\s*\.\s*Close\s*\(", suffix):
                 continue
-            if re.search(rf"\breturn\s+(?:[^;\n]*,\s*)?(?:&\s*)?{re.escape(name)}\s*(?:,|;|\n|$)", suffix):
+            if re.search(rf"\breturn\s+(?:[^;\n]*,\s*)?(?:&\s*)?{re.escape(name)}\s*(?:,|;|\n|\}}|$)", suffix):
                 continue
             if re.search(rf"(?:\(|,)\s*(?:&\s*)?{re.escape(name)}\s*(?:,|\))", suffix):
                 continue

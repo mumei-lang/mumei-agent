@@ -15756,3 +15756,37 @@ def test_go_later_file_argument_and_method_result_controls() -> None:
         "}\n"
     )
     assert [issue.function_name for issue in _resource_leaks(method_value, "go")] == ["read"]
+
+
+def test_python_failure_or_escape_branch_does_not_hide_other_leak_path() -> None:
+    checked_then_leak = (
+        "def acquire_lock():\n"
+        "    acquired = DB.acquire()\n"
+        "    if not acquired:\n"
+        "        return\n"
+        "    if busy():\n"
+        "        return\n"
+        "    DB.release()\n"
+    )
+    escape_then_leak = (
+        "def resource():\n"
+        "    resource = DB.acquire()\n"
+        "    if cached():\n"
+        "        return resource\n"
+        "    if busy():\n"
+        "        return\n"
+        "    DB.release()\n"
+    )
+    for source in (checked_then_leak, escape_then_leak):
+        assert len(_resource_leaks(source, "python")) == 1
+
+
+def test_go_same_line_returned_file_is_not_resource_leak_evidence() -> None:
+    source = (
+        "package p\nfunc open() *os.File {\n"
+        "\tfile, err := os.Open(\"x\")\n"
+        "\tif err == nil { return file }\n"
+        "\treturn nil\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
