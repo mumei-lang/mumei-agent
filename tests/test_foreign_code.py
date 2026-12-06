@@ -14800,3 +14800,21 @@ def test_go_inner_scope_shadow_does_not_hide_outer_crypto_call() -> None:
 def test_go_prefixed_var_name_does_not_shadow_sha1_package() -> None:
     source = 'package p\n\nimport "crypto/sha1"\n\nfunc login(data []byte) [sha1.Size]byte {\n\tvar sha1Digest = sha1.Sum(data)\n\treturn sha1Digest\n}\n'
     assert [i.function_name for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == ["login"]
+
+
+def test_typescript_commented_hash_after_regex_is_not_reported() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f() {\n  const pattern = /["\\\']/;\n  // createHash("md5");\n  return pattern;\n}\n'
+    assert [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == []
+
+
+def test_typescript_division_operators_do_not_hide_hash_call() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f(n: number) {\n  const half = n++ / 2;\n  return createHash("md5").update(String(half)).digest("hex");\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["f"]
+
+
+def test_go_same_named_methods_are_checked_independently() -> None:
+    source = 'package p\n\nimport ("crypto/md5"; "crypto/sha1")\n\ntype A struct{}\ntype B struct{}\n\nfunc (A) digest(data []byte) []byte {\n\tsum := md5.Sum(data)\n\treturn sum[:]\n}\n\nfunc (B) digest(data []byte) []byte {\n\tsum := sha1.Sum(data)\n\treturn sum[:]\n}\n'
+    issues = [i for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message]
+    assert len(issues) == 2
+    assert {i.function_name for i in issues} == {"digest"}
+    assert any("SHA1" in i.message for i in issues)

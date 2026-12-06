@@ -3607,6 +3607,7 @@ def _go_weak_hash_issues(source: str) -> list[ForeignSafetyIssue]:
     for name, params, _ret, body in _go_function_declarations(clean):
         body_masked = _mask_string_literal_contents(body, escape_backticks=False)
         intervals = _brace_scope_intervals(body_masked)
+        found_weak_hash = False
         for algorithm in sorted(imported):
             declaration_pattern = re.compile(rf"\b(?:var\s+{algorithm}\b|{algorithm}\s*:=)")
             parameter_shadowed = re.search(
@@ -3631,8 +3632,9 @@ def _go_weak_hash_issues(source: str) -> list[ForeignSafetyIssue]:
                         handled_pattern="weak_cryptographic_hash_evidence",
                     )
                 )
+                found_weak_hash = True
                 break
-            if issues and issues[-1].function_name == name:
+            if found_weak_hash:
                 break
     return issues
 
@@ -3671,7 +3673,7 @@ def _typescript_create_hash_algorithm(body: str, masked_body: str) -> str | None
     return None
 
 
-def _typescript_weak_hash_issues(source: str) -> list[ForeignSafetyIssue]:
+def _typescript_weak_hash_issues_fallback(source: str) -> list[ForeignSafetyIssue]:
     clean = _strip_comments_preserve_strings(source)
     masked = _mask_string_literal_contents(clean, regex_literals=True)
     if not _typescript_crypto_create_hash_imported(clean, masked):
@@ -3693,6 +3695,137 @@ def _typescript_weak_hash_issues(source: str) -> list[ForeignSafetyIssue]:
             )
         )
     return issues
+
+
+def _typescript_weak_hash_issues_tree_sitter(source: str) -> list[ForeignSafetyIssue] | None:
+    parser = tree_sitter_extract._get_parser("typescript")
+    if parser is None:
+        return None
+    source_bytes = source.encode()
+    try:
+        tree = parser.parse(source_bytes)
+    except Exception:
+        return None
+
+    def text(node) -> str:
+        return source_bytes[node.start_byte : node.end_byte].decode(errors="replace")
+
+    def walk(node):
+        stack = [node]
+        while stack:
+            current = stack.pop()
+            yield current
+            stack.extend(reversed(current.children))
+
+    imported = False
+    for node in walk(tree.root_node):
+        if node.type != "import_statement":
+            continue
+        node_text = text(node)
+        if not re.search(r"\bcreateHash\b", node_text):
+            continue
+        for child in walk(node):
+            if child.type == "string_fragment" and text(child) in {"crypto", "node:crypto"}:
+                imported = True
+                break
+        if imported:
+            break
+    if not imported:
+        return []
+
+    functions = tree_sitter_extract.extract_functions(source, "typescript", _safe_identifier) or []
+
+    def containing_function(call_node) -> str | None:
+        containing = [
+            function
+            for function in functions
+            if function.start_byte <= call_node.start_byte <= function.end_byte
+        ]
+        if not containing:
+            return None
+        return min(containing, key=lambda function: function.end_byte - function.start_byte).name
+
+    def nearest_lexical_scope(node):
+        current = node
+        while current is not None:
+            if current.type in {"statement_block", "program"}:
+                return current
+            current = current.parent
+        return tree.root_node
+
+    def scope_is_ancestor(scope, descendant_scope) -> bool:
+        current = descendant_scope
+        while current is not None:
+            if current == scope:
+                return True
+            current = current.parent
+        return False
+
+    declarations = []
+    for node in walk(tree.root_node):
+        if node.type == "variable_declarator":
+            name_node = node.child_by_field_name("name")
+            if name_node is not None and text(name_node) == "createHash":
+                declarations.append(node)
+        elif node.type == "function_declaration":
+            name_node = node.child_by_field_name("name")
+            if name_node is not None and text(name_node) == "createHash":
+                declarations.append(node)
+
+    issues: list[ForeignSafetyIssue] = []
+    reported: set[str] = set()
+    for node in walk(tree.root_node):
+        if node.type != "call_expression":
+            continue
+        function_node = node.child_by_field_name("function")
+        if function_node is None or function_node.type != "identifier" or text(function_node) != "createHash":
+            continue
+        arguments = node.child_by_field_name("arguments")
+        if arguments is None or not arguments.named_children:
+            continue
+        first = arguments.named_children[0]
+        if first.type != "string":
+            continue
+        fragments = [child for child in first.children if child.type == "string_fragment"]
+        if len(fragments) != 1:
+            continue
+        algorithm = text(fragments[0]).upper()
+        if algorithm not in {"MD5", "SHA1"}:
+            continue
+        call_scope = nearest_lexical_scope(node)
+        shadowed = False
+        for declaration in declarations:
+            if declaration.end_byte > node.start_byte:
+                continue
+            declaration_scope = nearest_lexical_scope(declaration)
+            if declaration_scope == call_scope or scope_is_ancestor(declaration_scope, call_scope):
+                shadowed = True
+                break
+        if shadowed:
+            continue
+        function_name = containing_function(node)
+        if function_name is None or function_name in reported:
+            continue
+        reported.add(function_name)
+        issues.append(
+            ForeignSafetyIssue(
+                function_name=function_name,
+                message=(
+                    f"TypeScript function `{function_name}` uses weak cryptographic hash {algorithm} "
+                    "for security-sensitive digest construction; possible weak-crypto evidence"
+                ),
+                confidence="medium",
+                handled_pattern="weak_cryptographic_hash_evidence",
+            )
+        )
+    return issues
+
+
+def _typescript_weak_hash_issues(source: str) -> list[ForeignSafetyIssue]:
+    tree_sitter_issues = _typescript_weak_hash_issues_tree_sitter(source)
+    if tree_sitter_issues is not None:
+        return tree_sitter_issues
+    return _typescript_weak_hash_issues_fallback(source)
 
 
 def _split_index_issues(source: str, language: str) -> list[ForeignSafetyIssue]:
