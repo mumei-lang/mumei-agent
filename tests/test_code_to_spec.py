@@ -710,3 +710,40 @@ def test_split_extraction_provider_error_does_not_become_partial_success(tmp_pat
 
     assert result.success is False
     assert result.errors == ["LLM provider error (status 403); requested LLM extraction did not run"]
+
+
+def test_spec_cache_schema_invalidates_pre_fail_closed_entries() -> None:
+    import agent.code_to_spec as code_to_spec
+
+    assert code_to_spec._SPEC_CACHE_SCHEMA_VERSION >= 3
+
+
+def test_stale_schema_cache_entry_is_not_reused(tmp_path: Path) -> None:
+    source = tmp_path / "simple_add.py"
+    source.write_text("def simple_add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    import agent.code_to_spec as code_to_spec
+
+    # Construct the version-2 key directly: stale entries must not satisfy a
+    # version-3 lookup even though their payload shape is otherwise valid.
+    import hashlib
+
+    digest = hashlib.sha256()
+    for part in ("2", "test-model", "python", "", source.read_text()):
+        digest.update(str(part).encode())
+        digest.update(b"\x00")
+    old_key = digest.hexdigest()
+    (cache_dir / f"{old_key}.json").write_text(json.dumps({
+        "natural_language_spec": "partial stale spec",
+        "forge_task_spec": {"atoms": []},
+    }))
+    client = MagicMock()
+    client.chat.completions.create.side_effect = FakeProviderError(403)
+    config = AgentConfig(api_key="sentinel-test-only", model="test-model", spec_cache_dir=str(cache_dir))
+
+    result = CodeToSpecExtractor(config, client=client).extract_from_file(source)
+
+    assert result.success is False
+    assert result.natural_language_spec != "partial stale spec"
+    assert result.errors[0].startswith("LLM provider error (status 403)")
