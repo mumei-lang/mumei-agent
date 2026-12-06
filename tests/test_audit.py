@@ -3603,6 +3603,42 @@ def test_audit_canonical_implication_surface_is_recovered_with_machine_readable_
     )
 
 
+def test_audit_implication_transformation_tracks_leading_underscore_function(tmp_path: Path) -> None:
+    source = tmp_path / "common.py"
+    source.write_text("def _calc(offset, length):\n    return 0\n", encoding="utf-8")
+    spec = _forge_spec()
+    atoms = cast(list[dict[str, object]], spec["atoms"])
+    atoms[0]["name"] = "_calc"
+    atoms[0]["ensures"] = "balance == amount ==> result >= 0"
+    extractor = MagicMock()
+    extractor.extract_from_file.return_value = CodeToSpecResult(
+        success=True,
+        natural_language_spec="underscore helper calculation",
+        forge_task_spec=spec,
+        detected_language="python",
+    )
+    foreign_verifier = MagicMock()
+    foreign_verifier.verify.return_value = {
+        "success": True,
+        "specs": [{"function_name": "_calc"}, {"function_name": "calc"}],
+        "verification": {"success": True, "report": {"status": "satisfiable", "diagnostics": []}},
+    }
+    mumei = MagicMock()
+    mumei.verify.side_effect = _healthy_verify
+
+    result = AuditPipeline(
+        AgentConfig(api_key="test"),
+        code_to_spec_extractor=extractor,
+        foreign_code_verifier=foreign_verifier,
+        cross_validator=MagicMock(),
+        mumei_client=mumei,
+    ).audit_file(source, "python")
+
+    assert result.spec_extraction_transformations[0]["source_atom"] == "_calc"
+    assert (result.function_verification or {}).get("_calc") == "unverifiable"
+    assert (result.function_verification or {}).get("calc") == "verified"
+
+
 def test_canonical_implication_normalization_requires_boolean_shaped_segments() -> None:
     spec = _forge_spec()
     atoms = cast(list[dict[str, object]], spec["atoms"])

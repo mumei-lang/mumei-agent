@@ -245,6 +245,7 @@ def _extract_garbled_operator_clauses(
                         "schema": "mumei-agent.spec-extraction-transformation/v0",
                         "kind": "canonical_implication_surface",
                         "atom": atom_name,
+                        "source_atom": _string_value(atom.get("name"), ""),
                         "clause": clause_name,
                         "operators": operator_matches,
                         "action": "clause_normalized",
