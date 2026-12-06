@@ -2370,7 +2370,11 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                     ):
                         continue
                     declaration_block = declaration_scope(declaration)
-                    if declaration_block is not None and contains_node(declaration_block, defer_node):
+                    if (
+                        declaration_block is not None
+                        and declaration.start_byte < defer_node.start_byte
+                        and contains_node(declaration_block, defer_node)
+                    ):
                         visible_declarations.append((block_depth(declaration), declaration.start_byte, declaration))
 
                 innermost_visible = max(visible_declarations, key=lambda item: (item[0], item[1]), default=None)

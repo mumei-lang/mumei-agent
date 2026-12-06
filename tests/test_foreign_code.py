@@ -16324,3 +16324,17 @@ def test_go_same_branch_direct_close_suppresses_accumulation() -> None:
         "}\n"
     )
     assert _resource_leaks(source, "go") == []
+
+
+def test_go_open_after_defer_does_not_count_as_loop_open() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tvar file *os.File\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == []
