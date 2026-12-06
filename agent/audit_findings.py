@@ -792,9 +792,25 @@ def _stable_source_key(source_file: str) -> str:
     return Path(source_file).as_posix()
 
 
+_FINGERPRINT_MESSAGE_ALIASES = (
+    # Presentation-only wording tightening must not reopen baseline triage for
+    # the same semantic finding. Keep aliases narrow and versioned here rather
+    # than normalizing arbitrary prose.
+    ("without an enforced non-zero precondition", "without a non-zero contract"),
+    ("spec non-zero precondition assumed", "spec precondition assumed"),
+)
+
+
+def canonical_fingerprint_message(message: str) -> str:
+    for current, legacy in _FINGERPRINT_MESSAGE_ALIASES:
+        message = message.replace(current, legacy)
+    return message
+
+
 def _fingerprint(
     category: str, basis: str, message: str, source_file: str, line: int | None
 ) -> str:
+    message = canonical_fingerprint_message(message)
     return hashlib.sha256(
         f"{category}\0{basis}\0{message}\0{source_file}\0{line}".encode(
             "utf-8", errors="replace"

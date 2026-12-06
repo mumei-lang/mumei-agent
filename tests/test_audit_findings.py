@@ -536,6 +536,38 @@ def test_evidence_tier_does_not_change_fingerprints() -> None:
     )
 
 
+
+def test_nonzero_precondition_wording_does_not_change_fingerprints() -> None:
+    legacy = _finalize(
+        success=False,
+        verification_status="refuted",
+        verification_violations=[
+            "Python function `f` can divide by `y` without a non-zero contract (Z3 counterexample: y=0)"
+        ],
+    )
+    current = _finalize(
+        success=False,
+        verification_status="refuted",
+        verification_violations=[
+            "Python function `f` can divide by `y` without an enforced non-zero precondition (Z3 counterexample: y=0)"
+        ],
+    )
+
+    assert legacy.findings[0]["message"] != current.findings[0]["message"]
+    assert legacy.findings[0]["fingerprint"] == current.findings[0]["fingerprint"]
+
+
+def test_nonzero_spec_wording_does_not_change_fingerprints() -> None:
+    legacy = _finalize(
+        cross_validation_gaps=["spec precondition assumed, not enforced, by `sharePrice`"],
+    )
+    current = _finalize(
+        cross_validation_gaps=["spec non-zero precondition assumed, not enforced, by `sharePrice`"],
+    )
+
+    assert legacy.findings[0]["message"] != current.findings[0]["message"]
+    assert legacy.findings[0]["fingerprint"] == current.findings[0]["fingerprint"]
+
 def test_canonical_audit_keys_are_unchanged_by_tiering() -> None:
     result = _finalize(
         success=False,

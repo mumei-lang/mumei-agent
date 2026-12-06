@@ -28,6 +28,10 @@ These are reporting-evidence observations only. They are not a corpus score,
 a precision measurement, a correctness claim, or evidence that the underlying
 planted-defect semantics were independently adjudicated.
 
+## Fingerprint stability
+
+The presentation alias is canonicalized back to the prior semantic wording only for fingerprint calculation. Baseline suppression and SARIF partial fingerprints therefore continue to identify the same underlying finding across this wording change; the displayed message remains the clearer text. This does not merge distinct evidence rows or claim semantic equivalence beyond these two narrow aliases.
+
 ## Boundaries
 
 - Other precondition shapes keep the generic wording.
