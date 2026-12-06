@@ -27,6 +27,15 @@
       "sha256": "724ee9be364a997000000a82d15a49bb54dca09852612cf78b90212c93637940",
       "source_directory": "remeasure13"
     },
+    "generic-class-base-remeasurement.tar.gz": {
+      "bytes": 705539,
+      "internal_manifest": "remeasure15/artifact-hashes.json",
+      "internal_manifest_bytes": 7175,
+      "internal_manifest_sha256": "a53ea96139b7ad2e7158e54fd8af4f911d71d49ff58b18d655c954c40e0226aa",
+      "report": "docs/analysis/2026-12-06-generic-class-base-remeasurement.md",
+      "sha256": "d66f2446a2843e4b37cab2618e5cf5881a3a3cc766d98f13ac3359962ba38eae",
+      "source_directory": "remeasure15"
+    },
     "post-noise-batch-remeasurement.tar.gz": {
       "bytes": 1097273,
       "internal_manifest": "remeasure8/artifact-hashes.json",
