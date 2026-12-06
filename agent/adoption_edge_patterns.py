@@ -132,6 +132,20 @@ CATALOG: tuple[EdgePattern, ...] = (
         ),
     ),
     EdgePattern(
+        pattern="weak_cryptographic_hash_evidence",
+        classification="coverage_limitation",
+        semantics=(
+            "A security-relevant cryptographic hash API is visibly called with MD5 or SHA-1 in "
+            "TypeScript or Go. The row records exact algorithm/API usage only; whether the digest "
+            "protects a security property, whether compatibility requires the algorithm, and whether "
+            "the use is exploitable remain outside the model."
+        ),
+        remaining_limitation=(
+            "security context and exploitability are not_established — the row is never proof that "
+            "weak cryptography is present or absent"
+        ),
+    ),
+    EdgePattern(
         pattern="python_count_maxsplit_semantics",
         classification="coverage_limitation",
         semantics=(

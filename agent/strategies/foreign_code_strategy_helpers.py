@@ -3446,6 +3446,64 @@ def _rust_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue
     return issues
 
 
+def _go_weak_hash_issues(source: str) -> list[ForeignSafetyIssue]:
+    clean = _strip_comments_preserve_strings(source, single_quoted=False)
+    imported = {
+        algorithm
+        for algorithm in ("md5", "sha1")
+        if f'"crypto/{algorithm}"' in clean
+    }
+    if not imported:
+        return []
+    issues: list[ForeignSafetyIssue] = []
+    for name, _params, _ret, body in _go_function_declarations(clean):
+        for algorithm in sorted(imported):
+            if re.search(rf"\b{algorithm}\.(?:Sum|New)\s*\(", body):
+                issues.append(
+                    ForeignSafetyIssue(
+                        function_name=name,
+                        message=(
+                            f"Go function `{name}` uses weak cryptographic hash {algorithm.upper()} "
+                            "for security-sensitive digest construction; possible weak-crypto evidence"
+                        ),
+                        confidence="medium",
+                        handled_pattern="weak_cryptographic_hash_evidence",
+                    )
+                )
+                break
+    return issues
+
+
+def _typescript_weak_hash_issues(source: str) -> list[ForeignSafetyIssue]:
+    clean = _strip_comments_preserve_strings(source)
+    import_match = re.search(
+        r"import\s*\{(?P<names>[^}]*)\}\s*from\s*[\"'](?:node:)?crypto[\"']",
+        clean,
+        re.DOTALL,
+    )
+    if import_match is None or not re.search(r"\bcreateHash\b", import_match.group("names")):
+        return []
+    pattern = re.compile(r"\bcreateHash\s*\(\s*[\"'](md5|sha1)[\"']\s*\)", re.IGNORECASE)
+    issues: list[ForeignSafetyIssue] = []
+    for name, body in _typescript_function_blocks(clean):
+        match = pattern.search(body)
+        if match is None:
+            continue
+        algorithm = match.group(1).upper()
+        issues.append(
+            ForeignSafetyIssue(
+                function_name=name,
+                message=(
+                    f"TypeScript function `{name}` uses weak cryptographic hash {algorithm} "
+                    "for security-sensitive digest construction; possible weak-crypto evidence"
+                ),
+                confidence="medium",
+                handled_pattern="weak_cryptographic_hash_evidence",
+            )
+        )
+    return issues
+
+
 def _split_index_issues(source: str, language: str) -> list[ForeignSafetyIssue]:
     if language == "python":
         return _python_split_index_issues(source)
@@ -3542,6 +3600,7 @@ def _detect_safety_issues(
             nullable_params=nullable_params,
         )
         issues.extend(_typescript_shell_command_injection_issues(source))
+        issues.extend(_typescript_weak_hash_issues(source))
         return _with_hardcoded_secret_issues(issues, original_source, normalized)
     if normalized == "go":
         if (
@@ -3566,6 +3625,7 @@ def _detect_safety_issues(
         stripped_source = _strip_go_rust_literals_and_comments(source)
         issues = _detect_go_safety_issues(stripped_source, known_constants=known_constants, original_source=original_source, source_file=source_file)
         issues.extend(_go_shell_command_injection_issues(source))
+        issues.extend(_go_weak_hash_issues(source))
         return _with_hardcoded_secret_issues(issues, original_source, normalized)
     if normalized == "python":
         issues = _detect_python_safety_issues(source)
