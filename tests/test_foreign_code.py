@@ -14735,3 +14735,43 @@ def test_weak_hash_is_coverage_not_verification_error() -> None:
     row = next(row for row in result["coverage_limitations"] if row["pattern"] == "weak_cryptographic_hash_evidence")
     assert "possible weak-crypto evidence" in row["detail"]
     assert "security context not established" in row["detail"]
+
+
+def test_typescript_weak_hash_example_inside_string_is_not_reported() -> None:
+    source = 'const example = `import { createHash } from "node:crypto";\nfunction f() { createHash("md5"); }`;\nfunction g() { return example; }\n'
+    assert [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == []
+
+
+def test_typescript_method_named_create_hash_is_not_reported() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f(local: { createHash(v: string): string }) {\n  return local.createHash("md5");\n}\n'
+    assert [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == []
+
+
+def test_typescript_shadowed_create_hash_is_not_reported() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f() {\n  const createHash = (v: string) => v;\n  return createHash("md5");\n}\n'
+    assert [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == []
+
+
+def test_typescript_later_crypto_import_reports_weak_hash() -> None:
+    source = 'import { readFileSync } from "node:fs";\nimport { createHash } from "node:crypto";\nfunction f(v: string) {\n  return createHash("md5").update(v).digest("hex");\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["f"]
+
+
+def test_go_weak_hash_example_inside_string_is_not_reported() -> None:
+    source = 'package p\n\nfunc example() string {\n\treturn `import "crypto/sha1"\nfunc f() { sha1.Sum(nil) }`\n}\n'
+    assert [i for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == []
+
+
+def test_go_shadowed_sha1_is_not_reported() -> None:
+    source = 'package p\n\nimport "crypto/sha1"\n\ntype localHash struct{}\nfunc (localHash) Sum([]byte) [20]byte { return [20]byte{} }\n\nfunc login(password string) [20]byte {\n\tsha1 := localHash{}\n\treturn sha1.Sum([]byte(password))\n}\n'
+    assert [i for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == []
+
+
+def test_go_selector_containing_sha1_is_not_reported() -> None:
+    source = 'package p\n\nimport "crypto/sha1"\n\nfunc login(local struct{ sha1 interface{ Sum([]byte) [20]byte } }, password string) [20]byte {\n\treturn local.sha1.Sum([]byte(password))\n}\n'
+    assert [i for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == []
+
+
+def test_go_sha1_parameter_shadow_is_not_reported() -> None:
+    source = 'package p\n\nimport "crypto/sha1"\n\ntype localHash struct{}\nfunc (localHash) Sum([]byte) [20]byte { return [20]byte{} }\n\nfunc login(sha1 localHash, password string) [20]byte {\n\treturn sha1.Sum([]byte(password))\n}\n'
+    assert [i for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == []

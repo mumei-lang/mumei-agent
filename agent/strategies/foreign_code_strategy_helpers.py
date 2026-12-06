@@ -3446,50 +3446,154 @@ def _rust_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue
     return issues
 
 
+def _mask_string_literal_contents(text: str) -> str:
+    out = list(text)
+    quote: str | None = None
+    escaped = False
+    for index, ch in enumerate(text):
+        if quote is None:
+            if ch in {'"', "'", "`"}:
+                quote = ch
+            continue
+        if ch == "\n":
+            escaped = False
+            continue
+        out[index] = " "
+        if escaped:
+            escaped = False
+        elif ch == "\\" and quote != "`":
+            escaped = True
+        elif ch == quote:
+            quote = None
+    return "".join(out)
+
+
+def _quoted_literal_content(text: str, quote_index: int) -> tuple[str, int] | None:
+    if quote_index >= len(text) or text[quote_index] not in {'"', "'", "`"}:
+        return None
+    quote = text[quote_index]
+    escaped = False
+    content: list[str] = []
+    index = quote_index + 1
+    while index < len(text):
+        ch = text[index]
+        if escaped:
+            content.append(ch)
+            escaped = False
+        elif ch == "\\" and quote != "`":
+            escaped = True
+        elif ch == quote:
+            return "".join(content), index + 1
+        else:
+            content.append(ch)
+        index += 1
+    return None
+
+
+def _double_quoted_literals(line: str) -> list[str]:
+    literals: list[str] = []
+    index = 0
+    while index < len(line):
+        if line[index] not in {'"', "`"}:
+            index += 1
+            continue
+        parsed = _quoted_literal_content(line, index)
+        if parsed is None:
+            break
+        literals.append(parsed[0])
+        index = parsed[1]
+    return literals
+
+
 def _go_weak_hash_issues(source: str) -> list[ForeignSafetyIssue]:
     clean = _strip_comments_preserve_strings(source, single_quoted=False)
-    imported = {
-        algorithm
-        for algorithm in ("md5", "sha1")
-        if f'"crypto/{algorithm}"' in clean
-    }
+    masked = _mask_string_literal_contents(clean)
+    imported: set[str] = set()
+    in_import_block = False
+    for clean_line, masked_line in zip(clean.splitlines(), masked.splitlines()):
+        scan_line = False
+        if in_import_block:
+            if ")" in masked_line:
+                in_import_block = False
+            else:
+                scan_line = True
+        elif re.match(r"\s*import\s*\(\s*$", masked_line):
+            in_import_block = True
+        elif re.match(r"\s*import\s+", masked_line):
+            scan_line = True
+        if scan_line:
+            for literal in _double_quoted_literals(clean_line):
+                if literal in {"crypto/md5", "crypto/sha1"}:
+                    imported.add(literal.removeprefix("crypto/"))
     if not imported:
         return []
     issues: list[ForeignSafetyIssue] = []
-    for name, _params, _ret, body in _go_function_declarations(clean):
+    for name, params, _ret, body in _go_function_declarations(clean):
+        body_masked = _mask_string_literal_contents(body)
         for algorithm in sorted(imported):
-            if re.search(rf"\b{algorithm}\.(?:Sum|New)\s*\(", body):
-                issues.append(
-                    ForeignSafetyIssue(
-                        function_name=name,
-                        message=(
-                            f"Go function `{name}` uses weak cryptographic hash {algorithm.upper()} "
-                            "for security-sensitive digest construction; possible weak-crypto evidence"
-                        ),
-                        confidence="medium",
-                        handled_pattern="weak_cryptographic_hash_evidence",
-                    )
+            match = re.search(rf"(?<![\w.]){algorithm}\.(?:Sum|New)\s*\(", body_masked)
+            if match is None:
+                continue
+            prefix = body_masked[: match.start()]
+            shadowed = re.search(rf"\b(?:var\s+{algorithm}|{algorithm}\s*:=)", prefix) is not None
+            parameter_shadowed = re.search(
+                rf"(?:^|,)\s*{algorithm}\s+(?:[\w*\[\]]|\.\.\.)", params
+            ) is not None
+            if shadowed or parameter_shadowed:
+                continue
+            issues.append(
+                ForeignSafetyIssue(
+                    function_name=name,
+                    message=(
+                        f"Go function `{name}` uses weak cryptographic hash {algorithm.upper()} "
+                        "for security-sensitive digest construction; possible weak-crypto evidence"
+                    ),
+                    confidence="medium",
+                    handled_pattern="weak_cryptographic_hash_evidence",
                 )
-                break
+            )
+            break
     return issues
+
+
+def _typescript_crypto_create_hash_imported(clean: str, masked: str) -> bool:
+    import_pattern = re.compile(
+        r"\bimport\s*\{(?P<names>[^}]*)\}\s*from\s*(?P<quote>[\"'])",
+        re.DOTALL,
+    )
+    for match in import_pattern.finditer(masked):
+        if not re.search(r"\bcreateHash\b", match.group("names")):
+            continue
+        parsed = _quoted_literal_content(clean, match.start("quote"))
+        if parsed is not None and parsed[0] in {"crypto", "node:crypto"}:
+            return True
+    return False
+
+
+def _typescript_create_hash_algorithm(body: str, masked_body: str) -> str | None:
+    call_pattern = re.compile(r"(?<![\w$.])createHash\s*\(\s*(?P<quote>[\"'])")
+    for match in call_pattern.finditer(masked_body):
+        if re.search(r"\b(?:const|let|var|function)\s+createHash\b", masked_body[: match.start()]):
+            continue
+        parsed = _quoted_literal_content(body, match.start("quote"))
+        if parsed is None:
+            continue
+        algorithm, end = parsed
+        if algorithm.lower() in {"md5", "sha1"} and body[end:].lstrip().startswith(")"):
+            return algorithm.upper()
+    return None
 
 
 def _typescript_weak_hash_issues(source: str) -> list[ForeignSafetyIssue]:
     clean = _strip_comments_preserve_strings(source)
-    import_match = re.search(
-        r"import\s*\{(?P<names>[^}]*)\}\s*from\s*[\"'](?:node:)?crypto[\"']",
-        clean,
-        re.DOTALL,
-    )
-    if import_match is None or not re.search(r"\bcreateHash\b", import_match.group("names")):
+    masked = _mask_string_literal_contents(clean)
+    if not _typescript_crypto_create_hash_imported(clean, masked):
         return []
-    pattern = re.compile(r"\bcreateHash\s*\(\s*[\"'](md5|sha1)[\"']\s*\)", re.IGNORECASE)
     issues: list[ForeignSafetyIssue] = []
     for name, body in _typescript_function_blocks(clean):
-        match = pattern.search(body)
-        if match is None:
+        algorithm = _typescript_create_hash_algorithm(body, _mask_string_literal_contents(body))
+        if algorithm is None:
             continue
-        algorithm = match.group(1).upper()
         issues.append(
             ForeignSafetyIssue(
                 function_name=name,
