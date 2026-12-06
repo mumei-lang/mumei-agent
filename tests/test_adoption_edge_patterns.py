@@ -118,7 +118,7 @@ class TestFixtureMatrix:
         assert "python_mapping_dynamic_keys" in patterns(rows)
 
     def test_annotated_metadata_runtime_lookup_remains_visible(self):
-        rows = scan("from typing import Annotated\ndef f(validators, name):\n    x: Annotated[int, validators[name]] = 1\n    return x\n")
+        rows = scan("from typing import Annotated\nvalidators = {}\nname = 'x'\nx: Annotated[int, validators[name]] = 1\n")
         assert "python_mapping_dynamic_keys" in patterns(rows)
 
     def test_annotated_type_operand_remains_type_context(self):
@@ -163,9 +163,9 @@ class TestFixtureMatrix:
         rows = scan(
             "from typing import Annotated\n"
             "def unrelated(Annotated):\n    return Annotated\n"
-            "def f(registry, key):\n"
-            "    x: Annotated[int, registry[key]] = 1\n"
-            "    return x\n"
+            "registry = {}\n"
+            "key = 'x'\n"
+            "x: Annotated[int, registry[key]] = 1\n"
         )
         assert "python_mapping_dynamic_keys" in patterns(rows)
 
@@ -232,11 +232,19 @@ class TestFixtureMatrix:
     def test_relative_annotated_metadata_lookup_remains_visible(self):
         rows = scan(
             "from .typing import Annotated\n"
+            "def f(registry, key, x: Annotated[int, registry[key]]):\n"
+            "    return x\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_local_variable_annotation_is_not_runtime_evaluated(self):
+        rows = scan(
+            "from .typing import Annotated\n"
             "def f(registry, key):\n"
             "    x: Annotated[int, registry[key]] = 1\n"
             "    return x\n"
         )
-        assert "python_mapping_dynamic_keys" in patterns(rows)
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
 
     def test_maxsplit_detected(self):
         rows = scan("def f(s):\n    return s.split(',', 1)\n")

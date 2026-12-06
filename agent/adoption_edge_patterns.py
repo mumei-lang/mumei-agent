@@ -223,13 +223,16 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
         receiver = canonical_type_receiver(dotted_name(node.value), node)
         return receiver.rsplit(".", 1)[-1] == "Annotated"
 
-    def add_type_context(node: ast.AST | None, node_ids: set[int]) -> None:
+    def add_type_context(node: ast.AST | None, node_ids: set[int], *, evaluated: bool = True) -> None:
         if node is None:
             return
         stack = [node]
         while stack:
             current = stack.pop()
             node_ids.add(id(current))
+            if not evaluated:
+                stack.extend(ast.iter_child_nodes(current))
+                continue
             if annotated_receiver(current):
                 # Only the first Annotated operand is type syntax. Remaining
                 # metadata operands are runtime expressions: a dynamic subscript
@@ -416,9 +419,21 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
             return True
         return "." not in receiver and leaf in generic_base_receivers
 
+    postponed_annotations = any(
+        isinstance(node, ast.ImportFrom)
+        and node.module == "__future__"
+        and any(alias.name == "annotations" for alias in node.names)
+        for node in tree.body
+    )
+
+    def annotations_evaluated(node: ast.AST) -> bool:
+        if postponed_annotations:
+            return False
+        return not isinstance(nearest_scope(node), (ast.FunctionDef, ast.AsyncFunctionDef))
+
     for context_node in ast.walk(tree):
         if isinstance(context_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            add_type_context(context_node.returns, type_context_node_ids)
+            add_type_context(context_node.returns, type_context_node_ids, evaluated=not postponed_annotations)
             arguments = [
                 *context_node.args.posonlyargs,
                 *context_node.args.args,
@@ -429,9 +444,9 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
             if context_node.args.kwarg is not None:
                 arguments.append(context_node.args.kwarg)
             for argument in arguments:
-                add_type_context(argument.annotation, type_context_node_ids)
+                add_type_context(argument.annotation, type_context_node_ids, evaluated=not postponed_annotations)
         elif isinstance(context_node, ast.AnnAssign):
-            add_type_context(context_node.annotation, type_context_node_ids)
+            add_type_context(context_node.annotation, type_context_node_ids, evaluated=annotations_evaluated(context_node))
             if canonical_type_receiver(dotted_name(context_node.annotation), context_node.annotation).rsplit(".", 1)[-1] == "TypeAlias":
                 add_type_context(context_node.value, type_context_node_ids)
         elif isinstance(context_node, ast.ClassDef):
