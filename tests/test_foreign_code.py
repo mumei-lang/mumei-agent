@@ -16408,3 +16408,36 @@ def test_go_error_index_write_does_not_invalidate_open_guard() -> None:
         "}\n"
     )
     assert [issue for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == []
+
+
+def test_go_inner_scope_file_shadow_does_not_invalidate_outer_close() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif verbose() {\n"
+        "\t\t\tfile := openOther()\n"
+        "\t\t\tinspect(file)\n"
+        "\t\t}\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == []
+
+
+def test_go_parenthesized_error_assignment_invalidates_open_guard() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif (err) = consume(file); err != nil { continue }\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == ["readFiles"]

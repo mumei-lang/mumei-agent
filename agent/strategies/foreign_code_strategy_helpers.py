@@ -2452,17 +2452,30 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                         _node_text(source_bytes, condition).strip(),
                     ) is not None
 
-                def assigns_identifier(statement, identifier) -> bool:
-                    def left_side_binds_identifier(node) -> bool:
-                        left = node.child_by_field_name("left")
-                        return left is not None and any(
-                            child.type == "identifier" and _node_text(source_bytes, child) == identifier
-                            for child in left.named_children
-                        )
+                def left_side_binds_identifier(node, identifier) -> bool:
+                    def unparenthesized(expression):
+                        while expression.type == "parenthesized_expression" and len(expression.named_children) == 1:
+                            expression = expression.named_children[0]
+                        return expression
 
+                    left = node.child_by_field_name("left")
+                    return left is not None and any(
+                        unparenthesized(child).type == "identifier"
+                        and _node_text(source_bytes, unparenthesized(child)) == identifier
+                        for child in left.named_children
+                    )
+
+                def assigns_identifier(statement, identifier) -> bool:
                     return any(
                         node.type in {"assignment_statement", "short_var_declaration"}
-                        and left_side_binds_identifier(node)
+                        and left_side_binds_identifier(node, identifier)
+                        for node in _tree_nodes(statement)
+                    )
+
+                def assignment_targets_identifier(statement, identifier) -> bool:
+                    return any(
+                        node.type == "assignment_statement"
+                        and left_side_binds_identifier(node, identifier)
                         for node in _tree_nodes(statement)
                     )
 
@@ -2477,11 +2490,18 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                         if same_node(statement, declaration) or statement.end_byte <= declaration.start_byte:
                             continue
                         error_reassigned = error_reassigned or assigns_error(statement)
-                        resource_reassigned = resource_reassigned or assigns_identifier(statement, name)
+                        resource_reassigned = resource_reassigned or (
+                            assignment_targets_identifier(statement, name)
+                            or (
+                                statement.type == "short_var_declaration"
+                                and left_side_binds_identifier(statement, name)
+                            )
+                        )
                         if (
                             statement_guarantees_close(statement, close_pattern)
                             and not transfer_seen
                             and not resource_reassigned
+                            and not assigns_identifier(statement, name)
                         ):
                             return True
                         valid_open_guard = failed_open_guard(statement) and not error_reassigned
