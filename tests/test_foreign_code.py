@@ -14148,3 +14148,48 @@ def test_python_mapping_receiver_state_definite_alias_rebind_preserves_freshness
     issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
     assert len(issues) == 1
     assert issues[0].handled_pattern == "python_mapping_receiver_state"
+
+
+
+def test_python_mapping_receiver_state_annotation_only_does_not_rebind_alias() -> None:
+    source = (
+        "def f(key):\n"
+        "    fresh = {}\n"
+        "    other = fresh\n"
+        "    fresh[key] = 1\n"
+        "    other: dict\n"
+        "    other.clear()\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_walrus_value_clear_happens_before_rebind() -> None:
+    source = (
+        "def f(key):\n"
+        "    fresh = {}\n"
+        "    other = fresh\n"
+        "    fresh[key] = 1\n"
+        "    result = (other := other.clear())\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_compare_short_circuit_can_keep_alias() -> None:
+    source = (
+        "def f(key):\n"
+        "    fresh = {}\n"
+        "    other = fresh\n"
+        "    fresh[key] = 1\n"
+        "    result = 1 > 2 > (other := {})\n"
+        "    other.clear()\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"

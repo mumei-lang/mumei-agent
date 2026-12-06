@@ -7554,7 +7554,7 @@ def _python_receiver_state_pairs(
                 return True
             if isinstance(
                 parent,
-                (ast.BoolOp, ast.IfExp, ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp),
+                (ast.BoolOp, ast.Compare, ast.IfExp, ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp),
             ):
                 return True
             current = parent
@@ -7578,7 +7578,9 @@ def _python_receiver_state_pairs(
     def assignment_names(stmt: ast.stmt) -> tuple[list[ast.expr], ast.AST | None]:
         if isinstance(stmt, ast.Assign):
             return list(stmt.targets), stmt.value
-        if isinstance(stmt, (ast.AnnAssign, ast.AugAssign)):
+        if isinstance(stmt, ast.AnnAssign):
+            return ([stmt.target], stmt.value) if stmt.value is not None else ([], None)
+        if isinstance(stmt, ast.AugAssign):
             return [stmt.target], stmt.value
         return [], None
 
@@ -7635,6 +7637,7 @@ def _python_receiver_state_pairs(
             continue
         targets, value = assignment_names(stmt)
         if isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Delete)):
+            walrus_rebinds: list[ast.NamedExpr] = []
             for node in ast.walk(stmt):
                 if (
                     isinstance(node, ast.NamedExpr)
@@ -7642,12 +7645,9 @@ def _python_receiver_state_pairs(
                     and binding_is_in_current_function(node, stmt)
                 ):
                     # Walrus binding rebinds the local name even when the value
-                    # is a dictionary; the narrow lattice treats it as unknown.
-                    # Lambda/class nested scopes bind their own locals instead.
-                    rebind_local_name(
-                        node.target.id,
-                        definite=not binding_execution_is_conditional(node, stmt),
-                    )
+                    # is a dictionary; apply it after call effects because the
+                    # value expression is evaluated before the binding changes.
+                    walrus_rebinds.append(node)
                 if not isinstance(node, ast.Call):
                     continue
                 call = node
@@ -7695,6 +7695,11 @@ def _python_receiver_state_pairs(
                         fresh_receivers.discard(receiver)
                         remove_receiver(receiver)
                     remove_aliased_receiver_facts()
+            for node in walrus_rebinds:
+                rebind_local_name(
+                    node.target.id,
+                    definite=not binding_execution_is_conditional(node, stmt),
+                )
         for node in ast.walk(stmt):
             if not isinstance(node, ast.Name) or not isinstance(node.ctx, ast.Load):
                 continue
