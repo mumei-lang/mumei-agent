@@ -21,6 +21,7 @@ Unset optional values are shown as `unset`; toggle defaults are `on` or `off`.
 | `LLM_BASE_URL` | value | unset | Optional base URL for an OpenAI-compatible API. |
 | `LLM_MODEL` | value | gpt-4o | Model name; overrides the model selected by `MUMEI_LLM_PROFILE`. |
 | `LLM_MAX_TOKENS` | value | unset | Optional maximum completion tokens; overrides the profile value. Unset or `0` means no explicit limit. |
+| `LLM_TEMPERATURE` | value | unset | Optional sampling temperature, for example `0`, sent with every chat completion from the OpenAI-compatible client unless a call sets its own. Unset leaves the provider default; MCP sampling requests are not affected. |
 | `LLM_MAX_RETRIES` | value | 5 | Maximum API retries configured on the OpenAI client. |
 | `MAX_CONTEXT_TOKENS` | value | 16000 | Context budget used by the agent. |
 | `AGENT_STRATEGY` | value | single | Default agent strategy name. |

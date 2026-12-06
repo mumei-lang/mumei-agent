@@ -27,6 +27,7 @@ ENV_VARS: tuple[EnvVar, ...] = (
     EnvVar("LLM_BASE_URL", "llm", "value", "", "base_url", "Optional base URL for an OpenAI-compatible API."),
     EnvVar("LLM_MODEL", "llm", "value", "gpt-4o", "model", "Model name; overrides the model selected by `MUMEI_LLM_PROFILE`."),
     EnvVar("LLM_MAX_TOKENS", "llm", "value", "", "llm_max_tokens", "Optional maximum completion tokens; overrides the profile value. Unset or `0` means no explicit limit."),
+    EnvVar("LLM_TEMPERATURE", "llm", "value", "", "llm_temperature", "Optional sampling temperature, for example `0`, sent with every chat completion from the OpenAI-compatible client unless a call sets its own. Unset leaves the provider default; MCP sampling requests are not affected."),
     EnvVar("LLM_MAX_RETRIES", "llm", "value", "5", "max_retries", "Maximum API retries configured on the OpenAI client."),
     EnvVar("MAX_CONTEXT_TOKENS", "llm", "value", "16000", "max_context_tokens", "Context budget used by the agent."),
     EnvVar("AGENT_STRATEGY", "llm", "value", "single", "strategy", "Default agent strategy name."),

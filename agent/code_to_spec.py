@@ -35,12 +35,18 @@ logger = logging.getLogger(__name__)
 _SPEC_CACHE_SCHEMA_VERSION = 2
 
 
-def _spec_cache_key(code: str, language: str, model: str, domain_hint: str) -> str:
+def _spec_cache_key(
+    code: str, language: str, model: str, domain_hint: str, temperature: float | None = None,
+) -> str:
     """Content-addressed key for one extract_from_file LLM result."""
     digest = hashlib.sha256()
     digest.update(str(_SPEC_CACHE_SCHEMA_VERSION).encode())
     digest.update(b"\x00")
     digest.update(model.encode())
+    if temperature is not None:
+        # Only a pinned temperature enters the key, so caches written with the
+        # provider default keep their keys.
+        digest.update(f"\x00temperature={temperature!r}".encode())
     digest.update(b"\x00")
     digest.update(language.encode())
     digest.update(b"\x00")
@@ -695,7 +701,10 @@ class CodeToSpecExtractor:
         cache_dir = self.config.spec_cache_dir
         cache_enabled = spec_checker is None and not extra_context
         cache_key = (
-            _spec_cache_key(code, detected_language, self.config.model, domain_hint)
+            _spec_cache_key(
+                code, detected_language, self.config.model, domain_hint,
+                getattr(self.config, "llm_temperature", None),
+            )
             if cache_dir and cache_enabled
             else ""
         )
