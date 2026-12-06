@@ -134,3 +134,95 @@ class TestNegativeControls:
         r = meas.measure()
         packaging = next(f for f in r["files"] if "packaging" in f["path"])
         assert packaging["total_rows"] > 0  # observed, never engineered
+
+
+class TestNoiseRemeasurementEvidencePublication:
+    ROOT = Path(__file__).resolve().parents[1] / "evidence" / "noise-remeasurement"
+
+    @classmethod
+    def _manifest(cls):
+        return json.loads((cls.ROOT / "manifest.json").read_text())
+
+    @classmethod
+    def _archive(cls, name):
+        import tarfile
+
+        return tarfile.open(cls.ROOT / name, "r:gz")
+
+    def test_archive_bytes_match_manifest(self):
+        import hashlib
+
+        manifest = self._manifest()
+        assert manifest["schema"] == "mumei-agent.noise-remeasurement-evidence/v0"
+        for name, meta in manifest["archives"].items():
+            raw = (self.ROOT / name).read_bytes()
+            assert len(raw) == meta["bytes"]
+            assert hashlib.sha256(raw).hexdigest() == meta["sha256"]
+
+    def test_internal_manifests_match_pinned_bytes(self):
+        import hashlib
+
+        manifest = self._manifest()
+        for name, meta in manifest["archives"].items():
+            with self._archive(name) as archive:
+                member = archive.extractfile(meta["internal_manifest"])
+                assert member is not None
+                raw = member.read()
+            assert len(raw) == meta["internal_manifest_bytes"]
+            assert hashlib.sha256(raw).hexdigest() == meta["internal_manifest_sha256"]
+
+    def test_remeasure8_and_9_required_lane_bytes_recompute(self):
+        import hashlib
+
+        for archive_name, prefix in [
+            ("post-noise-batch-remeasurement.tar.gz", "remeasure8"),
+            ("type-context-remeasurement.tar.gz", "remeasure9"),
+        ]:
+            meta = self._manifest()["archives"][archive_name]
+            with self._archive(archive_name) as archive:
+                internal = json.loads(archive.extractfile(meta["internal_manifest"]).read())
+                names = set(archive.getnames())
+                for lane in ("before", "after"):
+                    for target in ("packaging", "requests", "click", "urllib3", "dateutil"):
+                        for filename in ("audit.json", "audit.sarif", "meta.json", "stdout.txt", "stderr.txt"):
+                            path = f"{prefix}/{lane}/{target}/{filename}"
+                            assert path in names
+                            raw = archive.extractfile(path).read()
+                            assert hashlib.sha256(raw).hexdigest() == internal[lane][target][filename]["sha256"]
+                            assert len(raw) == internal[lane][target][filename]["bytes"]
+
+    def test_adoption_controlled_required_target_bytes_recompute(self):
+        import hashlib
+
+        meta = self._manifest()["archives"]["adoption-noise-reduction-remeasurement.tar.gz"]
+        with self._archive("adoption-noise-reduction-remeasurement.tar.gz") as archive:
+            internal = json.loads(archive.extractfile(meta["internal_manifest"]).read())
+            names = set(archive.getnames())
+            for lane in ("before", "after"):
+                for target in ("packaging", "requests", "click", "urllib3", "dateutil"):
+                    for suffix in ("json", "sarif", "stdout", "stderr", "exit"):
+                        path = f"adoption-remeasure-controlled/{lane}/{target}.{suffix}"
+                        assert path in names
+                        raw = archive.extractfile(path).read()
+                        assert hashlib.sha256(raw).hexdigest() == internal[lane][target][suffix]["sha256"]
+                        assert len(raw) == internal[lane][target][suffix]["bytes"]
+
+    def test_type_context_report_audit_hashes_match_preserved_manifest(self):
+        import re
+        import tarfile
+
+        meta = self._manifest()["archives"]["type-context-remeasurement.tar.gz"]
+        with tarfile.open(self.ROOT / "type-context-remeasurement.tar.gz", "r:gz") as archive:
+            internal = json.loads(archive.extractfile(meta["internal_manifest"]).read())
+        report = (Path(__file__).resolve().parents[1] / "docs" / "analysis" / "2026-12-06-type-context-remeasurement.md").read_text()
+        for lane in ("before", "after"):
+            row = next(line for line in report.splitlines() if line.startswith(f"| {lane} |"))
+            hashes = re.findall(r"`([0-9a-f]{64})`", row)
+            assert len(hashes) == 5
+            for target, digest in zip(("packaging", "requests", "click", "urllib3", "dateutil"), hashes):
+                assert digest == internal[lane][target]["audit.json"]["sha256"]
+
+    def test_publication_boundary_is_explicit(self):
+        text = (Path(__file__).resolve().parents[1] / "docs" / "analysis" / "2026-12-06-noise-remeasurement-evidence-publication.md").read_text()
+        assert "not correctness, adequacy, precision, recall" in text
+        assert "independently reproducible" in text
