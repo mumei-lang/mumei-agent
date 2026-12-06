@@ -477,8 +477,8 @@ class AuditPipeline:
             )
             return _finalize_audit_result(result)
 
-        operator_partial_spec, spec_extraction_gaps = _extract_garbled_operator_clauses(
-            extraction.forge_task_spec
+        operator_partial_spec, spec_extraction_gaps, spec_extraction_transformations = (
+            _extract_garbled_operator_clauses(extraction.forge_task_spec)
         )
         malformed_extraction_issues = _malformed_extraction_issue_strings(
             operator_partial_spec
@@ -753,7 +753,11 @@ class AuditPipeline:
         )
         if missing_requirements and verification_status == "verified":
             verification_status = "unverifiable"
-        if spec_extraction_gaps and verification_status == "verified":
+        if (spec_extraction_gaps or spec_extraction_transformations) and verification_status == "verified":
+            # A normalized clause is recovered extraction text, not evidence that
+            # the implementation verifier enforced that clause. Until an
+            # independent implementation-check lane consumes it, a verified
+            # verdict would overstate coverage in the same way as an omitted clause.
             verification_status = "unverifiable"
 
         # Spec diagnostics (spec_health_issues, cross_validation_gaps) are
@@ -774,10 +778,17 @@ class AuditPipeline:
             native_replays=native_replays,
         )
         if function_verification:
-            for gap in spec_extraction_gaps:
-                atom_name = str(gap.get("atom", ""))
-                if function_verification.get(atom_name) == "verified":
-                    function_verification[atom_name] = "unverifiable"
+            for extraction_row in [*spec_extraction_gaps, *spec_extraction_transformations]:
+                atom_name = str(extraction_row.get("atom", ""))
+                raw_atom_name = str(extraction_row.get("source_atom") or atom_name)
+                if raw_atom_name in function_verification:
+                    if function_verification[raw_atom_name] == "verified":
+                        function_verification[raw_atom_name] = "unverifiable"
+                    continue
+                normalized_atom_name = _safe_identifier(raw_atom_name)
+                for function_name, status in list(function_verification.items()):
+                    if status == "verified" and _safe_identifier(function_name) == normalized_atom_name:
+                        function_verification[function_name] = "unverifiable"
         spec_provenance = derive_spec_provenance(
             (extraction.forge_task_spec or {}).get("atoms") or [],
             source_code,
@@ -807,6 +818,7 @@ class AuditPipeline:
             function_verification=function_verification,
             spec_provenance=spec_provenance,
             spec_extraction_gaps=spec_extraction_gaps,
+            spec_extraction_transformations=spec_extraction_transformations,
             spec_health_issues=spec_health_issues,
             verification_violations=verification_violations,
             counterexample_values=counterexample_values,
