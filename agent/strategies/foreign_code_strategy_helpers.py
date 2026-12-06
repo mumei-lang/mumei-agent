@@ -2319,7 +2319,8 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                     )
 
                 visible_declarations = []
-                for declaration in _tree_nodes(loop_node):
+                loop_body = loop_node.child_by_field_name("body")
+                for declaration in _tree_nodes(loop_body) if loop_body is not None else []:
                     if (
                         declaration.type != "short_var_declaration"
                         or declaration.start_byte >= defer_node.start_byte
