@@ -228,3 +228,120 @@ def test_scan_and_fix_report_keeps_role_split_and_next_steps_contract() -> None:
     assert "`recommendations`" not in report
     assert "`review_actions`" not in report
     assert "`human_review`" not in report
+
+
+def _lane_finding(tier: str, message: str, fingerprint: str = "0123456789abcdef") -> dict:
+    return {
+        "schema": "mumei.audit-findings/v1",
+        "category": "code",
+        "severity": "error",
+        "confidence": "high",
+        "verification_basis": "native-replay",
+        "evidence_tier": tier,
+        "message": message,
+        "source_file": "payment.py",
+        "line": 1,
+        "triage_bucket": "code_review",
+        "fingerprint": fingerprint,
+    }
+
+
+def test_human_audit_report_separates_verified_and_hypothesis_lanes() -> None:
+    payload = {
+        "success": False,
+        "source_file": "payment.py",
+        "language": "python",
+        "verification_status": "refuted",
+        "verification_violations": ["native-replay: withdraw violates contract"],
+        "findings": [
+            _lane_finding("verified_defect_evidence", "native-replay: withdraw violates contract"),
+            _lane_finding("llm_hypothesis", "solver-backed row about LLM-influenced extraction", "abcdef0123456789"),
+            _lane_finding("spec_quality", "spec weak signal", "1111111111111111"),
+        ],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+
+    assert "### Evidence lane separation" in report
+    assert "**verified defect evidence lane (default CI gate)**: `1`" in report
+    assert "**LLM hypothesis lane (report-only)**: `1`" in report
+    assert "other review-only evidence: `1`" in report
+    assert "hypotheses never become verified" in report
+    assert "not a measured false-alarm-zero claim" in report
+    assert report.index("### Evidence lane separation") < report.index("### Findings")
+
+
+def test_human_audit_report_lane_separation_is_presentational_in_japanese() -> None:
+    payload = {
+        "success": False,
+        "source_file": "payment.py",
+        "language": "python",
+        "verification_status": "refuted",
+        "verification_violations": ["反例が見つかりました"],
+        "findings": [
+            _lane_finding("verified_defect_evidence", "native-replay: 反例が見つかりました"),
+            _lane_finding("llm_hypothesis", "LLM影響抽出上のsolver-backed row"),
+        ],
+    }
+
+    report = format_result_report(payload, "human", lang="ja")
+
+    assert "### 証拠レーン分離" in report
+    assert "verified defect evidence lane（既定CIゲート）" in report
+    assert "LLM hypothesis lane（report-only）" in report
+    assert "false alarm 0の測定主張ではありません" in report
+
+
+def test_scan_and_fix_nested_audit_findings_feed_lane_separation() -> None:
+    payload = {
+        "audit": {
+            "success": False,
+            "source_file": "payment.py",
+            "language": "python",
+            "verification_status": "refuted",
+            "verification_violations": ["native-replay: withdraw violates contract"],
+            "findings": [
+                _lane_finding("verified_defect_evidence", "native-replay: withdraw violates contract"),
+                _lane_finding("llm_hypothesis", "solver-backed row about LLM-influenced extraction"),
+            ],
+        },
+        "next_steps": [],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+
+    assert "### Evidence lane separation" in report
+    assert "**verified defect evidence lane (default CI gate)**: `1`" in report
+    assert "**LLM hypothesis lane (report-only)**: `1`" in report
+
+
+def test_audit_text_report_contains_lane_counts_without_zero_claim() -> None:
+    result = AuditResult(
+        success=False,
+        source_file="payment.py",
+        language="python",
+        spec_extracted=True,
+        verification_violations=["native-replay: withdraw violates contract"],
+    )
+    from agent.audit_reporting import _finalize_audit_result
+
+    result = _finalize_audit_result(result)
+
+    assert "evidence_lanes:" in result.report
+    assert "verified_defect_evidence=1" in result.report
+    assert "llm_hypothesis=0" in result.report
+    assert "not-a-false-alarm-zero-claim" in result.report
+
+
+def test_report_without_finding_rows_omits_lane_section() -> None:
+    payload = {
+        "success": True,
+        "source_file": "empty.py",
+        "language": "python",
+        "verification_violations": [],
+        "findings": [],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+
+    assert "### Evidence lane separation" not in report
