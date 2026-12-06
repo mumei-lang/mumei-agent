@@ -193,9 +193,11 @@ _EXPLICIT_BOOLEAN_FRAGMENT_RE = re.compile(
 
 def _explicit_boolean_fragment(text: str) -> bool:
     fragment = text.strip().lower()
-    return fragment in {"true", "false"} or bool(
-        _EXPLICIT_BOOLEAN_FRAGMENT_RE.search(fragment)
-    )
+    if fragment in {"true", "false"}:
+        return True
+    if re.search(r"(?:==|!=|<=|>=|<|>)\s*$", fragment):
+        return False
+    return bool(_EXPLICIT_BOOLEAN_FRAGMENT_RE.search(fragment))
 
 
 def _extract_garbled_operator_clauses(
@@ -232,6 +234,8 @@ def _extract_garbled_operator_clauses(
             if (
                 len(implication_parts) > 1
                 and canonical_implication_only
+                and '"' not in clause
+                and "'" not in clause
                 and all(_explicit_boolean_fragment(part) for part in implication_parts)
             ):
                 transformed[clause_name] = " => ".join(part.strip() for part in implication_parts)
@@ -247,8 +251,9 @@ def _extract_garbled_operator_clauses(
                         "boundary": (
                             "`==>` is the verifier's display spelling for implication while the "
                             "accepted source operator is `=>`; normalization was applied only "
-                            "because every operand segment is explicitly boolean-shaped. Bare, "
-                            "connective-only, or otherwise ambiguous operands remain fail-closed "
+                            "because every operand segment is explicitly boolean-shaped and complete. "
+                            "Bare, connective-only, quoted, incomplete, or otherwise ambiguous "
+                            "operands remain fail-closed "
                             "extraction gaps."
                         ),
                     }

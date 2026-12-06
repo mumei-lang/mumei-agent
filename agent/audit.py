@@ -753,7 +753,11 @@ class AuditPipeline:
         )
         if missing_requirements and verification_status == "verified":
             verification_status = "unverifiable"
-        if spec_extraction_gaps and verification_status == "verified":
+        if (spec_extraction_gaps or spec_extraction_transformations) and verification_status == "verified":
+            # A normalized clause is recovered extraction text, not evidence that
+            # the implementation verifier enforced that clause. Until an
+            # independent implementation-check lane consumes it, a verified
+            # verdict would overstate coverage in the same way as an omitted clause.
             verification_status = "unverifiable"
 
         # Spec diagnostics (spec_health_issues, cross_validation_gaps) are
@@ -774,8 +778,8 @@ class AuditPipeline:
             native_replays=native_replays,
         )
         if function_verification:
-            for gap in spec_extraction_gaps:
-                atom_name = str(gap.get("atom", ""))
+            for extraction_row in [*spec_extraction_gaps, *spec_extraction_transformations]:
+                atom_name = str(extraction_row.get("atom", ""))
                 if function_verification.get(atom_name) == "verified":
                     function_verification[atom_name] = "unverifiable"
         spec_provenance = derive_spec_provenance(

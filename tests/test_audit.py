@@ -3595,6 +3595,7 @@ def test_audit_canonical_implication_surface_is_recovered_with_machine_readable_
     assert transformation["action"] == "clause_normalized"
     assert transformation["operators"] == ["==>"]
     assert result.extraction_status == "full"
+    assert result.verification_status == "unverifiable"
     assert not any(
         issue.startswith("not-extracted: withdraw ensures:")
         for issue in result.spec_health_issues
@@ -3657,6 +3658,32 @@ def test_canonical_implication_normalization_rejects_generic_angle_operand() -> 
     spec = _forge_spec()
     atoms = cast(list[dict[str, object]], spec["atoms"])
     atoms[0]["ensures"] = "Result<Ledger> ==> result >= 0"
+
+    transformed, gaps, transformations = _extract_garbled_operator_clauses(spec)
+
+    transformed_atoms = cast(list[dict[str, object]], transformed["atoms"])
+    assert transformed_atoms[0]["ensures"] == "true"
+    assert transformations == []
+    assert len(gaps) == 1
+
+
+def test_canonical_implication_normalization_rejects_incomplete_right_operand() -> None:
+    spec = _forge_spec()
+    atoms = cast(list[dict[str, object]], spec["atoms"])
+    atoms[0]["ensures"] = "overflow == true ==> result >="
+
+    transformed, gaps, transformations = _extract_garbled_operator_clauses(spec)
+
+    transformed_atoms = cast(list[dict[str, object]], transformed["atoms"])
+    assert transformed_atoms[0]["ensures"] == "true"
+    assert transformations == []
+    assert len(gaps) == 1
+
+
+def test_canonical_implication_normalization_rejects_quoted_operator_text() -> None:
+    spec = _forge_spec()
+    atoms = cast(list[dict[str, object]], spec["atoms"])
+    atoms[0]["ensures"] = 'mode == "x==>y" ==> result >= 0'
 
     transformed, gaps, transformations = _extract_garbled_operator_clauses(spec)
 
