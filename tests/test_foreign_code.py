@@ -11896,14 +11896,325 @@ def test_python_count_guard_not_equal_still_flags() -> None:
     assert len(_python_split_index_issues(source)) == 1
 
 
-def test_python_count_guard_maxsplit_still_flags() -> None:
+def test_python_count_guard_maxsplit_suppresses_in_bounds_index() -> None:
     source = (
         "def f(s):\n"
         "    if s.count(\"/\") == 1:\n"
         "        return s.split(\"/\", 1)[1]\n"
         "    return \"\"\n"
     )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_count_guard_maxsplit_zero_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    if s.count(\"/\") == 1:\n"
+        "        return s.split(\"/\", 0)[1]\n"
+        "    return \"\"\n"
+    )
     assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_guard_negative_maxsplit_suppresses() -> None:
+    source = (
+        "def f(s):\n"
+        "    if s.count(\"/\") == 2:\n"
+        "        return s.split(\"/\", -1)[2]\n"
+        "    return \"\"\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_count_guard_keyword_maxsplit_suppresses() -> None:
+    source = (
+        "def f(s):\n"
+        "    if s.count(\"/\") == 1:\n"
+        "        return s.split(\"/\", maxsplit=1)[1]\n"
+        "    return \"\"\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_count_guard_literal_maxsplit_beyond_bound_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    if s.count(\"/\") == 2:\n"
+        "        return s.split(\"/\", 1)[2]\n"
+        "    return \"\"\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_alias_not_in_exit_guard_parse_wheel_shape() -> None:
+    # packaging.utils.parse_wheel_filename shape: exactly four or five dashes,
+    # then split with ``dashes - 2`` as maxsplit. The minimum count proves
+    # indexes 1 and 2 in bounds.
+    source = (
+        "def parse_wheel_filename(filename):\n"
+        "    filename = filename[:-4]\n"
+        "    dashes = filename.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        raise InvalidWheelFilename()\n"
+        "    parts = filename.split(\"-\", dashes - 2)\n"
+        "    version = Version(parts[1])\n"
+        "    if dashes == 5:\n"
+        "        build_part = parts[2]\n"
+        "    tag_str = parts[-1]\n"
+        "    return version, tag_str\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_count_alias_maxsplit_direct_subscript_suppresses() -> None:
+    source = (
+        "def f(s):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        raise ValueError()\n"
+        "    return s.split(\"-\", dashes - 2)[2]\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_count_alias_maxsplit_beyond_minimum_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        raise ValueError()\n"
+        "    return s.split(\"-\", dashes - 2)[3]\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_alias_not_equal_exit_guard_suppresses() -> None:
+    source = (
+        "def f(s):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    if dashes != 4:\n"
+        "        raise ValueError()\n"
+        "    parts = s.split(\"-\", dashes - 2)\n"
+        "    return parts[2]\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_count_alias_positive_in_guard_suppresses_in_body() -> None:
+    source = (
+        "def f(s):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    if dashes in (4, 5):\n"
+        "        parts = s.split(\"-\", dashes - 2)\n"
+        "        return parts[2]\n"
+        "    return \"\"\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_count_alias_not_in_body_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        parts = s.split(\"-\", dashes - 2)\n"
+        "        return parts[1]\n"
+        "    return \"\"\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_alias_no_guard_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    return s.split(\"-\", dashes - 2)[1]\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_alias_wrong_separator_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        raise ValueError()\n"
+        "    return s.split(\"/\", dashes - 2)[1]\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_alias_wrong_receiver_still_flags() -> None:
+    source = (
+        "def f(s, t):\n"
+        "    dashes = t.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        raise ValueError()\n"
+        "    return s.split(\"-\", dashes - 2)[1]\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_alias_reassigned_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    dashes = 4\n"
+        "    if dashes not in (4, 5):\n"
+        "        raise ValueError()\n"
+        "    return s.split(\"-\", dashes - 2)[1]\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_alias_receiver_reassigned_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        raise ValueError()\n"
+        "    s = s.strip()\n"
+        "    return s.split(\"-\", dashes - 2)[1]\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_alias_unknown_maxsplit_expression_still_flags() -> None:
+    source = (
+        "def f(s, offset):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        raise ValueError()\n"
+        "    return s.split(\"-\", dashes - offset)[1]\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_alias_add_expression_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        raise ValueError()\n"
+        "    return s.split(\"-\", dashes + 1)[1]\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_alias_nonexit_negative_guard_still_flags() -> None:
+    source = (
+        "def f(s):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        print(dashes)\n"
+        "    return s.split(\"-\", dashes - 2)[1]\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_alias_negative_guard_else_suppresses() -> None:
+    source = (
+        "def f(s):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        return \"\"\n"
+        "    else:\n"
+        "        return s.split(\"-\", dashes - 2)[1]\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_count_alias_keyword_maxsplit_suppresses() -> None:
+    source = (
+        "def f(s):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        raise ValueError()\n"
+        "    return s.split(\"-\", maxsplit=dashes - 2)[2]\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_count_alias_loop_rebinding_still_flags() -> None:
+    source = (
+        "def f(s, values):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        raise ValueError()\n"
+        "    for dashes in values:\n"
+        "        pass\n"
+        "    return s.split(\"-\", dashes - 2)[1]\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_alias_walrus_rebinding_still_flags() -> None:
+    source = (
+        "def f(s, values):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        raise ValueError()\n"
+        "    if (dashes := 3):\n"
+        "        pass\n"
+        "    return s.split(\"-\", dashes - 2)[1]\n"
+    )
+    assert len(_python_split_index_issues(source)) == 1
+
+
+def test_python_count_alias_as_maxsplit_suppresses() -> None:
+    source = (
+        "def f(s):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        raise ValueError()\n"
+        "    return s.split(\"-\", dashes)[1]\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_python_direct_count_not_in_exit_guard_suppresses() -> None:
+    source = (
+        "def f(s):\n"
+        "    if s.count(\"/\") not in (1, 2):\n"
+        "        raise ValueError()\n"
+        "    return s.split(\"/\", 1)[1]\n"
+    )
+    assert _python_split_index_issues(source) == []
+
+
+def test_foreign_verifier_parse_wheel_count_maxsplit_no_defect() -> None:
+    source = (
+        "def parse_wheel_filename(filename):\n"
+        "    filename = filename[:-4]\n"
+        "    dashes = filename.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        raise InvalidWheelFilename()\n"
+        "    parts = filename.split(\"-\", dashes - 2)\n"
+        "    version = Version(parts[1])\n"
+        "    if dashes == 5:\n"
+        "        build_part = parts[2]\n"
+        "    return version\n"
+    )
+    mumei = MagicMock()
+    mumei.verify.return_value = {"success": True, "report": {"status": "verified"}, "stdout": "{}", "stderr": ""}
+    result = ForeignCodeVerifier(mumei_client=mumei).verify(source, "python")
+    assert result["success"] is True
+    assert result["errors"] == []
+
+
+def test_foreign_verifier_count_maxsplit_beyond_bound_stays_defect() -> None:
+    source = (
+        "def f(s):\n"
+        "    dashes = s.count(\"-\")\n"
+        "    if dashes not in (4, 5):\n"
+        "        raise ValueError()\n"
+        "    return s.split(\"-\", dashes - 2)[3]\n"
+    )
+    mumei = MagicMock()
+    mumei.verify.return_value = {"success": True, "report": {"status": "verified"}, "stdout": "{}", "stderr": ""}
+    result = ForeignCodeVerifier(mumei_client=mumei).verify(source, "python")
+    assert result["success"] is False
+    assert any("positive literal index" in error for error in result["errors"])
 
 
 def test_python_count_guard_rebinding_still_flags() -> None:
