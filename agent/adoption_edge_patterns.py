@@ -486,11 +486,11 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
         if receiver == "object":
             return not receiver_name_shadowed(base, "object")
         if receiver in abc_type_names:
-            return True
+            return module_binding_counts.get(receiver, 0) == 1
         if receiver.rsplit(".", 1)[-1] != "ABC":
             return False
         first, dot, rest = receiver.partition(".")
-        return bool(dot) and first in abc_module_aliases and rest == "ABC"
+        return bool(dot) and first in abc_module_aliases and rest == "ABC" and module_binding_counts.get(first, 0) == 1
 
     module_generic_classes: dict[str, ast.ClassDef] = {}
     module_generic_tainted: set[str] = set()

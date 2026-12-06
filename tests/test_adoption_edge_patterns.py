@@ -216,6 +216,20 @@ class TestFixtureMatrix:
         )
         assert "python_mapping_dynamic_keys" not in patterns(rows)
 
+
+    def test_rebound_abc_alias_blocks_generic_evidence(self):
+        rows = scan(
+            "from abc import ABC as AbstractBase\n"
+            "from typing import Generic, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "AbstractBase = CustomBase\n"
+            "class Base(Generic[T], AbstractBase):\n"
+            "    pass\n"
+            "class Child(Base[T]):\n"
+            "    pass\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
     def test_generic_base_type_argument_lookup_remains_visible(self):
         rows = scan(
             "from typing import Generic, TypeVar\n"
