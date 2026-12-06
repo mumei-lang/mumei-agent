@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import asdict, is_dataclass
 
 from agent import telemetry
+import ast
 import json
 from pathlib import Path
 import re
@@ -947,6 +948,7 @@ def _unverifiable_file_count(triage: dict) -> int:
 def _finalize_audit_result(
     result: AuditResult,
     ambiguities: Sequence[SpecAmbiguity] = (),
+    docstring_presence: dict[str, bool] | None = None,
 ) -> AuditResult:
     result.finding_counts = _finding_counts(
         result.spec_health_issues,
@@ -963,7 +965,7 @@ def _finalize_audit_result(
     result.next_steps = _generate_next_steps(result)
     # Before the report is rendered, so every output format carries the same
     # clarification requests.
-    _record_underspecified_intent(result, ambiguities)
+    _record_underspecified_intent(result, ambiguities, docstring_presence)
     result.llm_usage = telemetry.llm_usage_snapshot()
     result.report = _build_report(result)
     return result
@@ -1118,9 +1120,68 @@ def _underspecified_protocol_contexts(subjects: Sequence[str]) -> dict[str, list
     return {name: rows for name, rows in contexts.items() if rows}
 
 
+def _python_docstring_presence(source_code: str) -> dict[str, bool]:
+    """Mechanical docstring-presence map keyed by bare Python function name.
+
+    Parse failure or non-Python source yields an empty map, which is reported
+    as unknown density rather than guessed. Methods in different classes share
+    the extraction layer's bare-name keying; any documented same-named function
+    therefore marks the name as documented, matching the inventory proxy.
+    """
+    try:
+        tree = ast.parse(source_code)
+    except (SyntaxError, ValueError, MemoryError):
+        return {}
+    presence: dict[str, bool] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            presence[node.name] = presence.get(node.name, False) or bool(ast.get_docstring(node))
+    return presence
+
+
+def _underspecified_provenance_density(
+    subjects: Sequence[str], docstring_presence: dict[str, bool] | None
+) -> dict[str, object]:
+    """Separate subjects by mechanical prose-density evidence.
+
+    ``source_mention_only`` never means absence of intent. It means the
+    extraction layer reported a mention, but the audited Python function has no
+    docstring in the mechanical source-shape proxy. The full subject list is
+    unchanged; this mapping is review routing only.
+    """
+    rows: dict[str, list[str]] = {
+        "docstring_present": [],
+        "source_mention_only": [],
+        "unknown": [],
+    }
+    for subject in subjects:
+        function_name, _clause = _underspecified_function_and_clause(subject)
+        base_name = function_name.rsplit(".", 1)[-1]
+        if not docstring_presence or base_name not in docstring_presence:
+            bucket = "unknown"
+        elif docstring_presence[base_name]:
+            bucket = "docstring_present"
+        else:
+            bucket = "source_mention_only"
+        rows[bucket].append(subject)
+    return {
+        **rows,
+        "counts": {name: len(values) for name, values in rows.items()},
+    }
+
+
+def _underspecified_density_rank(subject: str, density: dict[str, object]) -> int:
+    if subject in density.get("docstring_present", []):
+        return 0
+    if subject in density.get("unknown", []):
+        return 1
+    return 2
+
+
 def _record_underspecified_intent(
     result: AuditResult,
     ambiguities: Sequence[SpecAmbiguity],
+    docstring_presence: dict[str, bool] | None = None,
 ) -> None:
     """Raise underspecified intent for human review via ``next_steps``.
 
@@ -1140,8 +1201,17 @@ def _record_underspecified_intent(
         return
     # Public-API subjects first: a private helper's unstated intent is lower
     # triage priority than intent a consumer of the module relies on. Within
-    # each tier the declaration order is kept (stable, deterministic).
-    ordered = sorted(subjects, key=lambda subject: subject.startswith("_"))
+    # each visibility tier, docstring-backed subjects are shown before
+    # source-mention-only subjects; declaration order remains stable inside
+    # each density bucket.
+    density = _underspecified_provenance_density(subjects, docstring_presence)
+    ordered = sorted(
+        subjects,
+        key=lambda subject: (
+            subject.startswith("_"),
+            _underspecified_density_rank(subject, density),
+        ),
+    )
     groups = _underspecified_subject_groups(ordered)
     display = [str(group["display"]) for group in groups[:_UNDERSPECIFIED_DISPLAY_CAP]]
     overflow = len(groups) - len(display)
@@ -1159,8 +1229,27 @@ def _record_underspecified_intent(
             "subject_count": len(ordered),
             "subject_groups": groups,
             "subject_group_count": len(groups),
+            "provenance_density": density,
         }
     )
+    counts = density["counts"]
+    if counts["docstring_present"] or counts["source_mention_only"]:
+        result.next_steps.append(
+            {
+                "priority": "info",
+                "action": (
+                    "underspecified provenance-density separation（docstring-backed subjectsを優先表示・抑制なし）: "
+                    f"docstring {counts['docstring_present']}件 / source-mention-only "
+                    f"{counts['source_mention_only']}件 / unknown {counts['unknown']}件"
+                ),
+                "command": "",
+                "provenance_density": density,
+                "never": (
+                    "provenance density never proves or disproves intent, never completes a clause, "
+                    "and never suppresses an underspecified-intent subject"
+                ),
+            }
+        )
     protocol_contexts = _underspecified_protocol_contexts(ordered)
     if protocol_contexts:
         context_text = "; ".join(
