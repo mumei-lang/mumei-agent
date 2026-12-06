@@ -156,6 +156,11 @@ def _row(pattern: str, *, line: int | None, detail: str) -> dict[str, object]:
     }
 
 
+def coverage_row(pattern: str, *, line: int | None, detail: str) -> dict[str, object]:
+    """Build a catalog-bound coverage row for integration boundaries."""
+    return _row(pattern, line=line, detail=detail)
+
+
 def scan_python_source(code: str) -> list[dict[str, object]]:
     """Statically scan Python source for cataloged adoption edge patterns.
 

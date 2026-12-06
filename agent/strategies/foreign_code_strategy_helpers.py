@@ -8,7 +8,7 @@ import tokenize
 from datetime import datetime, timezone
 from fractions import Fraction
 from functools import lru_cache
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
 import json
 import re
@@ -133,6 +133,10 @@ class ForeignSafetyIssue:
     confidence: ConfidenceLevel = "high"
     # 1-based source line of the offending construct; 0 when unknown.
     line: int = 0
+    # Cataloged host-language pattern when this row is handled-noise evidence
+    # rather than a defect finding. The verifier keeps the row visible in a
+    # separate report-only lane; it never silently suppresses it.
+    handled_pattern: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1922,6 +1926,75 @@ def _python_body_definitely_exits(body: list[ast.stmt]) -> bool:
     return bool(body) and isinstance(body[-1], (ast.Return, ast.Raise, ast.Continue, ast.Break))
 
 
+_PYTHON_EAFP_HANDLED_EXCEPTIONS = frozenset({"KeyError", "IndexError", "AttributeError"})
+
+
+def _python_exception_type_names(node: ast.AST | None) -> set[str]:
+    if node is None:
+        return set()
+    if isinstance(node, ast.Tuple):
+        return {name for element in node.elts for name in _python_exception_type_names(element)}
+    if isinstance(node, ast.Name):
+        return {node.id}
+    if isinstance(node, ast.Attribute):
+        return {node.attr}
+    return set()
+
+
+def _python_try_handles_eafp_noise(node: ast.Try) -> bool:
+    return any(
+        _python_exception_type_names(handler.type) & _PYTHON_EAFP_HANDLED_EXCEPTIONS
+        for handler in node.handlers
+    )
+
+
+def _python_eafp_handled_node_ids(function: ast.FunctionDef) -> set[int]:
+    """AST nodes lexically protected by a narrow EAFP handler in this function.
+
+    Only statements inside the ``try`` body inherit the handler. ``else`` and
+    ``finally`` do not: Python evaluates them outside the protected region.
+    Nested function/class/lambda bodies are separate execution units and are
+    never marked through the outer ``try``.
+    """
+    protected: set[int] = set()
+
+    def mark_nodes(root: ast.AST) -> None:
+        protected.add(id(root))
+        for child in ast.iter_child_nodes(root):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                continue
+            mark_nodes(child)
+
+    def visit_statements(statements: list[ast.stmt], inherited: bool) -> None:
+        for stmt in statements:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if inherited:
+                mark_nodes(stmt)
+            if isinstance(stmt, ast.Try):
+                handles = _python_try_handles_eafp_noise(stmt)
+                visit_statements(stmt.body, inherited or handles)
+                for handler in stmt.handlers:
+                    visit_statements(handler.body, inherited)
+                visit_statements(stmt.orelse, inherited)
+                visit_statements(stmt.finalbody, inherited)
+                continue
+            for field_name in ("body", "orelse", "finalbody"):
+                child = getattr(stmt, field_name, None)
+                if isinstance(child, list) and child and isinstance(child[0], ast.stmt):
+                    visit_statements(child, inherited)
+
+    visit_statements(function.body, False)
+    return protected
+
+
+def _python_eafp_noise_issue(issue: ForeignSafetyIssue) -> bool:
+    return (
+        "without a bounds contract" in issue.message
+        or "positive literal index without a dominating length guard" in issue.message
+    )
+
+
 def _python_len_exit_guard_limit(test: ast.AST) -> tuple[str, int] | None:
     if not isinstance(test, ast.Compare) or len(test.ops) != 1 or len(test.comparators) != 1:
         return None
@@ -2170,6 +2243,8 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
                 yield handler.body
 
     def analyze_function(function: ast.FunctionDef) -> ForeignSafetyIssue | None:
+        eafp_handled_nodes = _python_eafp_handled_node_ids(function)
+        handled_hit_line: int | None = None
         assignment_counts: dict[str, int] = {}
         for node in ast.walk(function):
             targets: list[ast.AST] = []
@@ -2189,21 +2264,33 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
             membership_guards: frozenset[tuple[str, str]],
         ) -> bool:
             def subscript_hit(node: ast.AST, extra_limits: dict[str, int]) -> bool:
+                nonlocal handled_hit_line
                 if not isinstance(node, ast.Subscript):
                     return False
                 index = _python_positive_literal_index(node.slice)
                 if index is None:
                     return False
+
+                def unguarded_hit() -> bool:
+                    nonlocal handled_hit_line
+                    if id(node) in eafp_handled_nodes:
+                        if handled_hit_line is None:
+                            handled_hit_line = node.lineno
+                        return False
+                    return True
+
                 if _python_split_call(node.value):
                     if index == 1 and _python_split_call_origin(node.value) in membership_guards:
                         # `sep in recv` guarantees at least two split parts,
                         # so index 1 is in bounds.
                         return False
-                    return not _python_count_guard_suppresses(node.value, index, count_guards)
+                    if _python_count_guard_suppresses(node.value, index, count_guards):
+                        return False
+                    return unguarded_hit()
                 if isinstance(node.value, ast.Name) and node.value.id in split_vars:
                     limit = max(guarded_limits.get(node.value.id, -1), extra_limits.get(node.value.id, -1))
                     if limit < index:
-                        return True
+                        return unguarded_hit()
                 return False
 
             def scan_node(node: ast.AST, extra_limits: dict[str, int]) -> bool:
@@ -2372,6 +2459,17 @@ def _python_split_index_issues(source: str) -> list[ForeignSafetyIssue]:
                 function.name,
                 "Python",
                 "a `str.split(...)` result",
+            )
+        if handled_hit_line is not None:
+            return replace(
+                _split_index_issue(
+                    function.name,
+                    "Python",
+                    "a `str.split(...)` result",
+                ),
+                confidence="low",
+                line=handled_hit_line,
+                handled_pattern="python_eafp_exception_flow",
             )
         return None
 
@@ -6776,6 +6874,7 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
         container_mutations = _python_container_mutation_lines(node)
         populate_guarded_returns = _python_populate_guarded_returns(node)
         own_return_ids = {id(ret) for ret in _python_own_returns(node)}
+        eafp_handled_nodes = _python_eafp_handled_node_ids(node)
         for ret in [ret for ret in ast.walk(node) if isinstance(ret, ast.Return) and ret.value is not None]:
             try:
                 text = _python_string_masked_expression_text(ret.value)
@@ -6828,15 +6927,26 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
                 continue
             if any(isinstance(part, (ast.Lambda, ast.GeneratorExp)) for part in ast.walk(ret.value)):
                 guarded_index_pairs = set()
-            issues.extend(
-                _issues_for_expression(
-                    node.name,
-                    text,
-                    "Python",
-                    guaranteed_nonzero=nonzero,
-                    guarded_index_pairs=guarded_index_pairs,
-                )
+            expression_issues = _issues_for_expression(
+                node.name,
+                text,
+                "Python",
+                guaranteed_nonzero=nonzero,
+                guarded_index_pairs=guarded_index_pairs,
             )
+            if id(ret) in eafp_handled_nodes:
+                expression_issues = [
+                    replace(
+                        issue,
+                        confidence="low",
+                        line=ret.lineno,
+                        handled_pattern="python_eafp_exception_flow",
+                    )
+                    if _python_eafp_noise_issue(issue)
+                    else issue
+                    for issue in expression_issues
+                ]
+            issues.extend(expression_issues)
         body_text = _python_own_source_segment(source, node)
         if body_text:
             issues.extend(

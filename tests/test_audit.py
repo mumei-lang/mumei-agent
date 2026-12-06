@@ -605,6 +605,51 @@ def test_audit_malformed_atom_partitioned_emission_verifies_clean_atoms(tmp_path
     assert result.verification_status == "unverifiable"
 
 
+def test_audit_pipeline_projects_eafp_coverage_row_without_defect_finding(tmp_path: Path) -> None:
+    source = tmp_path / "lookup.py"
+    source.write_text(
+        "def _lookup_environment(environment, key):\n"
+        "    try:\n"
+        "        return environment[key]\n"
+        "    except KeyError:\n"
+        "        raise ValueError(key)\n",
+        encoding="utf-8",
+    )
+    extractor = MagicMock()
+    extractor.extract_from_file.return_value = CodeToSpecResult(
+        success=True,
+        natural_language_spec="environment lookup",
+        forge_task_spec=_forge_spec(),
+        detected_language="python",
+    )
+    cross_validator = MagicMock()
+    cross_validator.validate_spec_vs_impl.return_value = CrossValidationReport(coverage_ratio=1.0)
+    mumei = MagicMock()
+    mumei.verify.side_effect = _healthy_verify
+
+    result = AuditPipeline(
+        AgentConfig(api_key="test"),
+        code_to_spec_extractor=extractor,
+        foreign_code_verifier=ForeignCodeVerifier(mumei_client=mumei),
+        cross_validator=cross_validator,
+        mumei_client=mumei,
+    ).audit_file(source, "python")
+
+    assert len(result.coverage_limitations) == 1
+    row = result.coverage_limitations[0]
+    assert row["pattern"] == "python_eafp_exception_flow"
+    assert row["classification"] == "coverage_limitation"
+    assert not any("without a bounds contract" in violation for violation in result.verification_violations)
+
+    from agent.audit_findings import build_file_findings
+
+    findings = build_file_findings(result)
+    coverage = [finding for finding in findings if finding.get("category") == "coverage"]
+    assert len(coverage) == 1
+    assert coverage[0]["severity"] == "info"
+    assert coverage[0]["triage_bucket"] == "informational"
+
+
 def test_audit_malformed_extraction_is_unverifiable(tmp_path: Path) -> None:
     source = tmp_path / "common.py"
     source.write_text("def calc(offset, length):\n    return 0\n", encoding="utf-8")
