@@ -2310,6 +2310,13 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                         current = current.parent
                     return None
 
+                def declaration_scope(declaration):
+                    if declaration.parent is not None and declaration.parent.type == "statement_list":
+                        return innermost_block(declaration)
+                    if declaration.parent is not None and declaration.parent.type in {"if_statement", "switch_statement", "select_statement", "for_clause"}:
+                        return declaration.parent
+                    return None
+
                 def contains_node(ancestor, node) -> bool:
                     current = node.parent
                     while current is not None:
@@ -2357,7 +2364,7 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                         or not binds_name(declaration)
                     ):
                         continue
-                    declaration_block = innermost_block(declaration)
+                    declaration_block = declaration_scope(declaration)
                     if declaration_block is not None and contains_node(declaration_block, defer_node):
                         visible_declarations.append((block_depth(declaration), declaration.start_byte, declaration))
 
@@ -2366,7 +2373,8 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                     continue
                 name_node = function_node.child_by_field_name("name")
                 function_name = _node_text(source_bytes, name_node) if name_node is not None else ""
-                function_key = (function_name, function_node.start_byte, function_node.end_byte)
+                owner_node = defer_literal if defer_literal is not None else function_node
+                function_key = (function_name, owner_node.start_byte, owner_node.end_byte)
                 if not function_name or function_key in reported_loop_functions:
                     continue
                 reported_loop_functions.add(function_key)

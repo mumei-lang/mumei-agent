@@ -16119,3 +16119,35 @@ def test_go_worker_literal_loop_defer_is_accumulation_evidence() -> None:
         "}\n"
     )
     assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]
+
+
+def test_go_if_init_open_does_not_match_defer_after_if() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfile, err := os.Open(\"outer\")\n"
+        "\tif err != nil { return }\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tif file, err := os.Open(path); err == nil {\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t\tfile.Close()\n"
+        "\t\t}\n"
+        "\t\tdefer file.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_separate_worker_literals_are_each_reported() -> None:
+    worker = (
+        "\tgo func() {\n"
+        "\t\tfor _, path := range paths {\n"
+        "\t\t\tfile, err := os.Open(path)\n"
+        "\t\t\tif err != nil { continue }\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t}\n"
+        "\t}()\n"
+    )
+    source = "package p\nfunc readFiles(paths []string) {\n" + worker + worker + "}\n"
+    assert len(_resource_leaks(source, "go")) == 2
