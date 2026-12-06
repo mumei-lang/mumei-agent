@@ -17,13 +17,13 @@ A dynamic-key coverage row is not emitted for a subscript whose receiver is mech
 - builtin parameterized type receivers: `dict`, `frozenset`, `list`, `set`, `tuple`, `type`;
 - `typing`, `typing_extensions`, or `collections.abc` receivers, including direct module aliases such as `import typing as t` and imported members such as `from collections.abc import Mapping`.
 
-The exclusion is fail-closed for rebinding: if the receiver name is lexically bound as a function, class, argument, assignment target, or deletion target in the scanned module, the subscript remains visible as a dynamic-key row. This is deliberately coarse and conservative. It does not prove that every remaining row is a real defect, and it does not suppress defect findings.
+The exclusion is fail-closed for rebinding: if the receiver name is lexically bound in an enclosing module, function, class, lambda, or comprehension scope as a function, class, argument, import, assignment target, comprehension target, exception binding, or deletion target, the subscript remains visible as a dynamic-key row. Scope resolution is deliberately conservative for class scopes and control-flow ordering. It does not prove that every remaining row is a real defect, and it does not suppress defect findings.
 
 ## Scanner projection over pinned real-OSS trees
 
 Raw artifact: `/home/ubuntu/typector-measure/scan-counts.json`
 
-- sha256: `b12e742bd65cb1e0cad2d5b124c370adaf7ae83172cf7861d24953609ee13405`
+- sha256: `fec75f0ef7089bd24f6ed98095da2df4984f00a429c188b5cd3e3c1a5fd713ae`
 - bytes: `825`
 
 The same pinned source trees were scanned with the pre-change scanner and the post-change scanner. Counts are scanner rows, not audit verdicts.
@@ -32,11 +32,9 @@ The same pinned source trees were scanned with the pre-change scanner and the po
 |---|---:|---:|---:|---:|---:|
 | packaging | 218 | 188 | 103 | 73 | 30 |
 | requests | 134 | 134 | 45 | 45 | 0 |
-| click | 195 | 176 | 80 | 61 | 19 |
+| click | 195 | 173 | 80 | 58 | 22 |
 | urllib3 | 210 | 165 | 90 | 45 | 45 |
 | dateutil | 328 | 328 | 243 | 243 | 0 |
-
-The click count above uses the conservative rebind guard. A less conservative global interpretation can remove three additional rows, but it cannot distinguish local rebinding without scope-sensitive analysis, so it is not used.
 
 ## Boundary
 

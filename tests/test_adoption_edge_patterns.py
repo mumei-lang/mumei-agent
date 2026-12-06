@@ -155,6 +155,20 @@ class TestFixtureMatrix:
         rows = [row for row in rows if row["pattern"] == "python_mapping_dynamic_keys"]
         assert len(rows) == 1
 
+    def test_comprehension_target_shadowing_builtin_remains_visible(self):
+        rows = scan("def f(records, key):\n    return [list[key] for list in records]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_unrelated_annotated_parameter_does_not_hide_metadata_lookup(self):
+        rows = scan(
+            "from typing import Annotated\n"
+            "def unrelated(Annotated):\n    return Annotated\n"
+            "def f(registry, key):\n"
+            "    x: Annotated[int, registry[key]] = 1\n"
+            "    return x\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
     def test_maxsplit_detected(self):
         rows = scan("def f(s):\n    return s.split(',', 1)\n")
         rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]

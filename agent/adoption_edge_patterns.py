@@ -220,7 +220,7 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
     def annotated_receiver(node: ast.AST) -> bool:
         if not isinstance(node, ast.Subscript):
             return False
-        receiver = canonical_type_receiver(dotted_name(node.value))
+        receiver = canonical_type_receiver(dotted_name(node.value), node)
         return receiver.rsplit(".", 1)[-1] == "Annotated"
 
     def add_type_context(node: ast.AST | None, node_ids: set[int]) -> None:
@@ -243,37 +243,105 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
     type_context_node_ids: set[int] = set()
     type_alias_class = getattr(ast, "TypeAlias", None)
 
+    parent_map = {
+        child: node
+        for node in ast.walk(tree)
+        for child in ast.iter_child_nodes(node)
+    }
+    scope_types = (
+        ast.FunctionDef,
+        ast.AsyncFunctionDef,
+        ast.ClassDef,
+        ast.Lambda,
+        ast.ListComp,
+        ast.SetComp,
+        ast.DictComp,
+        ast.GeneratorExp,
+    )
+
+    nearest_scope_cache: dict[ast.AST, ast.AST | None] = {}
+
+    def nearest_scope(node: ast.AST) -> ast.AST | None:
+        if node in nearest_scope_cache:
+            return nearest_scope_cache[node]
+        path: list[ast.AST] = []
+        current = node
+        while current not in nearest_scope_cache:
+            parent = parent_map.get(current)
+            if parent is None:
+                result = None
+                break
+            if isinstance(parent, scope_types):
+                result = parent
+                break
+            path.append(current)
+            current = parent
+        else:
+            result = nearest_scope_cache[current]
+        for item in path:
+            nearest_scope_cache[item] = result
+        nearest_scope_cache[node] = result
+        return result
+
+    scope_bindings: dict[ast.AST | None, set[str]] = {}
+
+    def bind_name(scope: ast.AST | None, name: str) -> None:
+        scope_bindings.setdefault(scope, set()).add(name)
+
     typing_module_aliases: dict[str, str] = {}
     imported_type_names: dict[str, str] = {}
     type_module_names = {"typing", "typing_extensions", "collections.abc"}
     for import_node in ast.walk(tree):
+        scope = nearest_scope(import_node)
         if isinstance(import_node, ast.Import):
             for alias in import_node.names:
+                bound = alias.asname or alias.name.split(".", 1)[0]
                 if alias.name in type_module_names:
-                    typing_module_aliases[alias.asname or alias.name.split(".", 1)[0]] = alias.name
-        elif isinstance(import_node, ast.ImportFrom) and import_node.module in type_module_names:
+                    typing_module_aliases[bound] = alias.name
+                else:
+                    bind_name(scope, bound)
+        elif isinstance(import_node, ast.ImportFrom):
             for alias in import_node.names:
-                imported_type_names[alias.asname or alias.name] = f"{import_node.module}.{alias.name}"
+                bound = alias.asname or alias.name
+                if import_node.module in type_module_names:
+                    imported_type_names[bound] = f"{import_node.module}.{alias.name}"
+                else:
+                    bind_name(scope, bound)
+
+    for bound_node in ast.walk(tree):
+        scope = nearest_scope(bound_node)
+        if isinstance(bound_node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bind_name(scope, bound_node.name)
+        elif isinstance(bound_node, ast.arg):
+            bind_name(scope, bound_node.arg)
+        elif isinstance(bound_node, ast.ExceptHandler) and bound_node.name:
+            bind_name(scope, bound_node.name)
+        elif isinstance(bound_node, ast.Name) and isinstance(bound_node.ctx, (ast.Store, ast.Del)):
+            bind_name(scope, bound_node.id)
+        elif isinstance(bound_node, ast.Global):
+            # A global write can rebind the module-level type name even though
+            # the assignment syntax is inside a function.
+            for name in bound_node.names:
+                bind_name(None, name)
+
+    def enclosing_scopes(node: ast.AST):
+        scope = nearest_scope(node)
+        while True:
+            yield scope
+            if scope is None:
+                return
+            scope = nearest_scope(scope)
+
+    def receiver_name_shadowed(node: ast.AST, name: str) -> bool:
+        return any(name in scope_bindings.get(scope, set()) for scope in enclosing_scopes(node))
 
     builtin_type_receivers = {"dict", "frozenset", "list", "set", "tuple", "type"}
-    bound_names: set[str] = set()
-    for bound_node in ast.walk(tree):
-        if isinstance(bound_node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            bound_names.add(bound_node.name)
-        elif isinstance(bound_node, ast.arg):
-            bound_names.add(bound_node.arg)
-        elif isinstance(bound_node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
-            targets = bound_node.targets if isinstance(bound_node, ast.Assign) else [bound_node.target]
-            for target in targets:
-                for child in ast.walk(target):
-                    if isinstance(child, ast.Name) and isinstance(child.ctx, (ast.Store, ast.Del)):
-                        bound_names.add(child.id)
 
-    def canonical_type_receiver(receiver: str) -> str:
+    def canonical_type_receiver(receiver: str, node: ast.AST) -> str:
         if not receiver:
             return ""
         first, dot, rest = receiver.partition(".")
-        if first in bound_names or receiver in bound_names:
+        if receiver_name_shadowed(node, first):
             return ""
         if first in typing_module_aliases:
             receiver = typing_module_aliases[first] + (dot + rest if dot else "")
@@ -311,7 +379,7 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
         if not isinstance(node, ast.Subscript):
             return False
         raw_receiver = dotted_name(node.value)
-        receiver = canonical_type_receiver(raw_receiver) or raw_receiver
+        receiver = canonical_type_receiver(raw_receiver, node) or raw_receiver
         leaf = receiver.rsplit(".", 1)[-1]
         if receiver.startswith(("typing.", "typing_extensions.", "collections.abc.")):
             return True
@@ -333,7 +401,7 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
                 add_type_context(argument.annotation, type_context_node_ids)
         elif isinstance(context_node, ast.AnnAssign):
             add_type_context(context_node.annotation, type_context_node_ids)
-            if canonical_type_receiver(dotted_name(context_node.annotation)).rsplit(".", 1)[-1] == "TypeAlias":
+            if canonical_type_receiver(dotted_name(context_node.annotation), context_node.annotation).rsplit(".", 1)[-1] == "TypeAlias":
                 add_type_context(context_node.value, type_context_node_ids)
         elif isinstance(context_node, ast.ClassDef):
             for base in context_node.bases:
@@ -343,10 +411,8 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
             add_type_context(context_node.value, type_context_node_ids)
 
     def type_constructor_subscript(node: ast.Subscript) -> bool:
-        receiver = canonical_type_receiver(dotted_name(node.value))
+        receiver = canonical_type_receiver(dotted_name(node.value), node)
         if not receiver:
-            return False
-        if "." not in receiver and receiver in bound_names:
             return False
         return True
 
