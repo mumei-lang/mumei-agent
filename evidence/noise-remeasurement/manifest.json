@@ -9,6 +9,15 @@
       "sha256": "f2f3f012ecbfa06512d93089a25f452a11040b598e010c8b48ea8f2d75593b81",
       "source_directory": "adoption-remeasure-controlled"
     },
+    "exception-join-remeasurement.tar.gz": {
+      "bytes": 706626,
+      "internal_manifest": "remeasure12/artifact-hashes.json",
+      "internal_manifest_bytes": 7176,
+      "internal_manifest_sha256": "6f2ad81ae9e93091ad4c0775fcd79bcd4e697501b106d347e5195011a3dd00b2",
+      "report": "docs/analysis/2026-12-06-exception-join-remeasurement.md",
+      "sha256": "7dfdc8d0037d4d026f3b09bef8415ff12d7ef7943cf5caf1b405d64be5fc7d57",
+      "source_directory": "remeasure12"
+    },
     "post-noise-batch-remeasurement.tar.gz": {
       "bytes": 1097273,
       "internal_manifest": "remeasure8/artifact-hashes.json",
