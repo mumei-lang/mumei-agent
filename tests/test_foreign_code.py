@@ -14775,3 +14775,28 @@ def test_go_selector_containing_sha1_is_not_reported() -> None:
 def test_go_sha1_parameter_shadow_is_not_reported() -> None:
     source = 'package p\n\nimport "crypto/sha1"\n\ntype localHash struct{}\nfunc (localHash) Sum([]byte) [20]byte { return [20]byte{} }\n\nfunc login(sha1 localHash, password string) [20]byte {\n\treturn sha1.Sum([]byte(password))\n}\n'
     assert [i for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == []
+
+
+def test_typescript_inner_scope_shadow_does_not_hide_outer_crypto_call() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f(x: boolean) {\n  if (x) {\n    const createHash = (v: string) => v;\n    createHash("md5");\n  }\n  return createHash("md5");\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["f"]
+
+
+def test_typescript_regex_literal_quotes_do_not_hide_later_crypto_call() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f(v: string) {\n  const pattern = /["\\\']/;\n  return createHash("md5").update(v).digest("hex");\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["f"]
+
+
+def test_typescript_escaped_template_backtick_does_not_hide_later_crypto_call() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction f(v: string) {\n  const text = `escaped \\` tick`;\n  return createHash("md5").update(v).digest("hex");\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == ["f"]
+
+
+def test_go_inner_scope_shadow_does_not_hide_outer_crypto_call() -> None:
+    source = 'package p\n\nimport "crypto/sha1"\n\ntype localHash struct{}\nfunc (localHash) Sum([]byte) [20]byte { return [20]byte{} }\n\nfunc login(x bool, password string) [20]byte {\n\tif x {\n\t\tsha1 := localHash{}\n\t\t_ = sha1.Sum([]byte(password))\n\t}\n\treturn sha1.Sum([]byte(password))\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == ["login"]
+
+
+def test_go_prefixed_var_name_does_not_shadow_sha1_package() -> None:
+    source = 'package p\n\nimport "crypto/sha1"\n\nfunc login(data []byte) [sha1.Size]byte {\n\tvar sha1Digest = sha1.Sum(data)\n\treturn sha1Digest\n}\n'
+    assert [i.function_name for i in _detect_safety_issues(source, "go") if "weak cryptographic hash" in i.message] == ["login"]

@@ -3446,26 +3446,102 @@ def _rust_shell_command_injection_issues(source: str) -> list[ForeignSafetyIssue
     return issues
 
 
-def _mask_string_literal_contents(text: str) -> str:
+def _mask_string_literal_contents(
+    text: str, *, escape_backticks: bool = True, regex_literals: bool = False
+) -> str:
     out = list(text)
+
+    def previous_allows_regex(index: int) -> bool:
+        pos = index - 1
+        while pos >= 0 and text[pos].isspace():
+            pos -= 1
+        if pos < 0:
+            return True
+        if text[pos] in "([{:;,=!&|?+-*~^<>":
+            return True
+        word_end = pos + 1
+        while pos >= 0 and (text[pos].isalnum() or text[pos] in {"_", "$"}):
+            pos -= 1
+        return text[pos + 1 : word_end] in {
+            "return", "typeof", "case", "delete", "void", "in", "of", "yield", "await", "else", "do",
+        }
+
+    index = 0
     quote: str | None = None
     escaped = False
-    for index, ch in enumerate(text):
+    while index < len(text):
+        ch = text[index]
         if quote is None:
             if ch in {'"', "'", "`"}:
                 quote = ch
+                escaped = False
+                index += 1
+                continue
+            if regex_literals and ch == "/" and previous_allows_regex(index):
+                index += 1
+                in_class = False
+                regex_escaped = False
+                while index < len(text):
+                    current = text[index]
+                    if current != "\n":
+                        out[index] = " "
+                    if regex_escaped:
+                        regex_escaped = False
+                    elif current == "\\":
+                        regex_escaped = True
+                    elif current == "[":
+                        in_class = True
+                    elif current == "]":
+                        in_class = False
+                    elif current == "/" and not in_class:
+                        index += 1
+                        while index < len(text) and text[index].isalpha():
+                            index += 1
+                        break
+                    index += 1
+                continue
+            index += 1
             continue
         if ch == "\n":
             escaped = False
+            index += 1
             continue
         out[index] = " "
         if escaped:
             escaped = False
-        elif ch == "\\" and quote != "`":
+        elif ch == "\\" and (escape_backticks or quote != "`"):
             escaped = True
         elif ch == quote:
             quote = None
+        index += 1
     return "".join(out)
+
+
+def _brace_scope_intervals(masked_text: str) -> list[tuple[int, int]]:
+    intervals = [(-1, len(masked_text) + 1)]
+    stack: list[int] = []
+    for index, ch in enumerate(masked_text):
+        if ch == "{":
+            stack.append(index)
+        elif ch == "}" and stack:
+            intervals.append((stack.pop(), index))
+    return intervals
+
+
+def _innermost_scope(intervals: list[tuple[int, int]], position: int) -> tuple[int, int]:
+    containing = [interval for interval in intervals if interval[0] <= position <= interval[1]]
+    return min(containing, key=lambda interval: interval[1] - interval[0])
+
+
+def _declaration_visible(
+    intervals: list[tuple[int, int]], declaration: int, use: int
+) -> bool:
+    declaration_scope = _innermost_scope(intervals, declaration)
+    use_scope = _innermost_scope(intervals, use)
+    return (
+        declaration_scope == use_scope
+        or declaration_scope[0] <= use_scope[0] and declaration_scope[1] >= use_scope[1]
+    )
 
 
 def _quoted_literal_content(text: str, quote_index: int) -> tuple[str, int] | None:
@@ -3507,7 +3583,7 @@ def _double_quoted_literals(line: str) -> list[str]:
 
 def _go_weak_hash_issues(source: str) -> list[ForeignSafetyIssue]:
     clean = _strip_comments_preserve_strings(source, single_quoted=False)
-    masked = _mask_string_literal_contents(clean)
+    masked = _mask_string_literal_contents(clean, escape_backticks=False)
     imported: set[str] = set()
     in_import_block = False
     for clean_line, masked_line in zip(clean.splitlines(), masked.splitlines()):
@@ -3529,30 +3605,35 @@ def _go_weak_hash_issues(source: str) -> list[ForeignSafetyIssue]:
         return []
     issues: list[ForeignSafetyIssue] = []
     for name, params, _ret, body in _go_function_declarations(clean):
-        body_masked = _mask_string_literal_contents(body)
+        body_masked = _mask_string_literal_contents(body, escape_backticks=False)
+        intervals = _brace_scope_intervals(body_masked)
         for algorithm in sorted(imported):
-            match = re.search(rf"(?<![\w.]){algorithm}\.(?:Sum|New)\s*\(", body_masked)
-            if match is None:
-                continue
-            prefix = body_masked[: match.start()]
-            shadowed = re.search(rf"\b(?:var\s+{algorithm}|{algorithm}\s*:=)", prefix) is not None
+            declaration_pattern = re.compile(rf"\b(?:var\s+{algorithm}\b|{algorithm}\s*:=)")
             parameter_shadowed = re.search(
                 rf"(?:^|,)\s*{algorithm}\s+(?:[\w*\[\]]|\.\.\.)", params
             ) is not None
-            if shadowed or parameter_shadowed:
-                continue
-            issues.append(
-                ForeignSafetyIssue(
-                    function_name=name,
-                    message=(
-                        f"Go function `{name}` uses weak cryptographic hash {algorithm.upper()} "
-                        "for security-sensitive digest construction; possible weak-crypto evidence"
-                    ),
-                    confidence="medium",
-                    handled_pattern="weak_cryptographic_hash_evidence",
+            for match in re.finditer(rf"(?<![\w.]){algorithm}\.(?:Sum|New)\s*\(", body_masked):
+                shadowed = parameter_shadowed or any(
+                    declaration.end() <= match.start()
+                    and _declaration_visible(intervals, declaration.start(), match.start())
+                    for declaration in declaration_pattern.finditer(body_masked)
                 )
-            )
-            break
+                if shadowed:
+                    continue
+                issues.append(
+                    ForeignSafetyIssue(
+                        function_name=name,
+                        message=(
+                            f"Go function `{name}` uses weak cryptographic hash {algorithm.upper()} "
+                            "for security-sensitive digest construction; possible weak-crypto evidence"
+                        ),
+                        confidence="medium",
+                        handled_pattern="weak_cryptographic_hash_evidence",
+                    )
+                )
+                break
+            if issues and issues[-1].function_name == name:
+                break
     return issues
 
 
@@ -3572,8 +3653,14 @@ def _typescript_crypto_create_hash_imported(clean: str, masked: str) -> bool:
 
 def _typescript_create_hash_algorithm(body: str, masked_body: str) -> str | None:
     call_pattern = re.compile(r"(?<![\w$.])createHash\s*\(\s*(?P<quote>[\"'])")
+    intervals = _brace_scope_intervals(masked_body)
+    declaration_pattern = re.compile(r"\b(?:const|let|var|function)\s+createHash\b")
     for match in call_pattern.finditer(masked_body):
-        if re.search(r"\b(?:const|let|var|function)\s+createHash\b", masked_body[: match.start()]):
+        if any(
+            declaration.end() <= match.start()
+            and _declaration_visible(intervals, declaration.start(), match.start())
+            for declaration in declaration_pattern.finditer(masked_body)
+        ):
             continue
         parsed = _quoted_literal_content(body, match.start("quote"))
         if parsed is None:
@@ -3586,12 +3673,12 @@ def _typescript_create_hash_algorithm(body: str, masked_body: str) -> str | None
 
 def _typescript_weak_hash_issues(source: str) -> list[ForeignSafetyIssue]:
     clean = _strip_comments_preserve_strings(source)
-    masked = _mask_string_literal_contents(clean)
+    masked = _mask_string_literal_contents(clean, regex_literals=True)
     if not _typescript_crypto_create_hash_imported(clean, masked):
         return []
     issues: list[ForeignSafetyIssue] = []
     for name, body in _typescript_function_blocks(clean):
-        algorithm = _typescript_create_hash_algorithm(body, _mask_string_literal_contents(body))
+        algorithm = _typescript_create_hash_algorithm(body, _mask_string_literal_contents(body, regex_literals=True))
         if algorithm is None:
             continue
         issues.append(
