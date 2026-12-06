@@ -315,6 +315,31 @@ def test_scan_and_fix_nested_audit_findings_feed_lane_separation() -> None:
     assert "**LLM hypothesis lane (report-only)**: `1`" in report
 
 
+def test_default_human_audit_output_contains_lane_counts_from_finalized_result() -> None:
+    result = AuditResult(
+        success=False,
+        source_file="payment.py",
+        language="python",
+        spec_extracted=True,
+        verification_violations=[
+            "Python function `split_cents` can divide by `recipients` without a non-zero contract "
+            "(Z3 counterexample: recipients=0)"
+        ],
+    )
+    from agent.audit_reporting import _finalize_audit_result
+
+    result = _finalize_audit_result(result)
+
+    report = _format_result(result, "human")
+    verified_line = next(line for line in report.splitlines() if "verified defect evidence lane" in line)
+    hypothesis_line = next(line for line in report.splitlines() if "LLM hypothesis lane" in line)
+
+    assert verified_line.endswith("`1`")
+    assert hypothesis_line.endswith("`0`")
+    assert "false alarm" in report
+    assert result.findings[0]["fingerprint"][:12] in report
+
+
 def test_audit_text_report_contains_lane_counts_without_zero_claim() -> None:
     result = AuditResult(
         success=False,
