@@ -205,6 +205,14 @@ class TestFixtureMatrix:
         rows = scan("import collections\nimport collections.abc\ndef f(key):\n    return collections.__dict__[key]\n")
         assert "python_mapping_dynamic_keys" in patterns(rows)
 
+    def test_relative_builtins_import_does_not_canonicalize_container(self):
+        rows = scan("from .builtins import dict as registry\ndef f(registry, key):\n    return registry[key]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_relative_collections_abc_import_does_not_canonicalize_container(self):
+        rows = scan("from .collections import abc\ndef f(abc, key):\n    return abc.handlers[key]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
     def test_maxsplit_detected(self):
         rows = scan("def f(s):\n    return s.split(',', 1)\n")
         rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]

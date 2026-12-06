@@ -314,11 +314,11 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
         elif isinstance(import_node, ast.ImportFrom):
             for alias in import_node.names:
                 bound = alias.asname or alias.name
-                if import_node.module in type_module_names:
+                if import_node.level == 0 and import_node.module in type_module_names:
                     imported_type_names[bound] = f"{import_node.module}.{alias.name}"
-                elif import_node.module == "builtins" and alias.name in builtin_type_receivers:
+                elif import_node.level == 0 and import_node.module == "builtins" and alias.name in builtin_type_receivers:
                     imported_type_names[bound] = f"builtins.{alias.name}"
-                elif import_node.module == "collections" and alias.name == "abc":
+                elif import_node.level == 0 and import_node.module == "collections" and alias.name == "abc":
                     typing_module_aliases[bound] = "collections.abc"
                 else:
                     bind_name(scope, bound)
