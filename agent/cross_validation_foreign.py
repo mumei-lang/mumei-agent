@@ -552,13 +552,14 @@ def _python_function_contract(
     return_type = _python_mumei_return_type(function_node)
     if return_type == "Str":
         return "true", return_expr
-    if return_type == "bool" and _python_return_uses_assigned_local(function_node, return_expr):
+    if _python_return_uses_assigned_local(function_node, return_expr):
         # Ensures clauses may reference only inputs and ``result``. A local
-        # boolean accumulated in the body (for example ``has_ipv6 = False``
-        # followed by conditional mutation) is not an input, so copying the
-        # tail expression into the contract fabricates a free variable and
-        # predictably fails lowering. The vacuous clause is the honest
-        # boundary until dataflow extraction can express that mutation.
+        # accumulated or rebound in the body (for example ``has_ipv6 = False``
+        # followed by conditional mutation, or ``rv`` in a retry loop) is not
+        # an input, so copying the tail expression into the contract either
+        # fabricates a free variable or rebinds an input name to the wrong
+        # moment in the dataflow. The vacuous clause is the honest boundary
+        # until relational dataflow extraction can express that mutation.
         return "true", return_expr
     if _call_with_string_literal_argument(return_expr):
         # Host calls with string/bytes literal arguments cannot be represented

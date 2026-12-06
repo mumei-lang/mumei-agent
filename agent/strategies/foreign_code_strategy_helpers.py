@@ -620,7 +620,7 @@ def _mumei_type(type_name: str) -> str:
         return array_type
     normalized = normalized.removesuffix("[]").strip()
     literal_probe = normalized.replace(" ", "")
-    if re.fullmatch(r"(?:t\.)?Literal\[(?:True|False)\]", literal_probe):
+    if re.fullmatch(r"(?:(?:typing|t)\.)?Literal\[(?:True|False)\]", literal_probe):
         # ``Literal[True]``/``Literal[False]`` are boolean singleton return
         # annotations; preserving them as ``bool`` avoids fabricating an
         # integer equality that cannot lower.
