@@ -13807,6 +13807,8 @@ def test_python_direct_get_default_negative_controls_remain_visible() -> None:
         "attribute_container": 'def f(obj, key, default):\n    if obj.cache.get(key, default) is default:\n        raise KeyError(key)\n    return obj.cache[key]\n',
         "container_mutated": 'def f(cache, key, default):\n    if cache.get(key, default) is default:\n        raise KeyError(key)\n    cache.clear()\n    return cache[key]\n',
         "key_reassigned": 'def f(cache, key, default, other):\n    if cache.get(key, default) is default:\n        raise KeyError(key)\n    key = other\n    return cache[key]\n',
+        "fresh_object_identity": 'def f(cache, key):\n    if cache.get(key, object()) is object():\n        raise KeyError(key)\n    return cache[key]\n',
+        "fresh_call_identity": 'def f(cache, key, make_default):\n    if cache.get(key, make_default()) is make_default():\n        raise KeyError(key)\n    return cache[key]\n',
     }
     for name, source in cases.items():
         issues = [issue for issue in _detect_python_safety_issues(source) if "can index" in issue.message]

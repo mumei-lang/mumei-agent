@@ -7211,9 +7211,19 @@ def _python_direct_get_default_exit_pair(test: ast.AST) -> tuple[str, str] | Non
             other_text = ast.unparse(sides[1 - index])
         except ValueError:
             continue
-        if other_text == default_text and (
-            isinstance(test.ops[0], ast.Is) or isinstance(default_node, ast.Constant)
+        if other_text != default_text:
+            continue
+        if isinstance(test.ops[0], ast.Eq) and isinstance(default_node, ast.Constant):
+            return container, key
+        if (
+            isinstance(test.ops[0], ast.Is)
+            and isinstance(default_node, ast.Name)
+            and isinstance(sides[1 - index], ast.Name)
+            and sides[1 - index].id == default_node.id
         ):
+            # Identity is meaningful only when both sides evaluate the same
+            # simple name. Re-evaluating a constructor/call such as object()
+            # creates a distinct object, so textual equality would be unsound.
             return container, key
     return None
 
