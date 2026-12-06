@@ -7636,6 +7636,38 @@ def _python_receiver_state_pairs(
                             remove_receiver(receiver)
                         else:
                             facts.pop((receiver, key), None)
+    def return_expression_has_receiver_effect() -> bool:
+        for node in ast.walk(ret.value):
+            if not isinstance(node, ast.Call):
+                continue
+            if (
+                isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and canonical_receiver(node.func.value.id) in known_receivers
+                and node.func.attr in {"setdefault", "pop", "popitem", "clear"}
+            ):
+                return True
+            for exposed_node in ast.walk(node):
+                if not isinstance(exposed_node, ast.Name):
+                    continue
+                receiver = canonical_receiver(exposed_node.id)
+                if receiver not in known_receivers:
+                    continue
+                parent = parents.get(exposed_node)
+                if isinstance(parent, ast.Subscript) and parent.value is exposed_node:
+                    continue
+                if (
+                    isinstance(parent, ast.Attribute)
+                    and parent.value is exposed_node
+                    and parents.get(parent) is node
+                ):
+                    continue
+                return True
+        return False
+
+    if return_expression_has_receiver_effect():
+        return {}
+
     expanded_facts = dict(facts)
     for alias, receiver in alias_targets.items():
         for pair, line in facts.items():

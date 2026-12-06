@@ -13718,6 +13718,8 @@ def test_python_mapping_receiver_state_alias_negative_controls_remain_defects() 
         "receiver_self_capture": "def f(cache: dict, key, slot):\n    cache[key] = 1\n    cache[slot] = cache\n    return cache[key]\n",
         "same_line_alias_escape": "def f(cache: dict, key):\n    cache[key] = 1\n    other = cache; box = [other]\n    return cache[key]\n",
         "nested_function_receiver_capture": "def f(cache: dict, key):\n    def inner():\n        cache.clear()\n    cache[key] = 1\n    inner()\n    return cache[key]\n",
+        "return_expression_clears_before_lookup": "def f(cache: dict, key):\n    other = cache\n    other[key] = 1\n    return other.clear(), cache[key]\n",
+        "return_expression_exposes_receiver": "def f(cache: dict, key):\n    cache[key] = 1\n    return publish(cache), cache[key]\n",
     }
     for name, source in cases.items():
         issues = [issue for issue in _detect_python_safety_issues(source) if "can index" in issue.message]
