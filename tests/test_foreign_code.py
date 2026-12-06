@@ -14858,3 +14858,8 @@ def test_typescript_callback_parameter_does_not_shadow_outer_hash_import() -> No
     issues = [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message]
     assert len(issues) == 1
     assert "SHA1" in issues[0].message
+
+
+def test_typescript_local_create_hash_function_shadows_import() -> None:
+    source = 'import { createHash } from "node:crypto";\nfunction outer() {\n  function createHash(input: string) { return input; }\n  return createHash("md5");\n}\n'
+    assert [i for i in _detect_safety_issues(source, "typescript") if "weak cryptographic hash" in i.message] == []

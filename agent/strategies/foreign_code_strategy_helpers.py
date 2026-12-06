@@ -3756,7 +3756,7 @@ def _typescript_weak_hash_issues_tree_sitter(source: str) -> list[ForeignSafetyI
     def nearest_lexical_scope(node):
         current = node
         while current is not None:
-            if current.type in {"statement_block", "program", "arrow_function", "function", "function_declaration", "function_expression", "method_definition"}:
+            if current.type in {"statement_block", "program", "arrow_function", "function", "function_declaration", "function_expression", "generator_function", "generator_function_declaration", "method_definition"}:
                 return current
             current = current.parent
         return tree.root_node
@@ -3809,7 +3809,7 @@ def _typescript_weak_hash_issues_tree_sitter(source: str) -> list[ForeignSafetyI
         for declaration in declarations:
             if declaration.end_byte > node.start_byte:
                 continue
-            declaration_scope = nearest_lexical_scope(declaration)
+            declaration_scope = nearest_lexical_scope(declaration.parent or declaration)
             if declaration_scope == call_scope or scope_is_ancestor(declaration_scope, call_scope):
                 shadowed = True
                 break
