@@ -16366,3 +16366,45 @@ def test_go_error_log_text_does_not_invalidate_open_guard() -> None:
         "}\n"
     )
     assert [issue for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == []
+
+
+def test_go_shadowed_if_initializer_close_does_not_suppress_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif file := openOther(); file.Close() != nil { report() }\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == ["readFiles"]
+
+
+def test_go_func_literal_condition_close_does_not_suppress_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif func() error { if skip() { return nil }; return file.Close() }() != nil { report() }\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == ["readFiles"]
+
+
+def test_go_error_index_write_does_not_invalidate_open_guard() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { pathsByError[err] = path; continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == []

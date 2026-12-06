@@ -2409,6 +2409,14 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                         current = parent
                     return current is not None and same_node(current, condition)
 
+                def inside_func_literal_within(node, boundary) -> bool:
+                    current = node.parent
+                    while current is not None and not same_node(current, boundary):
+                        if current.type == "func_literal":
+                            return True
+                        current = current.parent
+                    return False
+
                 def statement_guarantees_close(statement, close_pattern) -> bool:
                     if statement.type == "expression_statement":
                         return close_pattern.fullmatch(_node_text(source_bytes, statement).strip()) is not None
@@ -2420,10 +2428,15 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                         node.type == "call_expression"
                         and close_pattern.fullmatch(_node_text(source_bytes, node).strip()) is not None
                         and (
-                            (initializer is not None and contains_node(initializer, node))
+                            (
+                                initializer is not None
+                                and contains_node(initializer, node)
+                                and not inside_func_literal_within(node, initializer)
+                            )
                             or (
                                 condition is not None
                                 and contains_node(condition, node)
+                                and not inside_func_literal_within(node, condition)
                                 and condition_call_is_guaranteed(node, condition)
                             )
                         )
@@ -2439,28 +2452,37 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                         _node_text(source_bytes, condition).strip(),
                     ) is not None
 
-                def assigns_error(statement) -> bool:
-                    def left_side_binds_error(node) -> bool:
+                def assigns_identifier(statement, identifier) -> bool:
+                    def left_side_binds_identifier(node) -> bool:
                         left = node.child_by_field_name("left")
                         return left is not None and any(
-                            child.type == "identifier" and _node_text(source_bytes, child) == "err"
-                            for child in _tree_nodes(left)
+                            child.type == "identifier" and _node_text(source_bytes, child) == identifier
+                            for child in left.named_children
                         )
 
                     return any(
                         node.type in {"assignment_statement", "short_var_declaration"}
-                        and left_side_binds_error(node)
+                        and left_side_binds_identifier(node)
                         for node in _tree_nodes(statement)
                     )
+
+                def assigns_error(statement) -> bool:
+                    return assigns_identifier(statement, "err")
 
                 def scan_close_in_statement_list(statement_list, declaration, close_pattern) -> bool:
                     transfer_seen = False
                     error_reassigned = False
+                    resource_reassigned = False
                     for statement in statement_list.named_children:
                         if same_node(statement, declaration) or statement.end_byte <= declaration.start_byte:
                             continue
                         error_reassigned = error_reassigned or assigns_error(statement)
-                        if statement_guarantees_close(statement, close_pattern) and not transfer_seen:
+                        resource_reassigned = resource_reassigned or assigns_identifier(statement, name)
+                        if (
+                            statement_guarantees_close(statement, close_pattern)
+                            and not transfer_seen
+                            and not resource_reassigned
+                        ):
                             return True
                         valid_open_guard = failed_open_guard(statement) and not error_reassigned
                         transfer_seen = transfer_seen or (
