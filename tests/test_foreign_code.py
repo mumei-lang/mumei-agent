@@ -13763,3 +13763,51 @@ def test_python_mapping_receiver_state_write_after_control_flow_boundary_is_fres
     issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
     assert len(issues) == 1
     assert issues[0].handled_pattern == "python_mapping_receiver_state"
+
+
+def test_python_direct_get_default_identity_exit_guard_suppresses_index_finding() -> None:
+    source = (
+        "def f(cache, key, default):\n"
+        "    if cache.get(key, default) is default:\n"
+        "        raise KeyError(key)\n"
+        "    return cache[key]\n"
+    )
+    assert not [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+
+
+def test_python_direct_get_default_constant_equality_exit_guard_suppresses() -> None:
+    source = (
+        "def f(cache, key):\n"
+        "    if cache.get(key, None) == None:\n"
+        "        return None\n"
+        "    return cache[key]\n"
+    )
+    assert not [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+
+
+def test_python_direct_get_default_keyword_exit_guard_suppresses() -> None:
+    source = (
+        "def f(cache, key, default):\n"
+        "    if cache.get(key, default=default) is default:\n"
+        "        raise KeyError(key)\n"
+        "    return cache[key]\n"
+    )
+    assert not [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+
+
+def test_python_direct_get_default_negative_controls_remain_visible() -> None:
+    cases = {
+        "wrong_default": 'def f(cache, key, default, other):\n    if cache.get(key, default) is other:\n        raise KeyError(key)\n    return cache[key]\n',
+        "wrong_key": 'def f(cache, key, other, default):\n    if cache.get(key, default) is default:\n        raise KeyError(key)\n    return cache[other]\n',
+        "wrong_container": 'def f(cache, other, key, default):\n    if cache.get(key, default) is default:\n        raise KeyError(key)\n    return other[key]\n',
+        "inequality_exit": 'def f(cache, key, default):\n    if cache.get(key, default) is not default:\n        raise KeyError(key)\n    return cache[key]\n',
+        "no_default": 'def f(cache, key, default):\n    if cache.get(key) is default:\n        raise KeyError(key)\n    return cache[key]\n',
+        "variable_equality": 'def f(cache, key, default):\n    if cache.get(key, default) == default:\n        raise KeyError(key)\n    return cache[key]\n',
+        "else_clause": 'def f(cache, key, default):\n    if cache.get(key, default) is default:\n        raise KeyError(key)\n    else:\n        pass\n    return cache[key]\n',
+        "attribute_container": 'def f(obj, key, default):\n    if obj.cache.get(key, default) is default:\n        raise KeyError(key)\n    return obj.cache[key]\n',
+        "container_mutated": 'def f(cache, key, default):\n    if cache.get(key, default) is default:\n        raise KeyError(key)\n    cache.clear()\n    return cache[key]\n',
+        "key_reassigned": 'def f(cache, key, default, other):\n    if cache.get(key, default) is default:\n        raise KeyError(key)\n    key = other\n    return cache[key]\n',
+    }
+    for name, source in cases.items():
+        issues = [issue for issue in _detect_python_safety_issues(source) if "can index" in issue.message]
+        assert issues, name
