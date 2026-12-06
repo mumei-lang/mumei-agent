@@ -67,6 +67,15 @@ _SOLIDITY_LOCAL_DECLARATION_PATTERN = re.compile(
     re.DOTALL,
 )
 _SOLIDITY_ACCESS_MODIFIER_PATTERN = re.compile(r"\bonly[A-Z]\w*|\bauth\b")
+_SOLIDITY_TX_ORIGIN_GUARD_PATTERNS = (
+    re.compile(r"require\s*\(\s*tx\.origin\s*=="),
+    re.compile(r"require\s*\(\s*(?:_?owner|owner\(\))\s*==\s*tx\.origin"),
+    re.compile(
+        r"if\s*\(\s*(?:tx\.origin\s*!=|(?:_?owner|owner\(\))\s*!=\s*tx\.origin)"
+        r"[^)]*\)\s*(?:revert\b|\{\s*revert\b)",
+        re.DOTALL,
+    ),
+)
 _SOLIDITY_ACCESS_GUARD_PATTERNS = (
     re.compile(r"require\s*\(\s*msg\.sender\s*=="),
     re.compile(r"require\s*\(\s*(?:_?owner|owner\(\))"),
@@ -13737,8 +13746,26 @@ def _detect_solidity_contract_issues(
             maybe_cei_issue = _solidity_cei_issue(name, attrs, body)
             if maybe_cei_issue is not None:
                 issues.append(maybe_cei_issue)
+            has_tx_origin_guard = _solidity_function_has_tx_origin_guard(
+                _strip_go_rust_literals_and_comments(body)
+            )
             if (
                 _solidity_function_is_externally_callable(attrs)
+                and has_tx_origin_guard
+            ):
+                issues.append(
+                    ForeignSafetyIssue(
+                        function_name=name,
+                        message=(
+                            f"Solidity function `{name}` authorizes with `tx.origin`; "
+                            "use `msg.sender` because `tx.origin` authentication is exploitable through intermediary contracts"
+                        ),
+                        confidence="medium",
+                    )
+                )
+            if (
+                _solidity_function_is_externally_callable(attrs)
+                and not has_tx_origin_guard
                 and not _solidity_function_has_access_guard(attrs, body)
                 and not _solidity_function_is_caller_scoped(body)
                 and not _solidity_function_is_protocol_settlement(params, body)
@@ -13770,6 +13797,10 @@ def _solidity_function_has_external_call(body: str) -> bool:
 
 def _solidity_function_has_storage_write(body: str) -> bool:
     return _solidity_first_storage_write(body) is not None
+
+def _solidity_function_has_tx_origin_guard(body: str) -> bool:
+    return any(pattern.search(body) for pattern in _SOLIDITY_TX_ORIGIN_GUARD_PATTERNS)
+
 
 def _solidity_function_has_access_guard(attrs: str, body: str) -> bool:
     if _SOLIDITY_ACCESS_MODIFIER_PATTERN.search(attrs):
