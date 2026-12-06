@@ -9,6 +9,15 @@
       "sha256": "f2f3f012ecbfa06512d93089a25f452a11040b598e010c8b48ea8f2d75593b81",
       "source_directory": "adoption-remeasure-controlled"
     },
+    "error-swallow-remeasurement.tar.gz": {
+      "bytes": 705382,
+      "internal_manifest": "remeasure18/artifact-hashes.json",
+      "internal_manifest_bytes": 7345,
+      "internal_manifest_sha256": "1966037cbd60c7ada08d70745a602e1e4ad8380b6c1c6027db2d083bc0537c3f",
+      "report": "docs/analysis/2026-12-06-error-swallow-remeasurement.md",
+      "sha256": "e923c47857c43e799bf709d07ee30a73291d773b38c49d1a46452073890dba06",
+      "source_directory": "remeasure18"
+    },
     "exception-join-remeasurement.tar.gz": {
       "bytes": 706626,
       "internal_manifest": "remeasure12/artifact-hashes.json",
