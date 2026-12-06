@@ -37,7 +37,7 @@ By default Layer B checks each extracted contract against a `trusted` atom with 
 | --- | --- |
 | `spec_health_issues` | Spec-only contradictions, overconstraints, vacuity, or ambiguity in extracted/provided specs; these do not require existing-code execution to be meaningful. |
 | `verification_violations` | Existing-code bugs or unsafe paths found before `.mm` migration by checking inferred/extracted contracts against the source. |
-| `verification_status` | Machine-readable code-safety verdict for the audited source: `verified`, `refuted`, or `unverifiable`. |
+| `verification_status` | Machine-readable code-safety verdict for the audited source: `verified`, `refuted`, `unverifiable`, or `no_runtime_atoms`. `no_runtime_atoms` means the module exposes no runtime function implementations to atomize; it is absence of verification input, never successful verification coverage. |
 | `cross_validation_gaps` | Spec↔code mismatches: missing constraints, stronger/weaker behavior, or cross-spec drift that still needs migration or review. |
 | `next_steps` | The human-review entrypoint: prioritized actions and commands reviewers should run before accepting migration or healing evidence. |
 | `migration_hints` | `.mm` skeleton advice produced by `migrate-suggest` / `--auto-migrate` for functions attached to violations or gaps. |

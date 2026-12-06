@@ -1178,8 +1178,15 @@ def _aggregate_directory_next_steps(result: AuditDirectoryResult) -> list[dict]:
     return _generate_directory_next_steps(result)
 
 # Worst-of ordering for aggregating per-file verdicts: a single refuted file
-# makes the directory refuted; unverifiable dominates verified.
-_VERDICT_SEVERITY = {"verified": 0, "unverifiable": 1, "refuted": 2}
+# makes the directory refuted; unverifiable dominates no-runtime-input and
+# verified states. ``no_runtime_atoms`` is not evidence of verification, so it
+# must dominate ``verified`` while remaining distinct from extraction failure.
+_VERDICT_SEVERITY = {
+    "verified": 0,
+    "no_runtime_atoms": 1,
+    "unverifiable": 2,
+    "refuted": 3,
+}
 
 def _aggregate_directory_verification_status(
     result: AuditDirectoryResult,
