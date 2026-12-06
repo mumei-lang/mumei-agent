@@ -1,11 +1,12 @@
 """Contract tests for audit finding metadata and file-level triage."""
 from __future__ import annotations
 
+import json
 from dataclasses import asdict
 from pathlib import Path
 
 from agent.audit_models import AuditDirectoryResult, AuditResult
-from agent.audit_reporting import _aggregate_directory_fixed_keys, _finalize_audit_result
+from agent.audit_reporting import _aggregate_directory_fixed_keys, _finalize_audit_result, _format_result
 
 
 def _result(**overrides):
@@ -599,6 +600,89 @@ def test_human_report_includes_evidence_tier_summary() -> None:
     assert "unsupported_extraction=1" in result.report
 
 
+def test_mutation_survivors_are_captured_as_structured_evidence() -> None:
+    message = (
+        "vacuous or near-vacuous specification: Verification Error: Specification is vacuous: "
+        "surviving mutants [constant:0->1@0, constant:50->1@3]; tested 4, killed 1, unanalyzable 2."
+    )
+    result = _finalize(
+        verification_status="unverifiable",
+        spec_health_issues=[message],
+    )
+
+    assert result.mutation_evidence is not None
+    assert len(result.mutation_evidence) == 1
+    evidence = result.mutation_evidence[0]
+    assert evidence["schema"] == "mumei-agent.mutation-evidence/v0"
+    assert evidence["source_message"] == message
+    assert evidence["mutants_tested"] == 4
+    assert evidence["mutants_killed"] == 1
+    assert evidence["mutants_unanalyzable"] == 2
+    assert evidence["surviving_mutants"] == [
+        {"token": "constant:0->1@0", "operator": "constant", "before": "0", "after": "1", "site": 0},
+        {"token": "constant:50->1@3", "operator": "constant", "before": "50", "after": "1", "site": 3},
+    ]
+    assert evidence["unparsed_survivor_tokens"] == []
+    assert "never proof" in evidence["interpretation_ceiling"]
+
+    candidate = [
+        row for row in result.findings
+        if row["evidence_tier"] == "spec_refinement_candidate"
+    ][0]
+    assert candidate["mutation_evidence"] == evidence
+    assert "structured mutation evidence" not in candidate["message"]
+
+
+def test_mutation_evidence_absent_key_is_omitted_from_json_projection() -> None:
+    result = _finalize(verification_status="unverifiable")
+    assert result.mutation_evidence is None
+    assert "mutation_evidence" in asdict(result)
+    assert "mutation_evidence" not in json.loads(_format_result(result, "json"))
+
+
+def test_mutation_evidence_handles_none_empty_and_unparsed_tokens() -> None:
+    messages = [
+        "surviving mutants [none]; tested 3, killed 3, unanalyzable 0",
+        "surviving mutants [operator-without-shape]; tested 2, killed 0, unanalyzable 1",
+    ]
+    result = _finalize(
+        verification_status="unverifiable",
+        spec_health_issues=messages,
+    )
+
+    assert result.mutation_evidence is not None
+    assert result.mutation_evidence[0]["surviving_mutants"] == []
+    assert result.mutation_evidence[0]["unparsed_survivor_tokens"] == []
+    assert result.mutation_evidence[1]["surviving_mutants"] == []
+    assert result.mutation_evidence[1]["unparsed_survivor_tokens"] == ["operator-without-shape"]
+
+
+def test_unparseable_vacuity_text_does_not_create_mutation_evidence() -> None:
+    result = _finalize(
+        verification_status="unverifiable",
+        spec_health_issues=["vacuity: postcondition mutation survived"],
+    )
+
+    assert result.mutation_evidence is None
+    assert any(
+        row["evidence_tier"] == "spec_refinement_candidate"
+        for row in result.findings
+    )
+
+
+def test_mutation_evidence_never_erases_original_spec_health_finding() -> None:
+    message = "surviving mutants [constant:0->1@0]; tested 1, killed 0, unanalyzable 0"
+    result = _finalize(
+        verification_status="unverifiable",
+        spec_health_issues=[message],
+    )
+
+    assert message in result.spec_health_issues
+    spec_rows = [row for row in result.findings if row["category"] == "spec" and row["message"] == message]
+    assert len(spec_rows) == 1
+    assert result.finding_counts["spec"] == 1
+
+
 def test_vacuity_signal_emits_spec_refinement_candidate_row() -> None:
     result = _finalize(
         verification_status="unverifiable",
@@ -651,3 +735,66 @@ def test_non_vacuity_spec_issue_does_not_emit_refinement_candidate() -> None:
         row for row in result.findings
         if row["evidence_tier"] == "spec_refinement_candidate"
     ]
+
+
+def test_mutation_structured_field_does_not_change_candidate_fingerprint() -> None:
+    message = "surviving mutants [constant:0->1@0]; tested 1, killed 0, unanalyzable 0"
+    with_mutation = _finalize(
+        verification_status="unverifiable",
+        spec_health_issues=[message],
+    )
+    baseline = _finalize(
+        verification_status="unverifiable",
+        spec_health_issues=["vacuity: postcondition mutation survived"],
+    )
+    row = next(row for row in with_mutation.findings if row["evidence_tier"] == "spec_refinement_candidate")
+    baseline_row = next(row for row in baseline.findings if row["evidence_tier"] == "spec_refinement_candidate")
+    assert "mutation_evidence" in row
+    assert "mutation_evidence" not in baseline_row
+    assert row["fingerprint"] != baseline_row["fingerprint"]  # different source text, control sanity
+
+
+def test_mutation_candidate_row_passes_tier_validation_with_structured_payload() -> None:
+    from agent.audit_tier_validation import validate_finding_row
+
+    result = _finalize(
+        verification_status="unverifiable",
+        spec_health_issues=["surviving mutants [constant:0->1@0]; tested 1, killed 0, unanalyzable 0"],
+    )
+    row = next(row for row in result.findings if row["evidence_tier"] == "spec_refinement_candidate")
+    assert validate_finding_row(row) == []
+
+
+def test_mutation_negative_values_and_multiple_sites_parse_without_inventing_semantics() -> None:
+    result = _finalize(
+        verification_status="unverifiable",
+        spec_health_issues=[
+            "surviving mutants [constant:-1->0@2, comparison:>=->>@4]; tested 5, killed 2, unanalyzable 1"
+        ],
+    )
+
+    assert result.mutation_evidence is not None
+    assert result.mutation_evidence[0]["surviving_mutants"][0] == {
+        "token": "constant:-1->0@2",
+        "operator": "constant",
+        "before": "-1",
+        "after": "0",
+        "site": 2,
+    }
+    assert result.mutation_evidence[0]["surviving_mutants"][1]["operator"] == "comparison"
+    assert result.mutation_evidence[0]["surviving_mutants"][1]["before"] == ">="
+
+
+def test_multiple_mutation_messages_keep_independent_count_entries() -> None:
+    result = _finalize(
+        verification_status="unverifiable",
+        spec_health_issues=[
+            "surviving mutants [constant:0->1@0]; tested 1, killed 0, unanalyzable 0",
+            "surviving mutants [constant:2->3@1]; tested 2, killed 1, unanalyzable 1",
+        ],
+    )
+
+    assert result.mutation_evidence is not None
+    assert len(result.mutation_evidence) == 2
+    assert [entry["mutants_tested"] for entry in result.mutation_evidence] == [1, 2]
+    assert [entry["mutants_killed"] for entry in result.mutation_evidence] == [0, 1]

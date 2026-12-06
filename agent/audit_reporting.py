@@ -12,6 +12,7 @@ from typing import Collection, Literal, Mapping, Sequence
 
 from agent.audit_findings import (
     build_directory_findings,
+    capture_mutation_evidence,
     build_directory_triage,
     build_file_findings,
     build_file_triage,
@@ -952,6 +953,8 @@ def _format_result(result: AuditResult | AuditDirectoryResult, output_format: st
         # at all, keeping existing audit output byte-compatible.
         if payload.get("specification_quality") is None:
             payload.pop("specification_quality", None)
+        if payload.get("mutation_evidence") is None:
+            payload.pop("mutation_evidence", None)
         if payload.get("extraction_status") is None:
             payload.pop("extraction_status", None)
         if payload.get("extraction_summary") is None:
@@ -1030,6 +1033,7 @@ def _finalize_audit_result(
         result.cross_validation_gaps,
         result.errors,
     )
+    result.mutation_evidence = capture_mutation_evidence(result.spec_health_issues)
     result.findings = build_file_findings(result)
     result.triage = build_file_triage(result)
     result.finding_summary = build_finding_summary(
