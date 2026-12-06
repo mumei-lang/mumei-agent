@@ -8616,7 +8616,7 @@ def test_python_floor_division_requires_nonzero_contract() -> None:
     )
     flagged = [i for i in _detect_python_safety_issues(unguarded) if "divide" in i.message]
     assert len(flagged) == 1
-    assert "non-zero contract" in flagged[0].message
+    assert "enforced non-zero precondition" in flagged[0].message
     assert "days=0" in flagged[0].message
 
     safe_shapes = (

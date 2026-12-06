@@ -6437,7 +6437,7 @@ def _embedded_counterexample_result(**overrides):
         "function_name": "f",
         "counterexample": {"y": 0},
         "errors": [
-            "Python function `f` can divide by `y` without a non-zero contract (Z3 counterexample: y=0)"
+            "Python function `f` can divide by `y` without an enforced non-zero precondition (Z3 counterexample: y=0)"
         ],
         "verification": {"success": True, "report": {"status": "verified"}},
     }
@@ -6449,7 +6449,7 @@ def test_verification_issue_strings_suppresses_exact_embedded_counterexample() -
     issues = _verification_issue_strings(_embedded_counterexample_result())
 
     assert issues == [
-        "Python function `f` can divide by `y` without a non-zero contract (Z3 counterexample: y=0)"
+        "Python function `f` can divide by `y` without an enforced non-zero precondition (Z3 counterexample: y=0)"
     ]
 
 
@@ -6470,7 +6470,7 @@ def test_verification_issue_strings_suppresses_exact_embedded_counterexample() -
         ({"function_name": ""}, "unknown function remains"),
         ({"errors": ["body-port: f: status=refuted counterexample {'y': 0}"]}, "body-port row remains"),
         ({"errors": ["native-replay: f: status=refuted counterexample {'y': 0}"]}, "native replay row remains"),
-        ({"counterexample": {"y": 0}, "errors": ["Python function `f` can divide by `y` without a non-zero contract"]}, "partial detailed row remains"),
+        ({"counterexample": {"y": 0}, "errors": ["Python function `f` can divide by `y` without an enforced non-zero precondition"]}, "partial detailed row remains"),
         ({"function_name": 0}, "malformed function name remains"),
     ],
 )

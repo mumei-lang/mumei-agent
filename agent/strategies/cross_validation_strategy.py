@@ -1230,8 +1230,13 @@ class CrossValidator:
                     # The requires literal itself is not echoed: spec text may
                     # contain sensitive values and diagnostics are forwarded to
                     # MCP clients.
+                    precondition_kind = (
+                        "non-zero "
+                        if re.fullmatch(r"\s*\w+\s*!=\s*0\s*;?\s*", atom["requires"])
+                        else ""
+                    )
                     report.details.append(
-                        f"spec precondition assumed, not enforced, by `{method_name or impl_name}`"
+                        f"spec {precondition_kind}precondition assumed, not enforced, by `{method_name or impl_name}`"
                     )
                     continue
                 if body and has_complex_contract and len(body.strip()) < len(atom["requires"]):

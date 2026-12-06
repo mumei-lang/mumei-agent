@@ -409,6 +409,19 @@ class TestValidateSpecVsImpl:
         assert report.spec_stronger_than_impl == ["call_"]
         assert report.details == ["spec precondition assumed, not enforced, by `Service.call`"]
 
+
+    def test_python_nonzero_precondition_gap_names_zero_shape(self):
+        spec_path = self._write_spec("divide", "divisor != 0")
+        impl_path = Path(self.tmpdir) / "divide.py"
+        impl_path.write_text(
+            "def divide(total: int, divisor: int) -> int:\n"
+            "    return total // divisor\n"
+        )
+        report = self.validator.validate_spec_vs_impl(
+            spec_path=str(spec_path), impl_path=str(impl_path), language="python"
+        )
+        assert report.details == ["spec non-zero precondition assumed, not enforced, by `divide`"]
+
     def test_python_module_guard_analysis_with_callable_default(self):
         spec_path = self._write_spec("withdraw", "amount <= balance")
         impl_path = Path(self.tmpdir) / "withdraw.py"

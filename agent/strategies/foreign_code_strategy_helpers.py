@@ -4890,7 +4890,7 @@ def _rust_collection_len_division_issues(
                             function_name=function_name,
                             message=(
                                 f"Rust function `{function_name}` can divide by `{divisor}` "
-                                f"without a non-zero contract (Z3 counterexample: {divisor}=0)"
+                                f"without an enforced non-zero precondition (Z3 counterexample: {divisor}=0)"
                             ),
                             required_contracts=(f"{divisor} != 0",),
                             counterexample={divisor: 0},
@@ -10877,7 +10877,7 @@ def _division_safety_issue(
         function_name=function_name,
         message=(
             f"{label} function `{function_name}` can divide by `{divisor}` "
-            f"without a non-zero contract (Z3 counterexample: {divisor}=0)"
+            f"without an enforced non-zero precondition (Z3 counterexample: {divisor}=0)"
         ),
         required_contracts=(f"{divisor} != 0",),
         counterexample={divisor: 0},
