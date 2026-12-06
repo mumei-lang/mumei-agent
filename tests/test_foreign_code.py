@@ -14,6 +14,7 @@ from agent.strategies.foreign_code_strategy import (
     build_parser,
     to_mumei_atom,
 )
+from agent.adoption_edge_patterns import scan_python_source
 from agent.strategies.foreign_code_strategy_helpers import (
     _detect_python_safety_issues,
     _detect_safety_issues,
@@ -13383,7 +13384,7 @@ def test_python_int_index_subscript_keeps_integer_bounds() -> None:
         "def lookup(values, index: int):\n"
         "    return values[index]\n"
     )
-    assert atoms[0].requires == "index >= 0 && index < len_values"
+    assert atoms[0].requires == "index >= -len_values && index < len_values"
 
 
 def test_python_unannotated_index_subscript_keeps_integer_bounds_for_recall() -> None:
@@ -13393,4 +13394,78 @@ def test_python_unannotated_index_subscript_keeps_integer_bounds_for_recall() ->
         "def lookup(values, index):\n"
         "    return values[index]\n"
     )
-    assert atoms[0].requires == "index >= 0 && index < len_values"
+    assert atoms[0].requires == "index >= -len_values && index < len_values"
+
+
+def test_python_negative_bound_exit_guard_suppresses_index_finding() -> None:
+    source = (
+        "def f(items, i):\n"
+        "    if i < -len(items) or i >= len(items):\n"
+        "        raise IndexError()\n"
+        "    return items[i]\n"
+    )
+    assert not [issue for issue in _detect_python_safety_issues(source) if "items[i]" in issue.message]
+
+
+def test_python_negative_bound_guard_wrong_container_still_flags() -> None:
+    source = (
+        "def f(items, other, i):\n"
+        "    if i < -len(other) or i >= len(other):\n"
+        "        raise IndexError()\n"
+        "    return items[i]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "items[i]" in issue.message]
+    assert len(issues) == 1
+
+
+def test_python_negative_index_empty_container_shape_remains_defect_review() -> None:
+    source = "def f(items, i):\n    return items[i]\n"
+    issues = [issue for issue in _detect_python_safety_issues(source) if "items[i]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].counterexample["len_items"] == 0
+    assert issues[0].required_contracts == ("i >= -len_items", "i < len_items")
+    assert issues[0].handled_pattern is None
+
+
+def test_python_negative_index_contract_extraction_uses_python_lower_bound() -> None:
+    from agent.cross_validation_foreign import _safety_requires_for_expression
+
+    assert _safety_requires_for_expression("items[i]", "python") == (
+        "i >= -len_items && i < len_items"
+    )
+    assert _safety_requires_for_expression("items[i]", "go") == (
+        "i >= 0 && i < len_items"
+    )
+
+
+def test_python_sequence_protocol_context_row_is_additive_not_suppression() -> None:
+    source = (
+        "class C:\n"
+        "    def __getitem__(self, i):\n"
+        "        return self.items[i]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "self.items" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern is None
+
+    rows = scan_python_source(source)
+    context = [row for row in rows if row["pattern"] == "python_sequence_protocol_index_error_intent"]
+    assert len(context) == 1
+    assert "not suppressed" in context[0]["detail"] or "suppresses no finding" in context[0]["never"]
+
+
+def test_python_explicit_index_error_context_row_without_getitem() -> None:
+    source = (
+        "def f(items, i):\n"
+        "    if i >= len(items):\n"
+        "        raise IndexError()\n"
+        "    return items[i]\n"
+    )
+    rows = scan_python_source(source)
+    assert any(row["pattern"] == "python_sequence_protocol_index_error_intent" for row in rows)
+
+
+def test_python_non_sequence_lookup_has_no_api_intent_context_row() -> None:
+    source = "def f(items, i):\n    return items[i]\n"
+    rows = scan_python_source(source)
+    assert not any(row["pattern"] == "python_sequence_protocol_index_error_intent" for row in rows)
