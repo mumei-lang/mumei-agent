@@ -14076,3 +14076,30 @@ def test_python_mapping_receiver_state_key_augassign_invalidates_key_fact() -> N
     issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
     assert len(issues) == 1
     assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_alias_inplace_update_keeps_alias() -> None:
+    source = (
+        "def f(key):\n"
+        "    fresh = {}\n"
+        "    other = fresh\n"
+        "    fresh[key] = 1\n"
+        "    other |= {'x': 2}\n"
+        "    other.clear()\n"
+        "    return fresh[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_lambda_default_walrus_rebinds_outer_key() -> None:
+    source = (
+        "def f(cache: dict, key):\n"
+        "    cache[key] = 1\n"
+        "    callback = lambda x=(key := 2): x\n"
+        "    return cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern != "python_mapping_receiver_state"

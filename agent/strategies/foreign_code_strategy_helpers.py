@@ -7446,7 +7446,14 @@ def _python_receiver_state_pairs(
             parent = parents.get(current)
             if parent is None:
                 return True
-            if isinstance(parent, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if isinstance(parent, ast.Lambda):
+                if current is not parent.args:
+                    return False
+                # Lambda argument defaults are evaluated in the defining
+                # scope when the lambda object is created.
+                current = parent
+                continue
+            if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 return False
             current = parent
         return True
@@ -7717,7 +7724,7 @@ def _python_receiver_state_pairs(
                 if (
                     isinstance(stmt, ast.AugAssign)
                     and isinstance(stmt.op, ast.BitOr)
-                    and name in known_receivers
+                    and canonical_receiver(name) in known_receivers
                 ):
                     # `dict |= other` updates the receiver in place and never
                     # removes keys, so it is neither a fresh rebinding nor
