@@ -46,6 +46,7 @@ from agent.audit_reporting import (
     _diagnostic_strings,
     _default_literal,
     _directory_file_label,
+    _directory_extraction_summary,
     _directory_result_to_markdown,
     _dedupe_strings,
     _dict_list,
@@ -421,6 +422,7 @@ class AuditPipeline:
                 source_file=source_label,
                 language=normalized_language,
                 spec_extracted=False,
+                extraction_status="failed",
                 verification_status="unverifiable",
                 errors=[f"Failed to read source file: {exc}"],
             )
@@ -446,6 +448,7 @@ class AuditPipeline:
                     "language must be one of: "
                     + ", ".join(SUPPORTED_AUDIT_LANGUAGES)
                 ],
+                extraction_status="failed",
                 trusted_atoms=trusted_atoms,
             )
             return _finalize_audit_result(result)
@@ -468,6 +471,7 @@ class AuditPipeline:
                 spec_extracted=False,
                 verification_status="unverifiable",
                 errors=errors,
+                extraction_status="failed",
                 skipped_rate_limited=_errors_indicate_rate_limit(extraction.errors),
                 trusted_atoms=trusted_atoms,
             )
@@ -791,6 +795,13 @@ class AuditPipeline:
                 self._llm_client is not None or bool(self.config.api_key)
             ),
             spec_extracted=True,
+            extraction_status=(
+                "partial"
+                if blocked_function_names
+                or malformed_extraction_issues
+                or spec_extraction_gaps
+                else "full"
+            ),
             verification_status=verification_status
             or _verification_status_from_foreign_result(None),
             function_verification=function_verification,
@@ -978,6 +989,7 @@ class AuditPipeline:
             )
             result.finding_counts = _finding_counts([], [], [], errors)
             _aggregate_directory_fixed_keys(result)
+            result.extraction_summary = _directory_extraction_summary(result)
             result.next_steps = _generate_directory_next_steps(result)
             result.summary = _build_directory_report(result)
             return result
@@ -1071,6 +1083,7 @@ class AuditPipeline:
                     source_file=str(code_path),
                     language=audit_language,
                     spec_extracted=False,
+                    extraction_status="failed",
                     errors=[f"audit failed: {exc}"],
                 )
                 file_result = _finalize_audit_result(file_result)
@@ -1098,6 +1111,7 @@ class AuditPipeline:
             summary_plans=summary_plans,
         )
         _aggregate_directory_fixed_keys(result)
+        result.extraction_summary = _directory_extraction_summary(result)
         result.next_steps = _generate_directory_next_steps(result)
         if unreadable_mm:
             # An unreadable .mm source leaves a silent hole in the

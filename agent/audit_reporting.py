@@ -952,6 +952,10 @@ def _format_result(result: AuditResult | AuditDirectoryResult, output_format: st
         # at all, keeping existing audit output byte-compatible.
         if payload.get("specification_quality") is None:
             payload.pop("specification_quality", None)
+        if payload.get("extraction_status") is None:
+            payload.pop("extraction_status", None)
+        if payload.get("extraction_summary") is None:
+            payload.pop("extraction_summary", None)
         return json.dumps(payload, ensure_ascii=False, indent=2)
     if output_format == "text":
         return _result_report(result)
@@ -1464,6 +1468,46 @@ def _aggregate_directory_verification_status(
             worst_rank = rank
             worst = status
     return worst
+
+def _directory_extraction_summary(result: AuditDirectoryResult) -> dict[str, object]:
+    """Machine-readable per-directory extraction completeness summary.
+
+    This is reporting metadata only. It does not relax the audit contract: any
+    per-file extraction failure remains an operational/extraction failure for
+    exit classification, and ``partial`` never means that the failed files were
+    audited successfully.
+    """
+    statuses = {
+        file_result.source_file: file_result.extraction_status
+        or ("failed" if not file_result.spec_extracted else "full")
+        for file_result in result.file_results
+    }
+    total = len(statuses)
+    full_files = sorted(path for path, status in statuses.items() if status == "full")
+    partial_files = sorted(path for path, status in statuses.items() if status == "partial")
+    failed_files = sorted(path for path, status in statuses.items() if status == "failed")
+    if total == 0 or len(failed_files) == total:
+        status = "failed"
+    elif failed_files or partial_files:
+        status = "partial"
+    else:
+        status = "full_success"
+    return {
+        "schema": "mumei-agent.extraction-summary/v0",
+        "status": status,
+        "total_files": total,
+        "full_count": len(full_files),
+        "partial_count": len(partial_files),
+        "failed_count": len(failed_files),
+        "full_files": full_files,
+        "partial_files": partial_files,
+        "failed_files": failed_files,
+        "boundary": (
+            "partial extraction reporting never relaxes the all-files audit contract and "
+            "never converts extraction failure into code evidence"
+        ),
+    }
+
 
 def _aggregate_directory_fixed_keys(result: AuditDirectoryResult) -> None:
     """Populate the fixed audit-contract keys on a directory result.
