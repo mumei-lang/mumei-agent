@@ -3518,6 +3518,17 @@ def _python_sql_injection_issues(source: str) -> list[ForeignSafetyIssue]:
     class SqlConstructionVisitor(ast.NodeVisitor):
         def __init__(self) -> None:
             self.state: dict[tuple[int, str], bool] = {}
+            self.abrupt_state: dict[tuple[int, str], bool] = {}
+
+        def merge_abrupt(self, state: dict[tuple[int, str], bool]) -> None:
+            for key, dynamic in state.items():
+                if dynamic:
+                    self.abrupt_state[key] = True
+
+        @staticmethod
+        def union_states(*states: dict[tuple[int, str], bool]) -> dict[tuple[int, str], bool]:
+            keys = set().union(*(state.keys() for state in states)) if states else set()
+            return {key: any(state.get(key, False) for state in states) for key in keys}
 
         def record_assignment(self, target: ast.AST, value: ast.AST) -> None:
             if not function_stack or not isinstance(target, ast.Name):
@@ -3549,6 +3560,18 @@ def _python_sql_injection_issues(source: str) -> list[ForeignSafetyIssue]:
             self.visit(node.target)
             self.visit(node.annotation)
 
+        def visit_Return(self, node: ast.Return) -> None:
+            if node.value is not None:
+                self.visit(node.value)
+            self.merge_abrupt(self.state)
+
+        def visit_Raise(self, node: ast.Raise) -> None:
+            if node.exc is not None:
+                self.visit(node.exc)
+            if node.cause is not None:
+                self.visit(node.cause)
+            self.merge_abrupt(self.state)
+
         def visit_If(self, node: ast.If) -> None:
             self.visit(node.test)
             before = dict(self.state)
@@ -3562,6 +3585,10 @@ def _python_sql_injection_issues(source: str) -> list[ForeignSafetyIssue]:
             else_state = dict(self.state)
             body_exits = block_definitely_exits(node.body)
             else_exits = block_definitely_exits(node.orelse)
+            if body_exits:
+                self.merge_abrupt(body_state)
+            if else_exits:
+                self.merge_abrupt(else_state)
             if body_exits and not else_exits:
                 self.state = else_state
             elif else_exits and not body_exits:
@@ -3573,6 +3600,36 @@ def _python_sql_injection_issues(source: str) -> list[ForeignSafetyIssue]:
                 }
             else:
                 self.state = dict(before)
+
+
+        def visit_Try(self, node: ast.Try) -> None:
+            for statement in node.body:
+                self.visit(statement)
+            normal_after_body = dict(self.state)
+            abrupt_after_body = dict(self.abrupt_state)
+
+            handler_states: list[dict[tuple[int, str], bool]] = []
+            for handler in node.handlers:
+                if handler.type is not None:
+                    self.visit(handler.type)
+                self.state = self.union_states(normal_after_body, abrupt_after_body)
+                for statement in handler.body:
+                    self.visit(statement)
+                handler_states.append(dict(self.state))
+
+            self.state = dict(normal_after_body)
+            for statement in node.orelse:
+                self.visit(statement)
+            normal_complete = dict(self.state)
+
+            if node.finalbody:
+                self.state = self.union_states(normal_complete, *handler_states, self.abrupt_state)
+                for statement in node.finalbody:
+                    self.visit(statement)
+            elif handler_states:
+                self.state = self.union_states(normal_complete, *handler_states)
+            else:
+                self.state = normal_complete
 
         def visit_Call(self, node: ast.Call) -> None:
             if (

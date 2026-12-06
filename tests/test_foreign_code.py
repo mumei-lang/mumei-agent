@@ -14790,3 +14790,31 @@ def test_python_nonreturning_dynamic_branch_still_reaches_later_execute() -> Non
         "    conn.execute(query)\n"
     )
     assert [i.function_name for i in _sql_injection_issues(source)] == ["f"]
+
+
+def test_python_returning_dynamic_branch_reaches_finally_execute() -> None:
+    source = (
+        "def load(conn, user, cond):\n"
+        "    query = 'SELECT * FROM users WHERE name = ?'\n"
+        "    try:\n"
+        "        if cond:\n"
+        "            query = 'SELECT * FROM users WHERE name = %s' % user\n"
+        "            return\n"
+        "    finally:\n"
+        "        conn.execute(query)\n"
+    )
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["load"]
+
+
+def test_python_raising_dynamic_branch_reaches_except_execute() -> None:
+    source = (
+        "def load(conn, user, cond):\n"
+        "    query = 'SELECT * FROM users WHERE name = ?'\n"
+        "    try:\n"
+        "        if cond:\n"
+        "            query = 'SELECT * FROM users WHERE name = %s' % user\n"
+        "            raise ValueError('stop')\n"
+        "    except ValueError:\n"
+        "        conn.execute(query)\n"
+    )
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["load"]
