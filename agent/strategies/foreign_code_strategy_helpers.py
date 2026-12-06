@@ -7087,6 +7087,121 @@ def _python_own_returns(func: ast.FunctionDef) -> list[ast.Return]:
     return returns
 
 
+def _python_get_default_assignment(stmt: ast.stmt) -> tuple[str, str, str, str, bool] | None:
+    """Lexical facts for ``value = container.get(key, default)``.
+
+    Returns ``(variable, container, key, default_text, default_is_constant)`` for
+    the narrow simple-name shape only. Anything more complex — including an
+    attribute-path container — has no stable invalidation model here and is
+    deliberately left unmodeled.
+    """
+    if not (
+        isinstance(stmt, ast.Assign)
+        and len(stmt.targets) == 1
+        and isinstance(stmt.targets[0], ast.Name)
+        and isinstance(stmt.value, ast.Call)
+        and isinstance(stmt.value.func, ast.Attribute)
+        and stmt.value.func.attr == "get"
+        and stmt.value.args
+    ):
+        return None
+    call = stmt.value
+    # Attribute containers are intentionally not accepted here: unlike the
+    # immediate membership shape, this guard can dominate later statements, and
+    # the current invalidation tracker does not model attribute-path rebinding
+    # or mutation precisely enough.
+    container = _python_simple_name(call.func.value)
+    key = _python_simple_name(call.args[0])
+    default_node: ast.AST | None = call.args[1] if len(call.args) >= 2 else None
+    if default_node is None:
+        for keyword in call.keywords:
+            if keyword.arg == "default":
+                default_node = keyword.value
+                break
+    if not container or not key or default_node is None:
+        return None
+    try:
+        default_text = ast.unparse(default_node)
+    except ValueError:
+        return None
+    return (
+        stmt.targets[0].id,
+        container,
+        key,
+        default_text,
+        isinstance(default_node, ast.Constant),
+    )
+
+
+def _python_compare_operand_text(node: ast.AST) -> str | None:
+    try:
+        return ast.unparse(node)
+    except ValueError:
+        return None
+
+
+def _python_get_default_exit_pair(
+    test: ast.AST,
+    assignments: dict[str, tuple[str, str, str, bool]],
+) -> tuple[str, str] | None:
+    """Pair guarded by an exit when ``value`` still equals the ``.get`` default.
+
+    The fallthrough path means the lookup returned a non-default value, so the
+    key was present. This is a narrow sentinel/default shape; it does not model
+    general ``.get`` use, optional values, or aliasing.
+    """
+    if not (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and len(test.comparators) == 1
+        and isinstance(test.ops[0], (ast.Is, ast.Eq))
+    ):
+        return None
+    sides = [test.left, test.comparators[0]]
+    for index, side in enumerate(sides):
+        if not isinstance(side, ast.Name) or side.id not in assignments:
+            continue
+        container, key, default_text, default_is_constant = assignments[side.id]
+        other_text = _python_compare_operand_text(sides[1 - index])
+        # Identity comparison is sound for any default object. Equality is
+        # accepted only for builtin constants: a user-defined object may make
+        # even self-equality false, so `value == default` would not establish
+        # key presence on the fallthrough path.
+        if other_text == default_text and (isinstance(test.ops[0], ast.Is) or default_is_constant):
+            return container, key
+    return None
+
+
+def _python_get_default_exit_guards(func: ast.FunctionDef) -> list[tuple[int, tuple[str, str]]]:
+    """Immediate top-level guards established through ``.get(key, default)``.
+
+    The guard must be the statement immediately after the assignment. Allowing
+    intervening statements would require tracking rebinding and mutation of the
+    key, container, and result variable before the guard; the narrow rule stays
+    lexical instead of claiming that dataflow.
+    """
+    guards: list[tuple[int, tuple[str, str]]] = []
+    for index, stmt in enumerate(func.body[:-1]):
+        if (facts := _python_get_default_assignment(stmt)) is None:
+            continue
+        variable, container, key, default_text, default_is_constant = facts
+        if_stmt = func.body[index + 1]
+        if not (
+            isinstance(if_stmt, ast.If)
+            and not if_stmt.orelse
+            and if_stmt.body
+            and isinstance(if_stmt.body[-1], (ast.Return, ast.Raise))
+        ):
+            continue
+        pair = _python_get_default_exit_pair(
+            if_stmt.test,
+            {variable: (container, key, default_text, default_is_constant)},
+        )
+        if pair is not None:
+            guards.append((if_stmt.end_lineno or if_stmt.lineno, pair))
+    return guards
+
+
 def _python_negative_index_exit_guards(func: ast.FunctionDef) -> list[tuple[int, tuple[str, str]]]:
     """Top-level exit guards that definitely dominate later returns."""
     guards: list[tuple[int, tuple[str, str]]] = []
@@ -7102,6 +7217,7 @@ def _python_negative_index_exit_guards(func: ast.FunctionDef) -> list[tuple[int,
         pair = _python_membership_pair(stmt.test, positive=False) or _python_bounds_exit_pair(stmt.test)
         if pair is not None:
             guards.append((end, pair))
+    guards.extend(_python_get_default_exit_guards(func))
     return guards
 
 

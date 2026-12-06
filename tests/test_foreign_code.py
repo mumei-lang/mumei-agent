@@ -13469,3 +13469,69 @@ def test_python_non_sequence_lookup_has_no_api_intent_context_row() -> None:
     source = "def f(items, i):\n    return items[i]\n"
     rows = scan_python_source(source)
     assert not any(row["pattern"] == "python_sequence_protocol_index_error_intent" for row in rows)
+
+
+def test_python_get_default_sentinel_exit_guard_suppresses_index_finding() -> None:
+    source = (
+        "def f(cache, key, default):\n"
+        "    value = cache.get(key, default)\n"
+        "    if value is default:\n"
+        "        raise KeyError(key)\n"
+        "    return cache[key]\n"
+    )
+    assert not [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+
+
+def test_python_get_default_equality_exit_guard_suppresses_index_finding() -> None:
+    source = (
+        "def f(cache, key):\n"
+        "    value = cache.get(key, None)\n"
+        "    if value == None:\n"
+        "        return None\n"
+        "    return cache[key]\n"
+    )
+    assert not [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+
+
+def test_python_get_default_attribute_container_stays_visible() -> None:
+    source = (
+        "class R:\n"
+        "    def f(self, key, default):\n"
+        "        value = self.cache.get(key, default)\n"
+        "        if value is default:\n"
+        "            raise KeyError(key)\n"
+        "        return self.cache[key]\n"
+    )
+    # Attribute-path containers need invalidation tracking for rebinding and
+    # mutation; the narrow `.get` guard deliberately does not claim them.
+    assert [issue for issue in _detect_python_safety_issues(source) if "self.cache[key]" in issue.message]
+
+
+def test_python_get_default_keyword_exit_guard_suppresses() -> None:
+    source = (
+        "def f(cache, key, default):\n"
+        "    value = cache.get(key, default=default)\n"
+        "    if value is default:\n"
+        "        raise KeyError(key)\n"
+        "    return cache[key]\n"
+    )
+    assert not [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+
+
+def test_python_get_default_negative_controls_remain_visible() -> None:
+    cases = {
+        "wrong_default": 'def f(cache, key, default, other):\n    value = cache.get(key, default)\n    if value is other:\n        raise KeyError(key)\n    return cache[key]\n',
+        "wrong_key": 'def f(cache, key, other, default):\n    value = cache.get(key, default)\n    if value is default:\n        raise KeyError(key)\n    return cache[other]\n',
+        "wrong_container": 'def f(cache, other, key, default):\n    value = cache.get(key, default)\n    if value is default:\n        raise KeyError(key)\n    return other[key]\n',
+        "inequality_exit": 'def f(cache, key, default):\n    value = cache.get(key, default)\n    if value is not default:\n        raise KeyError(key)\n    return cache[key]\n',
+        "no_default": 'def f(cache, key, default):\n    value = cache.get(key)\n    if value is default:\n        raise KeyError(key)\n    return cache[key]\n',
+        "variable_equality": 'def f(cache, key, default):\n    value = cache.get(key, default)\n    if value == default:\n        raise KeyError(key)\n    return cache[key]\n',
+        "else_clause": 'def f(cache, key, default):\n    value = cache.get(key, default)\n    if value is default:\n        raise KeyError(key)\n    else:\n        pass\n    return cache[key]\n',
+        "container_mutated": 'def f(cache, key, default):\n    value = cache.get(key, default)\n    if value is default:\n        raise KeyError(key)\n    cache.clear()\n    return cache[key]\n',
+        "intervening_statement": 'def f(cache, key, default):\n    value = cache.get(key, default)\n    print(value)\n    if value is default:\n        raise KeyError(key)\n    return cache[key]\n',
+        "result_reassigned": 'def f(cache, key, default, other):\n    value = cache.get(key, default)\n    value = other\n    if value is default:\n        raise KeyError(key)\n    return cache[key]\n',
+        "key_reassigned": 'def f(cache, key, default, other):\n    value = cache.get(key, default)\n    if value is default:\n        raise KeyError(key)\n    key = other\n    return cache[key]\n',
+    }
+    for name, source in cases.items():
+        issues = [issue for issue in _detect_python_safety_issues(source) if "can index" in issue.message]
+        assert issues, name

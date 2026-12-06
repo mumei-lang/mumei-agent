@@ -88,8 +88,9 @@ CATALOG: tuple[EdgePattern, ...] = (
         classification="coverage_limitation",
         semantics=(
             "Mapping subscripts with data-dependent keys (variable, computed or star-unpacked) "
-            "have no finite key universe the contract model can enumerate; key presence, KeyError "
-            "boundaries and aliasing between keys are outside bounded contract semantics."
+            "have no finite key universe the contract model can enumerate. Narrow lexical key-presence "
+            "shapes are modeled elsewhere, but general key presence, KeyError boundaries and aliasing "
+            "between keys remain outside bounded contract semantics."
         ),
         remaining_limitation=(
             "key-dependent behavior is not_established — a wrong-key defect is never reported as absent"
