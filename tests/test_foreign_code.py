@@ -15721,3 +15721,38 @@ def test_go_open_close_and_escape_negative_controls() -> None:
     )
     for source in (closed, returned, passed):
         assert _resource_leaks(source, "go") == []
+
+
+def test_python_checked_or_returned_acquire_is_not_resource_leak_evidence() -> None:
+    checked = (
+        "def acquire_lock():\n"
+        "    acquired = DB.acquire()\n"
+        "    if not acquired:\n"
+        "        return\n"
+        "    DB.release()\n"
+    )
+    escaped = (
+        "def resource():\n"
+        "    resource = DB.acquire()\n"
+        "    return resource\n"
+    )
+    for source in (checked, escaped):
+        assert _resource_leaks(source, "python") == []
+
+
+def test_go_later_file_argument_and_method_result_controls() -> None:
+    later_argument = (
+        "package p\nfunc read(ctx context.Context) {\n"
+        "\tfile, err := os.Open(\"x\")\n"
+        "\tif err == nil { consume(context.Background(), file) }\n"
+        "}\n"
+    )
+    assert _resource_leaks(later_argument, "go") == []
+    method_value = (
+        "package p\nfunc read() error {\n"
+        "\tfile, err := os.Open(\"x\")\n"
+        "\tif err != nil { return err }\n"
+        "\treturn file.Sync()\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(method_value, "go")] == ["read"]

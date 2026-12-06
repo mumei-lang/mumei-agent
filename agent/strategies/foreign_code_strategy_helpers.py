@@ -2118,6 +2118,12 @@ def _python_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
         if not acquires:
             continue
         returns = [node for node in nodes if isinstance(node, ast.Return)]
+        tests = []
+        for node in nodes:
+            if isinstance(node, (ast.If, ast.While)):
+                tests.append(node.test)
+            elif isinstance(node, ast.Assert):
+                tests.append(node.test)
         try_finally_receivers: set[str] = set()
         for node in nodes:
             if not isinstance(node, ast.Try):
@@ -2129,6 +2135,23 @@ def _python_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                         try_finally_receivers.add(receiver)
         for acquire, receiver in acquires:
             if receiver in try_finally_receivers:
+                continue
+            result_names: set[str] = set()
+            for node in nodes:
+                if isinstance(node, ast.Assign) and node.value is acquire and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                    result_names.add(node.targets[0].id)
+                elif isinstance(node, ast.AnnAssign) and node.value is acquire and isinstance(node.target, ast.Name):
+                    result_names.add(node.target.id)
+            acquire_is_checked = any(
+                any(child is acquire for child in ast.walk(test))
+                or any(isinstance(child, ast.Name) and child.id in result_names for child in ast.walk(test))
+                for test in tests
+            )
+            acquire_escapes = any(
+                any(child is acquire or (isinstance(child, ast.Name) and child.id in result_names) for child in ast.walk(node))
+                for node in returns
+            )
+            if acquire_is_checked or acquire_escapes:
                 continue
             releases = [
                 node
@@ -2179,9 +2202,9 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
             suffix = body[match.end() :]
             if re.search(rf"\b{re.escape(name)}\s*\.\s*Close\s*\(", suffix):
                 continue
-            if re.search(rf"\breturn\b[^;\n}}]*\b{re.escape(name)}\b", suffix):
+            if re.search(rf"\breturn\s+(?:[^;\n]*,\s*)?(?:&\s*)?{re.escape(name)}\s*(?:,|;|\n|$)", suffix):
                 continue
-            if re.search(rf"\b[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*\s*\([^)]*\b{re.escape(name)}\b", suffix, re.DOTALL):
+            if re.search(rf"(?:\(|,)\s*(?:&\s*)?{re.escape(name)}\s*(?:,|\))", suffix):
                 continue
             issues.append(
                 ForeignSafetyIssue(
