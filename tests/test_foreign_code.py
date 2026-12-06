@@ -14656,6 +14656,215 @@ def test_rust_dynamic_command_before_quote_char_literal_is_still_reported() -> N
     assert [i.function_name for i in _shell_injection_issues(source, "rust")] == ["append"]
 
 
+def _sql_injection_issues(source: str):
+    return [issue for issue in _detect_safety_issues(source, "python") if "SQL injection" in issue.message]
+
+
+def test_python_sql_percent_alias_reports_injection() -> None:
+    source = "def list_expenses(conn, user):\n    query = \"SELECT * FROM expenses WHERE user = '%s'\" % user\n    conn.execute(query)\n"
+    issues = _sql_injection_issues(source)
+    assert len(issues) == 1
+    assert issues[0].function_name == "list_expenses"
+    assert issues[0].handled_pattern == "sql_injection_construction_sink"
+
+
+def test_python_sql_concatenated_execute_reports_injection() -> None:
+    source = "def f(conn, user):\n    conn.execute('SELECT * FROM users WHERE name = ' + user)\n"
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["f"]
+
+
+def test_python_sql_fstring_execute_reports_injection() -> None:
+    source = "def f(conn, user):\n    conn.execute(f'SELECT * FROM users WHERE name = {user}')\n"
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["f"]
+
+
+def test_python_sql_format_execute_reports_injection() -> None:
+    source = "def f(conn, user):\n    conn.execute('SELECT * FROM users WHERE name = {}'.format(user))\n"
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["f"]
+
+
+def test_python_parameterized_sql_is_not_reported() -> None:
+    source = "def f(conn, user):\n    conn.execute('SELECT * FROM users WHERE name = ?', (user,))\n"
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_static_sql_is_not_reported() -> None:
+    source = "def f(conn):\n    conn.execute('SELECT * FROM users')\n"
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_dynamic_non_sql_execute_is_not_reported() -> None:
+    source = "def f(conn, value):\n    conn.execute('plain text ' + value)\n"
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_sql_alias_reassigned_static_before_execute_is_not_reported() -> None:
+    source = "def f(conn, user):\n    query = 'SELECT * FROM users WHERE name = ' + user\n    query = 'SELECT * FROM users'\n    conn.execute(query)\n"
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_sql_dynamic_alias_after_execute_does_not_apply_backward() -> None:
+    source = "def f(conn, user):\n    query = 'SELECT * FROM users'\n    conn.execute(query)\n    query = 'SELECT * FROM users WHERE name = ' + user\n"
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_sql_injection_uses_innermost_function_name() -> None:
+    source = "def outer(conn, user):\n    def inner():\n        conn.execute('SELECT * FROM users WHERE name = ' + user)\n"
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["inner"]
+
+
+def test_python_sql_injection_sink_is_coverage_not_verification_error() -> None:
+    source = "def f(conn, user):\n    conn.execute('SELECT * FROM users WHERE name = ' + user)\n"
+    mumei = MagicMock()
+    mumei.verify.return_value = {"success": True, "report": {"status": "verified"}, "stdout": "{}", "stderr": ""}
+    result = ForeignCodeVerifier(mumei_client=mumei).verify(source, "python")
+    assert result["success"] is True
+    assert result["errors"] == []
+    row = next(row for row in result["coverage_limitations"] if row["pattern"] == "sql_injection_construction_sink")
+    assert "possible SQL injection" in row["detail"]
+    assert "caller-controlled reachability not established" in row["detail"]
+
+
+def test_python_sql_with_block_assignment_order_is_source_ordered() -> None:
+    source = "def f(conn, user, cm):\n    with cm:\n        query = 'SELECT * FROM users WHERE name = ' + user\n    query = 'SELECT * FROM users'\n    conn.execute(query)\n"
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_annotated_dynamic_sql_alias_reports_injection() -> None:
+    source = "def f(conn, user):\n    query: str = 'SELECT * FROM users WHERE name = ' + user\n    conn.execute(query)\n"
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["f"]
+
+
+def test_python_annotated_static_sql_reassignment_clears_alias() -> None:
+    source = "def f(conn, user):\n    query = 'SELECT * FROM users WHERE name = ' + user\n    query: str = 'SELECT * FROM users'\n    conn.execute(query)\n"
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_sql_execute_in_assignment_rhs_uses_previous_binding() -> None:
+    source = "def f(conn, user):\n    query = 'SELECT * FROM users WHERE name = ' + user\n    query = conn.execute(query).fetchone()\n"
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["f"]
+
+
+def test_python_same_named_methods_have_distinct_sql_alias_state() -> None:
+    source = (
+        "class A:\n"
+        "    def run(self, conn, user):\n"
+        "        query: str = 'SELECT * FROM users WHERE name = ' + user\n"
+        "class B:\n"
+        "    def run(self, conn, query):\n"
+        "        conn.execute(query)\n"
+    )
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_else_branch_does_not_inherit_if_branch_sql_assignment() -> None:
+    source = (
+        "def f(conn, user, cond):\n"
+        "    query = 'SELECT * FROM users'\n"
+        "    if cond:\n"
+        "        query: str = 'SELECT * FROM users WHERE name = ' + user\n"
+        "    else:\n"
+        "        conn.execute(query)\n"
+    )
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_returning_dynamic_branch_does_not_reach_later_execute() -> None:
+    source = (
+        "def f(conn, user, cond):\n"
+        "    query = 'SELECT * FROM users'\n"
+        "    if cond:\n"
+        "        query = 'SELECT * FROM users WHERE name = ' + user\n"
+        "        return None\n"
+        "    conn.execute(query)\n"
+    )
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_nonreturning_dynamic_branch_still_reaches_later_execute() -> None:
+    source = (
+        "def f(conn, user, cond):\n"
+        "    query = 'SELECT * FROM users'\n"
+        "    if cond:\n"
+        "        query = 'SELECT * FROM users WHERE name = ' + user\n"
+        "    conn.execute(query)\n"
+    )
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["f"]
+
+
+def test_python_returning_dynamic_branch_reaches_finally_execute() -> None:
+    source = (
+        "def load(conn, user, cond):\n"
+        "    query = 'SELECT * FROM users WHERE name = ?'\n"
+        "    try:\n"
+        "        if cond:\n"
+        "            query = 'SELECT * FROM users WHERE name = %s' % user\n"
+        "            return\n"
+        "    finally:\n"
+        "        conn.execute(query)\n"
+    )
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["load"]
+
+
+def test_python_raising_dynamic_branch_reaches_except_execute() -> None:
+    source = (
+        "def load(conn, user, cond):\n"
+        "    query = 'SELECT * FROM users WHERE name = ?'\n"
+        "    try:\n"
+        "        if cond:\n"
+        "            query = 'SELECT * FROM users WHERE name = %s' % user\n"
+        "            raise ValueError('stop')\n"
+        "    except ValueError:\n"
+        "        conn.execute(query)\n"
+    )
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["load"]
+
+
+def test_python_returning_branch_does_not_reach_except_execute() -> None:
+    source = (
+        "def load(conn, user, cond):\n"
+        "    query = 'SELECT * FROM users WHERE name = ?'\n"
+        "    try:\n"
+        "        if cond:\n"
+        "            query = 'SELECT * FROM users WHERE name = %s' % user\n"
+        "            return\n"
+        "        raise ValueError('stop')\n"
+        "    except Exception:\n"
+        "        conn.execute(query)\n"
+    )
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_handler_static_reassignment_is_used_in_finally() -> None:
+    source = (
+        "def load(conn, user):\n"
+        "    query = 'SELECT * FROM users WHERE name = ?'\n"
+        "    try:\n"
+        "        query = 'SELECT * FROM users WHERE name = %s' % user\n"
+        "        raise ValueError('stop')\n"
+        "    except Exception:\n"
+        "        query = 'SELECT * FROM users WHERE name = ?'\n"
+        "    finally:\n"
+        "        conn.execute(query)\n"
+    )
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_returning_branch_does_not_reach_post_try_execute() -> None:
+    source = (
+        "def load(conn, user, cond):\n"
+        "    query = 'SELECT * FROM users WHERE name = ?'\n"
+        "    try:\n"
+        "        if cond:\n"
+        "            query = 'SELECT * FROM users WHERE name = %s' % user\n"
+        "            return\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "    conn.execute(query)\n"
+    )
+    assert _sql_injection_issues(source) == []
+
+
 def _html_injection_issues(source: str, language: str):
     return [issue for issue in _detect_safety_issues(source, language) if "XSS" in issue.message]
 
