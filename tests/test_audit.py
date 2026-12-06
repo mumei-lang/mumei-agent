@@ -6929,3 +6929,76 @@ def test_audit_main_fail_closed_tier_validation_does_not_write_json(tmp_path: Pa
 
     assert excinfo.value.code == 2
     assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    ("language", "suffix", "corrupted_clause"),
+    [
+        ("rust", ".rs", "balance ==> result >= 0"),
+        ("solidity", ".sol", "balance ==> result >= 0"),
+    ],
+)
+def test_audit_lane_c_style_garbled_operator_partial_extraction(
+    tmp_path: Path,
+    language: str,
+    suffix: str,
+    corrupted_clause: str,
+) -> None:
+    """Synthetic rs-01/sol-03-style operator corruption is a partial extraction."""
+    source = tmp_path / f"lane_c{suffix}"
+    source.write_text("// synthetic Lane C extraction fixture\n", encoding="utf-8")
+    malformed_spec = _forge_spec()
+    malformed_atoms = cast(list[dict[str, object]], malformed_spec["atoms"])
+    original_requires = malformed_atoms[0]["requires"]
+    malformed_atoms[0]["ensures"] = corrupted_clause
+    extractor = MagicMock()
+    extractor.extract_from_file.return_value = CodeToSpecResult(
+        success=True,
+        natural_language_spec=f"synthetic {language} Lane C extraction fixture",
+        forge_task_spec=malformed_spec,
+        detected_language=language,
+    )
+    foreign_verifier = MagicMock()
+    foreign_verifier.verify.return_value = {
+        "success": True,
+        "specs": [{"function_name": "withdraw"}],
+        "verification": {"success": True, "report": {"status": "satisfiable", "diagnostics": []}},
+    }
+    mumei = MagicMock()
+    mumei.verify.side_effect = _healthy_verify
+
+    result = AuditPipeline(
+        AgentConfig(api_key="test"),
+        code_to_spec_extractor=extractor,
+        foreign_code_verifier=foreign_verifier,
+        cross_validator=MagicMock(),
+        mumei_client=mumei,
+    ).audit_file(source, language)
+
+    assert result.success is True
+    assert result.extraction_status == "partial"
+    assert result.verification_status == "unverifiable"
+    assert result.finding_counts["errors"] == 0
+    assert len(result.spec_extraction_gaps) == 1
+    gap = result.spec_extraction_gaps[0]
+    assert gap["atom"] == "withdraw"
+    assert gap["clause"] == "ensures"
+    assert gap["operators"] == ["==>"]
+    assert gap["action"] == "clause_not_extracted"
+    assert "normalized" not in str(gap.get("action", "")).lower()
+    assert original_requires == "balance >= amount && amount >= 0"
+
+
+def test_lane_c_style_garbled_clause_transform_preserves_normal_clauses() -> None:
+    spec = _forge_spec()
+    atoms = cast(list[dict[str, object]], spec["atoms"])
+    atoms[0]["ensures"] = "balance ==> result >= 0"
+
+    transformed, gaps = _extract_garbled_operator_clauses(spec)
+
+    transformed_atoms = cast(list[dict[str, object]], transformed["atoms"])
+    assert transformed_atoms[0]["ensures"] == "true"
+    assert transformed_atoms[0]["requires"] == "balance >= amount && amount >= 0"
+    assert len(gaps) == 1
+    assert gaps[0]["operators"] == ["==>"]
+    assert gaps[0]["action"] == "clause_not_extracted"
