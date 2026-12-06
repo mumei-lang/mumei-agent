@@ -15785,7 +15785,7 @@ def test_go_same_line_returned_file_is_not_resource_leak_evidence() -> None:
     source = (
         "package p\nfunc open() *os.File {\n"
         "\tfile, err := os.Open(\"x\")\n"
-        "\tif err == nil { return file }\n"
+        "\tif err == nil { return file}\n"
         "\treturn nil\n"
         "}\n"
     )

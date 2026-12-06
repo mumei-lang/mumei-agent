@@ -2220,14 +2220,34 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
     open_file = re.compile(
         r"(?P<name>[A-Za-z_]\w*)\s*,\s*(?:err|_)\s*:=\s*os\.(?:Open|OpenFile)\s*\("
     )
+    tree, source_bytes = tree_sitter_extract.parse(stripped, "go")
     issues: list[ForeignSafetyIssue] = []
+    return_nodes: dict[str, list] = {}
+    if tree is not None and source_bytes is not None:
+        for function_node in [node for node in _tree_nodes(tree.root_node) if node.type == "function_declaration"]:
+            name_node = function_node.child_by_field_name("name")
+            function_name = _node_text(source_bytes, name_node) if name_node is not None else ""
+            return_nodes[function_name] = [node for node in _tree_nodes(function_node) if node.type == "return_statement"]
+
+    def returns_file(function_name: str, name: str) -> bool:
+        if tree is None or source_bytes is None:
+            return False
+        for node in return_nodes.get(function_name, []):
+            expressions = next((child for child in node.children if child.type == "expression_list"), None)
+            if expressions is not None and any(
+                child.type == "identifier" and _node_text(source_bytes, child) == name
+                for child in expressions.named_children
+            ):
+                return True
+        return False
+
     for function_name, body in blocks:
         for match in open_file.finditer(body):
             name = match.group("name")
             suffix = body[match.end() :]
             if re.search(rf"\b{re.escape(name)}\s*\.\s*Close\s*\(", suffix):
                 continue
-            if re.search(rf"\breturn\s+(?:[^;\n]*,\s*)?(?:&\s*)?{re.escape(name)}\s*(?:,|;|\n|$|\s+\}})", suffix):
+            if returns_file(function_name, name):
                 continue
             if re.search(rf"(?:\(|,)\s*(?:&\s*)?{re.escape(name)}\s*(?:,|\))", suffix):
                 continue
