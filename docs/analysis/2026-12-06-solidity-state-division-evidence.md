@@ -13,8 +13,8 @@ The specimen-shaped rows include division by mutable `totalShares` and `totalSup
 The implementation deliberately does not report:
 
 - division by constants, immutable values, literals, parameters, or local variables;
-- denominators inherited from base contracts or imported contracts;
-- function-call denominators such as `totalAssets()`;
+- denominators inherited from base contracts or imported contracts, including same-name variables in other contracts;
+- arithmetic or function-call denominator expressions such as `(totalShares + 1)` or `totalAssets()`;
 - non-zero invariants established in other functions, constructors, or cross-contract invariants;
 - division inside strings or comments;
 - cases where tree-sitter Solidity extraction is unavailable.

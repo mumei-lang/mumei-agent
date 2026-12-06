@@ -10527,6 +10527,43 @@ contract Vault {
         assert not [i for i in _detect_solidity_contract_issues(source) if "mutable state variable" in i.message]
 
 
+def test_solidity_state_division_scoping_and_expression_negative_controls() -> None:
+    other_contract = '''
+contract Other {
+    uint256 public totalShares;
+}
+contract Vault {
+    uint256 public constant TOTAL = 2;
+    function ratio(uint256 assets) external pure returns (uint256) {
+        return assets / TOTAL;
+    }
+}
+'''
+    nonzero_expression = '''
+contract Vault {
+    uint256 public totalShares;
+    function sharePrice(uint256 assets) external view returns (uint256) {
+        return assets / (totalShares + 1);
+    }
+}
+'''
+    for source in (other_contract, nonzero_expression):
+        assert not [i for i in _detect_solidity_contract_issues(source) if "mutable state variable" in i.message]
+
+
+def test_solidity_state_division_disjunctive_guard_does_not_suppress() -> None:
+    source = '''
+contract Vault {
+    uint256 public totalShares;
+    function sharePrice(uint256 assets, bool allowed) external view returns (uint256) {
+        require(totalShares != 0 || allowed, "conditional");
+        return assets / totalShares;
+    }
+}
+'''
+    assert [i.function_name for i in _detect_solidity_contract_issues(source) if "mutable state variable" in i.message] == ["sharePrice"]
+
+
 def test_solidity_insecure_randomness_negative_controls() -> None:
     deadline = '''
 contract Auction {

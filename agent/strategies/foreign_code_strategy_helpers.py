@@ -15591,29 +15591,22 @@ def _solidity_unchecked_call_issues(source: str) -> list[ForeignSafetyIssue]:
     return issues
 
 
-def _solidity_integer_state_variables(source: str) -> set[str]:
-    parser = tree_sitter_extract._get_parser("solidity")
-    if parser is None:
-        return set()
-    root = parser.parse(source.encode()).root_node
+def _solidity_integer_state_variables(source: str, contract_node) -> set[str]:
+    body = contract_node.child_by_field_name("body")
     names: set[str] = set()
-    for node in root.children:
-        if node.type != "contract_declaration":
+    for child in (body.children if body is not None else []):
+        if child.type != "state_variable_declaration":
             continue
-        body = node.child_by_field_name("body")
-        for child in (body.children if body is not None else []):
-            if child.type != "state_variable_declaration":
-                continue
-            type_node = child.child_by_field_name("type")
-            name_node = child.child_by_field_name("name")
-            type_text = _solidity_node_text(source, type_node).strip()
-            if not re.fullmatch(r"u?int(?:\d+)?", type_text):
-                continue
-            if any(grandchild.type in {"constant", "immutable"} for grandchild in child.children):
-                continue
-            name = _solidity_node_text(source, name_node)
-            if name:
-                names.add(name)
+        type_node = child.child_by_field_name("type")
+        name_node = child.child_by_field_name("name")
+        type_text = _solidity_node_text(source, type_node).strip()
+        if not re.fullmatch(r"u?int(?:\d+)?", type_text):
+            continue
+        if any(grandchild.type in {"constant", "immutable"} for grandchild in child.children):
+            continue
+        name = _solidity_node_text(source, name_node)
+        if name:
+            names.add(name)
     return names
 
 
@@ -15635,46 +15628,55 @@ def _solidity_local_names(params: str, body: str) -> set[str]:
 def _solidity_zero_guarded_before(body: str, denominator: str, position: int) -> bool:
     prefix = body[:position]
     escaped = re.escape(denominator)
-    positive_guard = re.compile(
-        rf"\b(?:require|assert)\s*\([^;]*(?:\b{escaped}\s*(?:!=|>)\s*0\b|\b0\s*<\s*{escaped}\b)",
-        re.DOTALL,
-    )
+    comparison = re.compile(rf"\b(?:{escaped}\s*(?:!=|>)\s*0\b|0\s*<\s*{escaped}\b)")
+    positive_guard = False
+    for call in re.finditer(r"\b(?:require|assert)\s*\((?P<args>[^;]*)\)", prefix, re.DOTALL):
+        args = call.group("args")
+        if comparison.search(args) and "||" not in args:
+            positive_guard = True
+            break
     zero_branch_guard = re.compile(
         rf"\bif\s*\([^;{{}}]*\b{escaped}\s*==\s*0\b[^;{{}}]*\)\s*(?:\{{\s*)?(?:return|revert)\b",
         re.DOTALL,
     )
-    return positive_guard.search(prefix) is not None or zero_branch_guard.search(prefix) is not None
+    return positive_guard or zero_branch_guard.search(prefix) is not None
 
 
 def _solidity_state_division_issues(source: str) -> list[ForeignSafetyIssue]:
-    state_names = _solidity_integer_state_variables(source)
-    if not state_names:
+    parser = tree_sitter_extract._get_parser("solidity")
+    if parser is None:
         return []
+    root = parser.parse(source.encode()).root_node
     issues: list[ForeignSafetyIssue] = []
-    for function_name, _attrs, body, params in _solidity_function_blocks_with_attrs(source):
-        clean_body = _strip_go_rust_literals_and_comments(body)
-        local_names = _solidity_local_names(params, clean_body)
-        reported: set[str] = set()
-        for denominator in sorted(state_names - local_names):
-            if denominator in reported:
-                continue
-            division = re.search(
-                rf"(?:/|%)\s*\(?\s*(?<![A-Za-z0-9_.$]){re.escape(denominator)}(?![A-Za-z0-9_$])\s*\)?",
-                clean_body,
-            )
-            if division is None or _solidity_zero_guarded_before(clean_body, denominator, division.start()):
-                continue
-            issues.append(
-                ForeignSafetyIssue(
-                    function_name=function_name,
-                    message=(
-                        f"Solidity function `{function_name}` can divide or modulo by mutable state variable "
-                        f"`{denominator}` without an enforced non-zero guard"
-                    ),
-                    confidence="medium",
+    for contract in [node for node in root.children if node.type == "contract_declaration"]:
+        state_names = _solidity_integer_state_variables(source, contract)
+        if not state_names:
+            continue
+        contract_source = _solidity_node_text(source, contract)
+        for function_name, _attrs, body, params in _solidity_function_blocks_with_attrs(contract_source):
+            clean_body = _strip_go_rust_literals_and_comments(body)
+            local_names = _solidity_local_names(params, clean_body)
+            reported: set[str] = set()
+            for denominator in sorted(state_names - local_names):
+                if denominator in reported:
+                    continue
+                division = re.search(
+                    rf"(?:/|%)\s*(?:\(\s*(?<![A-Za-z0-9_.$]){re.escape(denominator)}(?![A-Za-z0-9_$])\s*\)|(?<![A-Za-z0-9_.$]){re.escape(denominator)}(?![A-Za-z0-9_$]))",
+                    clean_body,
                 )
-            )
-            reported.add(denominator)
+                if division is None or _solidity_zero_guarded_before(clean_body, denominator, division.start()):
+                    continue
+                issues.append(
+                    ForeignSafetyIssue(
+                        function_name=function_name,
+                        message=(
+                            f"Solidity function `{function_name}` can divide or modulo by mutable state variable "
+                            f"`{denominator}` without an enforced non-zero guard"
+                        ),
+                        confidence="medium",
+                    )
+                )
+                reported.add(denominator)
     return issues
 
 
