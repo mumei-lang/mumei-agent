@@ -2,7 +2,7 @@
 
 ## Scope
 
-`python_mapping_dynamic_keys` rows deliberately over-approximate Mapping and sequence subscripts when the receiver cannot be lexically distinguished. This change narrows only one exact shape: `self[dynamic_index]` inside methods of a class whose single direct base is builtin `list` or `tuple` and which does not define its own `__getitem__`.
+`python_mapping_dynamic_keys` rows deliberately over-approximate Mapping and sequence subscripts when the receiver cannot be lexically distinguished. This change narrows only one exact shape: `self[dynamic_index]` reads inside direct instance methods of a class whose single direct base is builtin `list` or `tuple` and which does not bind its own `__getitem__`.
 
 In that shape the receiver is nominal sequence syntax, not a Mapping/sequence-indistinguishable access. The dynamic index remains visible to the ordinary index-defect lane; the removed row is only the redundant mapping-key absence limitation.
 
@@ -13,7 +13,9 @@ The row remains for:
 - classes without a single direct builtin `list`/`tuple` base;
 - `dict` subclasses and multiple inheritance;
 - classes defining `__getitem__`;
-- `self` rebinding before the subscript;
+- static/class methods, nested functions, and methods whose first positional parameter is not `self`;
+- `self` rebinding before the subscript, including capture patterns;
+- subscript writes and deletes (only `Load` reads are narrowed);
 - lexically shadowed `list`/`tuple` names;
 - all non-`self` receivers, including locally constructed lists and instances inferred from constructors.
 

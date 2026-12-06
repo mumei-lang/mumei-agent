@@ -108,8 +108,8 @@ CATALOG: tuple[EdgePattern, ...] = (
             "between keys remain outside bounded contract semantics. Builtin, typing, typing_extensions "
             "and collections.abc type-constructor subscripts are not runtime container lookups; they are "
             "excluded only when the type name is not lexically rebound in the scanned module. Exact "
-            "`self[...]` accesses in methods of classes directly inheriting builtin list/tuple are "
-            "sequence accesses rather than Mapping/sequence-indistinguishable rows."
+            "`self[...]` reads in direct instance methods of classes directly inheriting builtin "
+            "list/tuple are sequence accesses rather than Mapping/sequence-indistinguishable rows."
         ),
         remaining_limitation=(
             "key-dependent behavior is not_established — a wrong-key defect is never reported as absent"
@@ -506,29 +506,88 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
         receiver = canonical_type_receiver(dotted_name(receiver_node), receiver_node)
         return receiver.rsplit(".", 1)[-1] in {"list", "tuple"}
 
+    def target_binding_names(target: ast.AST) -> set[str]:
+        if isinstance(target, ast.Name):
+            return {target.id}
+        if isinstance(target, (ast.Tuple, ast.List)):
+            return {name for element in target.elts for name in target_binding_names(element)}
+        if isinstance(target, ast.Starred):
+            return target_binding_names(target.value)
+        return set()
+
+    def binds_name(node: ast.AST, name: str) -> bool:
+        if isinstance(node, ast.Assign):
+            return any(name in target_binding_names(target) for target in node.targets)
+        if isinstance(node, ast.AnnAssign):
+            return node.value is not None and name in target_binding_names(node.target)
+        if isinstance(node, ast.AugAssign):
+            return name in target_binding_names(node.target)
+        if isinstance(node, (ast.For, ast.AsyncFor)):
+            return name in target_binding_names(node.target)
+        if isinstance(node, (ast.With, ast.AsyncWith)):
+            return any(
+                item.optional_vars is not None and name in target_binding_names(item.optional_vars)
+                for item in node.items
+            )
+        if isinstance(node, ast.NamedExpr):
+            return name in target_binding_names(node.target)
+        if isinstance(node, ast.Delete):
+            return any(name in target_binding_names(target) for target in node.targets)
+        if isinstance(node, ast.ExceptHandler):
+            return node.name == name
+        if isinstance(node, ast.Import):
+            return any((alias.asname or alias.name.split(".", 1)[0]) == name for alias in node.names)
+        if isinstance(node, ast.ImportFrom):
+            return any((alias.asname or alias.name) == name for alias in node.names)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return node.name == name
+        if isinstance(node, (ast.MatchAs, ast.MatchStar)):
+            return node.name == name
+        if isinstance(node, ast.MatchMapping):
+            return node.rest == name
+        return False
+
+    def direct_instance_method(owner: ast.AST, class_node: ast.ClassDef) -> bool:
+        if not isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return False
+        if parent_map.get(owner) is not class_node:
+            return False
+        positional = list(owner.args.posonlyargs) + list(owner.args.args)
+        if not positional or positional[0].arg != "self":
+            return False
+        return not any(
+            dotted_name(decorator).rsplit(".", 1)[-1] in {"staticmethod", "classmethod"}
+            for decorator in owner.decorator_list
+        )
+
+    def class_binds_getitem(statement: ast.AST) -> bool:
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return statement.name == "__getitem__"
+        if binds_name(statement, "__getitem__"):
+            return True
+        return any(
+            not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and class_binds_getitem(child)
+            for child in ast.iter_child_nodes(statement)
+        )
+
     sequence_self_subscript_ids: set[int] = set()
     for class_node in [node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]:
         if len(class_node.bases) != 1 or not sequence_base(class_node.bases[0]):
             continue
-        if any(
-            isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name == "__getitem__"
-            for child in class_node.body
-        ):
+        if any(class_binds_getitem(statement) for statement in class_node.body):
             continue
         for subscript in [node for node in ast.walk(class_node) if isinstance(node, ast.Subscript)]:
+            if not isinstance(subscript.ctx, ast.Load):
+                continue
             if not (isinstance(subscript.value, ast.Name) and subscript.value.id == "self"):
                 continue
             if nearest_class(subscript) is not class_node:
                 continue
             owner = nearest_scope(subscript)
-            if not isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if not direct_instance_method(owner, class_node):
                 continue
-            if any(
-                isinstance(child, ast.Name)
-                and child.id == "self"
-                and isinstance(child.ctx, (ast.Store, ast.Del))
-                for child in ast.walk(owner)
-            ):
+            if any(binds_name(child, "self") for child in ast.walk(owner)):
                 continue
             sequence_self_subscript_ids.add(id(subscript))
 

@@ -119,6 +119,55 @@ class TestFixtureMatrix:
         )
         assert "python_mapping_dynamic_keys" in patterns(rows)
 
+
+    def test_staticmethod_self_parameter_remains_mapping_row(self):
+        rows = scan(
+            "class Items(list):\n"
+            "    @staticmethod\n"
+            "    def item(self, index):\n"
+            "        return self[index]\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_nested_function_self_parameter_remains_mapping_row(self):
+        rows = scan(
+            "class Items(list):\n"
+            "    def method(self):\n"
+            "        def item(self, index):\n"
+            "            return self[index]\n"
+            "        return item\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_match_capture_self_rebinding_remains_mapping_row(self):
+        rows = scan(
+            "class Items(list):\n"
+            "    def item(self, other, index):\n"
+            "        match other:\n"
+            "            case self:\n"
+            "                return self[index]\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_getitem_assignment_override_remains_mapping_row(self):
+        rows = scan(
+            "def lookup(self, key):\n"
+            "    return list.__getitem__(self, key)\n"
+            "class Items(list):\n"
+            "    __getitem__ = lookup\n"
+            "    def item(self, index):\n"
+            "        return self[index]\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_sequence_subclass_store_subscript_remains_mapping_row(self):
+        rows = scan(
+            "class Items(list):\n"
+            "    def put(self, index, value):\n"
+            "        self[index] = value\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
     def test_shadowed_list_base_is_not_sequence_evidence(self):
         rows = scan(
             "def factory(list):\n"
