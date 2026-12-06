@@ -14475,3 +14475,109 @@ def test_python_mapping_receiver_state_nested_pop_after_setdefault_is_not_joined
     issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
     assert len(issues) == 1
     assert issues[0].handled_pattern != "python_mapping_receiver_state"
+
+
+def _shell_injection_issues(source: str, language: str):
+    return [issue for issue in _detect_safety_issues(source, language) if "command injection" in issue.message]
+
+
+def test_python_shell_true_interpolated_command_reports_injection() -> None:
+    source = "import subprocess\ndef post_process(path):\n    subprocess.run(f'wc -l {path}', shell=True)\n"
+    issues = _shell_injection_issues(source, "python")
+    assert len(issues) == 1
+    assert issues[0].function_name == "post_process"
+
+
+def test_python_shell_true_concatenated_command_reports_injection() -> None:
+    source = "import subprocess as sp\ndef f(path):\n    sp.check_output('cat ' + path, shell=True)\n"
+    assert [i.function_name for i in _shell_injection_issues(source, "python")] == ["f"]
+
+
+def test_python_shell_true_constant_command_is_not_reported() -> None:
+    source = "import subprocess\ndef f():\n    subprocess.run('wc -l fixed.txt', shell=True)\n"
+    assert _shell_injection_issues(source, "python") == []
+
+
+def test_python_shell_false_interpolated_command_is_not_reported() -> None:
+    source = "import subprocess\ndef f(path):\n    subprocess.run(f'wc -l {path}', shell=False)\n"
+    assert _shell_injection_issues(source, "python") == []
+
+
+def test_python_shell_true_list_command_is_not_reported() -> None:
+    source = "import subprocess\ndef f(path):\n    subprocess.run(['wc', '-l', path], shell=True)\n"
+    assert _shell_injection_issues(source, "python") == []
+
+
+def test_python_shell_true_shlex_quote_is_not_reported() -> None:
+    source = "import shlex, subprocess\ndef f(path):\n    subprocess.run(f'wc -l {shlex.quote(path)}', shell=True)\n"
+    assert _shell_injection_issues(source, "python") == []
+
+
+def test_python_shell_injection_uses_innermost_function_name() -> None:
+    source = "import subprocess\ndef outer():\n    def inner(path):\n        subprocess.run(f'cat {path}', shell=True)\n"
+    assert [i.function_name for i in _shell_injection_issues(source, "python")] == ["inner"]
+
+
+def test_go_shell_concatenated_command_reports_injection() -> None:
+    source = 'package main\nimport "os/exec"\nfunc run(out string) { exec.Command("sh", "-c", "gzip "+out).Run() }\n'
+    assert [i.function_name for i in _shell_injection_issues(source, "go")] == ["run"]
+
+
+def test_go_shell_constant_command_is_not_reported() -> None:
+    source = 'package main\nimport "os/exec"\nfunc run() { exec.Command("sh", "-c", "gzip fixed.txt").Run() }\n'
+    assert _shell_injection_issues(source, "go") == []
+
+
+def test_go_shell_concat_without_os_exec_import_is_not_reported() -> None:
+    source = 'package main\nfunc run(out string) { exec.Command("sh", "-c", "gzip "+out).Run() }\n'
+    assert _shell_injection_issues(source, "go") == []
+
+
+def test_go_shell_shape_in_comment_is_not_reported() -> None:
+    source = 'package main\nimport "os/exec"\nfunc run() { // exec.Command("sh", "-c", "gzip "+out)\n }\n'
+    assert _shell_injection_issues(source, "go") == []
+
+
+def test_typescript_exec_string_concat_reports_injection() -> None:
+    source = 'import { execSync } from "node:child_process";\nfunction writeInvoice(path: string) { execSync("cat " + path); }\n'
+    assert [i.function_name for i in _shell_injection_issues(source, "typescript")] == ["writeInvoice"]
+
+
+def test_typescript_exec_template_interpolation_reports_injection() -> None:
+    source = 'import { exec } from "child_process";\nfunction verify(path: string) { exec(`cat ${path}`); }\n'
+    assert [i.function_name for i in _shell_injection_issues(source, "typescript")] == ["verify"]
+
+
+def test_typescript_exec_constant_command_is_not_reported() -> None:
+    source = 'import { execSync } from "node:child_process";\nfunction verify() { execSync("cat fixed.txt"); }\n'
+    assert _shell_injection_issues(source, "typescript") == []
+
+
+def test_typescript_exec_without_child_process_import_is_not_reported() -> None:
+    source = 'declare function execSync(command: string): void;\nfunction verify(path: string) { execSync("cat " + path); }\n'
+    assert _shell_injection_issues(source, "typescript") == []
+
+
+def test_rust_shell_format_alias_reports_injection() -> None:
+    source = 'use std::process::Command;\nfn append(label: &str) {\n let cmd = format!("echo {} >> out", label);\n Command::new("sh").arg("-c").arg(cmd).status();\n}\n'
+    assert [i.function_name for i in _shell_injection_issues(source, "rust")] == ["append"]
+
+
+def test_rust_shell_direct_format_reports_injection() -> None:
+    source = 'use std::process::Command;\nfn append(label: &str) {\n Command::new("sh").arg("-c").arg(format!("echo {}", label)).status();\n}\n'
+    assert [i.function_name for i in _shell_injection_issues(source, "rust")] == ["append"]
+
+
+def test_rust_shell_constant_command_is_not_reported() -> None:
+    source = 'use std::process::Command;\nfn append() {\n Command::new("sh").arg("-c").arg("echo fixed").status();\n}\n'
+    assert _shell_injection_issues(source, "rust") == []
+
+
+def test_rust_shell_format_without_process_import_is_not_reported() -> None:
+    source = 'fn append(label: &str) {\n let cmd = format!("echo {}", label);\n Command::new("sh").arg("-c").arg(cmd).status();\n}\n'
+    assert _shell_injection_issues(source, "rust") == []
+
+
+def test_rust_shell_format_in_comment_is_not_reported() -> None:
+    source = 'use std::process::Command;\nfn append() {\n // let cmd = format!("echo {}", label); Command::new("sh").arg("-c").arg(cmd).status();\n}\n'
+    assert _shell_injection_issues(source, "rust") == []
