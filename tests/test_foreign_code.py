@@ -16496,3 +16496,21 @@ def test_go_error_update_inside_failure_branch_preserves_open_guard() -> None:
         "}\n"
     )
     assert [issue for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == []
+
+
+def test_go_outer_error_reassignment_invalidates_nested_open_guard() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\t_, err = file.Stat()\n"
+        "\t\tif nested() {\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tif err != nil { continue }\n"
+        "\t\t\tfile.Close()\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == ["readFiles"]

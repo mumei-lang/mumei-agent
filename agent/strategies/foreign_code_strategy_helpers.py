@@ -2472,15 +2472,6 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                         for node in _tree_nodes(statement)
                     )
 
-                def assignment_targets_identifier(statement, identifier) -> bool:
-                    return any(
-                        node.type == "assignment_statement"
-                        and left_side_binds_identifier(node, identifier)
-                        for node in _tree_nodes(statement)
-                    )
-
-                def assigns_error(statement) -> bool:
-                    return assigns_identifier(statement, "err")
 
                 def guard_reassigns_error_before_condition(statement) -> bool:
                     if statement.type != "if_statement":
@@ -2504,29 +2495,65 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                     return contains_control_transfer(statement)
 
                 def scan_close_in_statement_list(statement_list, declaration, close_pattern) -> bool:
+                    later_nodes = [
+                        node
+                        for node in (_tree_nodes(loop_body) if loop_body is not None else [])
+                        if node.start_byte >= declaration.end_byte
+                    ]
+                    error_assignments = [
+                        node for node in later_nodes
+                        if node.type == "assignment_statement" and left_side_binds_identifier(node, "err")
+                    ]
+                    error_declarations = [
+                        node for node in later_nodes
+                        if node.type == "short_var_declaration" and left_side_binds_identifier(node, "err")
+                    ]
+                    resource_assignments = [
+                        node for node in later_nodes
+                        if node.type == "assignment_statement" and left_side_binds_identifier(node, name)
+                    ]
+                    resource_declarations = [
+                        node for node in later_nodes
+                        if node.type == "short_var_declaration" and left_side_binds_identifier(node, name)
+                    ]
+
+                    def declaration_visible_at_statement(declaration_node, statement) -> bool:
+                        scope = declaration_scope(declaration_node)
+                        return scope is not None and (
+                            same_node(scope, statement) or contains_node(scope, statement)
+                        )
+
+                    def error_reassigned_before(statement) -> bool:
+                        return any(
+                            node.start_byte < statement.start_byte for node in error_assignments
+                        ) or any(
+                            node.start_byte < statement.start_byte
+                            and declaration_visible_at_statement(node, statement)
+                            for node in error_declarations
+                        )
+
+                    def resource_reassigned_before(statement) -> bool:
+                        return any(
+                            node.start_byte < statement.start_byte for node in resource_assignments
+                        ) or any(
+                            node.start_byte < statement.start_byte
+                            and declaration_visible_at_statement(node, statement)
+                            for node in resource_declarations
+                        )
+
                     transfer_seen = False
-                    error_reassigned = False
-                    resource_reassigned = False
                     for statement in statement_list.named_children:
                         if same_node(statement, declaration) or statement.end_byte <= declaration.start_byte:
                             continue
-                        error_was_reassigned = error_reassigned
-                        resource_reassigned = resource_reassigned or (
-                            assignment_targets_identifier(statement, name)
-                            or (
-                                statement.type == "short_var_declaration"
-                                and left_side_binds_identifier(statement, name)
-                            )
-                        )
+                        error_was_reassigned = error_reassigned_before(statement)
                         if (
                             statement_guarantees_close(statement, close_pattern)
                             and not transfer_seen
-                            and not resource_reassigned
+                            and not resource_reassigned_before(statement)
                             and not assigns_identifier(statement, name)
                         ):
                             return True
                         transfer_seen = transfer_seen or transfer_bypasses_close(statement, error_was_reassigned)
-                        error_reassigned = error_reassigned or assigns_error(statement)
                     return False
 
                 def containing_statement_list(node):
