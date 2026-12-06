@@ -70,6 +70,125 @@ class TestFixtureMatrix:
         rows = scan("def f(d):\n    return d['fixed']\n")
         assert "python_mapping_dynamic_keys" not in patterns(rows)
 
+    def test_direct_list_subclass_self_subscript_is_not_mapping_row(self):
+        rows = scan("class Items(list):\n    def first_dynamic(self, index):\n        return self[index]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_direct_tuple_subclass_self_subscript_is_not_mapping_row(self):
+        rows = scan("class Items(tuple):\n    def item(self, index):\n        return self[index]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+    def test_direct_parameterized_list_subclass_self_subscript_is_not_mapping_row(self):
+        rows = scan("class Items(list[int]):\n    def item(self, index):\n        return self[index]\n")
+        assert "python_mapping_dynamic_keys" not in patterns(rows)
+
+
+    def test_list_subclass_getitem_override_remains_mapping_row(self):
+        rows = scan(
+            "class Items(list):\n"
+            "    def __getitem__(self, key):\n"
+            "        return list.__getitem__(self, key)\n"
+            "    def item(self, index):\n"
+            "        return self[index]\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+
+    def test_multiple_inheritance_sequence_base_is_not_sequence_evidence(self):
+        rows = scan(
+            "class Items(dict, list):\n"
+            "    def item(self, key):\n"
+            "        return self[key]\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_unknown_class_self_subscript_remains_mapping_row(self):
+        rows = scan("class Items:\n    def item(self, index):\n        return self[index]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_dict_subclass_self_subscript_remains_mapping_row(self):
+        rows = scan("class Items(dict):\n    def item(self, key):\n        return self[key]\n")
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_rebound_self_in_list_subclass_remains_mapping_row(self):
+        rows = scan(
+            "class Items(list):\n"
+            "    def item(self, other, index):\n"
+            "        self = other\n"
+            "        return self[index]\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+
+    def test_staticmethod_self_parameter_remains_mapping_row(self):
+        rows = scan(
+            "class Items(list):\n"
+            "    @staticmethod\n"
+            "    def item(self, index):\n"
+            "        return self[index]\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_nested_function_self_parameter_remains_mapping_row(self):
+        rows = scan(
+            "class Items(list):\n"
+            "    def method(self):\n"
+            "        def item(self, index):\n"
+            "            return self[index]\n"
+            "        return item\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_match_capture_self_rebinding_remains_mapping_row(self):
+        rows = scan(
+            "class Items(list):\n"
+            "    def item(self, other, index):\n"
+            "        match other:\n"
+            "            case self:\n"
+            "                return self[index]\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_getitem_assignment_override_remains_mapping_row(self):
+        rows = scan(
+            "def lookup(self, key):\n"
+            "    return list.__getitem__(self, key)\n"
+            "class Items(list):\n"
+            "    __getitem__ = lookup\n"
+            "    def item(self, index):\n"
+            "        return self[index]\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_sequence_subclass_store_subscript_remains_mapping_row(self):
+        rows = scan(
+            "class Items(list):\n"
+            "    def put(self, index, value):\n"
+            "        self[index] = value\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+
+    def test_deep_class_expression_does_not_recurse(self):
+        chain = "value" + ".attr" * 1200
+        rows = scan(
+            "class Items(list):\n"
+            f"    constant = {chain}\n"
+            "    def item(self, index):\n"
+            "        return self[index]\n"
+        )
+        assert isinstance(rows, list)
+
+    def test_shadowed_list_base_is_not_sequence_evidence(self):
+        rows = scan(
+            "def factory(list):\n"
+            "    class Items(list):\n"
+            "        def item(self, index):\n"
+            "            return self[index]\n"
+            "    return Items\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
     def test_computed_key_detected(self):
         rows = scan("def f(d, i):\n    return d[i + 1]\n")
         assert "python_mapping_dynamic_keys" in patterns(rows)
