@@ -27,6 +27,11 @@ def _format_markdown(payload: dict[str, object], lang: Literal["en", "ja"]) -> s
     lines.append("")
     lines.append(f"### {labels['human_review_entrypoints']}")
     lines.extend(_human_review_entrypoint_lines(payload, lang))
+    lane_lines = _evidence_lane_lines(payload, lang)
+    if lane_lines:
+        lines.append("")
+        lines.append(f"### {labels['evidence_lanes']}")
+        lines.extend(lane_lines)
     findings = _finding_lines(payload, lang)
     lines.append("")
     lines.append(f"### {labels['findings']}")
@@ -93,6 +98,7 @@ def _labels(lang: Literal["en", "ja"]) -> dict[str, str]:
             "findings": "検出事項",
             "copy_paste_fixes": "コピペ可能な修正提案",
             "warnings": "警告",
+            "evidence_lanes": "証拠レーン分離",
             "summary": "概要",
             "contradiction": "矛盾",
             "counterexample": "反例",
@@ -112,6 +118,7 @@ def _labels(lang: Literal["en", "ja"]) -> dict[str, str]:
         "findings": "Findings",
         "copy_paste_fixes": "Copy-pasteable fix suggestions",
         "warnings": "Warnings",
+        "evidence_lanes": "Evidence lane separation",
         "summary": "Summary",
         "contradiction": "Contradiction",
         "counterexample": "Counterexample",
@@ -378,6 +385,62 @@ def _human_review_entrypoint_lines(payload: dict[str, object], lang: Literal["en
             lines.append(prefix + _inline_value(values[:3]))
     if len(lines) == 1:
         lines.append("- No review-only gaps were emitted." if lang == "en" else "- レビュー専用のギャップはありません。")
+    return lines
+
+
+def _evidence_lane_lines(payload: dict[str, object], lang: Literal["en", "ja"]) -> list[str]:
+    """Separate verified-defect and LLM-hypothesis lanes in human output.
+
+    This is presentation-only separation of the existing additive finding
+    rows. It does not change fingerprints, severity, fail-closed policy, or
+    evidence semantics; in particular it does not claim a measured false-alarm
+    count of zero.
+    """
+    rows_value = payload.get("findings")
+    if not isinstance(rows_value, list) or not rows_value:
+        rows_value = _source_payload(payload).get("findings")
+    if not isinstance(rows_value, list) or not rows_value:
+        return []
+    rows = [row for row in rows_value if isinstance(row, dict)]
+    if not rows:
+        return []
+    verified = [row for row in rows if row.get("evidence_tier") == "verified_defect_evidence"]
+    hypothesis = [row for row in rows if row.get("evidence_tier") == "llm_hypothesis"]
+    other_count = len(rows) - len(verified) - len(hypothesis)
+    if lang == "ja":
+        verified_label = "verified defect evidence lane（既定CIゲート）"
+        hypothesis_label = "LLM hypothesis lane（report-only）"
+        boundary = (
+            "lane分離は表示のみです。hypothesisを独立verifier-backed evidenceなしに"
+            "verifiedへ昇格させず、件数表示はfalse alarm 0の測定主張ではありません"
+        )
+        other_label = "その他のreview-only evidence"
+    else:
+        verified_label = "verified defect evidence lane (default CI gate)"
+        hypothesis_label = "LLM hypothesis lane (report-only)"
+        boundary = (
+            "lane separation is presentational only: hypotheses never become verified without "
+            "independent verifier-backed evidence, and these counts are not a measured false-alarm-zero claim"
+        )
+        other_label = "other review-only evidence"
+    lines = [
+        f"- **{verified_label}**: `{len(verified)}`",
+    ]
+    lines.extend(
+        f"  - `{row.get('fingerprint', '')[:12]}` {_inline_value(row.get('message', ''))}"
+        for row in verified[:5]
+    )
+    if len(verified) > 5:
+        lines.append(f"  - … {len(verified) - 5} more")
+    lines.append(f"- **{hypothesis_label}**: `{len(hypothesis)}`")
+    lines.extend(
+        f"  - `{row.get('fingerprint', '')[:12]}` {_inline_value(row.get('message', ''))}"
+        for row in hypothesis[:5]
+    )
+    if len(hypothesis) > 5:
+        lines.append(f"  - … {len(hypothesis) - 5} more")
+    lines.append(f"- {other_label}: `{other_count}`")
+    lines.append(f"- {boundary}")
     return lines
 
 

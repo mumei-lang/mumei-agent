@@ -1616,6 +1616,12 @@ def _build_directory_report(result: AuditDirectoryResult) -> str:
                 f"{tier}={count}" for tier, count in sorted(tiers.items()) if count
             )
         )
+        lines.append(
+            "evidence_lanes: "
+            f"verified_defect_evidence={tiers.get('verified_defect_evidence', 0)} "
+            f"llm_hypothesis={tiers.get('llm_hypothesis', 0)} "
+            "boundary=presentational-only-not-a-false-alarm-zero-claim"
+        )
     if result.triage:
         counts = result.triage.get("counts", {})
         lines.append(
@@ -1721,6 +1727,12 @@ def _build_report(result: AuditResult) -> str:
             + " ".join(
                 f"{tier}={count}" for tier, count in sorted(tiers.items()) if count
             )
+        )
+        lines.append(
+            "evidence_lanes: "
+            f"verified_defect_evidence={tiers.get('verified_defect_evidence', 0)} "
+            f"llm_hypothesis={tiers.get('llm_hypothesis', 0)} "
+            "boundary=presentational-only-not-a-false-alarm-zero-claim"
         )
     if result.body_ports:
         lines.append("body_ports:")
