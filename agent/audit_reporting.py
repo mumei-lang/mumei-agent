@@ -204,7 +204,7 @@ def _extract_garbled_operator_clauses(
 ) -> tuple[dict[str, object], list[dict[str, object]], list[dict[str, object]]]:
     """Recover evidence-backed implication surface text or omit corrupted clauses.
 
-    ``==>` is normalized to source-level ``=>`` only when every operand segment
+    ``==>`` is normalized to source-level ``=>`` only when every operand segment
     is explicitly boolean-shaped; that rewrite is recorded as an additive
     transformation row rather than hidden. Otherwise the replacement ``true``
     is not an inferred contract: it is the neutral absence of a constraint.
