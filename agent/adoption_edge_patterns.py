@@ -300,6 +300,7 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
     imported_type_names: dict[str, str] = {}
     type_module_names = {"typing", "typing_extensions", "collections.abc"}
     canonical_module_names = {"builtins", "collections"}
+    builtin_type_receivers = {"dict", "frozenset", "list", "set", "tuple", "type"}
     for import_node in ast.walk(tree):
         scope = nearest_scope(import_node)
         if isinstance(import_node, ast.Import):
@@ -314,6 +315,10 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
                 bound = alias.asname or alias.name
                 if import_node.module in type_module_names:
                     imported_type_names[bound] = f"{import_node.module}.{alias.name}"
+                elif import_node.module == "builtins" and alias.name in builtin_type_receivers:
+                    imported_type_names[bound] = f"builtins.{alias.name}"
+                elif import_node.module == "collections" and alias.name == "abc":
+                    typing_module_aliases[bound] = "collections.abc"
                 else:
                     bind_name(scope, bound)
 
@@ -343,8 +348,6 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
 
     def receiver_name_shadowed(node: ast.AST, name: str) -> bool:
         return any(name in scope_bindings.get(scope, set()) for scope in enclosing_scopes(node))
-
-    builtin_type_receivers = {"dict", "frozenset", "list", "set", "tuple", "type"}
 
     def canonical_type_receiver(receiver: str, node: ast.AST) -> str:
         if not receiver:
