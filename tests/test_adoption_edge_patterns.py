@@ -246,6 +246,25 @@ class TestFixtureMatrix:
         )
         assert "python_mapping_dynamic_keys" not in patterns(rows)
 
+    def test_postponed_annotated_metadata_lookup_remains_visible(self):
+        rows = scan(
+            "from __future__ import annotations\n"
+            "from typing import Annotated\n"
+            "validators = {}\n"
+            "name = 'x'\n"
+            "x: Annotated[int, validators[name]] = 1\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
+    def test_postponed_function_annotation_metadata_lookup_remains_visible(self):
+        rows = scan(
+            "from __future__ import annotations\n"
+            "from typing import Annotated\n"
+            "def f(validators, name, x: Annotated[int, validators[name]]):\n"
+            "    return x\n"
+        )
+        assert "python_mapping_dynamic_keys" in patterns(rows)
+
     def test_maxsplit_detected(self):
         rows = scan("def f(s):\n    return s.split(',', 1)\n")
         rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]

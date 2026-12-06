@@ -419,21 +419,12 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
             return True
         return "." not in receiver and leaf in generic_base_receivers
 
-    postponed_annotations = any(
-        isinstance(node, ast.ImportFrom)
-        and node.module == "__future__"
-        and any(alias.name == "annotations" for alias in node.names)
-        for node in tree.body
-    )
-
     def annotations_evaluated(node: ast.AST) -> bool:
-        if postponed_annotations:
-            return False
         return not isinstance(nearest_scope(node), (ast.FunctionDef, ast.AsyncFunctionDef))
 
     for context_node in ast.walk(tree):
         if isinstance(context_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            add_type_context(context_node.returns, type_context_node_ids, evaluated=not postponed_annotations)
+            add_type_context(context_node.returns, type_context_node_ids, evaluated=True)
             arguments = [
                 *context_node.args.posonlyargs,
                 *context_node.args.args,
@@ -444,7 +435,7 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
             if context_node.args.kwarg is not None:
                 arguments.append(context_node.args.kwarg)
             for argument in arguments:
-                add_type_context(argument.annotation, type_context_node_ids, evaluated=not postponed_annotations)
+                add_type_context(argument.annotation, type_context_node_ids, evaluated=True)
         elif isinstance(context_node, ast.AnnAssign):
             add_type_context(context_node.annotation, type_context_node_ids, evaluated=annotations_evaluated(context_node))
             if canonical_type_receiver(dotted_name(context_node.annotation), context_node.annotation).rsplit(".", 1)[-1] == "TypeAlias":
