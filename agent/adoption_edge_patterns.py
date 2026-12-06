@@ -561,15 +561,17 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
         )
 
     def class_binds_getitem(statement: ast.AST) -> bool:
-        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            return statement.name == "__getitem__"
-        if binds_name(statement, "__getitem__"):
-            return True
-        return any(
-            not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-            and class_binds_getitem(child)
-            for child in ast.iter_child_nodes(statement)
-        )
+        stack = [statement]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if node.name == "__getitem__":
+                    return True
+                continue
+            if binds_name(node, "__getitem__"):
+                return True
+            stack.extend(ast.iter_child_nodes(node))
+        return False
 
     sequence_self_subscript_ids: set[int] = set()
     for class_node in [node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]:

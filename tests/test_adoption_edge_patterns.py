@@ -168,6 +168,17 @@ class TestFixtureMatrix:
         )
         assert "python_mapping_dynamic_keys" in patterns(rows)
 
+
+    def test_deep_class_expression_does_not_recurse(self):
+        chain = "value" + ".attr" * 1200
+        rows = scan(
+            "class Items(list):\n"
+            f"    constant = {chain}\n"
+            "    def item(self, index):\n"
+            "        return self[index]\n"
+        )
+        assert isinstance(rows, list)
+
     def test_shadowed_list_base_is_not_sequence_evidence(self):
         rows = scan(
             "def factory(list):\n"
