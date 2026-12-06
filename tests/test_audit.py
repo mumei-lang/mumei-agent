@@ -7286,3 +7286,76 @@ def test_directory_audit_propagates_lane_c_partial_extraction_to_machine_artifac
     assert file_payloads[str(good)]["extraction_status"] == "full"
     assert file_payloads[str(partial)]["extraction_status"] == "partial"
     assert file_payloads[str(partial)]["spec_extraction_gaps"][0]["action"] == "clause_not_extracted"
+
+
+def test_audit_pipeline_provider_error_is_fail_closed(tmp_path: Path) -> None:
+    source = tmp_path / "payment.py"
+    source.write_text("def withdraw(x: int) -> int:\n    return x\n", encoding="utf-8")
+
+    class Provider403(Exception):
+        status_code = 403
+
+    client = MagicMock()
+    client.chat.completions.create.side_effect = Provider403("quota exceeded")
+    foreign_verifier = MagicMock()
+    pipeline = AuditPipeline(
+        AgentConfig(api_key="sentinel-test-only"),
+        foreign_code_verifier=foreign_verifier,
+        cross_validator=MagicMock(),
+        mumei_client=MagicMock(),
+        client=client,
+    )
+
+    result = pipeline.audit_file(source, "python")
+
+    assert result.success is False
+    assert result.verification_status == "unverifiable"
+    assert result.verification_status != "verified"
+    assert result.errors == ["LLM provider error (status 403); requested LLM extraction did not run"]
+    foreign_verifier.verify.assert_not_called()
+    assert "sentinel-test-only" not in str(result.errors)
+
+
+def test_audit_exit_code_provider_error_is_operational_failure(tmp_path: Path) -> None:
+    source = tmp_path / "payment.py"
+    source.write_text("def withdraw(x: int) -> int:\n    return x\n", encoding="utf-8")
+
+    class Provider403(Exception):
+        status_code = 403
+
+    client = MagicMock()
+    client.chat.completions.create.side_effect = Provider403("quota exceeded")
+    pipeline = AuditPipeline(
+        AgentConfig(api_key="sentinel-test-only"),
+        foreign_code_verifier=MagicMock(),
+        cross_validator=MagicMock(),
+        mumei_client=MagicMock(),
+        client=client,
+    )
+
+    result = pipeline.audit_file(source, "python")
+
+    from agent.audit_sarif import audit_exit_code
+
+    assert audit_exit_code(result) == 2
+
+
+def test_audit_pipeline_provider_429_keeps_rate_limit_classification(tmp_path: Path) -> None:
+    source = tmp_path / "payment.py"
+    source.write_text("def withdraw(x: int) -> int:\n    return x\n", encoding="utf-8")
+
+    class Provider429(Exception):
+        status_code = 429
+
+    client = MagicMock()
+    client.chat.completions.create.side_effect = Provider429("quota exhausted")
+    result = AuditPipeline(
+        AgentConfig(api_key="sentinel-test-only"),
+        foreign_code_verifier=MagicMock(),
+        cross_validator=MagicMock(),
+        mumei_client=MagicMock(),
+        client=client,
+    ).audit_file(source, "python")
+
+    assert result.success is False
+    assert result.skipped_rate_limited is True

@@ -2413,6 +2413,7 @@ def main(args: argparse.Namespace | None = None) -> AuditResult | AuditDirectory
 
 _RATE_LIMIT_MARKERS = (
     "error code: 429",
+    "status 429",
     "rate limit",
     "rate_limit",
     "tokens per min",
