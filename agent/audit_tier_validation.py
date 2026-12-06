@@ -179,3 +179,68 @@ def validate_report(report: object) -> dict:
             "by independent re-derivation"
         ),
     }
+
+
+def _validation_units(payload: object) -> tuple[list[tuple[str, object]], str | None]:
+    """Return audit-shaped validation units or an input-shape error.
+
+    Directory audits are validated per file and as an aggregate. A missing
+    ``findings`` key inside an otherwise audit-shaped unit is a validation
+    failure, but a payload with no audit-shape keys at all is an input-shape
+    error instead of a vacuous validation result.
+    """
+    if not isinstance(payload, dict):
+        return [], "input is not a JSON object"
+    units: list[tuple[str, object]] = []
+    file_results = payload.get("file_results")
+    if file_results is not None:
+        if not isinstance(file_results, list):
+            return [], "file_results is not a list"
+        for index, file_result in enumerate(file_results):
+            if not isinstance(file_result, dict):
+                return [], f"file_results[{index}] is not an object"
+            label = file_result.get("source_file") or f"file_results[{index}]"
+            units.append((str(label), file_result))
+    if file_results is not None or "findings" in payload or "finding_summary" in payload:
+        units.append(("aggregate" if file_results is not None else "report", payload))
+    if not units:
+        return [], "input is not identifiable as a mumei audit JSON report"
+    return units, None
+
+
+def validate_audit_payload(payload: object) -> dict:
+    """Validate a production audit JSON payload, including directory recursion."""
+    units, shape_error = _validation_units(payload)
+    if shape_error is not None:
+        return {
+            "schema": TIER_VALIDATION_SCHEMA,
+            "status": "input_shape_error",
+            "problems": [shape_error],
+            "report_count": 0,
+            "boundary": (
+                "input-shape errors are operational consumer errors, never validation passes; "
+                "validation never repairs or infers missing tier metadata"
+            ),
+        }
+    problems: list[str] = []
+    for label, unit in units:
+        if not isinstance(unit, dict):
+            problems.append(f"{label}: validation unit is not an object")
+            continue
+        verdict = validate_report(
+            {
+                "findings": unit.get("findings"),
+                "summary": unit.get("finding_summary"),
+            }
+        )
+        problems.extend(f"{label}: {problem}" for problem in verdict["problems"])
+    return {
+        "schema": TIER_VALIDATION_SCHEMA,
+        "status": "validated" if not problems else "not_established",
+        "problems": problems,
+        "report_count": len(units),
+        "boundary": (
+            "validation verifies internal consistency of tier metadata only — never defect truth, "
+            "never approval, never correctness; partial or contradictory metadata fails closed"
+        ),
+    }

@@ -19,6 +19,7 @@ from typing import cast
 from agent import evidence_check_schedule, telemetry
 from agent.adoption_edge_patterns import scan_source
 from agent.audit_sarif import write_sarif
+from agent.audit_tier_validation import validate_audit_payload
 from agent.secret_redaction import redact_secrets
 from agent.audit_models import (
     AuditDirectoryResult,
@@ -2335,6 +2336,19 @@ def main(args: argparse.Namespace | None = None) -> AuditResult | AuditDirectory
         from agent.spec_quality_evidence import assess_spec_quality
 
         result.specification_quality = assess_spec_quality(evidence_dir)
+    canonical_tier_payload = json.loads(_format_result(result, "json"))
+    tier_validation = validate_audit_payload(canonical_tier_payload)
+    if tier_validation["status"] != "validated":
+        problems = tier_validation["problems"]
+        print(
+            "audit: evidence-tier validation failed; refusing to emit internally inconsistent audit output",
+            file=sys.stderr,
+        )
+        for problem in problems[:5]:
+            print(f"audit: tier validation: {problem}", file=sys.stderr)
+        if len(problems) > 5:
+            print(f"audit: tier validation: {len(problems) - 5} additional problem(s) omitted", file=sys.stderr)
+        raise SystemExit(2)
     output_format = "json" if args.json else args.format
     payload = _format_result(result, output_format)
     if args.output:

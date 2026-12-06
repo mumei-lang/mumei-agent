@@ -20,6 +20,7 @@ _SUBCOMMANDS = {
     "classify-failure",
     "validate-spec",
     "validate-spec-artifact",
+    "validate-audit-tiers",
     "validate-contract-fidelity",
     "validate-code",  # deprecated verify-foreign is integrated here.
     "validate-spec-to-code",
@@ -282,6 +283,19 @@ def main() -> None:
                 print(f"audit: operational error ({type(exc).__name__})", file=sys.stderr)
             raise SystemExit(2) from exc
         raise SystemExit(audit_exit_code(result, fail_on=args.fail_on))
+    elif command == "validate-audit-tiers":
+        import argparse
+        from agent.audit_tier_cli import build_parser as tier_build_parser, main as tier_main
+
+        parser = argparse.ArgumentParser(
+            prog="python -m agent validate-audit-tiers",
+            description=(
+                "Validate evidence-tier metadata consistency in a mumei audit JSON artifact."
+            ),
+        )
+        tier_build_parser(parser)
+        args = parser.parse_args(argv[1:])
+        raise SystemExit(tier_main(args))
     elif command == "extract-spec":
         import argparse
         from agent.extract_spec import build_parser as extract_build_parser, main as extract_main

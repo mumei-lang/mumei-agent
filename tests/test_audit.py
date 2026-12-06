@@ -31,6 +31,7 @@ from agent.audit import (
 )
 from agent.attempt_schedule import MAX_SCHEDULE_ATTEMPTS
 from agent.audit_reporting import (
+    _finalize_audit_result,
     _finding_counts,
     _finding_counts_text,
     _cross_validation_gap_strings,
@@ -2514,6 +2515,7 @@ def test_cli_audit_json_output(tmp_path: Path, capsys) -> None:
         verification_violations=["balance can go negative"],
         report="audit report",
     )
+    result = _finalize_audit_result(result)
 
     with patch("agent.audit.AuditPipeline") as pipeline_cls:
         pipeline_cls.return_value.audit_file.return_value = result
@@ -2527,7 +2529,7 @@ def test_cli_audit_json_output(tmp_path: Path, capsys) -> None:
     assert payload["success"] is False
     assert payload["verification_violations"] == ["balance can go negative"]
     assert "next_steps" in payload
-    assert payload["next_steps"] == []
+    assert payload["next_steps"]
     pipeline_cls.return_value.audit_file.assert_called_once_with(
         str(source),
         "python",
@@ -2575,6 +2577,7 @@ def test_cli_audit_markdown_output(tmp_path: Path, capsys) -> None:
         ],
         report="audit report",
     )
+    result = _finalize_audit_result(result)
 
     with patch("agent.audit.AuditPipeline") as pipeline_cls:
         pipeline_cls.return_value.audit_file.return_value = result
@@ -6695,3 +6698,51 @@ def test_directory_underspecified_aggregate_uses_group_count_without_changing_su
 
     assert "2件（1グループ） / 1ファイル" in steps[0]["action"]
     assert file_result.next_steps == [detail]
+
+
+def test_audit_main_writes_json_after_producer_tier_validation(tmp_path: Path, monkeypatch) -> None:
+    source = tmp_path / "ok.py"
+    source.write_text("def f(x: int) -> int:\n    return x\n", encoding="utf-8")
+    output = tmp_path / "audit.json"
+
+    def fake_audit(self, *args, **kwargs):
+        return _finalize_audit_result(
+            AuditResult(success=True, source_file=str(source), language="python", spec_extracted=True)
+        )
+
+    monkeypatch.setattr(AuditPipeline, "audit_file", fake_audit)
+    args = build_parser().parse_args([
+        "--code-file", str(source), "--language", "python", "--json", "--output", str(output), "--fail-on", "never"
+    ])
+
+    main(args)
+
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["finding_summary"]["schema"] == "mumei.audit-finding-summary/v1"
+
+
+def test_audit_main_fail_closed_tier_validation_does_not_write_json(tmp_path: Path, monkeypatch) -> None:
+    source = tmp_path / "ok.py"
+    source.write_text("def f(x: int) -> int:\n    return x\n", encoding="utf-8")
+    output = tmp_path / "audit.json"
+
+    def fake_audit(self, *args, **kwargs):
+        return _finalize_audit_result(
+            AuditResult(success=True, source_file=str(source), language="python", spec_extracted=True)
+        )
+
+    monkeypatch.setattr(AuditPipeline, "audit_file", fake_audit)
+    monkeypatch.setattr(
+        audit_module,
+        "validate_audit_payload",
+        lambda payload: {"status": "not_established", "problems": ["fixture contradiction"]},
+    )
+    args = build_parser().parse_args([
+        "--code-file", str(source), "--language", "python", "--json", "--output", str(output), "--fail-on", "never"
+    ])
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(args)
+
+    assert excinfo.value.code == 2
+    assert not output.exists()

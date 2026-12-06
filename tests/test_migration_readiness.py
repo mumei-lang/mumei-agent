@@ -8,6 +8,7 @@ import pytest
 
 from agent.audit import build_parser, main
 from agent.audit_models import AuditDirectoryResult, AuditResult
+from agent.audit_reporting import _finalize_audit_result
 from agent.migration_readiness import SCHEMA, _artifact_directory, build_migration_readiness
 
 
@@ -429,7 +430,7 @@ def test_cli_writes_migration_readiness_after_audit(tmp_path: Path) -> None:
     source = tmp_path / "payment.py"
     source.write_text("def withdraw():\n    pass\n", encoding="utf-8")
     output = tmp_path / "readiness.json"
-    result = _result(source, [_hint("withdraw", "high")])
+    result = _finalize_audit_result(_result(source, [_hint("withdraw", "high")]))
     report = {"schema": SCHEMA, "migration_plan": []}
 
     with patch("agent.audit.AuditPipeline") as pipeline_cls, patch("agent.audit.build_migration_readiness", return_value=report) as build:
