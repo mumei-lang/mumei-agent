@@ -3596,6 +3596,7 @@ def test_audit_canonical_implication_surface_is_recovered_with_machine_readable_
     assert transformation["operators"] == ["==>"]
     assert result.extraction_status == "full"
     assert result.verification_status == "unverifiable"
+    assert (result.function_verification or {}).get("withdraw") == "unverifiable"
     assert not any(
         issue.startswith("not-extracted: withdraw ensures:")
         for issue in result.spec_health_issues
