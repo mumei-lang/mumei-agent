@@ -406,7 +406,11 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
         elif isinstance(context_node, ast.ClassDef):
             for base in context_node.bases:
                 if type_parameterized_base(base):
-                    add_type_context(base, type_context_node_ids)
+                    # Only the outer parameterized base is necessarily type syntax.
+                    # Type arguments can themselves be runtime expressions (for
+                    # example selecting a type argument from a registry), so
+                    # nested subscripts must remain independently visible.
+                    type_context_node_ids.add(id(base))
         elif type_alias_class is not None and isinstance(context_node, type_alias_class):
             add_type_context(context_node.value, type_context_node_ids)
 

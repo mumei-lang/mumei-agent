@@ -169,6 +169,11 @@ class TestFixtureMatrix:
         )
         assert "python_mapping_dynamic_keys" in patterns(rows)
 
+    def test_runtime_type_argument_lookup_in_generic_base_remains_visible(self):
+        rows = scan("import typing as t\nclass C(t.Sequence[models[name]]):\n    pass\n")
+        rows = [row for row in rows if row["pattern"] == "python_mapping_dynamic_keys"]
+        assert len(rows) == 1
+
     def test_maxsplit_detected(self):
         rows = scan("def f(s):\n    return s.split(',', 1)\n")
         rows = [r for r in rows if r["pattern"] == "python_count_maxsplit_semantics"]
