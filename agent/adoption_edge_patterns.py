@@ -125,13 +125,27 @@ CATALOG: tuple[EdgePattern, ...] = (
         pattern="python_negative_index_slicing",
         classification="deliberate_domain_narrowing",
         semantics=(
-            "Python negative indices and slice bounds wrap around the sequence length; the contract "
-            "integer model treats indices arithmetically. This mirrors the deliberate floor-division "
-            "narrowing already documented for ``//`` and ``%``."
+            "Python negative indices and slice bounds wrap around the sequence length. Variable "
+            "indices now use negative-aware integer bounds; literal negative indexes and slice "
+            "bounds still have no direct contract representation. This mirrors the deliberate "
+            "floor-division narrowing already documented for ``//`` and ``%``."
         ),
         remaining_limitation=(
-            "wraparound index behavior is not_established — an off-by-one defect that only appears "
-            "through negative indexing is never reported as absent"
+            "literal/slice wraparound behavior is not_established — an off-by-one defect that only "
+            "appears through those forms is never reported as absent"
+        ),
+    ),
+    EdgePattern(
+        pattern="python_sequence_protocol_index_error_intent",
+        classification="coverage_limitation",
+        semantics=(
+            "Sequence-protocol implementations may intentionally expose IndexError as iteration "
+            "control flow. The row records only the mechanical presence of that API context; it "
+            "does not decide author intent and does not weaken any defect finding."
+        ),
+        remaining_limitation=(
+            "API-intent-dependent behavior is not_established — accidental and intentional "
+            "IndexError behavior remain distinguished only by review, never reported as absent"
         ),
     ),
 )
@@ -174,6 +188,47 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
         return []
 
     rows: list[dict[str, object]] = []
+
+    def exception_name(node: ast.AST | None) -> str:
+        if isinstance(node, ast.Name):
+            return node.id
+        if isinstance(node, ast.Attribute):
+            return node.attr
+        if isinstance(node, ast.Call):
+            return exception_name(node.func)
+        return ""
+
+    def own_function_nodes(function: ast.FunctionDef | ast.AsyncFunctionDef):
+        stack = list(function.body)
+        while stack:
+            child = stack.pop()
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                continue
+            yield child
+            stack.extend(ast.iter_child_nodes(child))
+
+    def raises_or_handles_index_error(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+        for child in own_function_nodes(function):
+            if isinstance(child, ast.Raise) and exception_name(child.exc) == "IndexError":
+                return True
+            if isinstance(child, ast.ExceptHandler):
+                handled = child.type
+                names = {
+                    exception_name(part)
+                    for part in (handled.elts if isinstance(handled, ast.Tuple) else [handled])
+                    if part is not None
+                }
+                if "IndexError" in names:
+                    return True
+        return False
+
+    def has_subscript(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+        return any(isinstance(child, ast.Subscript) for child in own_function_nodes(function))
+
+    sequence_context_lines: set[int] = set()
+    for function in [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+        if has_subscript(function) and (function.name == "__getitem__" or raises_or_handles_index_error(function)):
+            sequence_context_lines.add(function.lineno)
 
     def is_dynamic_key(subscript: ast.Subscript) -> bool:
         slc = subscript.slice
@@ -288,6 +343,18 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
                         detail=detail,
                     )
                 )
+
+    for line in sequence_context_lines:
+        rows.append(
+            _row(
+                "python_sequence_protocol_index_error_intent",
+                line=line,
+                detail=(
+                    "sequence-protocol or explicit IndexError control-flow context — additive API-intent "
+                    "evidence only; defect findings are not suppressed"
+                ),
+            )
+        )
 
     rows.sort(key=lambda r: (r["line"] if isinstance(r["line"], int) else 0, str(r["pattern"])))
     return rows

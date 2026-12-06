@@ -6857,9 +6857,20 @@ def _python_membership_path_pair(test: ast.AST) -> tuple[str, str] | None:
     return None
 
 
+def _python_negative_len_name(node: ast.AST) -> str | None:
+    """Container name for ``-len(container)``."""
+    if (
+        isinstance(node, ast.UnaryOp)
+        and isinstance(node.op, ast.USub)
+    ):
+        return _python_len_name(node.operand)
+    return None
+
+
 def _python_bounds_exit_pair(test: ast.AST) -> tuple[str, str] | None:
     tests = test.values if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or) else [test]
     lower: str | None = None
+    lower_container: str | None = None
     upper: tuple[str, str] | None = None
     for item in tests:
         if not isinstance(item, ast.Compare) or len(item.ops) != 1 or len(item.comparators) != 1:
@@ -6874,6 +6885,7 @@ def _python_bounds_exit_pair(test: ast.AST) -> tuple[str, str] | None:
             and isinstance(op, ast.Lt)
         ):
             lower = left_name
+            lower_container = None
         if (
             right_name
             and isinstance(left, ast.Constant)
@@ -6881,6 +6893,17 @@ def _python_bounds_exit_pair(test: ast.AST) -> tuple[str, str] | None:
             and isinstance(op, ast.Gt)
         ):
             lower = right_name
+            lower_container = None
+        if left_name and isinstance(op, ast.Lt):
+            negative_len_container = _python_negative_len_name(right)
+            if negative_len_container:
+                lower = left_name
+                lower_container = negative_len_container
+        if right_name and isinstance(op, ast.Gt):
+            negative_len_container = _python_negative_len_name(left)
+            if negative_len_container:
+                lower = right_name
+                lower_container = negative_len_container
         if left_name and isinstance(op, ast.GtE):
             container = _python_len_name(right)
             if container:
@@ -6889,7 +6912,11 @@ def _python_bounds_exit_pair(test: ast.AST) -> tuple[str, str] | None:
             container = _python_len_name(left)
             if container:
                 upper = (container, right_name)
-    if upper is not None and lower == upper[1]:
+    if (
+        upper is not None
+        and lower == upper[1]
+        and (lower_container is None or lower_container == upper[0])
+    ):
         return upper
     return None
 
@@ -9603,7 +9630,7 @@ def _index_safety_issue(
         # container was allocated with the same length as the loop range.
         return None
     known_index = known_constants.get(index)
-    if known_index is not None and known_index < 0:
+    if known_index is not None and known_index < 0 and label != "Python":
         known_index = None
     index_is_unsigned = False
     if param_types:
@@ -9627,11 +9654,17 @@ def _index_safety_issue(
         known_length=(known_constants or {}).get(f"len({container})")
         if known_constants
         else None,
+        python_negative_indexing=label == "Python",
     )
     if counterexample is None:
         return None
     if index_is_unsigned:
         required_contracts = (f"{index} < len_{container}",)
+    elif label == "Python":
+        # Python-negative bounds are range constraints over the same symbolic
+        # length. At length zero they are unsatisfiable, so the empty-container
+        # defect shape remains visible instead of being suppressed.
+        required_contracts = (f"{index} >= -len_{container}", f"{index} < len_{container}")
     elif known_index is not None:
         required_contracts = (f"{index} < len_{container}",)
     else:
@@ -12549,6 +12582,7 @@ def _z3_index_counterexample(
     known_index: int | None = None,
     is_unsigned: bool = False,
     known_length: int | None = None,
+    python_negative_indexing: bool = False,
 ) -> dict[str, int] | None:
     """Counterexample for an unbounded index access, or ``None`` if provably safe.
 
@@ -12566,6 +12600,12 @@ def _z3_index_counterexample(
     solver.add(length >= 0)
     if is_unsigned:
         solver.add(index >= 0, index >= length)
+    elif python_negative_indexing:
+        # Python sequence indexing accepts negative values down to
+        # ``-len(seq)``. The remaining defect shapes are exactly the ones that
+        # must stay visible: an empty container (length zero makes every index
+        # invalid) and an index below the negative bound.
+        solver.add(z3.Or(index < -length, index >= length))
     else:
         solver.add(z3.Or(index < 0, index >= length))
     if known_index is not None:

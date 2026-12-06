@@ -1306,7 +1306,10 @@ def _generic_safety_requires_for_expression(
             # would fabricate a type-incorrect contract.
             continue
         if semantic_safety.known_nonnegative_index(index, known_constants) is None:
-            requirements.append(f"{index} >= 0")
+            if language == "python":
+                requirements.append(f"{index} >= -len_{container}")
+            else:
+                requirements.append(f"{index} >= 0")
         requirements.append(f"{index} < len_{container}")
     for match in re.finditer(
         r"\b(?P<value>[A-Za-z_][A-Za-z0-9_]*)!?\.(?:length|len|is_empty)\b",
