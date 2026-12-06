@@ -3480,9 +3480,11 @@ def _python_html_escape_expression(node: ast.AST) -> bool:
     if not isinstance(node, ast.Call):
         return False
     if isinstance(node.func, ast.Name):
-        return node.func.id in {"escape", "escape_html", "html_escape", "escapeHtml"}
+        return node.func.id in {"escape_html", "html_escape", "escapeHtml"}
     if isinstance(node.func, ast.Attribute):
-        return node.func.attr in {"escape", "escape_html", "html_escape", "escapeHtml"}
+        if node.func.attr == "escape":
+            return isinstance(node.func.value, ast.Name) and node.func.value.id in {"html", "markupsafe"}
+        return node.func.attr in {"escape_html", "html_escape", "escapeHtml"}
     return False
 
 
@@ -3492,18 +3494,18 @@ def _python_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
     except SyntaxError:
         return []
     issues: list[ForeignSafetyIssue] = []
-    function_stack: list[str] = []
-    reported: set[str] = set()
-    assigned_names: dict[str, set[str]] = {}
+    function_stack: list[tuple[str, int]] = []
+    reported: set[int] = set()
+    assigned_names: dict[int, set[str]] = {}
 
     class HtmlConstructionVisitor(ast.NodeVisitor):
         def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-            function_stack.append(node.name)
+            function_stack.append((node.name, id(node)))
             self.generic_visit(node)
             function_stack.pop()
 
         def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-            function_stack.append(node.name)
+            function_stack.append((node.name, id(node)))
             self.generic_visit(node)
             function_stack.pop()
 
@@ -3511,16 +3513,16 @@ def _python_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
             if function_stack:
                 for target in node.targets:
                     if isinstance(target, ast.Name):
-                        assigned_names.setdefault(function_stack[-1], set()).add(target.id)
+                        assigned_names.setdefault(function_stack[-1][1], set()).add(target.id)
             self.generic_visit(node)
 
         def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
             if function_stack and isinstance(node.target, ast.Name):
-                assigned_names.setdefault(function_stack[-1], set()).add(node.target.id)
+                assigned_names.setdefault(function_stack[-1][1], set()).add(node.target.id)
             self.generic_visit(node)
 
         def visit_JoinedStr(self, node: ast.JoinedStr) -> None:
-            if function_stack and function_stack[-1] not in reported:
+            if function_stack and function_stack[-1][1] not in reported:
                 static_text = "".join(
                     value.value
                     for value in node.values
@@ -3534,13 +3536,13 @@ def _python_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
                         if isinstance(value, ast.Constant) and isinstance(value.value, str):
                             in_tag, quote = _html_context_after(value.value, in_tag, quote)
                         elif isinstance(value, ast.FormattedValue):
-                            assigned = assigned_names.get(function_stack[-1], set())
+                            assigned = assigned_names.get(function_stack[-1][1], set())
                             assigned_html = isinstance(value.value, ast.Name) and value.value.id in assigned
                             if not in_tag and not assigned_html and not _python_html_escape_expression(value.value):
                                 vulnerable = value
                                 break
                     if vulnerable is not None:
-                        function_name = function_stack[-1]
+                        function_name = function_stack[-1][0]
                         issues.append(
                             ForeignSafetyIssue(
                                 function_name=function_name,
@@ -3553,7 +3555,7 @@ def _python_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
                                 handled_pattern="html_text_injection_sink",
                             )
                         )
-                        reported.add(function_name)
+                        reported.add(function_stack[-1][1])
             self.generic_visit(node)
 
     HtmlConstructionVisitor().visit(tree)
@@ -3626,10 +3628,27 @@ def _typescript_template_parts(text: str) -> list[list[tuple[str, str]]]:
     return templates
 
 
-def _typescript_html_escape_expression(expression: str) -> bool:
-    if re.search(r"\.join\s*\(", expression):
+def _expression_is_single_call(expression: str, callee_pattern: str) -> bool:
+    stripped = expression.strip()
+    match = re.match(rf"(?:{callee_pattern})\s*\(", stripped)
+    if match is None:
+        return False
+    open_index = match.end() - 1
+    content = _balanced_parenthesized_text(stripped, open_index)
+    if content is None:
+        return False
+    end_index = open_index + len(content) + 2
+    return end_index == len(stripped)
+
+
+def _typescript_html_escape_expression(expression: str, body: str) -> bool:
+    if _expression_is_single_call(expression, r"(?:escapeHtml|escapeHTML|htmlEscape|escape)"):
         return True
-    return re.match(r"\s*(?:escape|escapeHtml|escapeHTML|htmlEscape)\s*\(", expression) is not None
+    join = re.search(r"\b(?P<base>[A-Za-z_$][\w$]*)\.join\s*\(", expression)
+    if join is not None:
+        base = re.escape(join.group("base"))
+        return re.search(rf"\b(?:const|let|var)\s+{base}\s*=\s*[^;]*\.map\s*\(", body) is not None
+    return False
 
 
 def _typescript_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
@@ -3646,7 +3665,7 @@ def _typescript_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
             for kind, value in parts:
                 if kind == "static":
                     in_tag, quote = _html_context_after(value, in_tag, quote)
-                elif not in_tag and not _typescript_html_escape_expression(value):
+                elif not in_tag and not _typescript_html_escape_expression(value, body):
                     vulnerable = True
                     break
             if vulnerable:
@@ -3667,7 +3686,7 @@ def _typescript_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
 
 
 def _go_html_escape_expression(expression: str) -> bool:
-    return re.search(r"\b(?:html\.EscapeString|template\.HTMLEscapeString)\s*\(", expression) is not None
+    return _expression_is_single_call(expression, r"(?:html\.EscapeString|template\.HTMLEscapeString)")
 
 
 def _go_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
@@ -3698,12 +3717,13 @@ def _go_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
                     if index + 1 < len(format_text) and format_text[index + 1] == "%":
                         index += 2
                         continue
-                    verb = re.match(r"%[#0\- +]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[svq]", format_text[index:])
+                    verb = re.match(r"%[#0\- +]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[bcdoOqxXUeEfFgGspvTt]", format_text[index:])
                     if verb is not None:
                         if arg_index < len(args):
                             argument = args[arg_index].strip()
                             constant = re.fullmatch(r"(?:\"(?:\\.|[^\"\\])*\"|\d+(?:\.\d+)?)", argument) is not None
-                            if not in_tag and not constant and not _go_html_escape_expression(argument):
+                            string_like = verb.group(0)[-1] in {"s", "v", "q"}
+                            if string_like and not in_tag and not constant and not _go_html_escape_expression(argument):
                                 vulnerable = True
                                 break
                         arg_index += 1
@@ -3736,7 +3756,7 @@ def _go_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
 
 
 def _rust_html_escape_expression(expression: str) -> bool:
-    return re.search(r"\b[A-Za-z_][A-Za-z0-9_]*escape[A-Za-z0-9_]*\s*\(", expression, re.IGNORECASE) is not None
+    return _expression_is_single_call(expression, r"[A-Za-z_][A-Za-z0-9_]*escape[A-Za-z0-9_]*")
 
 
 def _rust_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:

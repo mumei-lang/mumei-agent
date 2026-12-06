@@ -14767,3 +14767,45 @@ def test_html_injection_sink_is_coverage_not_verification_error() -> None:
     row = next(row for row in result["coverage_limitations"] if row["pattern"] == "html_text_injection_sink")
     assert "possible XSS" in row["detail"]
     assert "caller-controlled reachability not established" in row["detail"]
+
+
+def test_go_mixed_printf_verbs_use_matching_arguments() -> None:
+    source = 'package p\n\nimport "fmt"\n\nfunc render(w interface{}, query string) {\n\tfmt.Fprintf(w, "<p>%d:%s</p>", 1, query)\n}\n'
+    assert [i.function_name for i in _html_injection_issues(source, "go")] == ["render"]
+
+
+def test_python_same_named_methods_are_checked_independently_for_html() -> None:
+    source = (
+        "class A:\n"
+        "    def render(self, user):\n"
+        "        return f'<p>{user}</p>'\n"
+        "class B:\n"
+        "    def render(self, user):\n"
+        "        return f'<p>{user}</p>'\n"
+    )
+    assert len(_html_injection_issues(source, "python")) == 2
+
+
+def test_python_regex_escape_does_not_count_as_html_escape() -> None:
+    source = "import re\ndef render(user):\n    return f'<p>{re.escape(user)}</p>'\n"
+    assert [i.function_name for i in _html_injection_issues(source, "python")] == ["render"]
+
+
+def test_typescript_partial_escape_does_not_hide_unescaped_part() -> None:
+    source = "function render(user: string, other: string) {\n  return `<p>${user + escapeHtml(other)}</p>`;\n}\n"
+    assert [i.function_name for i in _html_injection_issues(source, "typescript")] == ["render"]
+
+
+def test_typescript_plain_label_join_is_not_treated_as_composed_html() -> None:
+    source = "function render(labels: string[]) {\n  return `<div>${labels.join(', ')}</div>`;\n}\n"
+    assert [i.function_name for i in _html_injection_issues(source, "typescript")] == ["render"]
+
+
+def test_go_partial_escape_does_not_hide_unescaped_part() -> None:
+    source = 'package p\n\nimport ("fmt"; "html")\n\nfunc render(w interface{}, query string, other string) {\n\tfmt.Fprintf(w, "<p>%s</p>", query + html.EscapeString(other))\n}\n'
+    assert [i.function_name for i in _html_injection_issues(source, "go")] == ["render"]
+
+
+def test_rust_escape_helper_must_be_whole_placeholder_expression() -> None:
+    source = 'fn handle(key: String, other: &str) -> String {\n    format!("<div>{}</div>", key + &html_escape(other))\n}\n'
+    assert [i.function_name for i in _html_injection_issues(source, "rust")] == ["handle"]
