@@ -7302,6 +7302,41 @@ def _python_mapping_annotated_parameter_names(func: ast.FunctionDef) -> set[str]
     return names
 
 
+def _python_single_write_branch_join_pair(
+    stmt: ast.If,
+    known_receivers: set[str],
+) -> tuple[tuple[str, str], int] | None:
+    """Key fact joined when both sides of an ``if/else`` are exactly one write.
+
+    This is the narrowest honest branch join: each branch must consist solely
+    of a simple subscript write to the same simple receiver/key pair. There is
+    then no branch-local rebinding, deletion, opaque call, aliasing, or control
+    flow that could make the syntactic key mean different runtime values. The
+    condition itself is still treated as opaque control flow, so pre-existing
+    facts are not preserved across it; only the fresh joined write is returned.
+    """
+    if len(stmt.body) != 1 or len(stmt.orelse) != 1:
+        return None
+
+    def write_pair(branch_stmt: ast.stmt) -> tuple[str, str] | None:
+        if not isinstance(branch_stmt, ast.Assign) or len(branch_stmt.targets) != 1:
+            return None
+        target = branch_stmt.targets[0]
+        if not isinstance(target, ast.Subscript) or isinstance(target.slice, ast.Slice):
+            return None
+        receiver = _python_simple_name(target.value)
+        key = _python_simple_name(target.slice)
+        if not receiver or not key or receiver not in known_receivers:
+            return None
+        return receiver, key
+
+    then_pair = write_pair(stmt.body[0])
+    else_pair = write_pair(stmt.orelse[0])
+    if then_pair is not None and then_pair == else_pair:
+        return then_pair, stmt.end_lineno or stmt.lineno
+    return None
+
+
 def _python_receiver_state_pairs(
     func: ast.FunctionDef,
     ret: ast.Return,
@@ -7353,10 +7388,19 @@ def _python_receiver_state_pairs(
                 ast.ClassDef,
             ),
         ):
-            # This first implementation does not join facts across control
-            # flow. Pre-control-flow writes are invalidated; a later write in
-            # the same straight-line suffix can still establish a fresh fact.
+            # Pre-control-flow writes are invalidated because the condition and
+            # branch bodies may contain opaque effects. The only join currently
+            # admitted is the exact single-write if/else lattice point above;
+            # exception and partial-branch joins remain unknown.
+            join = (
+                _python_single_write_branch_join_pair(stmt, known_receivers)
+                if isinstance(stmt, ast.If)
+                else None
+            )
             facts.clear()
+            if join is not None:
+                pair, line = join
+                facts[pair] = line
             continue
         targets, value = assignment_names(stmt)
         if isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Delete)):
@@ -7637,7 +7681,7 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
                             message=(
                                 issue.message
                                 + f"; receiver-state evidence: `{pair[0]}[{pair[1]}]` "
-                                + f"was established by a dominating write at line {evidence_line} "
+                                + f"was established by a dominating write or exact branch join at line {evidence_line} "
                                 + f"with no modeled invalidation through return line {ret.lineno}"
                             ),
                         )
