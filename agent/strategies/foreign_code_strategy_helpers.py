@@ -3717,12 +3717,14 @@ def _go_html_injection_issues(source: str) -> list[ForeignSafetyIssue]:
                     if index + 1 < len(format_text) and format_text[index + 1] == "%":
                         index += 2
                         continue
-                    verb = re.match(r"%[#0\- +]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[bcdoOqxXUeEfFgGspvTt]", format_text[index:])
+                    verb = re.match(r"%[#0\- +]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[bcdoOqxXUeEfFgGspvwTt]", format_text[index:])
                     if verb is not None:
+                        directive = verb.group(0)
+                        arg_index += directive.count("*")
                         if arg_index < len(args):
                             argument = args[arg_index].strip()
                             constant = re.fullmatch(r"(?:\"(?:\\.|[^\"\\])*\"|\d+(?:\.\d+)?)", argument) is not None
-                            string_like = verb.group(0)[-1] in {"s", "v", "q"}
+                            string_like = directive[-1] in {"s", "v", "q"}
                             if string_like and not in_tag and not constant and not _go_html_escape_expression(argument):
                                 vulnerable = True
                                 break

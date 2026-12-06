@@ -14809,3 +14809,8 @@ def test_go_partial_escape_does_not_hide_unescaped_part() -> None:
 def test_rust_escape_helper_must_be_whole_placeholder_expression() -> None:
     source = 'fn handle(key: String, other: &str) -> String {\n    format!("<div>{}</div>", key + &html_escape(other))\n}\n'
     assert [i.function_name for i in _html_injection_issues(source, "rust")] == ["handle"]
+
+
+def test_go_printf_star_width_consumes_width_argument() -> None:
+    source = 'package p\n\nimport "fmt"\n\nfunc render(w interface{}, query string) {\n\tfmt.Fprintf(w, "<p>%*d:%s</p>", 4, 1, query)\n}\n'
+    assert [i.function_name for i in _html_injection_issues(source, "go")] == ["render"]
