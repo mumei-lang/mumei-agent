@@ -1824,6 +1824,12 @@ def _go_swallowed_error_issues(source: str) -> list[ForeignSafetyIssue]:
         r"(?:^|[\n;])\s*(?:_\s*=\s*)?"
         r"(?P<receiver>[A-Za-z_]\w*)\s*\.\s*Decode\s*\("
     )
+    def in_if_condition(match: re.Match[str], body: str) -> bool:
+        if match.start() >= len(body) or body[match.start()] != ";":
+            return False
+        line_start = body.rfind("\n", 0, match.start()) + 1
+        return re.search(r"\bif\b", body[line_start : match.start()]) is not None
+
     issues: list[ForeignSafetyIssue] = []
     for function_name, body, params_text in blocks:
         decoder_names = set(
@@ -1847,7 +1853,7 @@ def _go_swallowed_error_issues(source: str) -> list[ForeignSafetyIssue]:
         match = blank_error.search(body) or bare_unmarshal.search(body)
         if match is None:
             for decode in direct_decode.finditer(body):
-                if decode.group("receiver") in decoder_names:
+                if decode.group("receiver") in decoder_names and not in_if_condition(decode, body):
                     match = decode
                     break
         if match is None:
