@@ -14818,3 +14818,48 @@ def test_python_raising_dynamic_branch_reaches_except_execute() -> None:
         "        conn.execute(query)\n"
     )
     assert [i.function_name for i in _sql_injection_issues(source)] == ["load"]
+
+
+def test_python_returning_branch_does_not_reach_except_execute() -> None:
+    source = (
+        "def load(conn, user, cond):\n"
+        "    query = 'SELECT * FROM users WHERE name = ?'\n"
+        "    try:\n"
+        "        if cond:\n"
+        "            query = 'SELECT * FROM users WHERE name = %s' % user\n"
+        "            return\n"
+        "        raise ValueError('stop')\n"
+        "    except Exception:\n"
+        "        conn.execute(query)\n"
+    )
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_handler_static_reassignment_is_used_in_finally() -> None:
+    source = (
+        "def load(conn, user):\n"
+        "    query = 'SELECT * FROM users WHERE name = ?'\n"
+        "    try:\n"
+        "        query = 'SELECT * FROM users WHERE name = %s' % user\n"
+        "        raise ValueError('stop')\n"
+        "    except Exception:\n"
+        "        query = 'SELECT * FROM users WHERE name = ?'\n"
+        "    finally:\n"
+        "        conn.execute(query)\n"
+    )
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_returning_branch_does_not_reach_post_try_execute() -> None:
+    source = (
+        "def load(conn, user, cond):\n"
+        "    query = 'SELECT * FROM users WHERE name = ?'\n"
+        "    try:\n"
+        "        if cond:\n"
+        "            query = 'SELECT * FROM users WHERE name = %s' % user\n"
+        "            return\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "    conn.execute(query)\n"
+    )
+    assert _sql_injection_issues(source) == []

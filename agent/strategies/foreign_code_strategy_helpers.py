@@ -3518,12 +3518,37 @@ def _python_sql_injection_issues(source: str) -> list[ForeignSafetyIssue]:
     class SqlConstructionVisitor(ast.NodeVisitor):
         def __init__(self) -> None:
             self.state: dict[tuple[int, str], bool] = {}
-            self.abrupt_state: dict[tuple[int, str], bool] = {}
+            self.return_state: dict[tuple[int, str], bool] = {}
+            self.exception_state: dict[tuple[int, str], bool] = {}
+            self.terminal = False
 
-        def merge_abrupt(self, state: dict[tuple[int, str], bool]) -> None:
+        def merge_abrupt(self, state: dict[tuple[int, str], bool], target: dict[tuple[int, str], bool]) -> None:
             for key, dynamic in state.items():
-                if dynamic:
-                    self.abrupt_state[key] = True
+                target[key] = target.get(key, False) or dynamic
+
+        def run_block(
+            self,
+            statements: list[ast.stmt],
+            initial_state: dict[tuple[int, str], bool],
+        ) -> tuple[dict[tuple[int, str], bool], dict[tuple[int, str], bool], dict[tuple[int, str], bool], bool]:
+            outer_state = self.state
+            outer_return = self.return_state
+            outer_exception = self.exception_state
+            outer_terminal = self.terminal
+            self.state = dict(initial_state)
+            self.return_state = {}
+            self.exception_state = {}
+            self.terminal = False
+            for statement in statements:
+                if self.terminal:
+                    break
+                self.visit(statement)
+            result = (dict(self.state), dict(self.return_state), dict(self.exception_state), self.terminal)
+            self.state = outer_state
+            self.return_state = outer_return
+            self.exception_state = outer_exception
+            self.terminal = outer_terminal
+            return result
 
         @staticmethod
         def union_states(*states: dict[tuple[int, str], bool]) -> dict[tuple[int, str], bool]:
@@ -3538,12 +3563,24 @@ def _python_sql_injection_issues(source: str) -> list[ForeignSafetyIssue]:
 
         def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
             function_stack.append((node.name, id(node)))
-            self.generic_visit(node)
+            outer_terminal = self.terminal
+            self.terminal = False
+            for statement in node.body:
+                if self.terminal:
+                    break
+                self.visit(statement)
+            self.terminal = outer_terminal
             function_stack.pop()
 
         def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
             function_stack.append((node.name, id(node)))
-            self.generic_visit(node)
+            outer_terminal = self.terminal
+            self.terminal = False
+            for statement in node.body:
+                if self.terminal:
+                    break
+                self.visit(statement)
+            self.terminal = outer_terminal
             function_stack.pop()
 
         def visit_Assign(self, node: ast.Assign) -> None:
@@ -3563,73 +3600,104 @@ def _python_sql_injection_issues(source: str) -> list[ForeignSafetyIssue]:
         def visit_Return(self, node: ast.Return) -> None:
             if node.value is not None:
                 self.visit(node.value)
-            self.merge_abrupt(self.state)
+            self.merge_abrupt(self.state, self.return_state)
+            self.terminal = True
 
         def visit_Raise(self, node: ast.Raise) -> None:
             if node.exc is not None:
                 self.visit(node.exc)
             if node.cause is not None:
                 self.visit(node.cause)
-            self.merge_abrupt(self.state)
+            self.merge_abrupt(self.state, self.exception_state)
+            self.terminal = True
 
         def visit_If(self, node: ast.If) -> None:
             self.visit(node.test)
             before = dict(self.state)
-            self.state = dict(before)
-            for statement in node.body:
-                self.visit(statement)
-            body_state = dict(self.state)
-            self.state = dict(before)
-            for statement in node.orelse:
-                self.visit(statement)
-            else_state = dict(self.state)
-            body_exits = block_definitely_exits(node.body)
-            else_exits = block_definitely_exits(node.orelse)
-            if body_exits:
-                self.merge_abrupt(body_state)
-            if else_exits:
-                self.merge_abrupt(else_state)
-            if body_exits and not else_exits:
-                self.state = else_state
-            elif else_exits and not body_exits:
-                self.state = body_state
-            elif not body_exits and not else_exits:
-                self.state = {
-                    key: body_state.get(key, False) or else_state.get(key, False)
-                    for key in body_state.keys() | else_state.keys()
-                }
+            body_state, body_return, body_exception, body_terminal = self.run_block(node.body, before)
+            if node.orelse:
+                else_state, else_return, else_exception, else_terminal = self.run_block(node.orelse, before)
+            else:
+                else_state, else_return, else_exception, else_terminal = dict(before), {}, {}, False
+            self.merge_abrupt(body_return, self.return_state)
+            self.merge_abrupt(else_return, self.return_state)
+            self.merge_abrupt(body_exception, self.exception_state)
+            self.merge_abrupt(else_exception, self.exception_state)
+
+            continuations = []
+            if not body_terminal:
+                continuations.append(body_state)
+            if not else_terminal:
+                continuations.append(else_state)
+            if continuations:
+                self.state = self.union_states(*continuations)
+                self.terminal = False
             else:
                 self.state = dict(before)
-
+                self.terminal = True
 
         def visit_Try(self, node: ast.Try) -> None:
-            for statement in node.body:
-                self.visit(statement)
-            normal_after_body = dict(self.state)
-            abrupt_after_body = dict(self.abrupt_state)
+            before = dict(self.state)
+            body_state, body_return, body_exception, body_terminal = self.run_block(node.body, before)
+            self.merge_abrupt(body_return, self.return_state)
 
-            handler_states: list[dict[tuple[int, str], bool]] = []
+            normal_states: list[dict[tuple[int, str], bool]] = []
+            return_states = [body_return]
+            exception_states: list[dict[tuple[int, str], bool]] = []
+
+            if not body_terminal:
+                if node.orelse:
+                    else_state, else_return, else_exception, else_terminal = self.run_block(node.orelse, body_state)
+                    if not else_terminal:
+                        normal_states.append(else_state)
+                    return_states.append(else_return)
+                    exception_states.append(else_exception)
+                else:
+                    normal_states.append(body_state)
+
+            catches_all = any(
+                handler.type is None
+                or (isinstance(handler.type, ast.Name) and handler.type.id in {"Exception", "BaseException"})
+                for handler in node.handlers
+            )
+            handler_input = self.union_states(body_exception) if body_exception else {}
             for handler in node.handlers:
                 if handler.type is not None:
                     self.visit(handler.type)
-                self.state = self.union_states(normal_after_body, abrupt_after_body)
-                for statement in handler.body:
-                    self.visit(statement)
-                handler_states.append(dict(self.state))
+                if handler_input:
+                    handler_state, handler_return, handler_exception, handler_terminal = self.run_block(handler.body, handler_input)
+                    if not handler_terminal:
+                        normal_states.append(handler_state)
+                    return_states.append(handler_return)
+                    exception_states.append(handler_exception)
+            if not catches_all:
+                exception_states.append(body_exception)
 
-            self.state = dict(normal_after_body)
-            for statement in node.orelse:
-                self.visit(statement)
-            normal_complete = dict(self.state)
+            for state in return_states:
+                self.merge_abrupt(state, self.return_state)
+            for state in exception_states:
+                self.merge_abrupt(state, self.exception_state)
 
-            if node.finalbody:
-                self.state = self.union_states(normal_complete, *handler_states, self.abrupt_state)
-                for statement in node.finalbody:
-                    self.visit(statement)
-            elif handler_states:
-                self.state = self.union_states(normal_complete, *handler_states)
+            normal_input = self.union_states(*normal_states) if normal_states else {}
+            pre_final_states = [*normal_states, *return_states, *exception_states]
+            if node.finalbody and pre_final_states:
+                final_input = self.union_states(*pre_final_states)
+                self.run_block(node.finalbody, final_input)
+                if normal_states:
+                    normal_state, normal_return, normal_exception, normal_terminal = self.run_block(node.finalbody, normal_input)
+                    self.merge_abrupt(normal_return, self.return_state)
+                    self.merge_abrupt(normal_exception, self.exception_state)
+                    self.state = normal_state if not normal_terminal else {}
+                    self.terminal = normal_terminal and not normal_states
+                else:
+                    self.state = {}
+                    self.terminal = True
+            elif normal_states:
+                self.state = normal_input
+                self.terminal = False
             else:
-                self.state = normal_complete
+                self.state = {}
+                self.terminal = bool(return_states or exception_states)
 
         def visit_Call(self, node: ast.Call) -> None:
             if (
