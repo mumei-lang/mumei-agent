@@ -202,15 +202,17 @@ def _explicit_boolean_fragment(text: str) -> bool:
 def _extract_garbled_operator_clauses(
     spec: dict[str, object],
 ) -> tuple[dict[str, object], list[dict[str, object]], list[dict[str, object]]]:
-    """Omit only clauses corrupted by garbled comparison operators.
+    """Recover evidence-backed implication surface text or omit corrupted clauses.
 
-    The replacement ``true`` is not an inferred contract and not an operator
-    normalization: it is the neutral absence of a constraint. The additive gap
-    rows are the evidence that the original clause was not extracted, so a
-    successful verification of the remaining atom is never full-postcondition
-    coverage. Clauses that also contain split hexadecimal literals stay on the
-    stricter whole-atom blocking path because their corruption is not isolated
-    to the comparison operator.
+    ``==>` is normalized to source-level ``=>`` only when every operand segment
+    is explicitly boolean-shaped; that rewrite is recorded as an additive
+    transformation row rather than hidden. Otherwise the replacement ``true``
+    is not an inferred contract: it is the neutral absence of a constraint.
+    The additive gap rows are the evidence that the original clause was not
+    extracted, so a successful verification of the remaining atom is never
+    full-postcondition coverage. Clauses that also contain split hexadecimal
+    literals stay on the stricter whole-atom blocking path because their
+    corruption is not isolated to the comparison operator.
     """
     atoms = _spec_atoms(spec)
     transformed_atoms: list[dict[str, object]] = []
