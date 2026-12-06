@@ -15658,6 +15658,24 @@ def _solidity_zero_guarded_before(body: str, denominator: str, position: int) ->
         if end < 0:
             continue
         args = prefix[call.end() : end]
+        sanitized: list[str] = []
+        arg_quote: str | None = None
+        arg_escaped = False
+        for char in args:
+            if arg_quote is not None:
+                sanitized.append(" ")
+                if arg_escaped:
+                    arg_escaped = False
+                elif char == "\\":
+                    arg_escaped = True
+                elif char == arg_quote:
+                    arg_quote = None
+            elif char in {'"', "'"}:
+                arg_quote = char
+                sanitized.append(" ")
+            else:
+                sanitized.append(char)
+        args = "".join(sanitized)
         if comparison.search(args) and "||" not in args:
             positive_guard = True
             break

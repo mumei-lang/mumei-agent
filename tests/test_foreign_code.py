@@ -10573,6 +10573,19 @@ contract Vault {
     assert [i.function_name for i in _detect_solidity_contract_issues(source) if "mutable state variable" in i.message] == ["sharePrice"]
 
 
+def test_solidity_state_division_message_comparison_does_not_suppress() -> None:
+    source = '''
+contract Vault {
+    uint256 public totalShares;
+    function sharePrice(uint256 assets) external view returns (uint256) {
+        require(assets > 0, 'totalShares != 0; required');
+        return assets / totalShares;
+    }
+}
+'''
+    assert [i.function_name for i in _detect_solidity_contract_issues(source) if "mutable state variable" in i.message] == ["sharePrice"]
+
+
 def test_solidity_insecure_randomness_negative_controls() -> None:
     deadline = '''
 contract Auction {
