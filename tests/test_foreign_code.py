@@ -13723,6 +13723,8 @@ def test_python_mapping_receiver_state_alias_negative_controls_remain_defects() 
         "conditional_alias_setdefault": "def f(cache: dict, key, flag):\n    other = cache\n    flag and other.setdefault(key, 1)\n    return cache[key]\n",
         "conditional_receiver_setdefault": "def f(cache: dict, key, flag):\n    flag and cache.setdefault(key, 1)\n    return cache[key]\n",
         "comprehension_receiver_setdefault": "def f(cache: dict, key, items):\n    [cache.setdefault(key, 1) for _ in items]\n    return cache[key]\n",
+        "delete_through_equal_valued_key_name": "def f(cache: dict, key, slot):\n    other = cache\n    other[key] = 1\n    del other[slot]\n    return cache[key]\n",
+        "delete_other_key_invalidates_conservatively": "def f(cache: dict, key, slot):\n    cache[key] = 1\n    del cache[slot]\n    return cache[key]\n",
     }
     for name, source in cases.items():
         issues = [issue for issue in _detect_python_safety_issues(source) if "can index" in issue.message]

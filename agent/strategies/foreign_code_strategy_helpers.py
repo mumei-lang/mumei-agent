@@ -7650,10 +7650,10 @@ def _python_receiver_state_pairs(
                     receiver = canonical_receiver(raw_receiver) if raw_receiver else None
                     key = _python_simple_name(target.slice)
                     if receiver in known_receivers:
-                        if key is None:
-                            remove_receiver(receiver)
-                        else:
-                            facts.pop((receiver, key), None)
+                        # Equality, not variable identity, decides dictionary key
+                        # membership. A delete through any key expression can
+                        # therefore remove an apparently different key fact.
+                        remove_receiver(receiver)
     def return_expression_has_receiver_effect() -> bool:
         for node in ast.walk(ret.value):
             if not isinstance(node, ast.Call):
