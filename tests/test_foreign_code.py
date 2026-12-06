@@ -10460,6 +10460,73 @@ contract Auction {
     assert not issues[0].counterexample
 
 
+def test_solidity_mutable_state_division_without_zero_guard_is_error_evidence() -> None:
+    source = '''
+contract Vault {
+    uint256 public totalShares;
+    function sharePrice(uint256 assets) external view returns (uint256) {
+        return assets * 1e18 / totalShares;
+    }
+}
+'''
+    issues = [i for i in _detect_solidity_contract_issues(source) if "mutable state variable" in i.message]
+
+    assert len(issues) == 1
+    assert issues[0].function_name == "sharePrice"
+    assert "totalShares" in issues[0].message
+    assert "division" in issues[0].message or "divide" in issues[0].message
+    assert "zero" in issues[0].message
+
+
+def test_solidity_state_division_negative_controls() -> None:
+    required = '''
+contract Vault {
+    uint256 public totalShares;
+    function sharePrice(uint256 assets) external view returns (uint256) {
+        require(totalShares != 0, "empty");
+        return assets * 1e18 / totalShares;
+    }
+}
+'''
+    zero_branch = '''
+contract Vault {
+    uint256 public totalShares;
+    function sharePrice(uint256 assets) external view returns (uint256) {
+        if (totalShares == 0) { return 0; }
+        return assets * 1e18 / totalShares;
+    }
+}
+'''
+    shadowed = '''
+contract Vault {
+    uint256 public totalShares;
+    function ratio(uint256 totalShares) external pure returns (uint256) {
+        return 100 / totalShares;
+    }
+}
+'''
+    compound_zero_branch = '''
+contract Vault {
+    uint256 public totalSupply;
+    uint256 public rewardRate;
+    function rewardPerToken() external view returns (uint256) {
+        if (rewardRate == 0 || totalSupply == 0) { return 0; }
+        return rewardRate * 1e18 / totalSupply;
+    }
+}
+'''
+    constant = '''
+contract Vault {
+    uint256 public constant TOTAL = 2;
+    function ratio(uint256 assets) external pure returns (uint256) {
+        return assets / TOTAL;
+    }
+}
+'''
+    for source in (required, zero_branch, compound_zero_branch, shadowed, constant):
+        assert not [i for i in _detect_solidity_contract_issues(source) if "mutable state variable" in i.message]
+
+
 def test_solidity_insecure_randomness_negative_controls() -> None:
     deadline = '''
 contract Auction {
