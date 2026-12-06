@@ -7548,7 +7548,12 @@ def _python_receiver_state_pairs(
             known_receivers.discard(name)
             fresh_receivers.discard(name)
         else:
-            alias_targets.pop(name, None)
+            aliased_receiver = alias_targets.pop(name, None)
+            if aliased_receiver is not None:
+                # Conditional or short-circuited rebinding is not joined. The
+                # old binding can remain an alias on one path, so the receiver
+                # can no longer rely on being unreachable through that name.
+                fresh_receivers.discard(aliased_receiver)
         remove_key(name)
 
     def assignment_names(stmt: ast.stmt) -> tuple[list[ast.expr], ast.AST | None]:
@@ -7721,16 +7726,6 @@ def _python_receiver_state_pairs(
         for target in expanded_targets:
             if isinstance(target, ast.Name):
                 name = target.id
-                if (
-                    isinstance(stmt, ast.AugAssign)
-                    and isinstance(stmt.op, ast.BitOr)
-                    and canonical_receiver(name) in known_receivers
-                ):
-                    # `dict |= other` updates the receiver in place and never
-                    # removes keys, so it is neither a fresh rebinding nor
-                    # key-lossy. Augmented assignment to any other local can
-                    # still rebind or mutate a key object and falls through.
-                    continue
                 if isinstance(value, ast.Dict) and isinstance(stmt, (ast.Assign, ast.AnnAssign)):
                     drop_aliases_for_receiver(name)
                     known_receivers.add(name)
@@ -7751,14 +7746,7 @@ def _python_receiver_state_pairs(
                     continue
                 if isinstance(value, ast.Name) and value.id in known_receivers:
                     poison_receiver(value.id)
-                if name in known_receivers:
-                    drop_aliases_for_receiver(name)
-                    remove_receiver(name)
-                    known_receivers.discard(name)
-                    fresh_receivers.discard(name)
-                else:
-                    alias_targets.pop(name, None)
-                remove_key(name)
+                rebind_local_name(name)
             elif isinstance(target, ast.Subscript) and not isinstance(target.slice, ast.Slice):
                 raw_receiver = _python_simple_name(target.value)
                 receiver = canonical_receiver(raw_receiver) if raw_receiver else None
