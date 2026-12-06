@@ -15944,3 +15944,592 @@ def test_go_method_and_address_return_are_not_resource_leaks() -> None:
     address = "package p\nfunc open() **os.File {\n\tfile, err := os.Open(\"x\")\n\tif err == nil { return &file }\n\treturn nil\n}\n"
     assert _resource_leaks(method, "go") == []
     assert _resource_leaks(address, "go") == []
+
+
+def test_go_loop_deferred_close_is_resource_accumulation_evidence() -> None:
+    source = (
+        "package p\n\n"
+        "import \"os\"\n\n"
+        "func readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil {\n"
+        "\t\t\tcontinue\n"
+        "\t\t}\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tconsume(file)\n"
+        "\t}\n"
+        "}\n"
+    )
+    issues = _resource_leaks(source, "go")
+    assert [issue.function_name for issue in issues] == ["readFiles"]
+    assert "inside a loop" in issues[0].message
+
+
+def test_go_loop_direct_close_is_not_resource_accumulation_evidence() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tconsume(file)\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_function_scope_defer_after_open_is_not_loop_accumulation_evidence() -> None:
+    source = (
+        "package p\nfunc read(path string) {\n"
+        "\tfile, err := os.Open(path)\n"
+        "\tif err != nil { return }\n"
+        "\tdefer file.Close()\n"
+        "\tfor _, line := range lines(file) { consume(line) }\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_loop_deferred_close_without_open_is_not_resource_evidence() -> None:
+    source = (
+        "package p\nfunc closeAll(files []*os.File) {\n"
+        "\tfor _, file := range files {\n"
+        "\t\tdefer file.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_nested_function_literal_open_does_not_match_outer_loop_defer() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfile, err := os.Open(\"outer\")\n"
+        "\tif err != nil { return }\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tgo func() {\n"
+        "\t\t\tfile, err := os.Open(path)\n"
+        "\t\t\tif err != nil { return }\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t}()\n"
+        "\t\tdefer file.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_defer_inside_func_literal_is_not_outer_loop_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfunc() {\n"
+        "\t\t\tfile, err := os.Open(path)\n"
+        "\t\t\tif err != nil { return }\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t}()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_shadowed_open_in_inner_block_does_not_match_outer_defer() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfile, err := os.Open(\"outer\")\n"
+        "\tif err != nil { return }\n"
+        "\tfor _, path := range paths {\n"
+        "\t\t{\n"
+        "\t\t\tfile, err := os.Open(path)\n"
+        "\t\t\tif err != nil { continue }\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t\tfile.Close()\n"
+        "\t\t}\n"
+        "\t\tdefer file.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_same_named_methods_on_different_types_are_each_reported() -> None:
+    source = (
+        "package p\n"
+        "type a struct{}\ntype b struct{}\n"
+        "func (a) read(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t}\n"
+        "}\n"
+        "func (b) read(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert len(_resource_leaks(source, "go")) == 2
+
+
+def test_go_loop_defer_inside_error_branch_is_accumulation_evidence() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err == nil {\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]
+
+
+def test_go_for_init_open_is_not_per_iteration_accumulation_evidence() -> None:
+    source = (
+        "package p\nfunc read(path string, rows int) {\n"
+        "\tfor file, err := os.Open(path); err == nil && rows > 0; rows-- {\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tconsume(file)\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_worker_literal_loop_defer_is_accumulation_evidence() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tgo func() {\n"
+        "\t\tfor _, path := range paths {\n"
+        "\t\t\tfile, err := os.Open(path)\n"
+        "\t\t\tif err != nil { continue }\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t}\n"
+        "\t}()\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]
+
+
+def test_go_if_init_open_does_not_match_defer_after_if() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfile, err := os.Open(\"outer\")\n"
+        "\tif err != nil { return }\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tif file, err := os.Open(path); err == nil {\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t\tfile.Close()\n"
+        "\t\t}\n"
+        "\t\tdefer file.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_separate_worker_literals_are_each_reported() -> None:
+    worker = (
+        "\tgo func() {\n"
+        "\t\tfor _, path := range paths {\n"
+        "\t\t\tfile, err := os.Open(path)\n"
+        "\t\t\tif err != nil { continue }\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t}\n"
+        "\t}()\n"
+    )
+    source = "package p\nfunc readFiles(paths []string) {\n" + worker + worker + "}\n"
+    assert len(_resource_leaks(source, "go")) == 2
+
+
+def test_go_inner_loop_init_open_in_outer_loop_is_accumulation_evidence() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfor file, err := os.Open(path); err == nil; {\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t\tbreak\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]
+
+
+def test_go_switch_init_open_in_loop_is_accumulation_evidence() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tswitch file, err := os.Open(path); err {\n"
+        "\t\tcase nil:\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]
+
+
+def test_go_direct_close_and_redundant_defer_is_not_accumulation_evidence() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tconsume(file)\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_continue_bypassing_direct_close_still_reports_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif noisy() { continue }\n"
+        "\t\tconsume(file)\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]
+
+
+def test_go_shadowed_inner_close_does_not_suppress_outer_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\t{\n"
+        "\t\t\tfile, err := os.Open(\"other\")\n"
+        "\t\t\tif err == nil { file.Close() }\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]
+
+
+def test_go_if_init_close_suppresses_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif err := file.Close(); err != nil { report(err) }\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_close_after_branch_suppresses_branch_defer_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tif useDeferred() {\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t}\n"
+        "\t\tconsume(file)\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_inner_loop_break_does_not_prevent_outer_close_suppression() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tfor {\n"
+        "\t\t\tbreak\n"
+        "\t\t}\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_short_circuited_close_does_not_suppress_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif keepOpen() || file.Close() != nil { report() }\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]
+
+
+def test_go_reassigned_error_guard_does_not_validate_close() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\t_, err = file.Stat()\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go")] == ["readFiles"]
+
+
+def test_go_same_branch_direct_close_suppresses_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tif enabled() {\n"
+        "\t\t\tfile, err := os.Open(path)\n"
+        "\t\t\tif err != nil { continue }\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t\tfile.Close()\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []
+
+
+def test_go_open_after_defer_does_not_count_as_loop_open() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tvar file *os.File\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == []
+
+
+def test_go_condition_close_suppresses_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif file.Close() != nil { report() }\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == []
+
+
+def test_go_error_log_text_does_not_invalidate_open_guard() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { log.Printf(\"err=%v\", err); continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == []
+
+
+def test_go_shadowed_if_initializer_close_does_not_suppress_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif file := openOther(); file.Close() != nil { report() }\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == ["readFiles"]
+
+
+def test_go_func_literal_condition_close_does_not_suppress_accumulation() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif func() error { if skip() { return nil }; return file.Close() }() != nil { report() }\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == ["readFiles"]
+
+
+def test_go_error_index_write_does_not_invalidate_open_guard() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { pathsByError[err] = path; continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == []
+
+
+def test_go_inner_scope_file_shadow_does_not_invalidate_outer_close() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif verbose() {\n"
+        "\t\t\tfile := openOther()\n"
+        "\t\t\tinspect(file)\n"
+        "\t\t}\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == []
+
+
+def test_go_parenthesized_error_assignment_invalidates_open_guard() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif (err) = consume(file); err != nil { continue }\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == ["readFiles"]
+
+
+def test_go_close_outside_shadow_scope_does_not_suppress_inner_defer() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif verbose() {\n"
+        "\t\t\tfile, err := os.Open(path)\n"
+        "\t\t\tif err == nil {\n"
+        "\t\t\t\tdefer file.Close()\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == ["readFiles"]
+
+
+def test_go_success_else_continue_does_not_count_as_open_failure_guard() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil {\n"
+        "\t\t\tcontinue\n"
+        "\t\t} else {\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tcontinue\n"
+        "\t\t}\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == ["readFiles"]
+
+
+def test_go_error_update_inside_failure_branch_preserves_open_guard() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil {\n"
+        "\t\t\t(err) = wrapError(err)\n"
+        "\t\t\tcontinue\n"
+        "\t\t}\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == []
+
+
+def test_go_outer_error_reassignment_invalidates_nested_open_guard() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\t_, err = file.Stat()\n"
+        "\t\tif nested() {\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tif err != nil { continue }\n"
+        "\t\t\tfile.Close()\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == ["readFiles"]
+
+
+def test_go_exclusive_branch_assignment_does_not_invalidate_else_close() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tif useOther() {\n"
+        "\t\t\tfile = otherFile\n"
+        "\t\t\tuse(file)\n"
+        "\t\t} else {\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tfile.Close()\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == []

@@ -2229,6 +2229,415 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
             function_name = _node_text(source_bytes, name_node) if name_node is not None else ""
             return_nodes[function_name] = [node for node in _tree_nodes(function_node) if node.type == "return_statement"]
 
+        reported_loop_functions: set[tuple[str, int, int]] = set()
+        for loop_node in [node for node in _tree_nodes(tree.root_node) if node.type == "for_statement"]:
+            for defer_node in [node for node in _tree_nodes(loop_node) if node.type == "defer_statement"]:
+                call_node = next((child for child in defer_node.children if child.type == "call_expression"), None)
+                if call_node is None:
+                    continue
+                close_match = re.fullmatch(
+                    r"(?P<name>[A-Za-z_]\w*)\s*\.\s*Close\s*\(\s*\)",
+                    _node_text(source_bytes, call_node).strip(),
+                )
+                if close_match is None:
+                    continue
+                name = close_match.group("name")
+                def containing_func_literal(node):
+                    current = node.parent
+                    while current is not None and current.type not in {"function_declaration", "method_declaration"}:
+                        if current.type == "func_literal":
+                            return current
+                        current = current.parent
+                    return None
+
+                defer_literal = containing_func_literal(defer_node)
+                loop_literal = containing_func_literal(loop_node)
+                same_literal = (
+                    defer_literal is None
+                    and loop_literal is None
+                ) or (
+                    defer_literal is not None
+                    and loop_literal is not None
+                    and defer_literal.start_byte == loop_literal.start_byte
+                    and defer_literal.end_byte == loop_literal.end_byte
+                )
+                if not same_literal:
+                    continue
+
+                function_node = defer_node.parent
+                while function_node is not None and function_node.type not in {"function_declaration", "method_declaration"}:
+                    function_node = function_node.parent
+                if function_node is None:
+                    continue
+
+                def same_function(node) -> bool:
+                    declaration_literal = containing_func_literal(node)
+                    same_defer_literal = (
+                        declaration_literal is None
+                        and defer_literal is None
+                    ) or (
+                        declaration_literal is not None
+                        and defer_literal is not None
+                        and declaration_literal.start_byte == defer_literal.start_byte
+                        and declaration_literal.end_byte == defer_literal.end_byte
+                    )
+                    if not same_defer_literal:
+                        return False
+                    current = node.parent
+                    while current is not None and current.type not in {"function_declaration", "method_declaration"}:
+                        current = current.parent
+                    return (
+                        current is not None
+                        and current.type == function_node.type
+                        and current.start_byte == function_node.start_byte
+                        and current.end_byte == function_node.end_byte
+                    )
+
+                def same_node(left, right) -> bool:
+                    return (
+                        left is not None
+                        and right is not None
+                        and left.type == right.type
+                        and left.start_byte == right.start_byte
+                        and left.end_byte == right.end_byte
+                    )
+
+                def innermost_block(node):
+                    current = node.parent
+                    while current is not None:
+                        if current.type == "block":
+                            return current
+                        current = current.parent
+                    return None
+
+                def declaration_scope(declaration):
+                    if declaration.parent is not None and declaration.parent.type == "statement_list":
+                        return innermost_block(declaration)
+                    if declaration.parent is not None and declaration.parent.type == "for_clause":
+                        current = declaration.parent
+                        while current is not None and current.type != "for_statement":
+                            current = current.parent
+                        return current
+                    if declaration.parent is not None and declaration.parent.type in {"if_statement", "expression_switch_statement", "type_switch_statement", "select_statement"}:
+                        return declaration.parent
+                    return None
+
+                def contains_node(ancestor, node) -> bool:
+                    current = node.parent
+                    while current is not None:
+                        if same_node(current, ancestor):
+                            return True
+                        current = current.parent
+                    return False
+
+                def block_depth(node) -> int:
+                    depth = 0
+                    current = node.parent
+                    while current is not None:
+                        depth += current.type == "block"
+                        current = current.parent
+                    return depth
+
+                def declaration_parts(declaration):
+                    expression_lists = [child for child in declaration.children if child.type == "expression_list"]
+                    if len(expression_lists) < 2:
+                        return None
+                    return expression_lists[0], expression_lists[1]
+
+                def binds_name(declaration) -> bool:
+                    parts = declaration_parts(declaration)
+                    return parts is not None and any(
+                        child.type == "identifier" and _node_text(source_bytes, child) == name
+                        for child in parts[0].named_children
+                    )
+
+                def opens_file(declaration) -> bool:
+                    parts = declaration_parts(declaration)
+                    return parts is not None and any(
+                        child.type == "call_expression"
+                        and re.match(r"os\.(?:Open|OpenFile)\s*\(", _node_text(source_bytes, child).strip())
+                        for child in parts[1].named_children
+                    )
+
+                visible_declarations = []
+                loop_body = loop_node.child_by_field_name("body")
+                for declaration in _tree_nodes(loop_body) if loop_body is not None else []:
+                    if (
+                        declaration.type != "short_var_declaration"
+                        or declaration.start_byte >= defer_node.start_byte
+                        or not same_function(declaration)
+                        or not binds_name(declaration)
+                    ):
+                        continue
+                    declaration_block = declaration_scope(declaration)
+                    if (
+                        declaration_block is not None
+                        and declaration.start_byte < defer_node.start_byte
+                        and contains_node(declaration_block, defer_node)
+                    ):
+                        visible_declarations.append((block_depth(declaration), declaration.start_byte, declaration))
+
+                innermost_visible = max(visible_declarations, key=lambda item: (item[0], item[1]), default=None)
+                if innermost_visible is None or not opens_file(innermost_visible[2]):
+                    continue
+
+                def contains_control_transfer(node, nested_loop=False) -> bool:
+                    if node.type == "func_literal":
+                        return False
+                    if node.type in {"return_statement", "goto_statement"}:
+                        return True
+                    if node.type in {"continue_statement", "break_statement"} and not nested_loop:
+                        return True
+                    if node.type == "for_statement":
+                        return any(contains_control_transfer(child, True) for child in node.children)
+                    return any(contains_control_transfer(child, nested_loop) for child in node.children)
+
+                def condition_call_is_guaranteed(call_node, condition) -> bool:
+                    current = call_node
+                    while current is not None and not same_node(current, condition):
+                        parent = current.parent
+                        if parent is not None and parent.type == "binary_expression":
+                            operator = parent.child_by_field_name("operator")
+                            right = parent.child_by_field_name("right")
+                            if (
+                                operator is not None
+                                and right is not None
+                                and _node_text(source_bytes, operator) in {"&&", "||"}
+                                and (same_node(right, current) or contains_node(right, current))
+                            ):
+                                return False
+                        current = parent
+                    return current is not None and same_node(current, condition)
+
+                def inside_func_literal_within(node, boundary) -> bool:
+                    current = node.parent
+                    while current is not None and not same_node(current, boundary):
+                        if current.type == "func_literal":
+                            return True
+                        current = current.parent
+                    return False
+
+                def statement_guarantees_close(statement, close_pattern) -> bool:
+                    if statement.type == "expression_statement":
+                        return close_pattern.fullmatch(_node_text(source_bytes, statement).strip()) is not None
+                    if statement.type != "if_statement":
+                        return False
+                    initializer = statement.child_by_field_name("initializer")
+                    condition = statement.child_by_field_name("condition")
+                    return any(
+                        node.type == "call_expression"
+                        and close_pattern.fullmatch(_node_text(source_bytes, node).strip()) is not None
+                        and (
+                            (
+                                initializer is not None
+                                and contains_node(initializer, node)
+                                and not inside_func_literal_within(node, initializer)
+                            )
+                            or (
+                                condition is not None
+                                and contains_node(condition, node)
+                                and not inside_func_literal_within(node, condition)
+                                and condition_call_is_guaranteed(node, condition)
+                            )
+                        )
+                        for node in _tree_nodes(statement)
+                    )
+
+                def failed_open_guard(statement) -> bool:
+                    if statement.type != "if_statement":
+                        return False
+                    condition = statement.child_by_field_name("condition")
+                    return condition is not None and re.fullmatch(
+                        r"err\s*!=\s*nil",
+                        _node_text(source_bytes, condition).strip(),
+                    ) is not None
+
+                def left_side_binds_identifier(node, identifier) -> bool:
+                    def unparenthesized(expression):
+                        while expression.type == "parenthesized_expression" and len(expression.named_children) == 1:
+                            expression = expression.named_children[0]
+                        return expression
+
+                    left = node.child_by_field_name("left")
+                    return left is not None and any(
+                        unparenthesized(child).type == "identifier"
+                        and _node_text(source_bytes, unparenthesized(child)) == identifier
+                        for child in left.named_children
+                    )
+
+                def assigns_identifier(statement, identifier) -> bool:
+                    return any(
+                        node.type in {"assignment_statement", "short_var_declaration"}
+                        and left_side_binds_identifier(node, identifier)
+                        for node in _tree_nodes(statement)
+                    )
+
+
+                def guard_reassigns_error_before_condition(statement) -> bool:
+                    if statement.type != "if_statement":
+                        return False
+                    initializer = statement.child_by_field_name("initializer")
+                    condition = statement.child_by_field_name("condition")
+                    return (
+                        initializer is not None and assigns_identifier(initializer, "err")
+                    ) or (
+                        condition is not None and assigns_identifier(condition, "err")
+                    )
+
+                def transfer_bypasses_close(statement, error_reassigned) -> bool:
+                    if (
+                        failed_open_guard(statement)
+                        and not error_reassigned
+                        and not guard_reassigns_error_before_condition(statement)
+                    ):
+                        alternative = statement.child_by_field_name("alternative")
+                        return alternative is not None and contains_control_transfer(alternative)
+                    return contains_control_transfer(statement)
+
+                def scan_close_in_statement_list(statement_list, declaration, close_pattern) -> bool:
+                    later_nodes = [
+                        node
+                        for node in (_tree_nodes(loop_body) if loop_body is not None else [])
+                        if node.start_byte >= declaration.end_byte
+                    ]
+                    error_assignments = [
+                        node for node in later_nodes
+                        if node.type == "assignment_statement" and left_side_binds_identifier(node, "err")
+                    ]
+                    error_declarations = [
+                        node for node in later_nodes
+                        if node.type == "short_var_declaration" and left_side_binds_identifier(node, "err")
+                    ]
+                    resource_assignments = [
+                        node for node in later_nodes
+                        if node.type == "assignment_statement" and left_side_binds_identifier(node, name)
+                    ]
+                    resource_declarations = [
+                        node for node in later_nodes
+                        if node.type == "short_var_declaration" and left_side_binds_identifier(node, name)
+                    ]
+
+                    def declaration_visible_at_statement(declaration_node, statement) -> bool:
+                        scope = declaration_scope(declaration_node)
+                        return scope is not None and (
+                            same_node(scope, statement) or contains_node(scope, statement)
+                        )
+
+                    def node_in_branch(branch, node) -> bool:
+                        return branch is not None and (
+                            same_node(branch, node) or contains_node(branch, node)
+                        )
+
+                    def mutually_exclusive_branches(first, second) -> bool:
+                        current = first.parent
+                        while current is not None:
+                            if current.type == "if_statement":
+                                consequence = current.child_by_field_name("consequence")
+                                alternative = current.child_by_field_name("alternative")
+                                if (
+                                    node_in_branch(consequence, first)
+                                    and node_in_branch(alternative, second)
+                                ) or (
+                                    node_in_branch(alternative, first)
+                                    and node_in_branch(consequence, second)
+                                ):
+                                    return True
+                            current = current.parent
+                        return False
+
+                    def binding_node_can_precede_statement(node, statement) -> bool:
+                        return (
+                            node.start_byte < statement.start_byte
+                            and not mutually_exclusive_branches(node, statement)
+                        )
+
+                    def error_reassigned_before(statement) -> bool:
+                        return any(
+                            binding_node_can_precede_statement(node, statement) for node in error_assignments
+                        ) or any(
+                            binding_node_can_precede_statement(node, statement)
+                            and declaration_visible_at_statement(node, statement)
+                            for node in error_declarations
+                        )
+
+                    def resource_reassigned_before(statement) -> bool:
+                        return any(
+                            binding_node_can_precede_statement(node, statement) for node in resource_assignments
+                        ) or any(
+                            binding_node_can_precede_statement(node, statement)
+                            and declaration_visible_at_statement(node, statement)
+                            for node in resource_declarations
+                        )
+
+                    transfer_seen = False
+                    for statement in statement_list.named_children:
+                        if same_node(statement, declaration) or statement.end_byte <= declaration.start_byte:
+                            continue
+                        error_was_reassigned = error_reassigned_before(statement)
+                        if (
+                            statement_guarantees_close(statement, close_pattern)
+                            and not transfer_seen
+                            and not resource_reassigned_before(statement)
+                            and not assigns_identifier(statement, name)
+                        ):
+                            return True
+                        transfer_seen = transfer_seen or transfer_bypasses_close(statement, error_was_reassigned)
+                    return False
+
+                def containing_statement_list(node):
+                    current = node.parent
+                    while current is not None and current.type != "statement_list":
+                        current = current.parent
+                    return current
+
+                def direct_close_suppresses_accumulation() -> bool:
+                    declaration = innermost_visible[2]
+                    declaration_list = declaration.parent
+                    defer_list = containing_statement_list(defer_node)
+                    declaration_scope_node = declaration_scope(declaration)
+                    body_statements = next(
+                        (child for child in loop_body.children if child.type == "statement_list"),
+                        None,
+                    ) if loop_body is not None else None
+                    close_pattern = re.compile(rf"{re.escape(name)}\s*\.\s*Close\s*\(\s*\)")
+                    candidates = []
+                    for statement_list in (declaration_list, defer_list, body_statements):
+                        if (
+                            statement_list is None
+                            or statement_list.type != "statement_list"
+                            or declaration_scope_node is None
+                            or not contains_node(declaration_scope_node, statement_list)
+                        ):
+                            continue
+                        if any(same_node(statement_list, candidate) for candidate in candidates):
+                            continue
+                        candidates.append(statement_list)
+                    return any(
+                        scan_close_in_statement_list(statement_list, declaration, close_pattern)
+                        for statement_list in candidates
+                    )
+
+                if direct_close_suppresses_accumulation():
+                    continue
+                name_node = function_node.child_by_field_name("name")
+                function_name = _node_text(source_bytes, name_node) if name_node is not None else ""
+                owner_node = defer_literal if defer_literal is not None else function_node
+                function_key = (function_name, owner_node.start_byte, owner_node.end_byte)
+                if not function_name or function_key in reported_loop_functions:
+                    continue
+                reported_loop_functions.add(function_key)
+                issues.append(
+                    ForeignSafetyIssue(
+                        function_name=function_name,
+                        message=(
+                            f"Go function `{function_name}` defers closing `{name}` inside a loop, "
+                            "so resources can accumulate until the loop owner returns and the resource can leak"
+                        ),
+                        confidence="medium",
+                        line=defer_node.start_point[0] + 1,
+                    )
+                )
+
     def returns_file(function_name: str, name: str) -> bool:
         if tree is None or source_bytes is None:
             return False
