@@ -107,7 +107,9 @@ CATALOG: tuple[EdgePattern, ...] = (
             "shapes are modeled elsewhere, but general key presence, KeyError boundaries and aliasing "
             "between keys remain outside bounded contract semantics. Builtin, typing, typing_extensions "
             "and collections.abc type-constructor subscripts are not runtime container lookups; they are "
-            "excluded only when the type name is not lexically rebound in the scanned module."
+            "excluded only when the type name is not lexically rebound in the scanned module. Exact "
+            "`self[...]` accesses in methods of classes directly inheriting builtin list/tuple are "
+            "sequence accesses rather than Mapping/sequence-indistinguishable rows."
         ),
         remaining_limitation=(
             "key-dependent behavior is not_established — a wrong-key defect is never reported as absent"
@@ -493,6 +495,43 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
     def has_subscript(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
         return any(isinstance(child, ast.Subscript) for child in own_function_nodes(function))
 
+    def nearest_class(node: ast.AST) -> ast.ClassDef | None:
+        for scope in enclosing_scopes(node):
+            if isinstance(scope, ast.ClassDef):
+                return scope
+        return None
+
+    def sequence_base(node: ast.AST) -> bool:
+        receiver_node = node.value if isinstance(node, ast.Subscript) else node
+        receiver = canonical_type_receiver(dotted_name(receiver_node), receiver_node)
+        return receiver.rsplit(".", 1)[-1] in {"list", "tuple"}
+
+    sequence_self_subscript_ids: set[int] = set()
+    for class_node in [node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]:
+        if len(class_node.bases) != 1 or not sequence_base(class_node.bases[0]):
+            continue
+        if any(
+            isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name == "__getitem__"
+            for child in class_node.body
+        ):
+            continue
+        for subscript in [node for node in ast.walk(class_node) if isinstance(node, ast.Subscript)]:
+            if not (isinstance(subscript.value, ast.Name) and subscript.value.id == "self"):
+                continue
+            if nearest_class(subscript) is not class_node:
+                continue
+            owner = nearest_scope(subscript)
+            if not isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if any(
+                isinstance(child, ast.Name)
+                and child.id == "self"
+                and isinstance(child.ctx, (ast.Store, ast.Del))
+                for child in ast.walk(owner)
+            ):
+                continue
+            sequence_self_subscript_ids.add(id(subscript))
+
     sequence_context_lines: set[int] = set()
     for function in [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]:
         if has_subscript(function) and (function.name == "__getitem__" or raises_or_handles_index_error(function)):
@@ -569,6 +608,7 @@ def scan_python_source(code: str) -> list[dict[str, object]]:
             elif (
                 is_dynamic_key(node)
                 and id(node) not in type_context_node_ids
+                and id(node) not in sequence_self_subscript_ids
                 and not type_constructor_subscript(node)
             ):
                 rows.append(
