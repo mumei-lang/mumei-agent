@@ -2482,6 +2482,27 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                 def assigns_error(statement) -> bool:
                     return assigns_identifier(statement, "err")
 
+                def guard_reassigns_error_before_condition(statement) -> bool:
+                    if statement.type != "if_statement":
+                        return False
+                    initializer = statement.child_by_field_name("initializer")
+                    condition = statement.child_by_field_name("condition")
+                    return (
+                        initializer is not None and assigns_identifier(initializer, "err")
+                    ) or (
+                        condition is not None and assigns_identifier(condition, "err")
+                    )
+
+                def transfer_bypasses_close(statement, error_reassigned) -> bool:
+                    if (
+                        failed_open_guard(statement)
+                        and not error_reassigned
+                        and not guard_reassigns_error_before_condition(statement)
+                    ):
+                        alternative = statement.child_by_field_name("alternative")
+                        return alternative is not None and contains_control_transfer(alternative)
+                    return contains_control_transfer(statement)
+
                 def scan_close_in_statement_list(statement_list, declaration, close_pattern) -> bool:
                     transfer_seen = False
                     error_reassigned = False
@@ -2489,7 +2510,7 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                     for statement in statement_list.named_children:
                         if same_node(statement, declaration) or statement.end_byte <= declaration.start_byte:
                             continue
-                        error_reassigned = error_reassigned or assigns_error(statement)
+                        error_was_reassigned = error_reassigned
                         resource_reassigned = resource_reassigned or (
                             assignment_targets_identifier(statement, name)
                             or (
@@ -2504,23 +2525,34 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                             and not assigns_identifier(statement, name)
                         ):
                             return True
-                        valid_open_guard = failed_open_guard(statement) and not error_reassigned
-                        transfer_seen = transfer_seen or (
-                            contains_control_transfer(statement) and not valid_open_guard
-                        )
+                        transfer_seen = transfer_seen or transfer_bypasses_close(statement, error_was_reassigned)
+                        error_reassigned = error_reassigned or assigns_error(statement)
                     return False
+
+                def containing_statement_list(node):
+                    current = node.parent
+                    while current is not None and current.type != "statement_list":
+                        current = current.parent
+                    return current
 
                 def direct_close_suppresses_accumulation() -> bool:
                     declaration = innermost_visible[2]
                     declaration_list = declaration.parent
+                    defer_list = containing_statement_list(defer_node)
+                    declaration_scope_node = declaration_scope(declaration)
                     body_statements = next(
                         (child for child in loop_body.children if child.type == "statement_list"),
                         None,
                     ) if loop_body is not None else None
                     close_pattern = re.compile(rf"{re.escape(name)}\s*\.\s*Close\s*\(\s*\)")
                     candidates = []
-                    for statement_list in (declaration_list, body_statements):
-                        if statement_list is None or statement_list.type != "statement_list":
+                    for statement_list in (declaration_list, defer_list, body_statements):
+                        if (
+                            statement_list is None
+                            or statement_list.type != "statement_list"
+                            or declaration_scope_node is None
+                            or not contains_node(declaration_scope_node, statement_list)
+                        ):
                             continue
                         if any(same_node(statement_list, candidate) for candidate in candidates):
                             continue

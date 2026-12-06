@@ -16441,3 +16441,58 @@ def test_go_parenthesized_error_assignment_invalidates_open_guard() -> None:
         "}\n"
     )
     assert [issue.function_name for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == ["readFiles"]
+
+
+def test_go_close_outside_shadow_scope_does_not_suppress_inner_defer() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil { continue }\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tif verbose() {\n"
+        "\t\t\tfile, err := os.Open(path)\n"
+        "\t\t\tif err == nil {\n"
+        "\t\t\t\tdefer file.Close()\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == ["readFiles"]
+
+
+def test_go_success_else_continue_does_not_count_as_open_failure_guard() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil {\n"
+        "\t\t\tcontinue\n"
+        "\t\t} else {\n"
+        "\t\t\tdefer file.Close()\n"
+        "\t\t\tcontinue\n"
+        "\t\t}\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue.function_name for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == ["readFiles"]
+
+
+def test_go_error_update_inside_failure_branch_preserves_open_guard() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tfile, err := os.Open(path)\n"
+        "\t\tif err != nil {\n"
+        "\t\t\t(err) = wrapError(err)\n"
+        "\t\t\tcontinue\n"
+        "\t\t}\n"
+        "\t\tdefer file.Close()\n"
+        "\t\tfile.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert [issue for issue in _resource_leaks(source, "go") if "defers closing" in issue.message] == []
