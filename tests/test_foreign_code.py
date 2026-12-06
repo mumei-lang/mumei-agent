@@ -16001,3 +16001,21 @@ def test_go_loop_deferred_close_without_open_is_not_resource_evidence() -> None:
         "}\n"
     )
     assert _resource_leaks(source, "go") == []
+
+
+def test_go_nested_function_literal_open_does_not_match_outer_loop_defer() -> None:
+    source = (
+        "package p\nfunc readFiles(paths []string) {\n"
+        "\tfile, err := os.Open(\"outer\")\n"
+        "\tif err != nil { return }\n"
+        "\tfor _, path := range paths {\n"
+        "\t\tgo func() {\n"
+        "\t\t\tfile, err := os.Open(path)\n"
+        "\t\t\tif err != nil { return }\n"
+        "\t\t\tconsume(file)\n"
+        "\t\t}()\n"
+        "\t\tdefer file.Close()\n"
+        "\t}\n"
+        "}\n"
+    )
+    assert _resource_leaks(source, "go") == []

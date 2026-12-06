@@ -2231,7 +2231,6 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
 
         reported_loop_functions: set[str] = set()
         for loop_node in [node for node in _tree_nodes(tree.root_node) if node.type == "for_statement"]:
-            loop_text = _node_text(source_bytes, loop_node)
             for defer_node in [node for node in _tree_nodes(loop_node) if node.type == "defer_statement"]:
                 call_node = next((child for child in defer_node.children if child.type == "call_expression"), None)
                 if call_node is None:
@@ -2243,16 +2242,48 @@ def _go_resource_leak_issues(source: str) -> list[ForeignSafetyIssue]:
                 if close_match is None:
                     continue
                 name = close_match.group("name")
-                open_match = re.search(
-                    rf"(?<![A-Za-z0-9_]){re.escape(name)}\s*,\s*(?:err|_)\s*:=\s*os\.(?:Open|OpenFile)\s*\(",
-                    loop_text,
-                )
-                if open_match is None or loop_node.start_byte + open_match.start() >= defer_node.start_byte:
-                    continue
                 function_node = defer_node.parent
                 while function_node is not None and function_node.type not in {"function_declaration", "method_declaration"}:
                     function_node = function_node.parent
                 if function_node is None:
+                    continue
+
+                def same_function(node) -> bool:
+                    current = node.parent
+                    nested_literal = False
+                    while current is not None and current.type not in {"function_declaration", "method_declaration"}:
+                        nested_literal = nested_literal or current.type == "func_literal"
+                        current = current.parent
+                    return (
+                        not nested_literal
+                        and current is not None
+                        and current.type == function_node.type
+                        and current.start_byte == function_node.start_byte
+                        and current.end_byte == function_node.end_byte
+                    )
+
+                def opens_in_loop(declaration) -> bool:
+                    if declaration.start_byte >= defer_node.start_byte or not same_function(declaration):
+                        return False
+                    expression_lists = [child for child in declaration.children if child.type == "expression_list"]
+                    if len(expression_lists) < 2:
+                        return False
+                    if not any(
+                        child.type == "identifier" and _node_text(source_bytes, child) == name
+                        for child in expression_lists[0].named_children
+                    ):
+                        return False
+                    return any(
+                        child.type == "call_expression"
+                        and re.match(r"os\.(?:Open|OpenFile)\s*\(", _node_text(source_bytes, child).strip())
+                        for child in expression_lists[1].named_children
+                    )
+
+                if not any(
+                    opens_in_loop(declaration)
+                    for declaration in _tree_nodes(loop_node)
+                    if declaration.type == "short_var_declaration"
+                ):
                     continue
                 name_node = function_node.child_by_field_name("name")
                 function_name = _node_text(source_bytes, name_node) if name_node is not None else ""
