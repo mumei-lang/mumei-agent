@@ -30,7 +30,7 @@ from agent.strategies.foreign_code_strategy_helpers import (
 )
 from agent.cross_validation import validate_foreign_code
 from agent.config import AgentConfig
-from agent.strategies.foreign_code_strategy import _production_coverage_rows, _source_has_function_declarations
+from agent.strategies.foreign_code_strategy import _handled_pattern_coverage_rows, _production_coverage_rows, _source_has_function_declarations
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -13633,3 +13633,133 @@ def test_python_get_default_negative_controls_remain_visible() -> None:
     for name, source in cases.items():
         issues = [issue for issue in _detect_python_safety_issues(source) if "can index" in issue.message]
         assert issues, name
+
+
+def test_python_mapping_receiver_state_write_classifies_lookup_as_visible_coverage() -> None:
+    source = (
+        "def f(cache: dict, key):\n"
+        "    cache[key] = 1\n"
+        "    return cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern == "python_mapping_receiver_state"
+    assert issues[0].confidence == "low"
+    assert "dominating write at line 2" in issues[0].message
+    assert "return line 3" in issues[0].message
+
+
+def test_python_mapping_receiver_state_fresh_local_dict_classifies_lookup() -> None:
+    source = (
+        "def f(key):\n"
+        "    cache = {}\n"
+        "    cache[key] = 1\n"
+        "    return cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern == "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_custom_mapping_annotation_stays_visible() -> None:
+    source = (
+        "from collections.abc import MutableMapping\n"
+        "def f(cache: MutableMapping, key):\n"
+        "    cache[key] = 1\n"
+        "    return cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern is None
+
+
+def test_python_mapping_receiver_state_setdefault_classifies_lookup() -> None:
+    source = (
+        "def f(cache: dict, key):\n"
+        "    cache.setdefault(key, 1)\n"
+        "    return cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern == "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_negative_controls_remain_defects() -> None:
+    cases = {
+        "clear_after_write": "def f(cache: dict, key):\n    cache[key] = 1\n    cache.clear()\n    return cache[key]\n",
+        "popitem_after_write": "def f(cache: dict, key):\n    cache[key] = 1\n    cache.popitem()\n    return cache[key]\n",
+        "delete_same_key": "def f(cache: dict, key):\n    cache[key] = 1\n    del cache[key]\n    return cache[key]\n",
+        "key_rebound": "def f(cache: dict, key, other):\n    cache[key] = 1\n    key = other\n    return cache[key]\n",
+        "receiver_rebound": "def f(cache: dict, key, other):\n    cache[key] = 1\n    cache = other\n    return cache[key]\n",
+        "alias_created": "def f(cache: dict, key):\n    cache[key] = 1\n    other = cache\n    return cache[key]\n",
+        "opaque_call": "def f(cache: dict, key):\n    cache[key] = 1\n    publish(cache)\n    return cache[key]\n",
+        "unannotated_param": "def f(cache, key):\n    cache[key] = 1\n    return cache[key]\n",
+        "attribute_receiver": "class R:\n    def f(self, key):\n        self.cache = {}\n        self.cache[key] = 1\n        return self.cache[key]\n",
+        "control_flow_boundary": "def f(cache: dict, key, flag):\n    cache[key] = 1\n    if flag:\n        pass\n    return cache[key]\n",
+        "mismatched_key": "def f(cache: dict, key, other):\n    cache[key] = 1\n    return cache[other]\n",
+        "mismatched_receiver": "def f(cache: dict, other: dict, key):\n    cache[key] = 1\n    return other[key]\n",
+        "tuple_key_rebound": "def f(cache: dict, key, other):\n    cache[key] = 1\n    key, _ = other, key\n    return cache[key]\n",
+        "tuple_receiver_rebound": "def f(cache: dict, other: dict, key):\n    cache[key] = 1\n    cache, _ = other, cache\n    return cache[key]\n",
+    }
+    for name, source in cases.items():
+        issues = [
+            issue
+            for issue in _detect_python_safety_issues(source)
+            if "can index" in issue.message
+        ]
+        assert issues, name
+        assert all(issue.handled_pattern is None for issue in issues), name
+
+
+def test_python_mapping_receiver_state_non_lossy_mutation_preserves_other_key_fact() -> None:
+    source = (
+        "def f(cache: dict, key, other):\n"
+        "    cache[key] = 1\n"
+        "    cache[other] = 2\n"
+        "    return cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern == "python_mapping_receiver_state"
+
+
+def test_python_mapping_receiver_state_foreign_verifier_emits_coverage_row() -> None:
+    source = (
+        "def f(cache: dict, key):\n"
+        "    cache[key] = 1\n"
+        "    return cache[key]\n"
+    )
+    mumei = MagicMock()
+    mumei.verify.return_value = {"success": True, "report": {"status": "verified"}, "stdout": "{}", "stderr": ""}
+    result = ForeignCodeVerifier(mumei_client=mumei).verify(source, "python")
+    assert result["errors"] == []
+    rows = result["coverage_limitations"]
+    row = next(row for row in rows if row["pattern"] == "python_mapping_receiver_state")
+    assert row["line"] == 3
+    assert "dominating write at line 2" in row["detail"]
+    assert "reclassified as handled-pattern coverage evidence" in row["detail"]
+
+
+def test_python_mapping_receiver_state_production_coverage_rows_forwarded() -> None:
+    source = (
+        "def f(cache: dict, key):\n"
+        "    cache[key] = 1\n"
+        "    return cache[key]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    handled_rows = _handled_pattern_coverage_rows(issues)
+    merged = _production_coverage_rows(source, "python", handled_rows)
+    assert any(row["pattern"] == "python_mapping_receiver_state" for row in merged)
+
+
+def test_python_mapping_receiver_state_write_after_control_flow_boundary_is_fresh_fact() -> None:
+    source = (
+        "def f(cache: dict, key, flag):\n"
+        "    if flag:\n"
+        "        cache.clear()\n"
+        "    cache[key] = 1\n"
+        "    return cache[key]\n"
+    )
+    issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
+    assert len(issues) == 1
+    assert issues[0].handled_pattern == "python_mapping_receiver_state"

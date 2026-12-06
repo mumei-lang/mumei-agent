@@ -7202,6 +7202,170 @@ def _python_get_default_exit_guards(func: ast.FunctionDef) -> list[tuple[int, tu
     return guards
 
 
+_PYTHON_MAPPING_ANNOTATION_PREFIXES = (
+    "dict",
+    "typing.Dict",
+)
+
+
+def _python_mapping_annotated_parameter_names(func: ast.FunctionDef) -> set[str]:
+    """Simple-name parameters annotated as concrete builtin dictionaries."""
+    names: set[str] = set()
+    for argument in [*func.args.posonlyargs, *func.args.args, *func.args.kwonlyargs]:
+        annotation = argument.annotation
+        if annotation is None:
+            continue
+        try:
+            text = ast.unparse(annotation)
+        except ValueError:
+            continue
+        if any(
+            text == prefix or text.startswith(prefix + "[")
+            for prefix in _PYTHON_MAPPING_ANNOTATION_PREFIXES
+        ):
+            names.add(argument.arg)
+    return names
+
+
+def _python_receiver_state_pairs(
+    func: ast.FunctionDef,
+    ret: ast.Return,
+) -> dict[tuple[str, str], int]:
+    """Dominating straight-line key-presence writes for simple mapping receivers.
+
+    This intentionally tracks only simple-name receivers whose mapping nature is
+    syntactically established by a parameter annotation or a fresh ``{}`` local.
+    Control-flow statements stop the straight-line window rather than joining
+    facts; rebinding, aliasing, deletion, opaque calls, and lossy mutation make
+    the affected receiver unknown. The result is evidence for visible
+    classification, never proof of general Mapping semantics.
+    """
+    known_receivers = _python_mapping_annotated_parameter_names(func)
+    poisoned_receivers: set[str] = set()
+    facts: dict[tuple[str, str], int] = {}
+
+    def remove_receiver(receiver: str) -> None:
+        for pair in [pair for pair in facts if pair[0] == receiver]:
+            facts.pop(pair, None)
+
+    def remove_key(key: str) -> None:
+        for pair in [pair for pair in facts if pair[1] == key]:
+            facts.pop(pair, None)
+
+    def assignment_names(stmt: ast.stmt) -> tuple[list[ast.expr], ast.AST | None]:
+        if isinstance(stmt, ast.Assign):
+            return list(stmt.targets), stmt.value
+        if isinstance(stmt, (ast.AnnAssign, ast.AugAssign)):
+            return [stmt.target], stmt.value
+        return [], None
+
+    for stmt in func.body:
+        if stmt.lineno >= ret.lineno:
+            break
+        if isinstance(
+            stmt,
+            (
+                ast.If,
+                ast.For,
+                ast.AsyncFor,
+                ast.While,
+                ast.Try,
+                ast.With,
+                ast.AsyncWith,
+                ast.Match,
+                ast.FunctionDef,
+                ast.AsyncFunctionDef,
+                ast.ClassDef,
+            ),
+        ):
+            # This first implementation does not join facts across control
+            # flow. Pre-control-flow writes are invalidated; a later write in
+            # the same straight-line suffix can still establish a fresh fact.
+            facts.clear()
+            continue
+        targets, value = assignment_names(stmt)
+        if isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Delete)):
+            for node in ast.walk(stmt):
+                if not isinstance(node, ast.Call):
+                    continue
+                call = node
+                if (
+                    isinstance(call.func, ast.Attribute)
+                    and isinstance(call.func.value, ast.Name)
+                    and call.func.value.id in known_receivers
+                ):
+                    receiver = call.func.value.id
+                    if call.func.attr == "setdefault" and call.args:
+                        key = _python_simple_name(call.args[0])
+                        if key and receiver not in poisoned_receivers:
+                            facts[(receiver, key)] = call.lineno
+                    elif call.func.attr in {"pop", "popitem", "clear"}:
+                        remove_receiver(receiver)
+                exposed = {
+                    exposed_node.id
+                    for exposed_node in ast.walk(call)
+                    if isinstance(exposed_node, ast.Name) and exposed_node.id in known_receivers
+                }
+                # Method calls are modeled above. Any other direct exposure of
+                # the receiver to a call may mutate it interprocedurally.
+                is_modelled_method = (
+                    isinstance(call.func, ast.Attribute)
+                    and isinstance(call.func.value, ast.Name)
+                    and call.func.value.id in exposed
+                    and call.func.attr in {"setdefault", "pop", "popitem", "clear"}
+                )
+                if exposed and not is_modelled_method:
+                    poisoned_receivers.update(exposed)
+                    for receiver in exposed:
+                        remove_receiver(receiver)
+        expanded_targets: list[ast.expr] = []
+        for target in targets:
+            if isinstance(target, (ast.Tuple, ast.List)):
+                expanded_targets.extend(target.elts)
+            else:
+                expanded_targets.append(target)
+        for target in expanded_targets:
+            if isinstance(target, ast.Name):
+                name = target.id
+                if isinstance(value, ast.Dict):
+                    known_receivers.add(name)
+                    poisoned_receivers.discard(name)
+                    remove_receiver(name)
+                    continue
+                if isinstance(value, ast.Name) and value.id in known_receivers:
+                    poisoned_receivers.add(value.id)
+                    remove_receiver(value.id)
+                if name in known_receivers:
+                    remove_receiver(name)
+                    known_receivers.discard(name)
+                remove_key(name)
+            elif isinstance(target, ast.Subscript) and not isinstance(target.slice, ast.Slice):
+                receiver = _python_simple_name(target.value)
+                key = _python_simple_name(target.slice)
+                if (
+                    receiver in known_receivers
+                    and receiver not in poisoned_receivers
+                    and key
+                ):
+                    facts[(receiver, key)] = stmt.lineno
+        if isinstance(stmt, ast.Delete):
+            for target in stmt.targets:
+                if isinstance(target, ast.Name):
+                    if target.id in known_receivers:
+                        remove_receiver(target.id)
+                        known_receivers.discard(target.id)
+                    remove_key(target.id)
+                elif isinstance(target, ast.Subscript) and not isinstance(target.slice, ast.Slice):
+                    receiver = _python_simple_name(target.value)
+                    key = _python_simple_name(target.slice)
+                    if receiver in known_receivers:
+                        if key is None:
+                            remove_receiver(receiver)
+                        else:
+                            facts.pop((receiver, key), None)
+    return dict(facts)
+
+
 def _python_negative_index_exit_guards(func: ast.FunctionDef) -> list[tuple[int, tuple[str, str]]]:
     """Top-level exit guards that definitely dominate later returns."""
     guards: list[tuple[int, tuple[str, str]]] = []
@@ -7372,6 +7536,38 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
                 guaranteed_nonzero=nonzero,
                 guarded_index_pairs=guarded_index_pairs,
             )
+            receiver_state_pairs = _python_receiver_state_pairs(node, ret)
+            if receiver_state_pairs:
+                annotated_issues: list[ForeignSafetyIssue] = []
+                for issue in expression_issues:
+                    lookup = re.search(
+                        r"can index `(?P<container>[A-Za-z_][A-Za-z0-9_]*)\[(?P<index>[A-Za-z_][A-Za-z0-9_]*)\]`",
+                        issue.message,
+                    )
+                    pair = (
+                        (lookup.group("container"), lookup.group("index"))
+                        if lookup is not None
+                        else None
+                    )
+                    evidence_line = receiver_state_pairs.get(pair) if pair is not None else None
+                    if evidence_line is None:
+                        annotated_issues.append(issue)
+                        continue
+                    annotated_issues.append(
+                        replace(
+                            issue,
+                            confidence="low",
+                            line=ret.lineno,
+                            handled_pattern="python_mapping_receiver_state",
+                            message=(
+                                issue.message
+                                + f"; receiver-state evidence: `{pair[0]}[{pair[1]}]` "
+                                + f"was established by a dominating write at line {evidence_line} "
+                                + f"with no modeled invalidation through return line {ret.lineno}"
+                            ),
+                        )
+                    )
+                expression_issues = annotated_issues
             if id(ret) in eafp_handled_nodes:
                 expression_issues = [
                     replace(

@@ -727,14 +727,23 @@ def _handled_pattern_coverage_rows(safety_issues: list[ForeignSafetyIssue]) -> l
     for issue in safety_issues:
         if issue.handled_pattern is None:
             continue
-        observed = issue.message.split(" (Z3 counterexample", 1)[0]
+        observed = (
+            issue.message
+            if issue.handled_pattern == "python_mapping_receiver_state"
+            else issue.message.split(" (Z3 counterexample", 1)[0]
+        )
         rows.append(
             coverage_row(
                 issue.handled_pattern,
                 line=issue.line or None,
                 detail=(
-                    f"{observed} — inside a try/except KeyError/IndexError/AttributeError EAFP region; "
-                    "reclassified as handled-pattern coverage evidence rather than a defect finding"
+                    f"{observed} — "
+                    + (
+                        "inside a try/except KeyError/IndexError/AttributeError EAFP region; "
+                        if issue.handled_pattern == "python_eafp_exception_flow"
+                        else "inside a narrowly modeled host-language receiver-state window; "
+                    )
+                    + "reclassified as handled-pattern coverage evidence rather than a defect finding"
                 ),
             )
         )

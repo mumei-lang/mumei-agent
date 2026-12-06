@@ -84,6 +84,21 @@ CATALOG: tuple[EdgePattern, ...] = (
         ),
     ),
     EdgePattern(
+        pattern="python_mapping_receiver_state",
+        classification="coverage_limitation",
+        semantics=(
+            "A narrow straight-line Mapping receiver-state shape is visible when a simple-name "
+            "receiver is syntactically mapping-like and a dominating write establishes exact key "
+            "presence without modeled invalidation before the lookup. Aliasing, branches, loops, "
+            "exceptions, custom Mapping behavior, concurrency and interprocedural mutation remain "
+            "outside the model."
+        ),
+        remaining_limitation=(
+            "the row is finite evidence about one modeled key-presence window; it never proves "
+            "general Mapping correctness, value correctness, thread safety or defect absence"
+        ),
+    ),
+    EdgePattern(
         pattern="python_mapping_dynamic_keys",
         classification="coverage_limitation",
         semantics=(
