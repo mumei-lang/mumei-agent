@@ -14767,3 +14767,26 @@ def test_python_else_branch_does_not_inherit_if_branch_sql_assignment() -> None:
         "        conn.execute(query)\n"
     )
     assert _sql_injection_issues(source) == []
+
+
+def test_python_returning_dynamic_branch_does_not_reach_later_execute() -> None:
+    source = (
+        "def f(conn, user, cond):\n"
+        "    query = 'SELECT * FROM users'\n"
+        "    if cond:\n"
+        "        query = 'SELECT * FROM users WHERE name = ' + user\n"
+        "        return None\n"
+        "    conn.execute(query)\n"
+    )
+    assert _sql_injection_issues(source) == []
+
+
+def test_python_nonreturning_dynamic_branch_still_reaches_later_execute() -> None:
+    source = (
+        "def f(conn, user, cond):\n"
+        "    query = 'SELECT * FROM users'\n"
+        "    if cond:\n"
+        "        query = 'SELECT * FROM users WHERE name = ' + user\n"
+        "    conn.execute(query)\n"
+    )
+    assert [i.function_name for i in _sql_injection_issues(source)] == ["f"]

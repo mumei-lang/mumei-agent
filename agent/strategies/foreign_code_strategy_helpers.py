@@ -3502,6 +3502,19 @@ def _python_sql_injection_issues(source: str) -> list[ForeignSafetyIssue]:
     issues: list[ForeignSafetyIssue] = []
     function_stack: list[tuple[str, int]] = []
 
+    def block_definitely_exits(statements: list[ast.stmt]) -> bool:
+        if not statements:
+            return False
+        last = statements[-1]
+        if isinstance(last, (ast.Return, ast.Raise)):
+            return True
+        return (
+            isinstance(last, ast.If)
+            and bool(last.orelse)
+            and block_definitely_exits(last.body)
+            and block_definitely_exits(last.orelse)
+        )
+
     class SqlConstructionVisitor(ast.NodeVisitor):
         def __init__(self) -> None:
             self.state: dict[tuple[int, str], bool] = {}
@@ -3547,10 +3560,19 @@ def _python_sql_injection_issues(source: str) -> list[ForeignSafetyIssue]:
             for statement in node.orelse:
                 self.visit(statement)
             else_state = dict(self.state)
-            self.state = {
-                key: body_state.get(key, False) or else_state.get(key, False)
-                for key in body_state.keys() | else_state.keys()
-            }
+            body_exits = block_definitely_exits(node.body)
+            else_exits = block_definitely_exits(node.orelse)
+            if body_exits and not else_exits:
+                self.state = else_state
+            elif else_exits and not body_exits:
+                self.state = body_state
+            elif not body_exits and not else_exits:
+                self.state = {
+                    key: body_state.get(key, False) or else_state.get(key, False)
+                    for key in body_state.keys() | else_state.keys()
+                }
+            else:
+                self.state = dict(before)
 
         def visit_Call(self, node: ast.Call) -> None:
             if (
