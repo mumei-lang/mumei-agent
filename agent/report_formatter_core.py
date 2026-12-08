@@ -352,13 +352,13 @@ def _human_review_entrypoint_lines(payload: dict[str, object], lang: Literal["en
         (
             "cross_validation_gaps",
             labels["gaps"],
-            _tier_tagged_values(_string_list(payload.get("cross_validation_gaps")), rows, lang),
+            _tier_tagged_values(_string_list(payload.get("cross_validation_gaps"))[:3], rows, lang),
         ),
         ("drift_issues", labels["drift"], _object_list(payload.get("drift_issues"))),
         (
             "verification_violations",
             labels["violations"],
-            _tier_tagged_values(_object_list(payload.get("verification_violations")), rows, lang),
+            _tier_tagged_values(_object_list(payload.get("verification_violations"))[:3], rows, lang),
         ),
     ]
     audit = payload.get("audit")
@@ -369,12 +369,12 @@ def _human_review_entrypoint_lines(payload: dict[str, object], lang: Literal["en
                 (
                     "audit.cross_validation_gaps",
                     labels["gaps"],
-                    _tier_tagged_values(_string_list(audit.get("cross_validation_gaps")), audit_rows, lang),
+                    _tier_tagged_values(_string_list(audit.get("cross_validation_gaps"))[:3], audit_rows, lang),
                 ),
                 (
                     "audit.verification_violations",
                     labels["violations"],
-                    _tier_tagged_values(_object_list(audit.get("verification_violations")), audit_rows, lang),
+                    _tier_tagged_values(_object_list(audit.get("verification_violations"))[:3], audit_rows, lang),
                 ),
             ]
         )
@@ -486,14 +486,20 @@ def _entry_tiers(entry: object, rows: list[dict[str, object]]) -> list[str]:
         return []
     tiers = {_row_tier(row) for row in rows if _row_matches_entry(row, entry)}
     if not tiers:
+        # Row messages are path-redacted against their source file; redact the
+        # entry the same way, once per distinct source.
         from agent.audit_findings import _redact_message
 
+        redacted_by_source: dict[str, str] = {}
         for row in rows:
             source = row.get("source_file")
-            if isinstance(source, str) and source:
-                redacted = _redact_message(entry, [source])
-                if redacted != entry and _row_matches_entry(row, redacted):
-                    tiers.add(_row_tier(row))
+            if not isinstance(source, str) or not source:
+                continue
+            if source not in redacted_by_source:
+                redacted_by_source[source] = _redact_message(entry, [source])
+            redacted = redacted_by_source[source]
+            if redacted != entry and _row_matches_entry(row, redacted):
+                tiers.add(_row_tier(row))
     return sorted(tiers)
 
 

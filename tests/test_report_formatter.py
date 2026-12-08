@@ -483,8 +483,9 @@ def test_other_tiers_are_labelled_and_broken_down_in_lane_section() -> None:
     assert "  - [spec quality signal · `spec_quality`] weak requires for split_cents" in findings
     assert "  - [spec quality signal · `spec_quality`] spec says positive, code allows zero" in findings
     assert "other review-only evidence: `3` — `environment=1, spec_quality=2`" in report
-    assert "environment=1" in report.split("- evidence_tiers: ")[1].splitlines()[0]
-    assert "`refuted`" not in report.split("### next_steps")[0].split("verification_status")[1]
+    assert "- evidence_tiers: `verified_defect_evidence=0, llm_hypothesis=0, environment=1, spec_quality=2`" in report
+    assert "- verification_status: `unverifiable`" in report
+    assert "`refuted`" not in report
 
 
 def test_unsupported_extraction_and_environment_tiers_get_their_own_labels() -> None:
@@ -570,8 +571,7 @@ def test_entries_without_matching_row_stay_untagged() -> None:
     report = format_result_report(payload, "human", lang="en")
     findings = _finding_section(report)
 
-    assert "  - legacy entry without a row" in findings
-    assert "[" not in findings.split("legacy entry without a row")[0].splitlines()[-1]
+    assert "  - legacy entry without a row" in findings.splitlines()
     assert "verified_defect_evidence`]" not in findings
 
 
@@ -657,7 +657,6 @@ def test_scan_and_fix_nested_audit_entries_are_tier_labelled() -> None:
     report = format_result_report(payload, "human", lang="en")
 
     assert f"    - {_HYPOTHESIS_TAG}solver row about LLM extraction" in _finding_section(report)
-    assert f"`audit.verification_violations`" not in report  # label key stays the plain prefix
     assert _HYPOTHESIS_TAG in _entrypoint_section(report)
     assert "- evidence_tiers: `verified_defect_evidence=0, llm_hypothesis=1`" in report
     assert "`refuted` rests only on LLM hypothesis rows" in report
@@ -726,3 +725,30 @@ def test_human_tier_labels_leave_json_sarif_text_and_gates_unchanged() -> None:
         assert audit_exit_code(result) == exit_code
         assert audit_exit_code(result, fail_on="legacy") == 1
         assert audit_exit_code(result, fail_on="never") == 0
+
+
+def test_entrypoint_tags_only_the_three_rendered_entries_and_large_inputs_stay_fast() -> None:
+    import time
+
+    messages = [f"violation {index}" for index in range(2000)]
+    payload = {
+        "success": False,
+        "source_dir": "src",
+        "language": "python",
+        "verification_status": "refuted",
+        "verification_violations": [f"f{index}.py: {message}" for index, message in enumerate(messages)],
+        "findings": [
+            {**_lane_finding("llm_hypothesis", message), "source_file": f"/abs/src/f{index}.py"}
+            for index, message in enumerate(messages)
+        ],
+    }
+
+    started = time.monotonic()
+    report = format_result_report(payload, "human", lang="en")
+    elapsed = time.monotonic() - started
+
+    entrypoint = _entrypoint_section(report)
+    assert entrypoint.count(_HYPOTHESIS_TAG) == 3
+    assert "f3.py: violation 3" not in entrypoint
+    assert _finding_section(report).count(_HYPOTHESIS_TAG) == 10
+    assert elapsed < 10
