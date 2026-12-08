@@ -1,0 +1,294 @@
+"""Tests for closed-loop specification refinement runner (Slice D)."""
+
+from __future__ import annotations
+
+from agent.spec_refinement_loop import SCHEMA, run_spec_refinement_step
+
+_BEFORE_DIV = """
+atom split_cents(amount: i64, n: i64) -> i64
+  requires: amount >= 0;
+  ensures: result >= 0;
+body: { amount / n }
+"""
+
+_AFTER_DIV_GUARDED = """
+atom split_cents(amount: i64, n: i64) -> i64
+  requires: amount >= 0 && n > 0;
+  ensures: result >= 0;
+body: { amount / n }
+"""
+
+_AFTER_DIV_WEAKENED = """
+atom split_cents(amount: i64, n: i64) -> i64
+  requires: amount >= 0;
+  ensures: result >= -10;
+body: { amount / n }
+"""
+
+_AFTER_DIV_VACUOUS = """
+atom split_cents(amount: i64, n: i64) -> i64
+  requires: amount > 0 && amount < 0;
+  ensures: result >= 0;
+body: { amount / n }
+"""
+
+
+def test_default_mode_requires_human_review_even_for_safe_guard() -> None:
+    bundle = run_spec_refinement_step(
+        before_source=_BEFORE_DIV,
+        after_source=_AFTER_DIV_GUARDED,
+        failure_classification="missing_assumption",
+        rationale="Add explicit non-zero divisor precondition",
+    )
+    assert bundle["schema"] == SCHEMA
+    assert bundle["atom"] == "split_cents"
+    assert bundle["decision_validation_problems"] == []
+    assert bundle["decision_record"]["approval_mode"] == "pending_human"
+    assert bundle["next_action"] == "await_human_review"
+    assert bundle["can_apply_provisional_iteration"] is False
+    assert bundle["promotable_to_production_acceptance"] is False
+    assert bundle["adequacy_status"] == "not_established"
+
+
+def test_opt_in_auto_provisional_guard_never_promotes_to_production() -> None:
+    # Default consumer treats auto_provisional as needs_human_review.
+    default_consumer = run_spec_refinement_step(
+        before_source=_BEFORE_DIV,
+        after_source=_AFTER_DIV_GUARDED,
+        failure_classification="missing_assumption",
+        rationale="Add explicit non-zero divisor precondition",
+        decision_mode="auto_provisional",
+    )
+    assert default_consumer["decision_validation_problems"] == []
+    assert default_consumer["decision_record"]["approval_mode"] == "auto_provisional"
+    assert default_consumer["consumer_verdict"]["status"] == "needs_human_review"
+    assert default_consumer["next_action"] == "await_human_review"
+    assert default_consumer["can_apply_provisional_iteration"] is False
+    assert default_consumer["promotable_to_production_acceptance"] is False
+
+    # Explicit consumer opt-in allows provisional iteration only, never production.
+    provisional_consumer = run_spec_refinement_step(
+        before_source=_BEFORE_DIV,
+        after_source=_AFTER_DIV_GUARDED,
+        failure_classification="missing_assumption",
+        rationale="Add explicit non-zero divisor precondition",
+        decision_mode="auto_provisional",
+        allow_auto_provisional_consumer=True,
+    )
+    assert provisional_consumer["decision_validation_problems"] == []
+    assert provisional_consumer["consumer_verdict"]["status"] == "accepted_provisional_only"
+    assert provisional_consumer["next_action"] == "apply_provisional_iteration_only"
+    assert provisional_consumer["can_apply_provisional_iteration"] is True
+    assert provisional_consumer["promotable_to_production_acceptance"] is False
+    assert provisional_consumer["adequacy_status"] == "not_established"
+
+
+def test_weakening_and_vacuity_and_solver_limitation_fail_closed() -> None:
+    weakened = run_spec_refinement_step(
+        before_source=_BEFORE_DIV,
+        after_source=_AFTER_DIV_WEAKENED,
+        failure_classification="spec_error",
+        rationale="Relax postcondition to make proof pass",
+        decision_mode="auto_provisional",
+        allow_auto_provisional_consumer=True,
+    )
+    assert weakened["decision_record"]["approval_mode"] == "blocked_needs_human"
+    assert weakened["next_action"] == "blocked_needs_human"
+    assert weakened["can_apply_provisional_iteration"] is False
+    assert weakened["promotable_to_production_acceptance"] is False
+
+    vacuous = run_spec_refinement_step(
+        before_source=_BEFORE_DIV,
+        after_source=_AFTER_DIV_VACUOUS,
+        failure_classification="vacuous_or_weak_spec",
+        rationale="Unsatisfiable precondition",
+        decision_mode="auto_provisional",
+        allow_auto_provisional_consumer=True,
+    )
+    assert vacuous["decision_record"]["approval_mode"] == "blocked_needs_human"
+    assert vacuous["next_action"] == "blocked_needs_human"
+    assert vacuous["can_apply_provisional_iteration"] is False
+
+    solver_limited = run_spec_refinement_step(
+        before_source=_BEFORE_DIV,
+        after_source=_AFTER_DIV_GUARDED,
+        failure_classification="solver_limitation",
+        rationale="Do not change spec to mask solver timeout",
+        decision_mode="auto_provisional",
+        allow_auto_provisional_consumer=True,
+    )
+    assert solver_limited["decision_record"]["approval_mode"] == "blocked_needs_human"
+    assert solver_limited["next_action"] == "blocked_needs_human"
+
+
+def test_human_approved_with_external_reference_allows_production() -> None:
+    bundle = run_spec_refinement_step(
+        before_source=_BEFORE_DIV,
+        after_source=_AFTER_DIV_GUARDED,
+        failure_classification="missing_assumption",
+        rationale="Domain owner confirmed n > 0 invariant",
+        human_decision="approved",
+        human_reviewer="AkiraTamai",
+        external_reference="https://github.com/mumei-lang/mumei/issues/1713",
+    )
+    assert bundle["decision_validation_problems"] == []
+    assert bundle["decision_record"]["approval_mode"] == "human_approved"
+    assert bundle["consumer_verdict"]["status"] == "accepted_human_approved"
+    assert bundle["next_action"] == "apply_production"
+    assert bundle["promotable_to_production_acceptance"] is True
+    assert bundle["adequacy_status"] == "human_attested"
+
+
+def test_missing_common_atom_fails_closed_cleanly() -> None:
+    bundle = run_spec_refinement_step(
+        before_source=_BEFORE_DIV,
+        after_source="atom other(x: i64) -> i64 requires: x >= 0; ensures: result >= 0; body: { x }",
+        failure_classification="missing_assumption",
+        rationale="Atom renamed unexpectedly",
+        decision_mode="auto_provisional",
+    )
+    assert bundle["decision_record"] is None
+    assert bundle["next_action"] == "blocked_needs_human"
+    assert bundle["promotable_to_production_acceptance"] is False
+    assert bundle["block_reasons"]
+
+
+def test_human_rejected_and_named_missing_atom_fail_closed() -> None:
+    rejected = run_spec_refinement_step(
+        before_source=_BEFORE_DIV,
+        after_source=_AFTER_DIV_GUARDED,
+        failure_classification="missing_assumption",
+        rationale="Business requires supporting n == 0 with error code instead",
+        atom_name=" split_cents ",
+        human_decision="rejected",
+        human_reviewer="AkiraTamai",
+        external_reference="https://github.com/mumei-lang/mumei/issues/1713",
+    )
+    assert rejected["atom"] == "split_cents"
+    assert rejected["decision_validation_problems"] == []
+    assert rejected["next_action"] == "rejected"
+    assert rejected["can_apply_provisional_iteration"] is False
+    assert rejected["promotable_to_production_acceptance"] is False
+
+    missing = run_spec_refinement_step(
+        before_source=_BEFORE_DIV,
+        after_source=_AFTER_DIV_GUARDED,
+        failure_classification="missing_assumption",
+        rationale="Nonexistent atom",
+        atom_name="does_not_exist",
+        decision_mode="auto_provisional",
+        allow_auto_provisional_consumer=True,
+    )
+    assert missing["next_action"] == "blocked_needs_human"
+    assert missing["promotable_to_production_acceptance"] is False
+    assert any("missing" in r for r in missing["block_reasons"])
+
+
+def test_reordered_parameters_fail_closed_even_with_narrowed_guard() -> None:
+    reordered = """
+atom split_cents(n: i64, amount: i64) -> i64
+  requires: amount >= 0 && n > 0;
+  ensures: result >= 0;
+body: { amount / n }
+"""
+    bundle = run_spec_refinement_step(
+        before_source=_BEFORE_DIV,
+        after_source=reordered,
+        failure_classification="missing_assumption",
+        rationale="Swapped parameter order while adding guard",
+        decision_mode="auto_provisional",
+        allow_auto_provisional_consumer=True,
+    )
+    assert bundle["decision_record"]["approval_mode"] == "blocked_needs_human"
+    assert bundle["next_action"] == "blocked_needs_human"
+    assert bundle["can_apply_provisional_iteration"] is False
+    assert bundle["promotable_to_production_acceptance"] is False
+    assert any("signature changed" in r for r in bundle["block_reasons"])
+
+
+def test_tautological_ensures_true_on_both_sides_is_blocked_for_auto_provisional() -> None:
+    before_taut = """
+atom noop(x: i64) -> i64
+  requires: x >= 0;
+  ensures: true;
+body: { x }
+"""
+    after_taut = """
+atom noop(x: i64) -> i64
+  requires: x > 0;
+  ensures: true;
+body: { x }
+"""
+    bundle = run_spec_refinement_step(
+        before_source=before_taut,
+        after_source=after_taut,
+        failure_classification="missing_assumption",
+        rationale="Narrowed requires while leaving ensures: true",
+        decision_mode="auto_provisional",
+        allow_auto_provisional_consumer=True,
+    )
+    assert bundle["decision_record"]["approval_mode"] == "blocked_needs_human"
+    assert bundle["next_action"] == "blocked_needs_human"
+    assert bundle["can_apply_provisional_iteration"] is False
+    assert bundle["promotable_to_production_acceptance"] is False
+    assert any("tautological after_ensures" in r for r in bundle["block_reasons"])
+
+
+def test_effects_clause_type_change_fails_closed_and_whitespace_formatting_allowed() -> None:
+    before_eff = """
+atom split_eff(amount: i64, n: i64) -> i64
+  effects: [IO];
+  requires: amount >= 0;
+  ensures: result >= 0;
+body: { amount / n }
+"""
+    after_type_changed = """
+atom split_eff(amount: i32, n: i64) -> i64
+  effects: [IO];
+  requires: amount >= 0 && n > 0;
+  ensures: result >= 0;
+body: { amount / n }
+"""
+    blocked = run_spec_refinement_step(
+        before_source=before_eff,
+        after_source=after_type_changed,
+        failure_classification="missing_assumption",
+        rationale="Narrowed parameter type alongside guard",
+        decision_mode="auto_provisional",
+        allow_auto_provisional_consumer=True,
+    )
+    assert blocked["decision_record"]["approval_mode"] == "blocked_needs_human"
+    assert blocked["next_action"] == "blocked_needs_human"
+    assert any("signature changed" in r for r in blocked["block_reasons"])
+
+    after_reformatted = """
+atom split_eff(amount:i64, n:i64) -> i64
+  effects : [IO];
+  requires : amount >= 0 && n > 0;
+  ensures : result >= 0;
+body : { amount / n }
+"""
+    allowed = run_spec_refinement_step(
+        before_source=before_eff,
+        after_source=after_reformatted,
+        failure_classification="missing_assumption",
+        rationale="Added guard with compact colon spacing",
+        decision_mode="auto_provisional",
+        allow_auto_provisional_consumer=True,
+    )
+    assert allowed["decision_record"]["approval_mode"] == "auto_provisional"
+    assert allowed["next_action"] == "apply_provisional_iteration_only"
+    assert allowed["promotable_to_production_acceptance"] is False
+
+    # Explicit human rejection of a signature-changing proposal stays rejected.
+    rejected = run_spec_refinement_step(
+        before_source=before_eff,
+        after_source=after_type_changed,
+        failure_classification="missing_assumption",
+        rationale="Reviewer rejected signature change",
+        human_decision="rejected",
+        human_reviewer="AkiraTamai",
+        external_reference="https://github.com/mumei-lang/mumei/issues/1713",
+    )
+    assert rejected["decision_record"]["approval_mode"] == "rejected"
+    assert rejected["next_action"] == "rejected"
