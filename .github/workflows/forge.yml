@@ -305,7 +305,7 @@ jobs:
 
       - name: Create Pull Request on mumei
         if: github.event_name != 'schedule' && github.event.inputs.dry_run != 'true'
-        uses: peter-evans/create-pull-request@v6
+        uses: peter-evans/create-pull-request@v8
         with:
           path: mumei
           # Prefer MUMEI_PAT; fall back to legacy MUMEI_REPO_TOKEN.  The
