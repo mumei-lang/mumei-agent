@@ -720,7 +720,16 @@ def test_split_extraction_provider_error_does_not_become_partial_success(tmp_pat
 def test_spec_cache_schema_invalidates_pre_fail_closed_entries() -> None:
     import agent.code_to_spec as code_to_spec
 
-    assert code_to_spec._SPEC_CACHE_SCHEMA_VERSION >= 3
+    assert code_to_spec._SPEC_CACHE_SCHEMA_VERSION >= 4
+
+
+def test_spec_cache_key_changes_from_v3_to_v4() -> None:
+    import agent.code_to_spec as code_to_spec
+
+    with patch("agent.code_to_spec._SPEC_CACHE_SCHEMA_VERSION", 3):
+        v3_key = code_to_spec._spec_cache_key("def f(x): return x", "python", "m", "")
+    v4_key = code_to_spec._spec_cache_key("def f(x): return x", "python", "m", "")
+    assert v4_key != v3_key
 
 
 def test_stale_schema_cache_entry_is_not_reused(tmp_path: Path) -> None:

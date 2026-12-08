@@ -723,6 +723,31 @@ def test_spec_extraction_prompt_includes_spec_guide_fragment():
     assert "regex constraints" in spec_extraction.SPEC_EXTRACTION_SYSTEM_PROMPT
 
 
+def test_spec_extraction_prompts_enforce_canonical_implication_operator():
+    from agent.prompts import spec_extraction, spec_guide
+
+    assert "Use `=>` for logical implication" in spec_guide.SPEC_GUIDE_DECIDABLE_FRAGMENT
+    assert "never emit `==>` or `<=>`" in spec_guide.SPEC_GUIDE_DECIDABLE_FRAGMENT
+    assert "Use `=>` for logical implication" in spec_extraction.SPEC_EXTRACTION_SYSTEM_PROMPT
+    assert "is_pep == 1 => result >= High" in spec_extraction.DOMAIN_TEMPLATES["compliance"]
+    assert "==>" not in spec_extraction.DOMAIN_TEMPLATES["compliance"]
+
+    for domain, template in spec_extraction.DOMAIN_TEMPLATES.items():
+        assert "==>" not in template, f"domain template {domain!r} teaches non-canonical '==>'"
+        assert "<=>" not in template, f"domain template {domain!r} teaches non-canonical '<=>'"
+
+    prompt_default = spec_extraction.build_extraction_prompt("Check balance >= 0 implies ok")
+    assert "Use `=>` for logical implication" in prompt_default
+    assert "never emit `==>` or `<=>`" in prompt_default
+
+    prompt_compliance = spec_extraction.build_extraction_prompt(
+        "PEP customers must be High risk",
+        domain_hint="compliance",
+    )
+    assert "is_pep == 1 => result >= High" in prompt_compliance
+    assert "is_pep == 1 ==>" not in prompt_compliance
+
+
 def test_generate_atom_prompt_includes_actionable_hints_on_retry():
     from agent.prompts import generate_atom
     report = {

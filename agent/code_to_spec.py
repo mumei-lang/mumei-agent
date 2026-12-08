@@ -35,7 +35,9 @@ logger = logging.getLogger(__name__)
 # Version 3 invalidates entries produced before provider failures became
 # fail-closed: older partial chunk extractions are indistinguishable from
 # complete cached specs and must not be reused as successful LLM evidence.
-_SPEC_CACHE_SCHEMA_VERSION = 3
+# Version 4 invalidates entries extracted before the prompt explicitly enforced
+# Mumei's canonical `=>` implication operator (forbidding `==>` and `<=>`).
+_SPEC_CACHE_SCHEMA_VERSION = 4
 
 
 def _spec_cache_key(

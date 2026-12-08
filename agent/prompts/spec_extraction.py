@@ -46,7 +46,7 @@ DOMAIN_TEMPLATES: dict[str, str] = {
         "Compliance / KYC / AML / RegTech domain conventions:\n"
         "- Model customer categories as CustomerType-like enum values: Individual, Corporate, Government, PEP\n"
         "- RiskLevel outputs should be bounded, e.g. `ensures: result >= Low && result <= Critical`\n"
-        "- PEP or sanctions hits imply high risk: `ensures: is_pep == 1 ==> result >= High`\n"
+        "- PEP or sanctions hits imply high risk: `ensures: is_pep == 1 => result >= High`\n"
         "- AML screening should preserve auditability and not silently drop flagged customers\n"
         "- Use bounded forall-style portfolio rules: `forall(i, 0, len(customers), screened(customers[i]))`\n"
     ),
@@ -195,6 +195,7 @@ def build_extraction_prompt(
         '- `inputs` must be a list of `{"name", "type"}` objects; use `inputs` rather than `params` in extracted forge tasks.',
         "- `effects` must be a list, using `[]` for pure atoms.",
         "- `requires` and `ensures` must be non-empty formal Mumei contract strings.",
+        "- Use `=>` for logical implication and `(A => B) && (B => A)` for biconditionals; never emit `==>` or `<=>`.",
         "- If existing std/ catalog context is provided, populate `reference_patterns` with relevant existing atom names.",
         "",
         "# Example",
