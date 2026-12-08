@@ -66,6 +66,8 @@ REVIEWED_ALLOWLIST = {
     'vacuity|"vacuity",': 'refinement_classification_vocabulary',
     'vacuity|"vacuity" in lowered': 'refinement_classification_vocabulary',
     'vacuous|or "vacuous" in lowered': 'refinement_classification_vocabulary',
+    'vacuous|"vacuous": None,': 'refinement_classification_vocabulary',
+    'vacuous|"vacuous": vacuous,': 'refinement_classification_vocabulary',
     'approved|APPROVED = "approved"': 'approval_state_machine',
     'approved|_FORBIDDEN = ("approval", "approved", "business_adequacy", "semantic_equivalence", "implementation_correctness")': 'negated_or_ceiling',
     'approved|elif approval["state"] in ("approved", "rejected") and not approval.get("actor"):': 'negated_or_ceiling',
