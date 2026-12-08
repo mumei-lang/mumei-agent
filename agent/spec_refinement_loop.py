@@ -286,17 +286,19 @@ def _sanitize_external_reference(ref: str | None) -> str | None:
 
     try:
         parsed = urlsplit(stripped)
-        port = parsed.port
+        _ = parsed.port
     except ValueError:
         return None
     if not parsed.scheme:
         return None
-    if parsed.hostname:
-        host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
-        netloc = f"{host}:{port}" if port is not None else host
-        return urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
-    # Non-host URIs (e.g. urn:...): drop query/fragment and reject embedded credentials.
-    if "@" in parsed.netloc or parsed.netloc:
+    if parsed.netloc:
+        # Preserve original authority casing (e.g. case-sensitive IPFS CIDv0) while stripping userinfo.
+        hostport = parsed.netloc.rsplit("@", 1)[-1]
+        if not hostport:
+            return None
+        return urlunsplit((parsed.scheme, hostport, parsed.path, "", ""))
+    # HTTP(S) without authority, path-authority confusion (//...), or '@' in non-host path: fail closed.
+    if parsed.scheme.lower() in ("http", "https") or parsed.path.startswith("//") or "@" in parsed.path:
         return None
     return urlunsplit((parsed.scheme, "", parsed.path, "", ""))
 

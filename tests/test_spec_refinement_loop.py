@@ -583,7 +583,10 @@ def test_cli_refine_spec_sanitizes_url_blocks_path_collisions_and_invalid_record
     assert proc_missing_atom.returncode == 1
     assert not invalid_rec.exists()
 
-    # 5. Non-HTTP URI credentials are stripped; newline/malformed-port URLs fail closed without crashing.
+    # 5. Non-HTTP URI credentials are stripped (stdout, stderr, written files); IPFS CIDv0 case preserved;
+    #    malformed/extra-slash URLs fail closed without crashing.
+    non_http_out = tmp_path / "non_http_loop.json"
+    non_http_rec = tmp_path / "non_http_rec.json"
     proc_non_http = subprocess.run(
         [
             sys.executable,
@@ -604,6 +607,10 @@ def test_cli_refine_spec_sanitizes_url_blocks_path_collisions_and_invalid_record
             "AkiraTamai",
             "--external-reference",
             f"ssh://user:{sentinel}@git.example.com/repo/pull/1?k={sentinel}#f",
+            "--output",
+            str(non_http_out),
+            "--decision-record-output",
+            str(non_http_rec),
         ],
         capture_output=True,
         text=True,
@@ -611,13 +618,51 @@ def test_cli_refine_spec_sanitizes_url_blocks_path_collisions_and_invalid_record
     )
     assert proc_non_http.returncode == 0, proc_non_http.stderr
     assert sentinel not in proc_non_http.stdout
-    non_http_data = json.loads(proc_non_http.stdout)
+    assert sentinel not in proc_non_http.stderr
+    non_http_out_text = non_http_out.read_text(encoding="utf-8")
+    non_http_rec_text = non_http_rec.read_text(encoding="utf-8")
+    assert sentinel not in non_http_out_text
+    assert sentinel not in non_http_rec_text
+    non_http_data = json.loads(non_http_out_text)
     assert non_http_data["decision_record"]["external_reference"] == "ssh://git.example.com/repo/pull/1"
+
+    proc_ipfs = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "agent",
+            "refine-spec",
+            "--before",
+            str(before_file),
+            "--after",
+            str(after_file),
+            "--failure-classification",
+            "missing_assumption",
+            "--rationale",
+            "IPFS CIDv0 ref",
+            "--human-decision",
+            "approved",
+            "--human-reviewer",
+            "AkiraTamai",
+            "--external-reference",
+            "ipfs://QmAbCdEfGhIjKlMnOpQrStUvWxYz1234567890/review.json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_ipfs.returncode == 0, proc_ipfs.stderr
+    ipfs_data = json.loads(proc_ipfs.stdout)
+    assert (
+        ipfs_data["decision_record"]["external_reference"]
+        == "ipfs://QmAbCdEfGhIjKlMnOpQrStUvWxYz1234567890/review.json"
+    )
 
     for bad_ref in (
         "https://github.com/mumei-lang/mumei/issues/1713\nfoo",
         "https://github.com:99999/mumei-lang/mumei/issues/1713",
         "https://[bad-ipv6/issues/1713",
+        f"https:///user:{sentinel}@github.com/mumei-lang/mumei/issues/1713",
     ):
         proc_bad_ref = subprocess.run(
             [
@@ -645,6 +690,8 @@ def test_cli_refine_spec_sanitizes_url_blocks_path_collisions_and_invalid_record
             check=False,
         )
         assert proc_bad_ref.returncode == 0, proc_bad_ref.stderr
+        assert sentinel not in proc_bad_ref.stdout
+        assert sentinel not in proc_bad_ref.stderr
         bad_ref_data = json.loads(proc_bad_ref.stdout)
         assert bad_ref_data["decision_record"]["approval_mode"] == "blocked_needs_human"
         assert bad_ref_data["promotable_to_production_acceptance"] is False
