@@ -586,8 +586,9 @@ def _violation_tier(message: str, llm_extraction: bool) -> str:
     return "verified_defect_evidence"
 
 
-def _is_solver_failure_notice(lowered: str) -> bool:
-    return lowered == "mumei verify failed" or lowered.startswith("mumei verify failed:")
+def _is_solver_failure_notice(message: str) -> bool:
+    heading, _, _ = message.partition(":")
+    return heading.lower().split() == ["mumei", "verify", "failed"]
 
 
 def _violation_basis(message: str, *, classify_failure_notice: bool = True) -> str:
@@ -605,7 +606,7 @@ def _violation_basis(message: str, *, classify_failure_notice: bool = True) -> s
         or "status=failed" in lowered
     ):
         return "z3"
-    if classify_failure_notice and _is_solver_failure_notice(lowered):
+    if classify_failure_notice and _is_solver_failure_notice(message):
         return "z3"
     return "deterministic-static-analysis"
 
@@ -816,7 +817,7 @@ def canonical_fingerprint_message(message: str) -> str:
 def _fingerprint(
     category: str, basis: str, message: str, source_file: str, line: int | None
 ) -> str:
-    if category == "code" and basis == "z3" and _is_solver_failure_notice(message.lower()):
+    if category == "code" and basis == "z3" and _is_solver_failure_notice(message):
         basis = _violation_basis(message, classify_failure_notice=False)
     message = canonical_fingerprint_message(message)
     return hashlib.sha256(
