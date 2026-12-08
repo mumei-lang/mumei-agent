@@ -208,6 +208,7 @@ def _status_lines(payload: dict[str, object], lang: Literal["en", "ja"]) -> list
     if isinstance(finding_counts, dict) and finding_counts:
         counts = ", ".join(f"{key}={value}" for key, value in finding_counts.items())
         lines.append(f"- finding_counts: `{counts}`")
+    lines.extend(_evidence_tier_status_lines(payload, lang))
     for holder in (payload, source_payload):
         if "files_with_spec_diagnostics" in holder:
             lines.append(
@@ -346,20 +347,34 @@ def _human_review_entrypoint_lines(payload: dict[str, object], lang: Literal["en
         },
     }[lang]
     lines = [labels["intro"]]
+    rows = _finding_rows(payload)
     entries = [
-        ("cross_validation_gaps", labels["gaps"], _string_list(payload.get("cross_validation_gaps"))),
+        (
+            "cross_validation_gaps",
+            labels["gaps"],
+            _tier_tagged_values(_string_list(payload.get("cross_validation_gaps"))[:3], rows, lang),
+        ),
         ("drift_issues", labels["drift"], _object_list(payload.get("drift_issues"))),
-        ("verification_violations", labels["violations"], _object_list(payload.get("verification_violations"))),
+        (
+            "verification_violations",
+            labels["violations"],
+            _tier_tagged_values(_object_list(payload.get("verification_violations"))[:3], rows, lang),
+        ),
     ]
     audit = payload.get("audit")
     if isinstance(audit, dict):
+        audit_rows = _own_finding_rows(audit)
         entries.extend(
             [
-                ("audit.cross_validation_gaps", labels["gaps"], _string_list(audit.get("cross_validation_gaps"))),
+                (
+                    "audit.cross_validation_gaps",
+                    labels["gaps"],
+                    _tier_tagged_values(_string_list(audit.get("cross_validation_gaps"))[:3], audit_rows, lang),
+                ),
                 (
                     "audit.verification_violations",
                     labels["violations"],
-                    _object_list(audit.get("verification_violations")),
+                    _tier_tagged_values(_object_list(audit.get("verification_violations"))[:3], audit_rows, lang),
                 ),
             ]
         )
@@ -385,6 +400,189 @@ def _human_review_entrypoint_lines(payload: dict[str, object], lang: Literal["en
             lines.append(prefix + _inline_value(values[:3]))
     if len(lines) == 1:
         lines.append("- No review-only gaps were emitted." if lang == "en" else "- レビュー専用のギャップはありません。")
+    return lines
+
+
+_LANE_TIERS = ("verified_defect_evidence", "llm_hypothesis")
+# Legacy finding lists whose entries each project to one ``findings`` row, so
+# the row's evidence tier can be shown next to the human-readable entry.
+_TIER_TAGGED_KEYS = frozenset(
+    {"verification_violations", "spec_health_issues", "cross_validation_gaps"}
+)
+_TIER_LABELS: dict[str, dict[str, str]] = {
+    "en": {
+        "verified_defect_evidence": "verified defect evidence",
+        "llm_hypothesis": "LLM hypothesis, unverified",
+        "spec_quality": "spec quality signal",
+        "unsupported_extraction": "unsupported extraction",
+        "environment": "environment",
+        "spec_refinement_candidate": "spec refinement candidate",
+    },
+    "ja": {
+        "verified_defect_evidence": "verified defect evidence（検証済み欠陥証拠）",
+        "llm_hypothesis": "LLM hypothesis（未検証の仮説）",
+        "spec_quality": "spec quality（仕様品質シグナル）",
+        "unsupported_extraction": "unsupported extraction（抽出未対応）",
+        "environment": "environment（実行環境）",
+        "spec_refinement_candidate": "spec refinement candidate（仕様改善候補）",
+    },
+}
+
+
+def _row_tier(row: dict[str, object]) -> str:
+    tier = row.get("evidence_tier")
+    return tier if isinstance(tier, str) and tier else "unknown"
+
+
+def _tier_counts(rows: list[dict[str, object]]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for row in rows:
+        tier = _row_tier(row)
+        counts[tier] = counts.get(tier, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def _own_finding_rows(payload: dict[str, object]) -> list[dict[str, object]]:
+    rows = payload.get("findings")
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _finding_rows(payload: dict[str, object]) -> list[dict[str, object]]:
+    rows = _own_finding_rows(payload)
+    return rows or _own_finding_rows(_source_payload(payload))
+
+
+def _tier_label(tier: str, lang: Literal["en", "ja"]) -> str:
+    label = _TIER_LABELS[lang].get(tier)
+    if label is not None:
+        return f"{label} · `{tier}`"
+    # Unknown or missing tiers fail closed: shown verbatim, never as verified.
+    if lang == "ja":
+        return f"未知のtier · `{tier}`"
+    return f"unknown tier · `{tier}`"
+
+
+def _row_matches_entry(row: dict[str, object], entry: str) -> bool:
+    message = row.get("message")
+    if not isinstance(message, str) or not message:
+        return False
+    if entry == message:
+        return True
+    # Directory reports prefix each entry with ``<file label>: ``; require the
+    # row's source file to end with that label so equal messages from
+    # different files keep their own tiers.
+    suffix = f": {message}"
+    if not entry.endswith(suffix):
+        return False
+    label = entry[: -len(suffix)].replace("\\", "/")
+    source = str(row.get("source_file") or "").replace("\\", "/")
+    return bool(label) and (source == label or source.endswith(f"/{label}"))
+
+
+def _entry_tiers(entry: object, rows: list[dict[str, object]]) -> list[str]:
+    if not rows or not isinstance(entry, str):
+        return []
+    tiers = {_row_tier(row) for row in rows if _row_matches_entry(row, entry)}
+    if not tiers:
+        # Row messages are path-redacted against their source file; redact the
+        # entry the same way, once per distinct source.
+        from agent.audit_findings import _redact_message
+
+        redacted_by_source: dict[str, str] = {}
+        for row in rows:
+            source = row.get("source_file")
+            if not isinstance(source, str) or not source:
+                continue
+            if source not in redacted_by_source:
+                redacted_by_source[source] = _redact_message(entry, [source])
+            redacted = redacted_by_source[source]
+            if redacted != entry and _row_matches_entry(row, redacted):
+                tiers.add(_row_tier(row))
+    return sorted(tiers)
+
+
+def _tier_tag(entry: object, rows: list[dict[str, object]], lang: Literal["en", "ja"]) -> str:
+    """Prefix a finding entry with the evidence tier of its ``findings`` row.
+
+    Presentation only: the tier comes from the existing row and is never
+    inferred. Entries without a matching row stay untagged; an entry whose
+    equal message maps to several tiers shows every tier rather than picking
+    one.
+    """
+    tiers = _entry_tiers(entry, rows)
+    if not tiers:
+        return ""
+    return "[" + " / ".join(_tier_label(tier, lang) for tier in tiers) + "] "
+
+
+def _tier_tagged_values(
+    values: list, rows: list[dict[str, object]], lang: Literal["en", "ja"]
+) -> list:
+    if not rows:
+        return values
+    tagged: list = []
+    for value in values:
+        tag = _tier_tag(value, rows, lang)
+        tagged.append(f"{tag}{value}" if tag else value)
+    return tagged
+
+
+def _evidence_tier_status_lines(payload: dict[str, object], lang: Literal["en", "ja"]) -> list[str]:
+    """Show the evidence tiers behind the status block.
+
+    ``verification_status`` alone reads the same for verified defect evidence
+    and LLM hypotheses, so the tier counts sit right beside it. Counts come
+    from ``finding_summary.by_tier`` when present, otherwise from the rows.
+    """
+    summary = payload.get("finding_summary")
+    if not isinstance(summary, dict):
+        summary = _source_payload(payload).get("finding_summary")
+    by_tier = summary.get("by_tier") if isinstance(summary, dict) else None
+    if isinstance(by_tier, dict) and by_tier:
+        counts = {
+            str(tier): count for tier, count in sorted(by_tier.items()) if isinstance(count, int)
+        }
+    else:
+        rows = _finding_rows(payload)
+        if not rows:
+            return []
+        counts = _tier_counts(rows)
+    verified = counts.get("verified_defect_evidence", 0)
+    hypothesis = counts.get("llm_hypothesis", 0)
+    shown = [f"verified_defect_evidence={verified}", f"llm_hypothesis={hypothesis}"]
+    shown.extend(
+        f"{tier}={count}" for tier, count in counts.items() if tier not in _LANE_TIERS and count
+    )
+    lines = [f"- evidence_tiers: `{', '.join(shown)}`"]
+    status = payload.get("verification_status")
+    if status is None:
+        status = _source_payload(payload).get("verification_status")
+    if status != "refuted":
+        return lines
+    if verified:
+        if lang == "ja":
+            note = f"`refuted` の根拠: verified defect evidence `{verified}` 件 / LLM hypothesis `{hypothesis}` 件"
+        else:
+            note = f"`refuted` basis: verified defect evidence `{verified}` / LLM hypothesis `{hypothesis}`"
+    elif hypothesis:
+        if lang == "ja":
+            note = (
+                f"`refuted` の根拠は LLM hypothesis `{hypothesis}` 件のみです（verified defect evidence 0件）。"
+                "未検証の仮説で、既定ゲートでは report-only です"
+            )
+        else:
+            note = (
+                f"`refuted` rests only on LLM hypothesis rows (`{hypothesis}`; verified defect evidence 0): "
+                "an unverified hypothesis, report-only under the default gate"
+            )
+    else:
+        if lang == "ja":
+            note = "`refuted` を裏付ける verified defect evidence / LLM hypothesis の行はありません"
+        else:
+            note = "no verified defect evidence or LLM hypothesis row backs `refuted`"
+    lines.append(f"- {note}")
     return lines
 
 
@@ -439,13 +637,22 @@ def _evidence_lane_lines(payload: dict[str, object], lang: Literal["en", "ja"]) 
     )
     if len(hypothesis) > 5:
         lines.append(f"  - … {len(hypothesis) - 5} more")
-    lines.append(f"- {other_label}: `{other_count}`")
+    other_tiers = _tier_counts(
+        [row for row in rows if row.get("evidence_tier") not in _LANE_TIERS]
+    )
+    other_breakdown = ", ".join(f"{tier}={count}" for tier, count in other_tiers.items())
+    lines.append(
+        f"- {other_label}: `{other_count}`" + (f" — `{other_breakdown}`" if other_breakdown else "")
+    )
     lines.append(f"- {boundary}")
     return lines
 
 
 def _finding_lines(payload: dict[str, object], lang: Literal["en", "ja"]) -> list[str]:
     items: list[str] = []
+    # scan_and_fix copies audit entries to the top level; their rows stay in
+    # the nested ``audit`` payload.
+    rows = _finding_rows(payload)
     for key in (
         "unimplemented_conditions",
         "hidden_specifications",
@@ -471,7 +678,12 @@ def _finding_lines(payload: dict[str, object], lang: Literal["en", "ja"]) -> lis
         values = _object_list(payload.get(key))
         if values:
             items.append(f"- `{key}`")
-            items.extend(f"  - {_item_line(value)}" for value in values[:10])
+            if key in _TIER_TAGGED_KEYS:
+                items.extend(
+                    f"  - {_tier_tag(value, rows, lang)}{_item_line(value)}" for value in values[:10]
+                )
+            else:
+                items.extend(f"  - {_item_line(value)}" for value in values[:10])
     audit = payload.get("audit")
     if isinstance(audit, dict):
         audit_lines = _finding_lines({str(key): value for key, value in audit.items()}, lang)
