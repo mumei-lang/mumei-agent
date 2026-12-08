@@ -454,3 +454,131 @@ def test_cli_refine_spec_default_provisional_and_human_decisions(tmp_path) -> No
         check=False,
     )
     assert proc_bad.returncode == 1
+
+
+def test_cli_refine_spec_sanitizes_url_blocks_path_collisions_and_invalid_record(tmp_path) -> None:
+    import json
+    import subprocess
+    import sys
+
+    before_file = tmp_path / "before.mm"
+    after_file = tmp_path / "after.mm"
+    before_file.write_text(_BEFORE_DIV, encoding="utf-8")
+    after_file.write_text(_AFTER_DIV_GUARDED, encoding="utf-8")
+
+    # 1. External reference URL has userinfo, query, and fragment stripped.
+    sentinel = "FAKE_SENTINEL_CRED_98765"
+    proc_url = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "agent",
+            "refine-spec",
+            "--before",
+            str(before_file),
+            "--after",
+            str(after_file),
+            "--failure-classification",
+            "missing_assumption",
+            "--rationale",
+            "Approved guard",
+            "--human-decision",
+            "approved",
+            "--human-reviewer",
+            "AkiraTamai",
+            "--external-reference",
+            f"https://user:{sentinel}@github.com/mumei-lang/mumei/issues/1713?token={sentinel}#frag",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_url.returncode == 0, proc_url.stderr
+    assert sentinel not in proc_url.stdout
+    assert sentinel not in proc_url.stderr
+    url_data = json.loads(proc_url.stdout)
+    assert (
+        url_data["decision_record"]["external_reference"]
+        == "https://github.com/mumei-lang/mumei/issues/1713"
+    )
+
+    # 2. Output colliding with input specification file is rejected without overwriting.
+    proc_collide_input = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "agent",
+            "refine-spec",
+            "--before",
+            str(before_file),
+            "--after",
+            str(after_file),
+            "--failure-classification",
+            "missing_assumption",
+            "--rationale",
+            "Collision test",
+            "--output",
+            str(before_file),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_collide_input.returncode == 1
+    assert before_file.read_text(encoding="utf-8") == _BEFORE_DIV
+
+    # 3. --output colliding with --decision-record-output is rejected.
+    same_out = tmp_path / "same.json"
+    proc_collide_outputs = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "agent",
+            "refine-spec",
+            "--before",
+            str(before_file),
+            "--after",
+            str(after_file),
+            "--failure-classification",
+            "missing_assumption",
+            "--rationale",
+            "Same output test",
+            "--output",
+            str(same_out),
+            "--decision-record-output",
+            str(same_out),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_collide_outputs.returncode == 1
+    assert not same_out.exists()
+
+    # 4. Missing target atom refuses to write an invalid standalone decision record.
+    invalid_rec = tmp_path / "invalid_rec.json"
+    proc_missing_atom = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "agent",
+            "refine-spec",
+            "--before",
+            str(before_file),
+            "--after",
+            str(after_file),
+            "--atom",
+            "nonexistent_atom",
+            "--failure-classification",
+            "missing_assumption",
+            "--rationale",
+            "Missing atom test",
+            "--decision-record-output",
+            str(invalid_rec),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_missing_atom.returncode == 1
+    assert not invalid_rec.exists()

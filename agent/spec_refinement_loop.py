@@ -273,6 +273,22 @@ def build_parser(parser):
     return parser
 
 
+def _sanitize_external_reference(ref: str | None) -> str | None:
+    if ref is None:
+        return None
+    stripped = ref.strip()
+    if not stripped:
+        return None
+    from urllib.parse import urlsplit, urlunsplit
+
+    parsed = urlsplit(stripped)
+    if parsed.scheme.lower() in ("http", "https") and parsed.hostname:
+        host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+        netloc = f"{host}:{parsed.port}" if parsed.port is not None else host
+        return urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
+    return stripped
+
+
 def main(args) -> None:
     import json
     import sys
@@ -282,13 +298,29 @@ def main(args) -> None:
         print("Error: --timeout-ms must be positive", file=sys.stderr)
         sys.exit(1)
 
+    before_path = Path(args.before).expanduser()
+    after_path = Path(args.after).expanduser()
+    out_path = Path(args.output).expanduser() if args.output else None
+    rec_path = Path(args.decision_record_output).expanduser() if args.decision_record_output else None
+
+    input_resolved = {before_path.resolve(), after_path.resolve()}
+    if out_path is not None and out_path.resolve() in input_resolved:
+        print("Error: --output must not overwrite an input specification file", file=sys.stderr)
+        sys.exit(1)
+    if rec_path is not None and rec_path.resolve() in input_resolved:
+        print("Error: --decision-record-output must not overwrite an input specification file", file=sys.stderr)
+        sys.exit(1)
+    if out_path is not None and rec_path is not None and out_path.resolve() == rec_path.resolve():
+        print("Error: --output and --decision-record-output must point to distinct files", file=sys.stderr)
+        sys.exit(1)
+
     try:
-        before_source = Path(args.before).expanduser().read_text(encoding="utf-8")
+        before_source = before_path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         print(f"Error: cannot read before specification: {exc}", file=sys.stderr)
         sys.exit(1)
     try:
-        after_source = Path(args.after).expanduser().read_text(encoding="utf-8")
+        after_source = after_path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         print(f"Error: cannot read after specification: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -302,13 +334,16 @@ def main(args) -> None:
         decision_mode=args.decision_mode,
         human_decision=args.human_decision,
         human_reviewer=args.human_reviewer,
-        external_reference=args.external_reference,
+        external_reference=_sanitize_external_reference(args.external_reference),
         timeout_ms=args.timeout_ms,
         allow_auto_provisional_consumer=(args.consumer_mode == "provisional_iteration"),
     )
 
-    if args.decision_record_output:
-        rec_path = Path(args.decision_record_output).expanduser()
+    if rec_path is not None:
+        if result["decision_validation_problems"]:
+            for problem in result["decision_validation_problems"]:
+                print(f"Error: invalid decision record: {problem}", file=sys.stderr)
+            sys.exit(1)
         try:
             rec_path.parent.mkdir(parents=True, exist_ok=True)
             rec_path.write_text(
@@ -320,8 +355,7 @@ def main(args) -> None:
             sys.exit(1)
 
     rendered = json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
-    if args.output:
-        out_path = Path(args.output).expanduser()
+    if out_path is not None:
         try:
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(rendered, encoding="utf-8")
