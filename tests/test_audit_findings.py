@@ -7,6 +7,7 @@ from pathlib import Path
 
 from agent.audit_models import AuditDirectoryResult, AuditResult
 from agent.audit_reporting import _aggregate_directory_fixed_keys, _finalize_audit_result, _format_result
+from agent.audit_sarif import audit_exit_code, sarif_document
 
 
 def _result(**overrides):
@@ -401,6 +402,7 @@ def test_source_direct_evidence_stays_verified_even_in_llm_lane() -> None:
         verification_violations=[
             "native-replay: transfer violates contract",
             "Python hardcoded credential constant `ADMIN_TOKEN` is stored directly in source",
+            "Go function `loginHandler` generates credential material from a timestamp at line 34",
         ],
         spec_extraction_llm=True,
     )
@@ -410,6 +412,29 @@ def test_source_direct_evidence_stays_verified_even_in_llm_lane() -> None:
     )
 
 
+def test_mixed_llm_lane_tiers_solver_notice_variants_without_downgrading_source_evidence() -> None:
+    tiers = {
+        "native-replay: transfer violates contract": "verified_defect_evidence",
+        "MUMEI VERIFY FAILED": "llm_hypothesis",
+        "  mumei verify failed \t": "llm_hypothesis",
+        "\tmumei  verify failed : status=unknown, failed=1": "llm_hypothesis",
+        "Z3 Counter-example: balance=0": "llm_hypothesis",
+    }
+    result = _finalize(
+        success=False,
+        verification_status="refuted",
+        verification_violations=list(tiers),
+        spec_extraction_llm=True,
+    )
+
+    assert {row["message"]: row["evidence_tier"] for row in result.findings} == tiers
+    assert {
+        row["message"]["text"]: row["properties"]["mumei:evidence_tier"]
+        for row in sarif_document(result)["runs"][0]["results"]
+    } == tiers
+    assert audit_exit_code(result) == 1
+
+
 def test_tool_startup_failure_in_violations_channel_tiers_as_environment() -> None:
     result = _finalize(
         success=False,
@@ -417,6 +442,7 @@ def test_tool_startup_failure_in_violations_channel_tiers_as_environment() -> No
         verification_violations=[
             "mumei verify failed to start: mumei executable 'mumei' not found",
         ],
+        spec_extraction_llm=True,
     )
 
     assert result.findings[0]["evidence_tier"] == "environment"

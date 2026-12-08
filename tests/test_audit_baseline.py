@@ -1,6 +1,7 @@
 """Contract tests for audit baselines and fail-on policy."""
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -12,9 +13,9 @@ import pytest
 
 from agent.audit import build_parser, main
 from agent.audit_baseline import apply_baseline, load_baseline, write_baseline
-from agent.audit_models import AuditResult
-from agent.audit_reporting import _finalize_audit_result
-from agent.audit_sarif import audit_exit_code
+from agent.audit_models import AuditDirectoryResult, AuditResult
+from agent.audit_reporting import _aggregate_directory_fixed_keys, _finalize_audit_result
+from agent.audit_sarif import audit_exit_code, sarif_document
 
 
 def _init_git_repo(path: Path, message: str) -> None:
@@ -74,6 +75,42 @@ def test_baseline_suppresses_matching_finding_for_default_refuted_policy() -> No
 
     assert result.findings[0]["baseline"] == "suppressed"
     assert audit_exit_code(result) == 0
+
+
+@pytest.mark.parametrize(
+    ("message", "legacy_basis"),
+    [
+        ("mumei verify failed", "deterministic-static-analysis"),
+        ("mumei verify failed: status=unknown, failed=1", "deterministic-static-analysis"),
+        ("  MuMeI\tverify failed : status=unknown, failed=1", "deterministic-static-analysis"),
+        ("mumei verify failed: status=refuted, failed=1", "z3"),
+    ],
+)
+@pytest.mark.parametrize("directory", [False, True], ids=["file", "directory"])
+def test_baseline_from_before_solver_notice_reclassification_still_suppresses(
+    message: str, legacy_basis: str, directory: bool, tmp_path: Path, monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    source_dir = tmp_path / "src"
+    source_file = source_dir / "payment.py"
+    file_result = _result(source_file=str(source_file), verification_violations=[message])
+    result = file_result
+    if directory:
+        result = AuditDirectoryResult(
+            success=False, source_dir=str(source_dir), language="python", file_results=[file_result],
+        )
+        _aggregate_directory_fixed_keys(result)
+    legacy_source_key = source_file.name if directory else "src/payment.py"
+    legacy_fingerprint = hashlib.sha256(
+        f"code\0{legacy_basis}\0{message}\0{legacy_source_key}\0None".encode()
+    ).hexdigest()
+
+    assert result.findings[0]["verification_basis"] == "z3"
+    assert audit_exit_code(result) == 1
+    assert apply_baseline(result, {legacy_fingerprint}) == 1
+    assert audit_exit_code(result) == 0
+    sarif_row = sarif_document(result)["runs"][0]["results"][0]
+    assert sarif_row["baselineState"] == "unchanged"
 
 
 def test_fail_on_high_confidence_ignores_medium_body_port_but_not_native_replay() -> None:
