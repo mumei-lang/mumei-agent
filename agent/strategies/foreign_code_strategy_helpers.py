@@ -13717,7 +13717,11 @@ def _cast_out_of_range_counterexample(
     return {operand: hi + 1}
 
 
-_COMPARISON_TERM = r"type\(\s*u?int\d*\s*\)\.(?:max|min)|[A-Za-z_][\w.]*|\d[\d_]*"
+_COMPARISON_TERM = (
+    r"u?int\d*\(\s*type\(\s*u?int\d*\s*\)\.(?:max|min)\s*\)"
+    r"|type\(\s*u?int\d*\s*\)\.(?:max|min)"
+    r"|[A-Za-z_][\w.]*|\d[\d_]*"
+)
 _FLIPPED_COMPARISON = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "=="}
 _NEGATED_COMPARISON = {"<": ">=", "<=": ">", ">": "<=", ">=": "<"}
 
@@ -13736,6 +13740,24 @@ def _comparison_term_range(
         return value, value
     if term in known_constants:
         return known_constants[term], known_constants[term]
+    cast_bound = re.fullmatch(
+        r"(u?int\d*)\(\s*type\(\s*(u?int\d*)\s*\)\.(max|min)\s*\)", term
+    )
+    if cast_bound:
+        outer_bs = _integer_type_bits(label, cast_bound.group(1))
+        inner_bs = _integer_type_bits(label, cast_bound.group(2))
+        if outer_bs is None or inner_bs is None:
+            return None
+        obits, osigned = outer_bs
+        ibits, isigned = inner_bs
+        omin = -(2 ** (obits - 1)) if osigned else 0
+        omax = 2 ** (obits - 1) - 1 if osigned else 2**obits - 1
+        imin = -(2 ** (ibits - 1)) if isigned else 0
+        imax = 2 ** (ibits - 1) - 1 if isigned else 2**ibits - 1
+        value = imax if cast_bound.group(3) == "max" else imin
+        if not (omin <= value <= omax):
+            return None
+        return value, value
     bound = re.fullmatch(r"type\(\s*(u?int\d*)\s*\)\.(max|min)", term)
     raw: str | None = None
     if bound:
@@ -13784,6 +13806,14 @@ def _cast_range_guarded(
     for match in pattern.finditer(expression):
         if match.end() > cast_pos:
             break
+        # Reject partial matches inside compound arithmetic/bitwise expressions
+        # (e.g. ``value <= uint256(type(int256).max) + 1`` or ``value + 1 <= max``).
+        before_l = expression[: match.start()].rstrip()
+        after_r = expression[match.end() :].lstrip()
+        if re.search(r"(?:[+\-*/%^~]|(?<!&)&|(?<!\|)\||<<|>>)$", before_l):
+            continue
+        if re.match(r"(?:[+\-*/%^]|&(?!&)|\|(?!\|)|<<|>>)", after_r):
+            continue
         left, op, right = match.group("l"), match.group("op"), match.group("r")
         if left == operand:
             other = right
@@ -13935,6 +13965,14 @@ def _narrowing_cast_issues(
             member_types=member_types,
         ):
             continue
+        if (
+            label == "Solidity"
+            and ssigned == tsigned
+            and _solidity_post_cast_roundtrip_guarded(
+                expression, operand, target, cast_pos
+            )
+        ):
+            continue
         seen.add((operand, target))
         contracts: list[str] = []
         if ssigned:
@@ -13964,9 +14002,78 @@ def _narrowing_cast_issues(
     return issues
 
 
+_SOLIDITY_REVERT_RE = re.compile(
+    r"(?<!\.)\brevert\b(?=\s*(?:\(|[A-Za-z_]\w*\s*\(|;))"
+)
 _GUARD_DIVERGENCE_RE = re.compile(
     r"\b(?:return|panic|break|continue|throw|raise)\b"
+    r"|(?<!\.)\brevert\b(?=\s*(?:\(|[A-Za-z_]\w*\s*\(|;))"
 )
+
+
+def _block_reverts(block: str) -> bool:
+    """Whether ``block`` unconditionally executes a top-level Solidity ``revert``."""
+    top = _block_top_level_text(block)
+    for match in _SOLIDITY_REVERT_RE.finditer(top):
+        prefix = top[: match.start()]
+        tail = prefix[prefix.rfind(";") + 1 :]
+        if not re.search(r"\b(?:if|else|while|for|elif)\b", tail):
+            return True
+    return False
+
+
+def _solidity_post_cast_roundtrip_guarded(
+    expression: str,
+    operand: str,
+    target: str,
+    cast_pos: int,
+) -> bool:
+    """Whether a same-signedness Solidity narrowing cast is immediately
+    validated by a reverting roundtrip inequality check, e.g.::
+
+        downcasted = int248(value);
+        if (downcasted != value) {
+            revert SafeCastOverflowedIntDowncast(248, value);
+        }
+
+    Only ``revert`` (not ``return`` or ``break``) prevents the truncated value
+    from escaping.
+    """
+    prefix = expression[:cast_pos]
+    assign_match = re.search(
+        r"(?:^|[;{}])\s*(?:u?int\d*\s+)?(?P<dst>[A-Za-z_]\w*)\s*=\s*$",
+        prefix,
+    )
+    if assign_match is None:
+        return False
+    dst = assign_match.group("dst")
+    if dst == operand:
+        return False
+    after_cast = re.match(
+        rf"{re.escape(target)}\s*\(\s*{re.escape(operand)}\s*\)\s*;",
+        expression[cast_pos:],
+    )
+    if after_cast is None:
+        return False
+    tail = expression[cast_pos + after_cast.end() :]
+    check_match = re.match(
+        rf"\s*if\s*\(\s*(?:{re.escape(dst)}\s*!=\s*{re.escape(operand)}"
+        rf"|{re.escape(operand)}\s*!=\s*{re.escape(dst)})\s*\)\s*",
+        tail,
+    )
+    if check_match is None:
+        return False
+    branch = tail[check_match.end() :]
+    if branch.startswith("{"):
+        block = _balanced_brace_body(branch, 0)
+        return _block_reverts(block)
+    semi = branch.find(";")
+    if semi == -1:
+        return False
+    stmt = branch[:semi]
+    return bool(_SOLIDITY_REVERT_RE.search(stmt)) and not re.search(
+        r"\b(?:if|else|while|for)\b", stmt
+    )
 _GUARD_ASSERT_RE = re.compile(
     r"(?:require|assert|debug_assert)(?:!)?\s*\(?\s*$"
 )
@@ -14192,6 +14299,30 @@ def _block_diverges(block: str) -> bool:
     return False
 
 
+def _exits_enclosing_block(text: str) -> bool:
+    """Whether ``text`` closes an enclosing brace block (depth drops below 0)."""
+    depth = 0
+    in_str: str | None = None
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if in_str:
+            if ch == "\\":
+                i += 1
+            elif ch == in_str:
+                in_str = None
+        elif ch in "\"'`":
+            in_str = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth < 0:
+                return True
+        i += 1
+    return False
+
+
 def _block_top_level_text(block: str) -> str:
     """Drop the contents of nested ``{ … }`` spans so only statements at the
     block's own depth remain — a divergence inside a nested conditional does
@@ -14352,7 +14483,13 @@ def _guard_mechanism(
                 # ``if (a < b && flag) { return }`` leaves ``a >= b``
                 # unproven on the ``flag``-false exit path — a top-level
                 # ``&&`` in the exited-on condition is not guaranteed.
-                if cond is None or _has_top_level_and(cond):
+                # Likewise, if an enclosing block closes before ``use_pos``,
+                # the early exit was conditional on entering that outer block.
+                if (
+                    cond is None
+                    or _has_top_level_and(cond)
+                    or _exits_enclosing_block(expression[block_end + 1 : use_pos])
+                ):
                     return None
                 return "early_exit"
             else_match = _GUARD_ELSE_RE.match(expression, block_end + 1)
@@ -14362,7 +14499,11 @@ def _guard_mechanism(
                 )
                 else_end = else_match.end() + len(else_block)
                 if use_pos >= else_end and _block_diverges(else_block):
-                    if cond is None or _has_top_level_or(cond):
+                    if (
+                        cond is None
+                        or _has_top_level_or(cond)
+                        or _exits_enclosing_block(expression[else_end + 1 : use_pos])
+                    ):
                         return None
                     return "else_exit"
         return None
