@@ -662,6 +662,7 @@ def test_cli_refine_spec_sanitizes_url_blocks_path_collisions_and_invalid_record
         "https://github.com/mumei-lang/mumei/issues/1713\nfoo",
         "https://github.com:99999/mumei-lang/mumei/issues/1713",
         "https://[bad-ipv6/issues/1713",
+        "https://:443/mumei-lang/mumei/issues/1713",
         f"https:///user:{sentinel}@github.com/mumei-lang/mumei/issues/1713",
     ):
         proc_bad_ref = subprocess.run(

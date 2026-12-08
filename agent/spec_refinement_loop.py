@@ -294,7 +294,7 @@ def _sanitize_external_reference(ref: str | None) -> str | None:
     if parsed.netloc:
         # Preserve original authority casing (e.g. case-sensitive IPFS CIDv0) while stripping userinfo.
         hostport = parsed.netloc.rsplit("@", 1)[-1]
-        if not hostport:
+        if not parsed.hostname or not hostport:
             return None
         return urlunsplit((parsed.scheme, hostport, parsed.path, "", ""))
     # HTTP(S) without authority, path-authority confusion (//...), or '@' in non-host path: fail closed.
