@@ -182,3 +182,53 @@ def test_human_rejected_and_named_missing_atom_fail_closed() -> None:
     assert missing["next_action"] == "blocked_needs_human"
     assert missing["promotable_to_production_acceptance"] is False
     assert any("missing" in r for r in missing["block_reasons"])
+
+
+def test_reordered_parameters_fail_closed_even_with_narrowed_guard() -> None:
+    reordered = """
+atom split_cents(n: i64, amount: i64) -> i64
+  requires: amount >= 0 && n > 0;
+  ensures: result >= 0;
+body: { amount / n }
+"""
+    bundle = run_spec_refinement_step(
+        before_source=_BEFORE_DIV,
+        after_source=reordered,
+        failure_classification="missing_assumption",
+        rationale="Swapped parameter order while adding guard",
+        decision_mode="auto_provisional",
+        allow_auto_provisional_consumer=True,
+    )
+    assert bundle["decision_record"]["approval_mode"] == "blocked_needs_human"
+    assert bundle["next_action"] == "blocked_needs_human"
+    assert bundle["can_apply_provisional_iteration"] is False
+    assert bundle["promotable_to_production_acceptance"] is False
+    assert any("signature changed" in r for r in bundle["block_reasons"])
+
+
+def test_tautological_ensures_true_on_both_sides_is_blocked_for_auto_provisional() -> None:
+    before_taut = """
+atom noop(x: i64) -> i64
+  requires: x >= 0;
+  ensures: true;
+body: { x }
+"""
+    after_taut = """
+atom noop(x: i64) -> i64
+  requires: x > 0;
+  ensures: true;
+body: { x }
+"""
+    bundle = run_spec_refinement_step(
+        before_source=before_taut,
+        after_source=after_taut,
+        failure_classification="missing_assumption",
+        rationale="Narrowed requires while leaving ensures: true",
+        decision_mode="auto_provisional",
+        allow_auto_provisional_consumer=True,
+    )
+    assert bundle["decision_record"]["approval_mode"] == "blocked_needs_human"
+    assert bundle["next_action"] == "blocked_needs_human"
+    assert bundle["can_apply_provisional_iteration"] is False
+    assert bundle["promotable_to_production_acceptance"] is False
+    assert any("tautological after_ensures" in r for r in bundle["block_reasons"])

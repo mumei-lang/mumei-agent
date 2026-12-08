@@ -18,6 +18,7 @@ Trust boundary:
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from agent.spec_refinement_decision import (
@@ -25,9 +26,33 @@ from agent.spec_refinement_decision import (
     evaluate_refinement_decision,
     validate_refinement_decision,
 )
-from agent.spec_strength import compare_atom_specs
+from agent.spec_strength import _strip_mm_comments, compare_atom_specs
 
 SCHEMA = "mumei.spec-refinement-loop/v0"
+
+_ATOM_HEADER_RE = re.compile(
+    r"\batom\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*([^\n{;]+?))?(?=\s*(?:requires:|ensures:|body:|\{|$))",
+    re.DOTALL,
+)
+
+
+def _extract_atom_signature(source: str, atom_name: str) -> tuple[tuple[str, ...], str] | None:
+    """Return normalized ``(params, return_type)`` for ``atom_name`` or ``None`` if absent."""
+    cleaned, comment_errors = _strip_mm_comments(source)
+    if comment_errors:
+        return None
+    for match in _ATOM_HEADER_RE.finditer(cleaned):
+        if match.group(1) != atom_name:
+            continue
+        raw_params = match.group(2).strip()
+        params = tuple(
+            " ".join(part.strip().split())
+            for part in raw_params.split(",")
+            if part.strip()
+        )
+        ret = " ".join((match.group(3) or "").strip().split())
+        return params, ret
+    return None
 
 
 def run_spec_refinement_step(
@@ -71,9 +96,38 @@ def run_spec_refinement_step(
             "block_reasons": list(strength_report.get("reasons", [])),
         }
 
+    # Loop-level fail-closed guards beyond pure formula strength comparison:
+    # 1. Atom signature (parameter names/order/types and return type) must match.
+    # 2. Tautological `after_ensures` (e.g. `ensures: true` on both sides) must
+    #    never be auto-provisionally adopted because it imposes zero postcondition.
+    extra_block_reasons: list[str] = []
+    before_sig = _extract_atom_signature(before_source, resolved_atom)
+    after_sig = _extract_atom_signature(after_source, resolved_atom)
+    if before_sig is not None and after_sig is not None and before_sig != after_sig:
+        extra_block_reasons.append(
+            f"atom signature changed for {resolved_atom!r} (before={before_sig!r}, after={after_sig!r}) — fail closed"
+        )
+    if (
+        decision_mode == "auto_provisional"
+        and strength_report.get("checks", {}).get("after_ensures_tautological") is True
+    ):
+        extra_block_reasons.append(
+            "tautological after_ensures (places no constraint on result) cannot be provisionally adopted — fail closed"
+        )
+
+    effective_strength_report = (
+        {
+            **strength_report,
+            "auto_provisional_eligible": False,
+            "reasons": list(dict.fromkeys(list(strength_report.get("reasons", [])) + extra_block_reasons)),
+        }
+        if extra_block_reasons
+        else strength_report
+    )
+
     decision_record = evaluate_refinement_decision(
         atom=resolved_atom,
-        strength_report=strength_report,
+        strength_report=effective_strength_report,
         failure_classification=failure_classification,
         rationale=rationale,
         decision_mode=decision_mode,
@@ -81,6 +135,16 @@ def run_spec_refinement_step(
         human_reviewer=human_reviewer,
         external_reference=external_reference,
     )
+    if extra_block_reasons:
+        decision_record = {
+            **decision_record,
+            "approval_mode": "blocked_needs_human",
+            "adequacy_status": "not_established",
+            "promotable_to_production_acceptance": False,
+            "block_reasons": list(
+                dict.fromkeys(list(decision_record.get("block_reasons", [])) + extra_block_reasons)
+            ),
+        }
     validation_problems = validate_refinement_decision(decision_record)
     consumer_verdict = consumer_acceptance_status(
         decision_record,
