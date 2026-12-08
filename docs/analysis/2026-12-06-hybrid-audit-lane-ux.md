@@ -58,3 +58,14 @@ Five separate reviews were performed before opening the PR:
 5. regression coverage: targeted lane tests and existing report-formatter tests pass locally.
 
 CI and Devin Review remain authoritative.
+
+## Follow-up: per-finding tier labels (mumei-lang/mumei-agent#1673)
+
+The lane section alone still left the status block and the per-finding lists unlabelled: `verification_status: refuted` and the `verification_violations` entries read the same whether the evidence was verified or an LLM hypothesis. Human/markdown reports now also:
+
+- print `evidence_tiers:` (verified and hypothesis counts always, other tiers when non-zero) next to `finding_counts`, from `finding_summary.by_tier` or the rows;
+- qualify a `refuted` status with its basis — verified/hypothesis counts, an explicit "rests only on LLM hypothesis rows" note when no verified row exists, or a note that no row in either lane backs it;
+- prefix each `verification_violations`, `spec_health_issues` and `cross_validation_gaps` entry (findings section and review entrypoints) with the tier of its matching `findings` row, matched by exact message, directory file-label prefix, or path-redacted message;
+- break the "other review-only evidence" count down by tier.
+
+Entries without a matching row stay untagged; an equal message that maps to several tiers shows all of them; unknown or missing tiers are shown verbatim as unknown and never as verified. JSON, SARIF, the text report and `--fail-on` exits are unchanged.

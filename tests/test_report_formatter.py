@@ -370,3 +370,359 @@ def test_report_without_finding_rows_omits_lane_section() -> None:
     report = format_result_report(payload, "human", lang="en")
 
     assert "### Evidence lane separation" not in report
+
+
+# --- Per-finding evidence tier labels in human output (#1673) -------------
+
+_VERIFIED_TAG = "[verified defect evidence · `verified_defect_evidence`] "
+_HYPOTHESIS_TAG = "[LLM hypothesis, unverified · `llm_hypothesis`] "
+_DIVIDE_MESSAGE = (
+    "Python function `split_cents` can divide by `recipients` without a non-zero contract "
+    "(Z3 counterexample: recipients=0)"
+)
+
+
+def _human(result: object) -> str:
+    return format_result_report(result, "human", lang="en")
+
+
+def _finding_section(report: str) -> str:
+    return report[report.index("### Findings"):]
+
+
+def _entrypoint_section(report: str) -> str:
+    start = report.index("### Human review entrypoints")
+    return report[start:report.index("###", start + 3)]
+
+
+def _finalized(*, llm: bool, source_file: str = "payment.py", **fields) -> AuditResult:
+    from agent.audit_reporting import _finalize_audit_result
+
+    fields.setdefault("verification_violations", [_DIVIDE_MESSAGE])
+    result = AuditResult(
+        success=False,
+        source_file=source_file,
+        language="python",
+        spec_extracted=True,
+        spec_extraction_llm=llm,
+        **fields,
+    )
+    result.verification_status = "refuted" if result.verification_violations else "unverifiable"
+    return _finalize_audit_result(result)
+
+
+def test_verified_only_finding_is_labelled_verified_in_every_human_section() -> None:
+    result = _finalized(llm=False)
+    report = _human(result)
+
+    assert f"  - {_VERIFIED_TAG}{_DIVIDE_MESSAGE}" in _finding_section(report)
+    assert _VERIFIED_TAG in _entrypoint_section(report)
+    assert "llm_hypothesis`]" not in report
+    assert "- evidence_tiers: `verified_defect_evidence=1, llm_hypothesis=0" in report
+    assert "- `refuted` basis: verified defect evidence `1` / LLM hypothesis `0`" in report
+    assert "rests only on LLM hypothesis" not in report
+
+
+def test_llm_hypothesis_only_finding_is_labelled_hypothesis_and_refuted_is_qualified() -> None:
+    result = _finalized(llm=True)
+    report = _human(result)
+
+    assert f"  - {_HYPOTHESIS_TAG}{_DIVIDE_MESSAGE}" in _finding_section(report)
+    assert _HYPOTHESIS_TAG in _entrypoint_section(report)
+    assert "`verified_defect_evidence`]" not in report
+    assert "- evidence_tiers: `verified_defect_evidence=0, llm_hypothesis=1" in report
+    assert "`refuted` rests only on LLM hypothesis rows (`1`; verified defect evidence 0)" in report
+    assert "report-only under the default gate" in report
+
+
+def test_deterministic_and_llm_lanes_no_longer_render_identical_human_output() -> None:
+    """The #1673 observation: same input, byte-identical human output."""
+    deterministic = _human(_finalized(llm=False))
+    llm = _human(_finalized(llm=True))
+
+    assert deterministic != llm
+    det_lines = {line for line in deterministic.splitlines() if _DIVIDE_MESSAGE in line}
+    llm_lines = {line for line in llm.splitlines() if _DIVIDE_MESSAGE in line}
+    assert all("verified_defect_evidence" in line for line in det_lines if line.startswith("  - ["))
+    assert all("llm_hypothesis" in line for line in llm_lines if line.startswith("  - ["))
+
+
+def test_mixed_tiers_in_one_payload_label_each_entry_with_its_own_row() -> None:
+    payload = {
+        "success": False,
+        "source_file": "payment.py",
+        "language": "python",
+        "verification_status": "refuted",
+        "verification_violations": ["native-replay: withdraw violates contract", "solver row about LLM extraction"],
+        "findings": [
+            _lane_finding("verified_defect_evidence", "native-replay: withdraw violates contract"),
+            _lane_finding("llm_hypothesis", "solver row about LLM extraction", "abcdef0123456789"),
+        ],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+    findings = _finding_section(report)
+
+    assert f"  - {_VERIFIED_TAG}native-replay: withdraw violates contract" in findings
+    assert f"  - {_HYPOTHESIS_TAG}solver row about LLM extraction" in findings
+    assert "- `refuted` basis: verified defect evidence `1` / LLM hypothesis `1`" in report
+    assert "- evidence_tiers: `verified_defect_evidence=1, llm_hypothesis=1`" in report
+
+
+def test_other_tiers_are_labelled_and_broken_down_in_lane_section() -> None:
+    result = _finalized(
+        llm=False,
+        verification_violations=[],
+        spec_health_issues=["weak requires for split_cents"],
+        cross_validation_gaps=["spec says positive, code allows zero"],
+        errors=["mumei verify timed out"],
+    )
+    report = _human(result)
+    findings = _finding_section(report)
+
+    assert "  - [spec quality signal · `spec_quality`] weak requires for split_cents" in findings
+    assert "  - [spec quality signal · `spec_quality`] spec says positive, code allows zero" in findings
+    assert "other review-only evidence: `3` — `environment=1, spec_quality=2`" in report
+    assert "environment=1" in report.split("- evidence_tiers: ")[1].splitlines()[0]
+    assert "`refuted`" not in report.split("### next_steps")[0].split("verification_status")[1]
+
+
+def test_unsupported_extraction_and_environment_tiers_get_their_own_labels() -> None:
+    payload = {
+        "success": False,
+        "source_file": "payment.py",
+        "language": "python",
+        "verification_status": "unverifiable",
+        "spec_health_issues": ["encoding gap: loop not modelled", "malformed extraction: atom"],
+        "findings": [
+            _lane_finding("unsupported_extraction", "encoding gap: loop not modelled"),
+            _lane_finding("environment", "malformed extraction: atom", "2222222222222222"),
+            _lane_finding("spec_refinement_candidate", "spec refinement candidate: split_cents", "3333333333333333"),
+        ],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+    findings = _finding_section(report)
+
+    assert "  - [unsupported extraction · `unsupported_extraction`] encoding gap: loop not modelled" in findings
+    assert "  - [environment · `environment`] malformed extraction: atom" in findings
+    assert (
+        "- evidence_tiers: `verified_defect_evidence=0, llm_hypothesis=0, environment=1, "
+        "spec_refinement_candidate=1, unsupported_extraction=1`"
+    ) in report
+    assert "`refuted`" not in report
+
+
+def test_unknown_or_missing_tier_fails_closed_and_is_never_shown_as_verified() -> None:
+    missing = _lane_finding("verified_defect_evidence", "row without tier")
+    missing.pop("evidence_tier")
+    payload = {
+        "success": False,
+        "source_file": "payment.py",
+        "language": "python",
+        "verification_status": "refuted",
+        "verification_violations": ["row with future tier", "row without tier"],
+        "findings": [_lane_finding("future_tier", "row with future tier"), missing],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+    findings = _finding_section(report)
+
+    assert "  - [unknown tier · `future_tier`] row with future tier" in findings
+    assert "  - [unknown tier · `unknown`] row without tier" in findings
+    assert "verified defect evidence ·" not in report
+    assert "no verified defect evidence or LLM hypothesis row backs `refuted`" in report
+    assert "future_tier=1" in report and "unknown=1" in report
+
+
+def test_equal_message_with_two_tiers_shows_both_instead_of_picking_one() -> None:
+    payload = {
+        "success": False,
+        "source_file": "payment.py",
+        "language": "python",
+        "verification_status": "refuted",
+        "verification_violations": ["same message"],
+        "findings": [
+            _lane_finding("llm_hypothesis", "same message"),
+            _lane_finding("verified_defect_evidence", "same message", "abcdef0123456789"),
+        ],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+
+    assert (
+        "  - [LLM hypothesis, unverified · `llm_hypothesis`"
+        " / verified defect evidence · `verified_defect_evidence`] same message"
+    ) in _finding_section(report)
+
+
+def test_entries_without_matching_row_stay_untagged() -> None:
+    payload = {
+        "success": False,
+        "source_file": "payment.py",
+        "language": "python",
+        "verification_status": "refuted",
+        "verification_violations": ["legacy entry without a row"],
+        "migration_hints": [{"function_name": "split_cents", "message": "same message"}],
+        "findings": [_lane_finding("verified_defect_evidence", "same message")],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+    findings = _finding_section(report)
+
+    assert "  - legacy entry without a row" in findings
+    assert "[" not in findings.split("legacy entry without a row")[0].splitlines()[-1]
+    assert "verified_defect_evidence`]" not in findings
+
+
+def test_directory_entries_match_rows_by_file_label() -> None:
+    from agent.audit import AuditDirectoryResult
+    from agent.audit_reporting import _aggregate_directory_fixed_keys
+
+    result = AuditDirectoryResult(
+        success=False,
+        source_dir="src",
+        language="python",
+        file_results=[
+            _finalized(llm=True, source_file="src/a.py"),
+            _finalized(llm=False, source_file="src/b.py"),
+        ],
+    )
+    _aggregate_directory_fixed_keys(result)
+    report = _human(result)
+    findings = _finding_section(report)
+
+    assert f"  - {_HYPOTHESIS_TAG}a.py: {_DIVIDE_MESSAGE}" in findings
+    assert f"  - {_VERIFIED_TAG}b.py: {_DIVIDE_MESSAGE}" in findings
+    assert "- evidence_tiers: `verified_defect_evidence=1, llm_hypothesis=1" in report
+
+
+def test_absolute_path_entry_matches_redacted_row_message(tmp_path) -> None:
+    source = tmp_path / "payment.py"
+    source.write_text("def f(x):\n    return 1 // x\n", encoding="utf-8")
+    message = f"mumei verify failed for {source}: refuted"
+    result = _finalized(llm=True, source_file=str(source), verification_violations=[message])
+    assert result.findings[0]["message"] != message
+
+    report = _human(result)
+
+    tier = result.findings[0]["evidence_tier"]
+    assert f"· `{tier}`] {message}" in _finding_section(report)
+
+
+def test_japanese_tier_labels_and_hypothesis_note() -> None:
+    payload = {
+        "success": False,
+        "source_file": "payment.py",
+        "language": "python",
+        "verification_status": "refuted",
+        "verification_violations": ["反例が見つかりました"],
+        "findings": [_lane_finding("llm_hypothesis", "反例が見つかりました")],
+    }
+
+    report = format_result_report(payload, "human", lang="ja")
+
+    assert "  - [LLM hypothesis（未検証の仮説） · `llm_hypothesis`] 反例が見つかりました" in report
+    assert "`refuted` の根拠は LLM hypothesis `1` 件のみです（verified defect evidence 0件）" in report
+    payload["findings"] = [_lane_finding("future_tier", "反例が見つかりました")]
+    report = format_result_report(payload, "human", lang="ja")
+    assert "[未知のtier · `future_tier`]" in report
+    assert "`refuted` を裏付ける verified defect evidence / LLM hypothesis の行はありません" in report
+    payload["findings"] = [_lane_finding("verified_defect_evidence", "反例が見つかりました")]
+    report = format_result_report(payload, "human", lang="ja")
+    assert "`refuted` の根拠: verified defect evidence `1` 件 / LLM hypothesis `0` 件" in report
+
+
+def test_markdown_format_carries_the_same_tier_labels() -> None:
+    result = _finalized(llm=True)
+
+    assert _format_result(result, "markdown") == _format_result(result, "human")
+    assert "· `llm_hypothesis`] " in _format_result(result, "markdown")
+    assert _HYPOTHESIS_TAG in format_result_report(result, "markdown", lang="en")
+
+
+def test_scan_and_fix_nested_audit_entries_are_tier_labelled() -> None:
+    payload = {
+        "audit": {
+            "success": False,
+            "source_file": "payment.py",
+            "language": "python",
+            "verification_status": "refuted",
+            "verification_violations": ["solver row about LLM extraction"],
+            "findings": [_lane_finding("llm_hypothesis", "solver row about LLM extraction")],
+        },
+        "next_steps": [],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+
+    assert f"    - {_HYPOTHESIS_TAG}solver row about LLM extraction" in _finding_section(report)
+    assert f"`audit.verification_violations`" not in report  # label key stays the plain prefix
+    assert _HYPOTHESIS_TAG in _entrypoint_section(report)
+    assert "- evidence_tiers: `verified_defect_evidence=0, llm_hypothesis=1`" in report
+    assert "`refuted` rests only on LLM hypothesis rows" in report
+
+
+def test_payload_without_finding_rows_keeps_previous_human_output() -> None:
+    payload = {
+        "success": False,
+        "source_file": "payment.py",
+        "language": "python",
+        "verification_status": "refuted",
+        "verification_violations": ["native-replay: withdraw violates contract"],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+
+    assert "evidence_tiers" not in report
+    assert "`refuted` basis" not in report
+    assert "  - native-replay: withdraw violates contract" in report
+    assert '- `verification_violations`: ["native-replay: withdraw violates contract"]' in report
+
+
+def test_finding_summary_by_tier_drives_status_line_when_present() -> None:
+    payload = {
+        "success": False,
+        "source_file": "payment.py",
+        "language": "python",
+        "verification_status": "verified",
+        "finding_summary": {"by_tier": {"verified_defect_evidence": 0, "llm_hypothesis": 2, "spec_quality": 0}},
+        "findings": [],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+
+    assert "- evidence_tiers: `verified_defect_evidence=0, llm_hypothesis=2`" in report
+    assert "`refuted`" not in report
+
+
+def test_human_tier_labels_leave_json_sarif_text_and_gates_unchanged() -> None:
+    from agent.audit_sarif import audit_exit_code, sarif_document
+
+    for llm, tier, exit_code in ((False, "verified_defect_evidence", 1), (True, "llm_hypothesis", 0)):
+        result = _finalized(llm=llm)
+        before_json = _format_result(result, "json")
+        before_sarif = json.dumps(sarif_document(result), sort_keys=True)
+        before_text = _format_result(result, "text")
+
+        _human(result)
+        _format_result(result, "markdown")
+
+        assert _format_result(result, "json") == before_json
+        assert json.dumps(sarif_document(result), sort_keys=True) == before_sarif
+        assert _format_result(result, "text") == before_text
+        payload = json.loads(before_json)
+        assert [row["evidence_tier"] for row in payload["findings"] if row["category"] == "code"] == [tier]
+        assert payload["finding_summary"]["by_tier"][tier] == 1
+        assert result.verification_violations == [_DIVIDE_MESSAGE]
+        assert "[" not in "".join(row["message"][:1] for row in payload["findings"])
+        sarif_tiers = [
+            entry["properties"]["mumei:evidence_tier"]
+            for run in sarif_document(result)["runs"]
+            for entry in run["results"]
+        ]
+        assert tier in sarif_tiers
+        assert "· `" not in before_sarif and "· `" not in before_json and "· `" not in before_text
+        assert audit_exit_code(result) == exit_code
+        assert audit_exit_code(result, fail_on="legacy") == 1
+        assert audit_exit_code(result, fail_on="never") == 0
