@@ -401,6 +401,7 @@ def test_source_direct_evidence_stays_verified_even_in_llm_lane() -> None:
         verification_violations=[
             "native-replay: transfer violates contract",
             "Python hardcoded credential constant `ADMIN_TOKEN` is stored directly in source",
+            "Go function `loginHandler` generates credential material from a timestamp at line 34",
         ],
         spec_extraction_llm=True,
     )
@@ -417,6 +418,7 @@ def test_tool_startup_failure_in_violations_channel_tiers_as_environment() -> No
         verification_violations=[
             "mumei verify failed to start: mumei executable 'mumei' not found",
         ],
+        spec_extraction_llm=True,
     )
 
     assert result.findings[0]["evidence_tier"] == "environment"

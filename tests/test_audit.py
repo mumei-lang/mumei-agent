@@ -44,10 +44,12 @@ from agent.audit_reporting import (
     _aggregate_directory_verification_status,
 )
 from agent.audit_reporting import _verification_status_from_foreign_result
+from agent.audit_sarif import audit_exit_code, sarif_document
 from agent.code_to_spec import CodeToSpecResult
 from agent.config import AgentConfig
 from agent.dogfood_triage import triage_directory_result
 from agent.mm_migration_advisor import MigrationHint
+from agent.report_formatter import format_result_report
 from agent.spec_ambiguity import SpecAmbiguity
 from agent.strategies.cross_validation_strategy import CrossValidationReport
 from agent.strategies.foreign_code_strategy import ForeignCodeVerifier
@@ -1633,6 +1635,91 @@ def test_audit_report_includes_counterexample_values(tmp_path: Path) -> None:
     ]
     assert "Z3 Counter-example: balance=100, amount=150" in result.verification_violations
     assert "counterexample_values:" in result.report
+
+
+@pytest.mark.parametrize(
+    ("llm", "tier", "exit_code"),
+    [(True, "llm_hypothesis", 0), (False, "verified_defect_evidence", 1)],
+    ids=["llm-lane", "deterministic-lane"],
+)
+@pytest.mark.parametrize("status", ["refuted", "unknown"])
+def test_audit_verify_failure_notice_follows_solver_evidence_tier(
+    tmp_path: Path, llm: bool, tier: str, exit_code: int, status: str,
+) -> None:
+    source = tmp_path / "payment.py"
+    source.write_text(
+        "def withdraw(balance: int, amount: int) -> int:\n"
+        "    return balance - amount\n",
+        encoding="utf-8",
+    )
+    extractor = MagicMock()
+    extractor.extract_from_file.return_value = CodeToSpecResult(
+        success=True,
+        natural_language_spec="withdraw requires balance >= amount",
+        forge_task_spec=_forge_spec(),
+        detected_language="python",
+    )
+    foreign_mumei = MagicMock()
+    foreign_mumei.verify.return_value = {
+        "success": False,
+        "report": {
+            "status": status,
+            "failed": 1,
+            "counterexample": {"balance": 100, "amount": 150},
+        },
+    }
+    cross_validator = MagicMock()
+    cross_validator.validate_spec_vs_impl.return_value = CrossValidationReport(coverage_ratio=1.0)
+    mumei = MagicMock()
+    mumei.verify.side_effect = _healthy_verify
+
+    result = AuditPipeline(
+        AgentConfig(api_key="test" if llm else ""),
+        code_to_spec_extractor=extractor,
+        foreign_code_verifier=ForeignCodeVerifier(mumei_client=foreign_mumei),
+        cross_validator=cross_validator,
+        mumei_client=mumei,
+    ).audit_file(source, "python")
+
+    assert result.spec_extraction_llm is llm
+    foreign_mumei.verify.assert_called_once()
+    assert result.verification_status == "refuted"
+    assert not result.errors
+    messages = {
+        "mumei verify failed",
+        f"mumei verify failed: status={status}, failed=1",
+        "Z3 Counter-example: balance=100, amount=150",
+    }
+    assert set(result.verification_violations) == messages
+
+    payload = json.loads(_format_result(result, "json"))
+    assert {
+        row["message"]: (row["evidence_tier"], row["verification_basis"])
+        for row in payload["findings"]
+        if row["category"] == "code"
+    } == {message: (tier, "z3") for message in messages}
+    counts = payload["finding_summary"]["by_tier"]
+    assert counts["verified_defect_evidence"] == (0 if llm else len(messages))
+    assert counts["llm_hypothesis"] == (len(messages) if llm else 0)
+
+    sarif = sarif_document(result)["runs"][0]
+    assert {
+        row["message"]["text"]: row["properties"]["mumei:evidence_tier"]
+        for row in sarif["results"]
+        if row["ruleId"] == "mumei.audit/verification-violation"
+    } == dict.fromkeys(messages, tier)
+
+    assert audit_exit_code(result) == exit_code
+    assert audit_exit_code(result, fail_on="error") == exit_code
+    assert audit_exit_code(result, fail_on="high-confidence") == exit_code
+    assert audit_exit_code(result, fail_on="legacy") == 1
+
+    report = format_result_report(result, "human", lang="en")
+    lines = report.splitlines()
+    for message in messages:
+        assert any(line.endswith(f"`{tier}`] {message}") for line in lines)
+    if llm:
+        assert "`refuted` rests only on LLM hypothesis rows" in report
 
 
 @pytest.mark.integration

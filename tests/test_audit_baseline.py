@@ -1,6 +1,7 @@
 """Contract tests for audit baselines and fail-on policy."""
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -73,6 +74,29 @@ def test_baseline_suppresses_matching_finding_for_default_refuted_policy() -> No
     apply_baseline(result, {fingerprint})
 
     assert result.findings[0]["baseline"] == "suppressed"
+    assert audit_exit_code(result) == 0
+
+
+@pytest.mark.parametrize(
+    ("message", "legacy_basis"),
+    [
+        ("mumei verify failed", "deterministic-static-analysis"),
+        ("mumei verify failed: status=unknown, failed=1", "deterministic-static-analysis"),
+        ("mumei verify failed: status=refuted, failed=1", "z3"),
+    ],
+)
+def test_baseline_from_before_solver_notice_reclassification_still_suppresses(
+    message: str, legacy_basis: str,
+) -> None:
+    source_file = "payment.py"
+    result = _result(source_file=source_file, verification_violations=[message])
+    legacy_fingerprint = hashlib.sha256(
+        f"code\0{legacy_basis}\0{message}\0{source_file}\0None".encode()
+    ).hexdigest()
+
+    assert result.findings[0]["verification_basis"] == "z3"
+    assert audit_exit_code(result) == 1
+    assert apply_baseline(result, {legacy_fingerprint}) == 1
     assert audit_exit_code(result) == 0
 
 

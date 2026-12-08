@@ -566,7 +566,7 @@ def _violation_tier(message: str, llm_extraction: bool) -> str:
     - Deterministic static analysis reads the source directly — no model
       fidelity question exists — so it is verified defect evidence in
       either lane.
-    - Solver-backed evidence (z3, body-port) is evidence about the
+    - Solver-backed evidence and its failure notices concern the
       extracted model. With a deterministic extraction chain that is what
       the issue contract calls verified defect evidence; with an
       LLM-influenced extraction the model's fidelity is itself unverified,
@@ -586,7 +586,11 @@ def _violation_tier(message: str, llm_extraction: bool) -> str:
     return "verified_defect_evidence"
 
 
-def _violation_basis(message: str) -> str:
+def _is_solver_failure_notice(lowered: str) -> bool:
+    return lowered == "mumei verify failed" or lowered.startswith("mumei verify failed:")
+
+
+def _violation_basis(message: str, *, classify_failure_notice: bool = True) -> str:
     lowered = message.lower()
     if lowered.startswith("mumei verify failed to start"):
         return "operational"
@@ -600,6 +604,8 @@ def _violation_basis(message: str) -> str:
         or "status=refuted" in lowered
         or "status=failed" in lowered
     ):
+        return "z3"
+    if classify_failure_notice and _is_solver_failure_notice(lowered):
         return "z3"
     return "deterministic-static-analysis"
 
@@ -810,6 +816,8 @@ def canonical_fingerprint_message(message: str) -> str:
 def _fingerprint(
     category: str, basis: str, message: str, source_file: str, line: int | None
 ) -> str:
+    if category == "code" and basis == "z3" and _is_solver_failure_notice(message.lower()):
+        basis = _violation_basis(message, classify_failure_notice=False)
     message = canonical_fingerprint_message(message)
     return hashlib.sha256(
         f"{category}\0{basis}\0{message}\0{source_file}\0{line}".encode(
