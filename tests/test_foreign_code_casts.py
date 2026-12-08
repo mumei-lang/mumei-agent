@@ -893,3 +893,15 @@ def test_solidity_non_diverging_or_overflowing_cast_guards_still_flagged() -> No
         }
     """
     assert _detect_truncations(roundtrip_break, "solidity")
+
+    # 6. Compound arithmetic on bound (e.g. uint256(type(int256).max) + 1) must not satisfy upper bound.
+    bound_plus_one = """
+        pragma solidity ^0.8.20;
+        contract C {
+            function bad(uint256 value) internal pure returns (int256) {
+                require(value <= uint256(type(int256).max) + 1);
+                return int256(value);
+            }
+        }
+    """
+    assert _detect_truncations(bound_plus_one, "solidity")

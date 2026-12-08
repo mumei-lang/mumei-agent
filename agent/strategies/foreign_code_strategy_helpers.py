@@ -13806,6 +13806,14 @@ def _cast_range_guarded(
     for match in pattern.finditer(expression):
         if match.end() > cast_pos:
             break
+        # Reject partial matches inside compound arithmetic/bitwise expressions
+        # (e.g. ``value <= uint256(type(int256).max) + 1`` or ``value + 1 <= max``).
+        before_l = expression[: match.start()].rstrip()
+        after_r = expression[match.end() :].lstrip()
+        if re.search(r"(?:[+\-*/%^~]|(?<!&)&|(?<!\|)\||<<|>>)$", before_l):
+            continue
+        if re.match(r"(?:[+\-*/%^]|&(?!&)|\|(?!\|)|<<|>>)", after_r):
+            continue
         left, op, right = match.group("l"), match.group("op"), match.group("r")
         if left == operand:
             other = right
