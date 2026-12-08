@@ -318,6 +318,79 @@ def _parse_clause_to_z3(
     return z3.And(*exprs), []
 
 
+def _collect_uninterpreted_vars(
+    formulas: list[z3.BoolRef],
+) -> tuple[dict[str, z3.ExprRef], list[str]]:
+    """Collect uninterpreted 0-arity Z3 constants and detect mixed-sort collisions."""
+    by_name: dict[str, z3.ExprRef] = {}
+    mixed: set[str] = set()
+    visited: set[int] = set()
+    stack: list[z3.ExprRef] = list(formulas)
+    while stack:
+        node = stack.pop()
+        nid = node.get_id()
+        if nid in visited:
+            continue
+        visited.add(nid)
+        if z3.is_const(node) and node.decl().kind() == z3.Z3_OP_UNINTERPRETED:
+            name = node.decl().name()
+            existing = by_name.get(name)
+            if existing is None:
+                by_name[name] = node
+            elif existing.sort() != node.sort():
+                mixed.add(name)
+        else:
+            stack.extend(node.children())
+    errors = [
+        f"symbol {name!r} used with conflicting Z3 sorts (e.g. Bool and Int) — fail closed"
+        for name in sorted(mixed)
+    ]
+    return by_name, errors
+
+
+def _strip_mm_comments(source: str) -> str:
+    """Strip ``//`` line comments and ``/* ... */`` block comments outside string literals."""
+    out: list[str] = []
+    in_string: str | None = None
+    escape = False
+    i = 0
+    n = len(source)
+    while i < n:
+        ch = source[i]
+        if in_string is not None:
+            out.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == in_string:
+                in_string = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_string = ch
+            out.append(ch)
+            i += 1
+            continue
+        if source[i : i + 2] == "//":
+            i += 2
+            while i < n and source[i] != "\n":
+                i += 1
+            continue
+        if source[i : i + 2] == "/*":
+            i += 2
+            while i + 1 < n and source[i : i + 2] != "*/":
+                if source[i] == "\n":
+                    out.append("\n")
+                i += 1
+            i = min(n, i + 2)
+            out.append(" ")
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _z3_check_sat(formula: z3.BoolRef, timeout_ms: int) -> bool | None:
     """Return True if SAT, False if UNSAT, None if unknown/timeout."""
     solver = z3.Solver()
@@ -388,12 +461,40 @@ def compare_spec_strength(
         base_result["reasons"] = errors or ["failed to lower contract clauses to Z3"]
         return base_result
 
+    vars_by_name, sort_errors = _collect_uninterpreted_vars([b_req, b_ens, a_req, a_ens])
+    if sort_errors:
+        base_result["reasons"] = sort_errors
+        return base_result
+
     after_req_sat = _z3_check_sat(a_req, timeout_ms)
     after_contract_sat = _z3_check_sat(z3.And(a_req, a_ens), timeout_ms)
+    # Realizability check: every allowed input under `after_requires` must admit
+    # at least one `result` satisfying `after_ensures` (not just one input/result pair).
+    result_var = vars_by_name.get("result")
+    if result_var is not None and after_req_sat is True:
+        unrealizable_input = _z3_check_sat(
+            z3.And(a_req, z3.ForAll([result_var], z3.Not(a_ens))),
+            timeout_ms,
+        )
+        after_contract_realizable: bool | None = (
+            None if unrealizable_input is None else (not unrealizable_input)
+        )
+    else:
+        after_contract_realizable = after_contract_sat
+
     before_ens_taut = _z3_implies(b_req, b_ens, timeout_ms)
     after_ens_taut = _z3_implies(a_req, a_ens, timeout_ms)
 
-    if any(v is None for v in (after_req_sat, after_contract_sat, before_ens_taut, after_ens_taut)):
+    if any(
+        v is None
+        for v in (
+            after_req_sat,
+            after_contract_sat,
+            after_contract_realizable,
+            before_ens_taut,
+            after_ens_taut,
+        )
+    ):
         base_result["reasons"] = ["Z3 returned unknown/timeout during vacuity or satisfiability checks"]
         return base_result
 
@@ -417,6 +518,7 @@ def compare_spec_strength(
     checks = {
         "after_requires_satisfiable": bool(after_req_sat),
         "after_contract_satisfiable": bool(after_contract_sat),
+        "after_contract_realizable": bool(after_contract_realizable),
         "before_ensures_tautological": bool(before_ens_taut),
         "after_ensures_tautological": bool(after_ens_taut),
         "req_before_implies_after": bool(req_before_implies_after),
@@ -436,6 +538,11 @@ def compare_spec_strength(
     elif not after_contract_sat:
         relation = "incomparable"
         reasons.append("after_contract_unsatisfiable: requires && ensures has no satisfying model")
+    elif not after_contract_realizable:
+        relation = "incomparable"
+        reasons.append(
+            "after_contract_unrealizable: some allowed input under after_requires has no satisfying result"
+        )
     elif after_ens_taut and not before_ens_taut:
         relation = "weakening"
         vacuous = True
@@ -465,10 +572,11 @@ def compare_spec_strength(
         reasons.append("before and after contracts are logically incomparable (potential policy tradeoff)")
 
     is_weakening = relation == "weakening"
+    contract_ok = bool(after_contract_sat) and bool(after_contract_realizable)
     eligible = (
         relation in AUTO_PROVISIONAL_ELIGIBLE_RELATIONS
         and not vacuous
-        and bool(after_contract_sat)
+        and contract_ok
     )
 
     base_result.update({
@@ -476,7 +584,7 @@ def compare_spec_strength(
         "is_weakening": is_weakening,
         "vacuity_checked": True,
         "vacuous": vacuous,
-        "contract_satisfiable": bool(after_contract_sat),
+        "contract_satisfiable": contract_ok,
         "auto_provisional_eligible": eligible,
         "reasons": reasons,
         "checks": checks,
@@ -492,8 +600,8 @@ def compare_atom_specs(
     timeout_ms: int = 2000,
 ) -> dict[str, Any]:
     """Extract an atom's ``requires``/``ensures`` from two ``.mm`` sources and compare strength."""
-    before_atoms = {a["name"]: a for a in parse_mm_atoms(before_source)}
-    after_atoms = {a["name"]: a for a in parse_mm_atoms(after_source)}
+    before_atoms = {a["name"]: a for a in parse_mm_atoms(_strip_mm_comments(before_source))}
+    after_atoms = {a["name"]: a for a in parse_mm_atoms(_strip_mm_comments(after_source))}
 
     if atom_name is None:
         common = sorted(set(before_atoms) & set(after_atoms))
@@ -536,10 +644,10 @@ def compare_atom_specs(
 
     b_atom = before_atoms[atom_name]
     a_atom = after_atoms[atom_name]
-    b_req = " && ".join(b_atom["requires"]) if b_atom["requires"] else "true"
-    b_ens = " && ".join(b_atom["ensures"]) if b_atom["ensures"] else "true"
-    a_req = " && ".join(a_atom["requires"]) if a_atom["requires"] else "true"
-    a_ens = " && ".join(a_atom["ensures"]) if a_atom["ensures"] else "true"
+    b_req = " && ".join(f"({c})" for c in b_atom["requires"]) if b_atom["requires"] else "true"
+    b_ens = " && ".join(f"({c})" for c in b_atom["ensures"]) if b_atom["ensures"] else "true"
+    a_req = " && ".join(f"({c})" for c in a_atom["requires"]) if a_atom["requires"] else "true"
+    a_ens = " && ".join(f"({c})" for c in a_atom["ensures"]) if a_atom["ensures"] else "true"
 
     return compare_spec_strength(
         before_requires=b_req,

@@ -252,3 +252,76 @@ def test_biconditional_conjunction_of_implications_strengthening_and_weakening()
     assert weakened["strength_relation"] == "weakening"
     assert weakened["is_weakening"] is True
     assert weakened["auto_provisional_eligible"] is False
+
+
+def test_multi_clause_join_preserves_precedence_for_disjunction_and_implication() -> None:
+    # Two separate ensures clauses: `(x == 0 || result > 0)` AND `(result <= 10)`.
+    # Without parenthesizing each clause, `x == 0 || result > 0 && result <= 10`
+    # would mis-bind as `x == 0 || (result > 0 && result <= 10)`, allowing result > 10 when x == 0.
+    before_mm = """
+atom multi(x: i64)
+    requires: x >= 0;
+    ensures: x == 0 || result > 0;
+    ensures: result <= 10;
+    body: { 1 }
+"""
+    after_mm = """
+atom multi(x: i64)
+    requires: x >= 0;
+    ensures: x == 0 || (result > 0 && result <= 10);
+    body: { 1 }
+"""
+    res = compare_atom_specs(before_mm, after_mm)
+    assert res["strength_relation"] == "weakening"
+    assert res["is_weakening"] is True
+    assert res["auto_provisional_eligible"] is False
+
+
+def test_commented_out_ensures_clause_is_detected_as_weakening() -> None:
+    before_mm = """
+atom guarded(x: i64)
+    requires: x >= 0;
+    ensures: result >= 0;
+    body: { x }
+"""
+    after_mm = """
+atom guarded(x: i64)
+    requires: x > 0;
+    // ensures: result >= 0;
+    /* ensures: result <= 100; */
+    body: { x }
+"""
+    res = compare_atom_specs(before_mm, after_mm)
+    assert res["strength_relation"] == "weakening"
+    assert res["is_weakening"] is True
+    assert res["auto_provisional_eligible"] is False
+
+
+def test_mixed_bool_and_int_sort_for_same_symbol_fails_closed() -> None:
+    # `flag == true` lowers `flag` as Bool, while `flag == other` lowers `flag` as Int.
+    res = compare_spec_strength(
+        atom="mixed_sort",
+        before_requires="true",
+        before_ensures="result >= 0",
+        after_requires="flag == true && flag == other",
+        after_ensures="result >= 0",
+    )
+    assert res["strength_relation"] == "not_checkable"
+    assert res["auto_provisional_eligible"] is False
+    assert any("conflicting Z3 sorts" in r for r in res["reasons"])
+
+
+def test_partially_unrealizable_contract_is_not_strengthening() -> None:
+    # Allowed input `x == 1` has no satisfying `result` because `after_ensures`
+    # forces `x == 0`, even though `(x=0, result=1)` satisfies `after_requires && after_ensures`.
+    res = compare_spec_strength(
+        atom="unrealizable",
+        before_requires="x >= 0",
+        before_ensures="result >= 0",
+        after_requires="x >= 0",
+        after_ensures="x == 0 && result >= 1",
+    )
+    assert res["strength_relation"] == "incomparable"
+    assert res["contract_satisfiable"] is False
+    assert res["checks"]["after_contract_realizable"] is False
+    assert res["auto_provisional_eligible"] is False
