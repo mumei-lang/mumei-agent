@@ -151,6 +151,11 @@ def evaluate_refinement_decision(
             block_reasons.append("before_spec_sha256 and after_spec_sha256 must be 64-hex sha256 digests")
         if relation not in STRENGTH_RELATIONS:
             block_reasons.append(f"unknown strength_relation {relation!r}")
+        report_atom = strength_report.get("atom")
+        if not isinstance(report_atom, str) or report_atom != atom:
+            block_reasons.append(
+                f"strength_report atom {report_atom!r} does not match target atom {atom!r}"
+            )
 
     approval_mode = "blocked_needs_human"
     adequacy_status = "not_established"
@@ -314,18 +319,30 @@ def validate_refinement_decision(record: object) -> list[str]:
                 problems.append(f"{field_name} exceeds scan depth bound")
 
     # Trust-boundary invariants by approval_mode.
+    strength_relation = record.get("strength_relation")
+    failure_classification = record.get("failure_classification")
     if approval_mode == "auto_provisional":
+        if record.get("decision_mode") != "auto_provisional":
+            problems.append("auto_provisional approval requires decision_mode='auto_provisional'")
+        if record.get("before_spec_sha256") == record.get("after_spec_sha256"):
+            problems.append("auto_provisional requires distinct before and after spec digests")
         if promotable is not False:
             problems.append("auto_provisional MUST NOT set promotable_to_production_acceptance=True")
         if adequacy_status != "not_established":
             problems.append("auto_provisional MUST keep adequacy_status='not_established'")
-        if record.get("strength_relation") not in AUTO_PROVISIONAL_ALLOWED_RELATIONS:
+        if (
+            not isinstance(strength_relation, str)
+            or strength_relation not in AUTO_PROVISIONAL_ALLOWED_RELATIONS
+        ):
             problems.append(
-                f"auto_provisional cannot carry strength_relation={record.get('strength_relation')!r}"
+                f"auto_provisional cannot carry strength_relation={strength_relation!r}"
             )
-        if record.get("failure_classification") in AUTO_PROVISIONAL_BLOCKED_CLASSIFICATIONS:
+        if (
+            not isinstance(failure_classification, str)
+            or failure_classification in AUTO_PROVISIONAL_BLOCKED_CLASSIFICATIONS
+        ):
             problems.append(
-                f"auto_provisional cannot carry failure_classification={record.get('failure_classification')!r}"
+                f"auto_provisional cannot carry failure_classification={failure_classification!r}"
             )
         if record.get("vacuity_checked") is not True or record.get("vacuous") is not False:
             problems.append("auto_provisional requires vacuity_checked=True and vacuous=False")
@@ -336,6 +353,8 @@ def validate_refinement_decision(record: object) -> list[str]:
         if record.get("external_reference") is not None:
             problems.append("auto_provisional MUST NOT claim an external_reference")
     elif approval_mode == "human_approved":
+        if record.get("before_spec_sha256") == record.get("after_spec_sha256"):
+            problems.append("human_approved requires distinct before and after spec digests")
         if not _is_nonempty_str(record.get("human_reviewer")):
             problems.append("human_approved requires a non-empty human_reviewer")
         if not _valid_external_reference(record.get("external_reference")):
@@ -344,6 +363,10 @@ def validate_refinement_decision(record: object) -> list[str]:
             problems.append("human_approved requires vacuity_checked=True and vacuous=False")
         if record.get("contract_satisfiable") is not True:
             problems.append("human_approved requires contract_satisfiable=True")
+        if adequacy_status != "human_attested":
+            problems.append("human_approved requires adequacy_status='human_attested'")
+        if promotable is not True:
+            problems.append("human_approved requires promotable_to_production_acceptance=True")
     elif approval_mode in ("pending_human", "blocked_needs_human", "rejected"):
         if promotable is True:
             problems.append(f"{approval_mode} MUST NOT set promotable_to_production_acceptance=True")

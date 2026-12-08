@@ -216,3 +216,57 @@ def test_validator_rejects_laundered_auto_provisional_promotion() -> None:
     # Tamper: unknown extra key.
     tampered_extra = dict(record, lgtm=True)
     assert any("unknown key" in p for p in validate_refinement_decision(tampered_extra))
+
+
+def test_strength_report_atom_mismatch_blocks_decision() -> None:
+    record = evaluate_refinement_decision(
+        atom="other_atom",
+        strength_report=_strength_report(),  # atom="split_cents"
+        failure_classification="missing_assumption",
+        rationale="Mismatched atom report",
+        decision_mode="auto_provisional",
+    )
+    assert record["approval_mode"] == "blocked_needs_human"
+    assert record["promotable_to_production_acceptance"] is False
+    assert any("does not match target atom" in r for r in record["block_reasons"])
+
+
+def test_validator_rejects_inconsistent_human_approved_and_decision_mode_mismatch() -> None:
+    approved = evaluate_refinement_decision(
+        atom="split_cents",
+        strength_report=_strength_report(),
+        failure_classification="missing_assumption",
+        rationale="Approved by human",
+        human_decision="approved",
+        human_reviewer="AkiraTamai",
+        external_reference="https://github.com/mumei-lang/mumei/issues/1713",
+    )
+    bad_promotable = dict(approved, promotable_to_production_acceptance=False)
+    assert consumer_acceptance_status(bad_promotable)["status"] == "rejected_malformed"
+    bad_adequacy = dict(approved, adequacy_status="not_established")
+    assert consumer_acceptance_status(bad_adequacy)["status"] == "rejected_malformed"
+
+    provisional = evaluate_refinement_decision(
+        atom="split_cents",
+        strength_report=_strength_report(),
+        failure_classification="missing_assumption",
+        rationale="Provisional",
+        decision_mode="auto_provisional",
+    )
+    wrong_mode = dict(provisional, decision_mode="human_required")
+    assert any("decision_mode" in p for p in validate_refinement_decision(wrong_mode))
+    assert consumer_acceptance_status(wrong_mode, allow_auto_provisional=True)["status"] == "rejected_malformed"
+
+
+def test_validator_handles_unhashable_fields_without_crashing() -> None:
+    provisional = evaluate_refinement_decision(
+        atom="split_cents",
+        strength_report=_strength_report(),
+        failure_classification="missing_assumption",
+        rationale="Provisional",
+        decision_mode="auto_provisional",
+    )
+    malformed = dict(provisional, strength_relation=["monotone_strengthening"], failure_classification={"x": 1})
+    problems = validate_refinement_decision(malformed)
+    assert problems
+    assert consumer_acceptance_status(malformed, allow_auto_provisional=True)["status"] == "rejected_malformed"
