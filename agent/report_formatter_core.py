@@ -347,7 +347,7 @@ def _human_review_entrypoint_lines(payload: dict[str, object], lang: Literal["en
         },
     }[lang]
     lines = [labels["intro"]]
-    rows = _own_finding_rows(payload)
+    rows = _finding_rows(payload)
     entries = [
         (
             "cross_validation_gaps",
@@ -650,7 +650,9 @@ def _evidence_lane_lines(payload: dict[str, object], lang: Literal["en", "ja"]) 
 
 def _finding_lines(payload: dict[str, object], lang: Literal["en", "ja"]) -> list[str]:
     items: list[str] = []
-    rows = _own_finding_rows(payload)
+    # scan_and_fix copies audit entries to the top level; their rows stay in
+    # the nested ``audit`` payload.
+    rows = _finding_rows(payload)
     for key in (
         "unimplemented_conditions",
         "hidden_specifications",

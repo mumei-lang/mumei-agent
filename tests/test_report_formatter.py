@@ -662,6 +662,40 @@ def test_scan_and_fix_nested_audit_entries_are_tier_labelled() -> None:
     assert "`refuted` rests only on LLM hypothesis rows" in report
 
 
+def test_scan_and_fix_top_level_copies_use_nested_audit_rows() -> None:
+    audit = {
+        "success": False,
+        "source_file": "payment.py",
+        "language": "python",
+        "verification_status": "refuted",
+        "verification_violations": ["solver row about LLM extraction"],
+        "cross_validation_gaps": ["gap from LLM extraction"],
+        "findings": [
+            _lane_finding("llm_hypothesis", "solver row about LLM extraction"),
+            _lane_finding("spec_quality", "gap from LLM extraction"),
+        ],
+    }
+    payload = {
+        "audit": audit,
+        "next_steps": [],
+        "verification_status": "refuted",
+        "verification_violations": list(audit["verification_violations"]),
+        "cross_validation_gaps": list(audit["cross_validation_gaps"]),
+        "spec_health_issues": [],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+    findings = _finding_section(report)
+    entrypoint = _entrypoint_section(report)
+
+    assert f"  - {_HYPOTHESIS_TAG}solver row about LLM extraction" in findings.splitlines()
+    assert f"    - {_HYPOTHESIS_TAG}solver row about LLM extraction" in findings.splitlines()
+    assert "  - solver row about LLM extraction" not in findings.splitlines()
+    assert "  - gap from LLM extraction" not in findings.splitlines()
+    assert entrypoint.count(_HYPOTHESIS_TAG) == 2
+    assert "spec quality signal · `spec_quality`] gap from LLM extraction" in entrypoint
+
+
 def test_payload_without_finding_rows_keeps_previous_human_output() -> None:
     payload = {
         "success": False,
