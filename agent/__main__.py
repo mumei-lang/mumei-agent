@@ -17,6 +17,7 @@ _SUBCOMMANDS = {
     "mine-requirements",
     "discover-spec",
     "refine-review",
+    "refine-spec",
     "classify-failure",
     "validate-spec",
     "validate-spec-artifact",
@@ -353,6 +354,22 @@ def main() -> None:
         refine_build_parser(parser)
         args = parser.parse_args(argv[1:])
         refine_main(args)
+    elif command == "refine-spec":
+        import argparse
+        from agent.spec_refinement_loop import build_parser as refine_spec_build_parser, main as refine_spec_main
+
+        parser = argparse.ArgumentParser(
+            prog="python -m agent refine-spec",
+            description=(
+                "Run a closed-loop specification refinement step: Z3 strength comparison, "
+                "weakening/vacuity/signature guards, decision record emission (human_required "
+                "by default; opt-in auto_provisional never promotes to production acceptance), "
+                "and consumer acceptance boundary check."
+            ),
+        )
+        refine_spec_build_parser(parser)
+        args = parser.parse_args(argv[1:])
+        refine_spec_main(args)
     elif command == "classify-failure":
         import argparse
         from agent.failure_classification import build_parser as classify_build_parser, main as classify_main

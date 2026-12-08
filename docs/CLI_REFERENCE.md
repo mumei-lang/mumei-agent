@@ -30,6 +30,7 @@ A bare `python -m agent <file>` invocation uses `heal` mode. The `mumei-heal`,
 | `mine-requirements` | 2 | Mine atomic requirement candidates from Markdown/plain text. Output is discovery input for human review, not approved specification. |
 | `discover-spec` | 16 | Run the Specification Discovery pipeline: mine requirement candidates, acquire a spec, emit the traceability artifact. Output is discovery evidence requiring human review, not approved specification. |
 | `refine-review` | 7 | Diff two requirement traceability revisions into a specification refinement review artifact. Report-only: review evidence, not approval. |
+| `refine-spec` | 13 | Run a closed-loop specification refinement step: Z3 strength comparison, weakening/vacuity/signature guards, decision record emission (human_required by default; opt-in auto_provisional never promotes to production acceptance), and consumer acceptance boundary check. |
 | `classify-failure` | 5 | Emit a report-only failure-classification evidence artifact from validation/verification evidence. Taxonomy and evidence binding only — not an oracle, not approval. |
 | `validate-spec` | 6 | Validate natural-language specifications for logical health. |
 | `validate-spec-artifact` | 8 | Emit the additive mumei-agent.spec-validation/v1 artifact: consistency, vacuity and adequacy-boundary checks for a .mm specification or an extraction fixture. |
@@ -429,6 +430,29 @@ Diff two requirement traceability revisions into a specification refinement revi
 | `--approvals` | `<APPROVALS>` | no | — | Optional JSON object mapping requirement ids to approval objects |
 | `--before-validation` | `<BEFORE_VALIDATION>` | no | — | Optional base spec-validation artifact (JSON) |
 | `--after-validation` | `<AFTER_VALIDATION>` | no | — | Optional target spec-validation artifact (JSON) |
+
+
+## `mumei-agent refine-spec`
+
+Run a closed-loop specification refinement step: Z3 strength comparison, weakening/vacuity/signature guards, decision record emission (human_required by default; opt-in auto_provisional never promotes to production acceptance), and consumer acceptance boundary check.
+
+### Options
+
+| Option | Value | Required | Default | Description |
+|---|---|---|---|---|
+| `--before` | `<BEFORE>` | yes | — | Path to the before .mm specification file |
+| `--after` | `<AFTER>` | yes | — | Path to the after .mm specification file |
+| `--failure-classification` | `{implementation_bug, missing_assumption, solver_limitation, spec_error, vacuous_or_weak_spec}` | yes | — | Failure classification triggering this specification refinement |
+| `--rationale` | `<RATIONALE>` | yes | — | Rationale for the specification refinement |
+| `--atom` | `<ATOM>` | no | — | Target atom name (optional for single-atom files, required for multi-atom files) |
+| `--decision-mode` | `{human_required, auto_provisional}` | no | human_required | Decision gate mode (default: human_required; auto_provisional is opt-in and never production-promotable) |
+| `--consumer-mode` | `{strict, provisional_iteration}` | no | strict | Consumer recheck mode (default: strict -> needs_human_review for auto_provisional) |
+| `--human-decision` | `{approved, rejected}` | no | — | Explicit human decision (requires --human-reviewer; approved also requires --external-reference) |
+| `--human-reviewer` | `<HUMAN_REVIEWER>` | no | — | Human reviewer identity when recording a human decision |
+| `--external-reference` | `<EXTERNAL_REFERENCE>` | no | — | Optional external PR, issue, or review URL |
+| `--timeout-ms` | `<TIMEOUT_MS>` | no | 2000 | Z3 timeout in milliseconds per implication check (default: 2000) |
+| `--output` | `<OUTPUT>` | no | — | Optional output path for the full mumei.spec-refinement-loop/v0 JSON artifact (defaults to stdout) |
+| `--decision-record-output` | `<DECISION_RECORD_OUTPUT>` | no | — | Optional output path for the standalone mumei.spec-refinement-decision/v0 JSON record |
 
 
 ## `mumei-agent classify-failure`

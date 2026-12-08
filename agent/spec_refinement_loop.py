@@ -22,6 +22,7 @@ import re
 from typing import Any
 
 from agent.spec_refinement_decision import (
+    FAILURE_CLASSIFICATIONS,
     consumer_acceptance_status,
     evaluate_refinement_decision,
     validate_refinement_decision,
@@ -208,3 +209,172 @@ def run_spec_refinement_step(
         ),
         "block_reasons": merged_block_reasons,
     }
+
+
+def build_parser(parser):
+    parser.add_argument("--before", required=True, help="Path to the before .mm specification file")
+    parser.add_argument("--after", required=True, help="Path to the after .mm specification file")
+    parser.add_argument(
+        "--failure-classification",
+        required=True,
+        choices=sorted(FAILURE_CLASSIFICATIONS),
+        help="Failure classification triggering this specification refinement",
+    )
+    parser.add_argument("--rationale", required=True, help="Rationale for the specification refinement")
+    parser.add_argument(
+        "--atom",
+        default=None,
+        help="Target atom name (optional for single-atom files, required for multi-atom files)",
+    )
+    parser.add_argument(
+        "--decision-mode",
+        choices=("human_required", "auto_provisional"),
+        default="human_required",
+        help="Decision gate mode (default: human_required; auto_provisional is opt-in and never production-promotable)",
+    )
+    parser.add_argument(
+        "--consumer-mode",
+        choices=("strict", "provisional_iteration"),
+        default="strict",
+        help="Consumer recheck mode (default: strict -> needs_human_review for auto_provisional)",
+    )
+    parser.add_argument(
+        "--human-decision",
+        choices=("approved", "rejected"),
+        default=None,
+        help="Explicit human decision (requires --human-reviewer; approved also requires --external-reference)",
+    )
+    parser.add_argument(
+        "--human-reviewer",
+        default=None,
+        help="Human reviewer identity when recording a human decision",
+    )
+    parser.add_argument(
+        "--external-reference",
+        default=None,
+        help="Optional external PR, issue, or review URL",
+    )
+    parser.add_argument(
+        "--timeout-ms",
+        type=int,
+        default=2000,
+        help="Z3 timeout in milliseconds per implication check (default: 2000)",
+    )
+    parser.add_argument(
+        "--output",
+        default=None,
+        help="Optional output path for the full mumei.spec-refinement-loop/v0 JSON artifact (defaults to stdout)",
+    )
+    parser.add_argument(
+        "--decision-record-output",
+        default=None,
+        help="Optional output path for the standalone mumei.spec-refinement-decision/v0 JSON record",
+    )
+    return parser
+
+
+def _sanitize_external_reference(ref: str | None) -> str | None:
+    if ref is None:
+        return None
+    stripped = ref.strip()
+    if not stripped:
+        return None
+    # Reject internal whitespace or control characters before urlsplit can silently strip them.
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in stripped):
+        return None
+    from urllib.parse import urlsplit, urlunsplit
+
+    try:
+        parsed = urlsplit(stripped)
+        _ = parsed.port
+    except ValueError:
+        return None
+    if not parsed.scheme:
+        return None
+    if parsed.netloc:
+        # Preserve original authority casing (e.g. case-sensitive IPFS CIDv0) while stripping userinfo.
+        hostport = parsed.netloc.rsplit("@", 1)[-1]
+        if not parsed.hostname or not hostport:
+            return None
+        return urlunsplit((parsed.scheme, hostport, parsed.path, "", ""))
+    # HTTP(S) without authority, path-authority confusion (//...), or '@' in non-host path: fail closed.
+    if parsed.scheme.lower() in ("http", "https") or parsed.path.startswith("//") or "@" in parsed.path:
+        return None
+    return urlunsplit((parsed.scheme, "", parsed.path, "", ""))
+
+
+def main(args) -> None:
+    import json
+    import sys
+    from pathlib import Path
+
+    if args.timeout_ms <= 0:
+        print("Error: --timeout-ms must be positive", file=sys.stderr)
+        sys.exit(1)
+
+    before_path = Path(args.before).expanduser()
+    after_path = Path(args.after).expanduser()
+    out_path = Path(args.output).expanduser() if args.output else None
+    rec_path = Path(args.decision_record_output).expanduser() if args.decision_record_output else None
+
+    input_resolved = {before_path.resolve(), after_path.resolve()}
+    if out_path is not None and out_path.resolve() in input_resolved:
+        print("Error: --output must not overwrite an input specification file", file=sys.stderr)
+        sys.exit(1)
+    if rec_path is not None and rec_path.resolve() in input_resolved:
+        print("Error: --decision-record-output must not overwrite an input specification file", file=sys.stderr)
+        sys.exit(1)
+    if out_path is not None and rec_path is not None and out_path.resolve() == rec_path.resolve():
+        print("Error: --output and --decision-record-output must point to distinct files", file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        before_source = before_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"Error: cannot read before specification: {exc}", file=sys.stderr)
+        sys.exit(1)
+    try:
+        after_source = after_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"Error: cannot read after specification: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    result = run_spec_refinement_step(
+        before_source=before_source,
+        after_source=after_source,
+        failure_classification=args.failure_classification,
+        rationale=args.rationale,
+        atom_name=args.atom,
+        decision_mode=args.decision_mode,
+        human_decision=args.human_decision,
+        human_reviewer=args.human_reviewer,
+        external_reference=_sanitize_external_reference(args.external_reference),
+        timeout_ms=args.timeout_ms,
+        allow_auto_provisional_consumer=(args.consumer_mode == "provisional_iteration"),
+    )
+
+    if rec_path is not None:
+        if result["decision_validation_problems"]:
+            for problem in result["decision_validation_problems"]:
+                print(f"Error: invalid decision record: {problem}", file=sys.stderr)
+            sys.exit(1)
+        try:
+            rec_path.parent.mkdir(parents=True, exist_ok=True)
+            rec_path.write_text(
+                json.dumps(result["decision_record"], indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            print(f"Error: cannot write decision record: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+    rendered = json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+    if out_path is not None:
+        try:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(rendered, encoding="utf-8")
+        except OSError as exc:
+            print(f"Error: cannot write refinement loop artifact: {exc}", file=sys.stderr)
+            sys.exit(1)
+    else:
+        print(rendered, end="")
