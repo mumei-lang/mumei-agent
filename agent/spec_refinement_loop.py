@@ -31,9 +31,14 @@ from agent.spec_strength import _strip_mm_comments, compare_atom_specs
 SCHEMA = "mumei.spec-refinement-loop/v0"
 
 _ATOM_HEADER_RE = re.compile(
-    r"\batom\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*([^\n{;]+?))?(?=\s*(?:requires:|ensures:|body:|\{|$))",
+    r"\batom\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*([^\n{;]+?))?(?=\s*(?:effects:|where:|requires:|ensures:|body:|\{|$))",
     re.DOTALL,
 )
+
+
+def _normalize_sig_token(text: str) -> str:
+    collapsed = " ".join(text.strip().split())
+    return re.sub(r"\s*:\s*", ":", collapsed)
 
 
 def _extract_atom_signature(source: str, atom_name: str) -> tuple[tuple[str, ...], str] | None:
@@ -46,11 +51,11 @@ def _extract_atom_signature(source: str, atom_name: str) -> tuple[tuple[str, ...
             continue
         raw_params = match.group(2).strip()
         params = tuple(
-            " ".join(part.strip().split())
+            _normalize_sig_token(part)
             for part in raw_params.split(",")
             if part.strip()
         )
-        ret = " ".join((match.group(3) or "").strip().split())
+        ret = _normalize_sig_token(match.group(3) or "")
         return params, ret
     return None
 
@@ -103,10 +108,15 @@ def run_spec_refinement_step(
     extra_block_reasons: list[str] = []
     before_sig = _extract_atom_signature(before_source, resolved_atom)
     after_sig = _extract_atom_signature(after_source, resolved_atom)
-    if before_sig is not None and after_sig is not None and before_sig != after_sig:
-        extra_block_reasons.append(
-            f"atom signature changed for {resolved_atom!r} (before={before_sig!r}, after={after_sig!r}) — fail closed"
-        )
+    if strength_report.get("strength_relation") != "not_checkable":
+        if before_sig is None or after_sig is None:
+            extra_block_reasons.append(
+                f"unable to extract atom signature for {resolved_atom!r} — fail closed"
+            )
+        elif before_sig != after_sig:
+            extra_block_reasons.append(
+                f"atom signature changed for {resolved_atom!r} (before={before_sig!r}, after={after_sig!r}) — fail closed"
+            )
     if (
         decision_mode == "auto_provisional"
         and strength_report.get("checks", {}).get("after_ensures_tautological") is True
@@ -135,7 +145,7 @@ def run_spec_refinement_step(
         human_reviewer=human_reviewer,
         external_reference=external_reference,
     )
-    if extra_block_reasons:
+    if extra_block_reasons and decision_record["approval_mode"] != "rejected":
         decision_record = {
             **decision_record,
             "approval_mode": "blocked_needs_human",

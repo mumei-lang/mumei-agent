@@ -232,3 +232,63 @@ body: { x }
     assert bundle["can_apply_provisional_iteration"] is False
     assert bundle["promotable_to_production_acceptance"] is False
     assert any("tautological after_ensures" in r for r in bundle["block_reasons"])
+
+
+def test_effects_clause_type_change_fails_closed_and_whitespace_formatting_allowed() -> None:
+    before_eff = """
+atom split_eff(amount: i64, n: i64) -> i64
+  effects: [IO];
+  requires: amount >= 0;
+  ensures: result >= 0;
+body: { amount / n }
+"""
+    after_type_changed = """
+atom split_eff(amount: i32, n: i64) -> i64
+  effects: [IO];
+  requires: amount >= 0 && n > 0;
+  ensures: result >= 0;
+body: { amount / n }
+"""
+    blocked = run_spec_refinement_step(
+        before_source=before_eff,
+        after_source=after_type_changed,
+        failure_classification="missing_assumption",
+        rationale="Narrowed parameter type alongside guard",
+        decision_mode="auto_provisional",
+        allow_auto_provisional_consumer=True,
+    )
+    assert blocked["decision_record"]["approval_mode"] == "blocked_needs_human"
+    assert blocked["next_action"] == "blocked_needs_human"
+    assert any("signature changed" in r for r in blocked["block_reasons"])
+
+    after_reformatted = """
+atom split_eff(amount:i64, n:i64) -> i64
+  effects: [IO];
+  requires: amount >= 0 && n > 0;
+  ensures: result >= 0;
+body: { amount / n }
+"""
+    allowed = run_spec_refinement_step(
+        before_source=before_eff,
+        after_source=after_reformatted,
+        failure_classification="missing_assumption",
+        rationale="Added guard with compact colon spacing",
+        decision_mode="auto_provisional",
+        allow_auto_provisional_consumer=True,
+    )
+    assert allowed["decision_record"]["approval_mode"] == "auto_provisional"
+    assert allowed["next_action"] == "apply_provisional_iteration_only"
+    assert allowed["promotable_to_production_acceptance"] is False
+
+    # Explicit human rejection of a signature-changing proposal stays rejected.
+    rejected = run_spec_refinement_step(
+        before_source=before_eff,
+        after_source=after_type_changed,
+        failure_classification="missing_assumption",
+        rationale="Reviewer rejected signature change",
+        human_decision="rejected",
+        human_reviewer="AkiraTamai",
+        external_reference="https://github.com/mumei-lang/mumei/issues/1713",
+    )
+    assert rejected["decision_record"]["approval_mode"] == "rejected"
+    assert rejected["next_action"] == "rejected"
