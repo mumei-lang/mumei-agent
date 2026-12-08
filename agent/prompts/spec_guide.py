@@ -17,4 +17,5 @@ SPEC_GUIDE_DECIDABLE_FRAGMENT = (
     "- If verification reports `outside_decidable_fragment`, first simplify the spec before changing implementation code.\n"
     "- Use `mumei verify --escalate-lean` to escalate non-decidable obligations to Lean 4 when simplification is not feasible.\n"
     "- Keep specs within the decidable fragment for first-pass verification success; escalate intentionally nonlinear/inductive properties to Lean.\n"
+    "- Use `=>` for logical implication and `(A => B) && (B => A)` for biconditionals; never emit `==>` or `<=>` in `requires`/`ensures` clauses.\n"
 )
