@@ -73,6 +73,7 @@ REVIEWED_ALLOWLIST = {
     'vacuous|if record.get("vacuous") is not None and not isinstance(record.get("vacuous"), bool):': 'refinement_classification_vocabulary',
     'vacuous|if record.get("vacuity_checked") is not True or record.get("vacuous") is not False:': 'refinement_classification_vocabulary',
     'approved|if human_decision == "approved":': 'approval_state_machine',
+    'approved|choices=("approved", "rejected"),': 'approval_state_machine',
     'approved|APPROVED = "approved"': 'approval_state_machine',
     'approved|_FORBIDDEN = ("approval", "approved", "business_adequacy", "semantic_equivalence", "implementation_correctness")': 'negated_or_ceiling',
     'approved|elif approval["state"] in ("approved", "rejected") and not approval.get("actor"):': 'negated_or_ceiling',

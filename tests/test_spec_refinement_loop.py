@@ -292,3 +292,165 @@ body : { amount / n }
     )
     assert rejected["decision_record"]["approval_mode"] == "rejected"
     assert rejected["next_action"] == "rejected"
+
+
+def test_cli_refine_spec_default_provisional_and_human_decisions(tmp_path) -> None:
+    import json
+    import subprocess
+    import sys
+
+    before_file = tmp_path / "before.mm"
+    after_file = tmp_path / "after.mm"
+    weak_file = tmp_path / "weak.mm"
+    before_file.write_text(_BEFORE_DIV, encoding="utf-8")
+    after_file.write_text(_AFTER_DIV_GUARDED, encoding="utf-8")
+    weak_file.write_text(_AFTER_DIV_WEAKENED, encoding="utf-8")
+
+    out_json = tmp_path / "loop.json"
+    rec_json = tmp_path / "decision.json"
+
+    # 1. Default human_required mode writes both artifacts and awaits human review.
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "agent",
+            "refine-spec",
+            "--before",
+            str(before_file),
+            "--after",
+            str(after_file),
+            "--failure-classification",
+            "missing_assumption",
+            "--rationale",
+            "Add non-zero divisor guard",
+            "--output",
+            str(out_json),
+            "--decision-record-output",
+            str(rec_json),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    loop_data = json.loads(out_json.read_text(encoding="utf-8"))
+    rec_data = json.loads(rec_json.read_text(encoding="utf-8"))
+    assert loop_data["schema"] == SCHEMA
+    assert loop_data["next_action"] == "await_human_review"
+    assert rec_data["approval_mode"] == "pending_human"
+
+    # 2. Opt-in auto_provisional + provisional_iteration consumer mode -> provisional only, never production.
+    proc_auto = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "agent",
+            "refine-spec",
+            "--before",
+            str(before_file),
+            "--after",
+            str(after_file),
+            "--failure-classification",
+            "missing_assumption",
+            "--rationale",
+            "Add non-zero divisor guard",
+            "--decision-mode",
+            "auto_provisional",
+            "--consumer-mode",
+            "provisional_iteration",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_auto.returncode == 0, proc_auto.stderr
+    auto_data = json.loads(proc_auto.stdout)
+    assert auto_data["decision_record"]["approval_mode"] == "auto_provisional"
+    assert auto_data["next_action"] == "apply_provisional_iteration_only"
+    assert auto_data["promotable_to_production_acceptance"] is False
+
+    # 3. Weakening under auto_provisional fails closed.
+    proc_weak = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "agent",
+            "refine-spec",
+            "--before",
+            str(before_file),
+            "--after",
+            str(weak_file),
+            "--failure-classification",
+            "spec_error",
+            "--rationale",
+            "Relax postcondition",
+            "--decision-mode",
+            "auto_provisional",
+            "--consumer-mode",
+            "provisional_iteration",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_weak.returncode == 0, proc_weak.stderr
+    weak_data = json.loads(proc_weak.stdout)
+    assert weak_data["decision_record"]["approval_mode"] == "blocked_needs_human"
+    assert weak_data["next_action"] == "blocked_needs_human"
+
+    # 4. Explicit human approval via CLI promotes to apply_production.
+    proc_human = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "agent",
+            "refine-spec",
+            "--before",
+            str(before_file),
+            "--after",
+            str(after_file),
+            "--failure-classification",
+            "missing_assumption",
+            "--rationale",
+            "Approved guard",
+            "--human-decision",
+            "approved",
+            "--human-reviewer",
+            "AkiraTamai",
+            "--external-reference",
+            "https://github.com/mumei-lang/mumei/issues/1713",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_human.returncode == 0, proc_human.stderr
+    human_data = json.loads(proc_human.stdout)
+    assert human_data["decision_record"]["approval_mode"] == "human_approved"
+    assert human_data["next_action"] == "apply_production"
+    assert human_data["promotable_to_production_acceptance"] is True
+
+    # 5. Non-positive timeout fails cleanly with exit code 1.
+    proc_bad = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "agent",
+            "refine-spec",
+            "--before",
+            str(before_file),
+            "--after",
+            str(after_file),
+            "--failure-classification",
+            "missing_assumption",
+            "--rationale",
+            "Invalid timeout",
+            "--timeout-ms",
+            "0",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_bad.returncode == 1
