@@ -905,3 +905,20 @@ def test_solidity_non_diverging_or_overflowing_cast_guards_still_flagged() -> No
         }
     """
     assert _detect_truncations(bound_plus_one, "solidity")
+
+    # 7. Early-exit revert nested inside an outer conditional block does not dominate a subsequent cast.
+    nested_if_revert = """
+        pragma solidity ^0.8.20;
+        contract C {
+            error Bad();
+            function bad(uint256 value, bool strict) internal pure returns (uint128) {
+                if (strict) {
+                    if (value > type(uint128).max) {
+                        revert Bad();
+                    }
+                }
+                return uint128(value);
+            }
+        }
+    """
+    assert _detect_truncations(nested_if_revert, "solidity")

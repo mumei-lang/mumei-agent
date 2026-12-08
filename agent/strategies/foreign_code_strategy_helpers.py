@@ -14299,6 +14299,30 @@ def _block_diverges(block: str) -> bool:
     return False
 
 
+def _exits_enclosing_block(text: str) -> bool:
+    """Whether ``text`` closes an enclosing brace block (depth drops below 0)."""
+    depth = 0
+    in_str: str | None = None
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if in_str:
+            if ch == "\\":
+                i += 1
+            elif ch == in_str:
+                in_str = None
+        elif ch in "\"'`":
+            in_str = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth < 0:
+                return True
+        i += 1
+    return False
+
+
 def _block_top_level_text(block: str) -> str:
     """Drop the contents of nested ``{ … }`` spans so only statements at the
     block's own depth remain — a divergence inside a nested conditional does
@@ -14459,7 +14483,13 @@ def _guard_mechanism(
                 # ``if (a < b && flag) { return }`` leaves ``a >= b``
                 # unproven on the ``flag``-false exit path — a top-level
                 # ``&&`` in the exited-on condition is not guaranteed.
-                if cond is None or _has_top_level_and(cond):
+                # Likewise, if an enclosing block closes before ``use_pos``,
+                # the early exit was conditional on entering that outer block.
+                if (
+                    cond is None
+                    or _has_top_level_and(cond)
+                    or _exits_enclosing_block(expression[block_end + 1 : use_pos])
+                ):
                     return None
                 return "early_exit"
             else_match = _GUARD_ELSE_RE.match(expression, block_end + 1)
@@ -14469,7 +14499,11 @@ def _guard_mechanism(
                 )
                 else_end = else_match.end() + len(else_block)
                 if use_pos >= else_end and _block_diverges(else_block):
-                    if cond is None or _has_top_level_or(cond):
+                    if (
+                        cond is None
+                        or _has_top_level_or(cond)
+                        or _exits_enclosing_block(expression[else_end + 1 : use_pos])
+                    ):
                         return None
                     return "else_exit"
         return None
