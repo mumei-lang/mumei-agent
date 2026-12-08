@@ -13994,10 +13994,24 @@ def _narrowing_cast_issues(
     return issues
 
 
+_SOLIDITY_REVERT_RE = re.compile(
+    r"(?<!\.)\brevert\b(?=\s*(?:\(|[A-Za-z_]\w*\s*\(|;))"
+)
 _GUARD_DIVERGENCE_RE = re.compile(
     r"\b(?:return|panic|break|continue|throw|raise)\b"
     r"|(?<!\.)\brevert\b(?=\s*(?:\(|[A-Za-z_]\w*\s*\(|;))"
 )
+
+
+def _block_reverts(block: str) -> bool:
+    """Whether ``block`` unconditionally executes a top-level Solidity ``revert``."""
+    top = _block_top_level_text(block)
+    for match in _SOLIDITY_REVERT_RE.finditer(top):
+        prefix = top[: match.start()]
+        tail = prefix[prefix.rfind(";") + 1 :]
+        if not re.search(r"\b(?:if|else|while|for|elif)\b", tail):
+            return True
+    return False
 
 
 def _solidity_post_cast_roundtrip_guarded(
@@ -14007,12 +14021,15 @@ def _solidity_post_cast_roundtrip_guarded(
     cast_pos: int,
 ) -> bool:
     """Whether a same-signedness Solidity narrowing cast is immediately
-    validated by a diverging roundtrip inequality check, e.g.::
+    validated by a reverting roundtrip inequality check, e.g.::
 
         downcasted = int248(value);
         if (downcasted != value) {
             revert SafeCastOverflowedIntDowncast(248, value);
         }
+
+    Only ``revert`` (not ``return`` or ``break``) prevents the truncated value
+    from escaping.
     """
     prefix = expression[:cast_pos]
     assign_match = re.search(
@@ -14041,12 +14058,12 @@ def _solidity_post_cast_roundtrip_guarded(
     branch = tail[check_match.end() :]
     if branch.startswith("{"):
         block = _balanced_brace_body(branch, 0)
-        return _block_diverges(block)
+        return _block_reverts(block)
     semi = branch.find(";")
     if semi == -1:
         return False
     stmt = branch[:semi]
-    return bool(_GUARD_DIVERGENCE_RE.search(stmt)) and not re.search(
+    return bool(_SOLIDITY_REVERT_RE.search(stmt)) and not re.search(
         r"\b(?:if|else|while|for)\b", stmt
     )
 _GUARD_ASSERT_RE = re.compile(

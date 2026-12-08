@@ -864,3 +864,32 @@ def test_solidity_non_diverging_or_overflowing_cast_guards_still_flagged() -> No
         }
     """
     assert _detect_truncations(rust_method_revert, "rust")
+
+    # 5. Post-cast roundtrip check that returns or breaks (rather than reverting) can leak truncated value.
+    roundtrip_return = """
+        pragma solidity ^0.8.20;
+        contract C {
+            function bad(int256 value) internal pure returns (int248 downcasted) {
+                downcasted = int248(value);
+                if (downcasted != value) {
+                    return downcasted;
+                }
+            }
+        }
+    """
+    assert _detect_truncations(roundtrip_return, "solidity")
+
+    roundtrip_break = """
+        pragma solidity ^0.8.20;
+        contract C {
+            function bad(int256 value) internal pure returns (int248 downcasted) {
+                for (uint256 i = 0; i < 1; i++) {
+                    downcasted = int248(value);
+                    if (downcasted != value) {
+                        break;
+                    }
+                }
+            }
+        }
+    """
+    assert _detect_truncations(roundtrip_break, "solidity")
