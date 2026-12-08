@@ -763,3 +763,104 @@ def test_rust_error_propagation_question_still_flags_unguarded_cast() -> None:
     issues = _cast_issues(body, "Rust", param_types={"amount_cents": "i64"})
     assert len(issues) == 1
     assert issues[0].required_contracts == ("amount_cents >= 0",)
+
+
+def test_solidity_custom_error_if_revert_downcast_guards_are_safe() -> None:
+    safe_uint = """
+        pragma solidity ^0.8.20;
+        library SafeCast {
+            error SafeCastOverflowedUintDowncast(uint8 bits, uint256 value);
+            error SafeCastOverflowedIntToUint(int256 value);
+            error SafeCastOverflowedUintToInt(uint256 value);
+            error SafeCastOverflowedIntDowncast(uint8 bits, int256 value);
+
+            function toUint248(uint256 value) internal pure returns (uint248) {
+                if (value > type(uint248).max) {
+                    revert SafeCastOverflowedUintDowncast(248, value);
+                }
+                return uint248(value);
+            }
+
+            function toUint256(int256 value) internal pure returns (uint256) {
+                if (value < 0) {
+                    revert SafeCastOverflowedIntToUint(value);
+                }
+                return uint256(value);
+            }
+
+            function toInt256(uint256 value) internal pure returns (int256) {
+                if (value > uint256(type(int256).max)) {
+                    revert SafeCastOverflowedUintToInt(value);
+                }
+                return int256(value);
+            }
+
+            function toInt248(int256 value) internal pure returns (int248 downcasted) {
+                downcasted = int248(value);
+                if (downcasted != value) {
+                    revert SafeCastOverflowedIntDowncast(248, value);
+                }
+            }
+        }
+    """
+    assert _detect_truncations(safe_uint, "solidity") == []
+
+
+def test_solidity_non_diverging_or_overflowing_cast_guards_still_flagged() -> None:
+    # 1. Custom-error-looking `if` that only emits an event (does not revert) must still flag.
+    non_diverging = """
+        pragma solidity ^0.8.20;
+        contract C {
+            event Overflow(uint256 value);
+            function bad(uint256 value) internal returns (uint128) {
+                if (value > type(uint128).max) {
+                    emit Overflow(value);
+                }
+                return uint128(value);
+            }
+        }
+    """
+    assert _detect_truncations(non_diverging, "solidity")
+
+    # 2. Wrapping cast of negative type(int256).min to uint256 is rejected (fail-closed).
+    bad_cast_bound = """
+        pragma solidity ^0.8.20;
+        contract C {
+            error Bad();
+            function bad(uint256 value) internal pure returns (int256) {
+                if (value > uint256(type(int256).min)) {
+                    revert Bad();
+                }
+                return int256(value);
+            }
+        }
+    """
+    assert _detect_truncations(bad_cast_bound, "solidity")
+
+    # 3. Post-cast roundtrip check with conditional revert does not guarantee divergence.
+    conditional_revert = """
+        pragma solidity ^0.8.20;
+        contract C {
+            error Bad();
+            function bad(int256 value, bool strict) internal pure returns (int248 downcasted) {
+                downcasted = int248(value);
+                if (downcasted != value) {
+                    if (strict) {
+                        revert Bad();
+                    }
+                }
+            }
+        }
+    """
+    assert _detect_truncations(conditional_revert, "solidity")
+
+    # 4. Non-Solidity method call `tx.revert()` must not be treated as a diverging guard.
+    rust_method_revert = """
+        fn f(x: i64, tx: &mut Tx) -> u64 {
+            if x < 0 {
+                tx.revert();
+            }
+            x as u64
+        }
+    """
+    assert _detect_truncations(rust_method_revert, "rust")

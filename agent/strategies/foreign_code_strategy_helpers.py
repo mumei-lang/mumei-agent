@@ -13717,7 +13717,11 @@ def _cast_out_of_range_counterexample(
     return {operand: hi + 1}
 
 
-_COMPARISON_TERM = r"type\(\s*u?int\d*\s*\)\.(?:max|min)|[A-Za-z_][\w.]*|\d[\d_]*"
+_COMPARISON_TERM = (
+    r"u?int\d*\(\s*type\(\s*u?int\d*\s*\)\.(?:max|min)\s*\)"
+    r"|type\(\s*u?int\d*\s*\)\.(?:max|min)"
+    r"|[A-Za-z_][\w.]*|\d[\d_]*"
+)
 _FLIPPED_COMPARISON = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "=="}
 _NEGATED_COMPARISON = {"<": ">=", "<=": ">", ">": "<=", ">=": "<"}
 
@@ -13736,6 +13740,24 @@ def _comparison_term_range(
         return value, value
     if term in known_constants:
         return known_constants[term], known_constants[term]
+    cast_bound = re.fullmatch(
+        r"(u?int\d*)\(\s*type\(\s*(u?int\d*)\s*\)\.(max|min)\s*\)", term
+    )
+    if cast_bound:
+        outer_bs = _integer_type_bits(label, cast_bound.group(1))
+        inner_bs = _integer_type_bits(label, cast_bound.group(2))
+        if outer_bs is None or inner_bs is None:
+            return None
+        obits, osigned = outer_bs
+        ibits, isigned = inner_bs
+        omin = -(2 ** (obits - 1)) if osigned else 0
+        omax = 2 ** (obits - 1) - 1 if osigned else 2**obits - 1
+        imin = -(2 ** (ibits - 1)) if isigned else 0
+        imax = 2 ** (ibits - 1) - 1 if isigned else 2**ibits - 1
+        value = imax if cast_bound.group(3) == "max" else imin
+        if not (omin <= value <= omax):
+            return None
+        return value, value
     bound = re.fullmatch(r"type\(\s*(u?int\d*)\s*\)\.(max|min)", term)
     raw: str | None = None
     if bound:
@@ -13935,6 +13957,14 @@ def _narrowing_cast_issues(
             member_types=member_types,
         ):
             continue
+        if (
+            label == "Solidity"
+            and ssigned == tsigned
+            and _solidity_post_cast_roundtrip_guarded(
+                expression, operand, target, cast_pos
+            )
+        ):
+            continue
         seen.add((operand, target))
         contracts: list[str] = []
         if ssigned:
@@ -13966,7 +13996,59 @@ def _narrowing_cast_issues(
 
 _GUARD_DIVERGENCE_RE = re.compile(
     r"\b(?:return|panic|break|continue|throw|raise)\b"
+    r"|(?<!\.)\brevert\b(?=\s*(?:\(|[A-Za-z_]\w*\s*\(|;))"
 )
+
+
+def _solidity_post_cast_roundtrip_guarded(
+    expression: str,
+    operand: str,
+    target: str,
+    cast_pos: int,
+) -> bool:
+    """Whether a same-signedness Solidity narrowing cast is immediately
+    validated by a diverging roundtrip inequality check, e.g.::
+
+        downcasted = int248(value);
+        if (downcasted != value) {
+            revert SafeCastOverflowedIntDowncast(248, value);
+        }
+    """
+    prefix = expression[:cast_pos]
+    assign_match = re.search(
+        r"(?:^|[;{}])\s*(?:u?int\d*\s+)?(?P<dst>[A-Za-z_]\w*)\s*=\s*$",
+        prefix,
+    )
+    if assign_match is None:
+        return False
+    dst = assign_match.group("dst")
+    if dst == operand:
+        return False
+    after_cast = re.match(
+        rf"{re.escape(target)}\s*\(\s*{re.escape(operand)}\s*\)\s*;",
+        expression[cast_pos:],
+    )
+    if after_cast is None:
+        return False
+    tail = expression[cast_pos + after_cast.end() :]
+    check_match = re.match(
+        rf"\s*if\s*\(\s*(?:{re.escape(dst)}\s*!=\s*{re.escape(operand)}"
+        rf"|{re.escape(operand)}\s*!=\s*{re.escape(dst)})\s*\)\s*",
+        tail,
+    )
+    if check_match is None:
+        return False
+    branch = tail[check_match.end() :]
+    if branch.startswith("{"):
+        block = _balanced_brace_body(branch, 0)
+        return _block_diverges(block)
+    semi = branch.find(";")
+    if semi == -1:
+        return False
+    stmt = branch[:semi]
+    return bool(_GUARD_DIVERGENCE_RE.search(stmt)) and not re.search(
+        r"\b(?:if|else|while|for)\b", stmt
+    )
 _GUARD_ASSERT_RE = re.compile(
     r"(?:require|assert|debug_assert)(?:!)?\s*\(?\s*$"
 )
