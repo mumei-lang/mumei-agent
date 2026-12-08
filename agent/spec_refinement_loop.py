@@ -31,7 +31,7 @@ from agent.spec_strength import _strip_mm_comments, compare_atom_specs
 SCHEMA = "mumei.spec-refinement-loop/v0"
 
 _ATOM_HEADER_RE = re.compile(
-    r"\batom\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*([^\n{;]+?))?(?=\s*(?:effects:|where:|requires:|ensures:|body:|\{|$))",
+    r"\batom\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*([^\n{;]+?))?(?=\s*(?:(?:effects|where|requires|ensures|body)\s*:|\{|$))",
     re.DOTALL,
 )
 

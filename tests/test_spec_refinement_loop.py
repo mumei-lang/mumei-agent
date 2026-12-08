@@ -263,10 +263,10 @@ body: { amount / n }
 
     after_reformatted = """
 atom split_eff(amount:i64, n:i64) -> i64
-  effects: [IO];
-  requires: amount >= 0 && n > 0;
-  ensures: result >= 0;
-body: { amount / n }
+  effects : [IO];
+  requires : amount >= 0 && n > 0;
+  ensures : result >= 0;
+body : { amount / n }
 """
     allowed = run_spec_refinement_step(
         before_source=before_eff,
