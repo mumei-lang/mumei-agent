@@ -279,14 +279,26 @@ def _sanitize_external_reference(ref: str | None) -> str | None:
     stripped = ref.strip()
     if not stripped:
         return None
+    # Reject internal whitespace or control characters before urlsplit can silently strip them.
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in stripped):
+        return None
     from urllib.parse import urlsplit, urlunsplit
 
-    parsed = urlsplit(stripped)
-    if parsed.scheme.lower() in ("http", "https") and parsed.hostname:
+    try:
+        parsed = urlsplit(stripped)
+        port = parsed.port
+    except ValueError:
+        return None
+    if not parsed.scheme:
+        return None
+    if parsed.hostname:
         host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
-        netloc = f"{host}:{parsed.port}" if parsed.port is not None else host
+        netloc = f"{host}:{port}" if port is not None else host
         return urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
-    return stripped
+    # Non-host URIs (e.g. urn:...): drop query/fragment and reject embedded credentials.
+    if "@" in parsed.netloc or parsed.netloc:
+        return None
+    return urlunsplit((parsed.scheme, "", parsed.path, "", ""))
 
 
 def main(args) -> None:

@@ -582,3 +582,69 @@ def test_cli_refine_spec_sanitizes_url_blocks_path_collisions_and_invalid_record
     )
     assert proc_missing_atom.returncode == 1
     assert not invalid_rec.exists()
+
+    # 5. Non-HTTP URI credentials are stripped; newline/malformed-port URLs fail closed without crashing.
+    proc_non_http = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "agent",
+            "refine-spec",
+            "--before",
+            str(before_file),
+            "--after",
+            str(after_file),
+            "--failure-classification",
+            "missing_assumption",
+            "--rationale",
+            "Non-HTTP ref",
+            "--human-decision",
+            "approved",
+            "--human-reviewer",
+            "AkiraTamai",
+            "--external-reference",
+            f"ssh://user:{sentinel}@git.example.com/repo/pull/1?k={sentinel}#f",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_non_http.returncode == 0, proc_non_http.stderr
+    assert sentinel not in proc_non_http.stdout
+    non_http_data = json.loads(proc_non_http.stdout)
+    assert non_http_data["decision_record"]["external_reference"] == "ssh://git.example.com/repo/pull/1"
+
+    for bad_ref in (
+        "https://github.com/mumei-lang/mumei/issues/1713\nfoo",
+        "https://github.com:99999/mumei-lang/mumei/issues/1713",
+        "https://[bad-ipv6/issues/1713",
+    ):
+        proc_bad_ref = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "agent",
+                "refine-spec",
+                "--before",
+                str(before_file),
+                "--after",
+                str(after_file),
+                "--failure-classification",
+                "missing_assumption",
+                "--rationale",
+                "Bad ref",
+                "--human-decision",
+                "approved",
+                "--human-reviewer",
+                "AkiraTamai",
+                "--external-reference",
+                bad_ref,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc_bad_ref.returncode == 0, proc_bad_ref.stderr
+        bad_ref_data = json.loads(proc_bad_ref.stdout)
+        assert bad_ref_data["decision_record"]["approval_mode"] == "blocked_needs_human"
+        assert bad_ref_data["promotable_to_production_acceptance"] is False
