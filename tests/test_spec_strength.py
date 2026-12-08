@@ -288,7 +288,6 @@ atom guarded(x: i64)
 atom guarded(x: i64)
     requires: x > 0;
     // ensures: result >= 0;
-    /* ensures: result <= 100; */
     body: { x }
 """
     res = compare_atom_specs(before_mm, after_mm)
@@ -320,6 +319,39 @@ def test_partially_unrealizable_contract_is_not_strengthening() -> None:
         before_ensures="result >= 0",
         after_requires="x >= 0",
         after_ensures="x == 0 && result >= 1",
+    )
+    assert res["strength_relation"] == "incomparable"
+    assert res["contract_satisfiable"] is False
+    assert res["checks"]["after_contract_realizable"] is False
+    assert res["auto_provisional_eligible"] is False
+
+
+def test_block_comment_in_mm_source_fails_closed() -> None:
+    before = """
+atom f(x: i64) -> i64
+  requires: x >= 0;
+  ensures: result >= 0;
+body: { x }
+"""
+    after = """
+atom f(x: i64) -> i64
+  requires: x >= 0;
+  ensures: result >= x /* unsupported block comment */;
+body: { x }
+"""
+    res = compare_atom_specs(before, after, atom_name="f")
+    assert res["strength_relation"] == "not_checkable"
+    assert res["auto_provisional_eligible"] is False
+    assert any("block comment" in r for r in res["reasons"])
+
+
+def test_input_only_partially_unrealizable_ensures_is_not_strengthening() -> None:
+    res = compare_spec_strength(
+        atom="no_result_ref",
+        before_requires="x >= 0",
+        before_ensures="x >= 0",
+        after_requires="x >= 0",
+        after_ensures="x > 0",
     )
     assert res["strength_relation"] == "incomparable"
     assert res["contract_satisfiable"] is False

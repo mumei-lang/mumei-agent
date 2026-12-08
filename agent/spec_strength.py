@@ -348,9 +348,10 @@ def _collect_uninterpreted_vars(
     return by_name, errors
 
 
-def _strip_mm_comments(source: str) -> str:
-    """Strip ``//`` line comments and ``/* ... */`` block comments outside string literals."""
+def _strip_mm_comments(source: str) -> tuple[str, list[str]]:
+    """Strip ``//`` line comments outside string literals; reject unsupported ``/* ... */``."""
     out: list[str] = []
+    errors: list[str] = []
     in_string: str | None = None
     escape = False
     i = 0
@@ -377,18 +378,14 @@ def _strip_mm_comments(source: str) -> str:
             while i < n and source[i] != "\n":
                 i += 1
             continue
-        if source[i : i + 2] == "/*":
-            i += 2
-            while i + 1 < n and source[i : i + 2] != "*/":
-                if source[i] == "\n":
-                    out.append("\n")
-                i += 1
-            i = min(n, i + 2)
-            out.append(" ")
-            continue
+        if source[i : i + 2] in ("/*", "*/"):
+            errors.append(
+                "unsupported block comment syntax ('/*' / '*/') in .mm source — fail closed"
+            )
+            return "", errors
         out.append(ch)
         i += 1
-    return "".join(out)
+    return "".join(out), errors
 
 
 def _z3_check_sat(formula: z3.BoolRef, timeout_ms: int) -> bool | None:
@@ -470,12 +467,16 @@ def compare_spec_strength(
     after_contract_sat = _z3_check_sat(z3.And(a_req, a_ens), timeout_ms)
     # Realizability check: every allowed input under `after_requires` must admit
     # at least one `result` satisfying `after_ensures` (not just one input/result pair).
+    # When `result` does not appear in `after_ensures`, `exists result: a_ens` reduces
+    # to `a_ens`, so any input satisfying `a_req && !a_ens` is unrealizable.
     result_var = vars_by_name.get("result")
-    if result_var is not None and after_req_sat is True:
-        unrealizable_input = _z3_check_sat(
-            z3.And(a_req, z3.ForAll([result_var], z3.Not(a_ens))),
-            timeout_ms,
+    if after_req_sat is True:
+        unrealizable_formula = (
+            z3.And(a_req, z3.ForAll([result_var], z3.Not(a_ens)))
+            if result_var is not None
+            else z3.And(a_req, z3.Not(a_ens))
         )
+        unrealizable_input = _z3_check_sat(unrealizable_formula, timeout_ms)
         after_contract_realizable: bool | None = (
             None if unrealizable_input is None else (not unrealizable_input)
         )
@@ -600,8 +601,26 @@ def compare_atom_specs(
     timeout_ms: int = 2000,
 ) -> dict[str, Any]:
     """Extract an atom's ``requires``/``ensures`` from two ``.mm`` sources and compare strength."""
-    before_atoms = {a["name"]: a for a in parse_mm_atoms(_strip_mm_comments(before_source))}
-    after_atoms = {a["name"]: a for a in parse_mm_atoms(_strip_mm_comments(after_source))}
+    cleaned_before, before_comment_errors = _strip_mm_comments(before_source)
+    cleaned_after, after_comment_errors = _strip_mm_comments(after_source)
+    if before_comment_errors or after_comment_errors:
+        return {
+            "schema": SCHEMA,
+            "atom": atom_name or "",
+            "before_spec_sha256": "",
+            "after_spec_sha256": "",
+            "strength_relation": "not_checkable",
+            "is_weakening": False,
+            "vacuity_checked": False,
+            "vacuous": None,
+            "contract_satisfiable": None,
+            "auto_provisional_eligible": False,
+            "reasons": before_comment_errors + after_comment_errors,
+            "checks": {},
+            "interpretation_ceiling": INTERPRETATION_CEILING,
+        }
+    before_atoms = {a["name"]: a for a in parse_mm_atoms(cleaned_before)}
+    after_atoms = {a["name"]: a for a in parse_mm_atoms(cleaned_after)}
 
     if atom_name is None:
         common = sorted(set(before_atoms) & set(after_atoms))
