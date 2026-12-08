@@ -66,6 +66,7 @@ REVIEWED_ALLOWLIST = {
     'vacuity|"vacuity",': 'refinement_classification_vocabulary',
     'vacuity|"vacuity" in lowered': 'refinement_classification_vocabulary',
     'vacuous|or "vacuous" in lowered': 'refinement_classification_vocabulary',
+    'vacuous|"vacuous": None,': 'refinement_classification_vocabulary',
     'vacuous|"vacuous",': 'refinement_classification_vocabulary',
     'vacuous|vacuous = strength_report.get("vacuous") if isinstance(strength_report.get("vacuous"), bool) else None': 'refinement_classification_vocabulary',
     'vacuous|"vacuous": vacuous,': 'refinement_classification_vocabulary',
