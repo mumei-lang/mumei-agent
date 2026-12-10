@@ -44,6 +44,8 @@
               "injected clients, direct OpenAI construction outside AgentConfig.create_client, MCP sampling, successful streaming completions, alternate SDK accessors, and subprocesses are outside this capture path",
               "concurrent independent audit invocations in one Python process are outside this capture path",
               "programmatic capture in long-running processes uses an unbounded in-memory buffer unless the caller manages the recorder lifecycle",
+              "unrelated non-audit factory clients in the same Python process during an active audit window cannot be distinguished from audit calls",
+              "factory clients constructed before the active audit window and reused during it are outside this capture path",
               "source-file, callsite, cache-hit, logical-call, transport-attempt, commit/config-digest, process, and thread attribution are not captured by this minimum slice"
             ]
           ]

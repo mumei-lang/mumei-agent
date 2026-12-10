@@ -721,7 +721,8 @@ def test_audit_sidecar_zero_llm_calls_is_valid_and_audit_json_unchanged(tmp_path
     audit_payload = json.loads(output.read_text())
     assert "llm_provenance" not in audit_payload
     assert "llm_provenance_output" not in audit_payload
-    assert configs and configs[0].llm_provenance_capture is True
+    assert configs and configs[0].llm_provenance_capture is False
+    assert llm_provenance.llm_provenance_capture_active() is False
 
 
 def test_audit_sidecar_captures_create_client_llm_call_end_to_end(tmp_path, monkeypatch):
@@ -815,6 +816,83 @@ def test_active_provenance_run_covers_fresh_capture_disabled_agent_config(monkey
     assert len(_events()) == 1
 
 
+
+
+
+
+
+
+def test_preexisting_capture_disabled_client_is_not_retroactively_wrapped(monkeypatch):
+    import httpx2 as httpx
+
+    def handler(request):
+        return httpx.Response(200, json=_completion_body(), headers={"x-request-id": "req-preexisting"})
+
+    client = _client_with_transport(monkeypatch, handler, capture=False)
+    llm_provenance.start_llm_provenance_run()
+    try:
+        client.chat.completions.create(model="m", messages=[])
+        assert _events() == []
+    finally:
+        llm_provenance.stop_llm_provenance_capture()
+
+
+def test_automatic_capture_client_does_not_record_after_window_or_into_new_run(monkeypatch):
+    import httpx2 as httpx
+
+    def handler(request):
+        return httpx.Response(200, json=_completion_body(), headers={"x-request-id": "req-sticky"})
+
+    llm_provenance.start_llm_provenance_run()
+    client = _client_with_transport(monkeypatch, handler, capture=False)
+    llm_provenance.stop_llm_provenance_capture()
+    client.chat.completions.create(model="m", messages=[])
+    assert _events() == []
+
+    llm_provenance.start_llm_provenance_run()
+    try:
+        client.chat.completions.create(model="m", messages=[])
+        assert _events() == []
+    finally:
+        llm_provenance.stop_llm_provenance_capture()
+
+
+def test_explicit_opt_in_client_still_records_after_audit_window(monkeypatch):
+    import httpx2 as httpx
+
+    def handler(request):
+        return httpx.Response(200, json=_completion_body(), headers={"x-request-id": "req-explicit"})
+
+    llm_provenance.start_llm_provenance_run()
+    client = _client_with_transport(monkeypatch, handler, capture=True)
+    llm_provenance.stop_llm_provenance_capture()
+    client.chat.completions.create(model="m", messages=[])
+    assert len(_events()) == 1
+
+
+def test_audit_constructor_failure_still_stops_automatic_capture(tmp_path, monkeypatch):
+    import agent.audit as audit_module
+
+    source = tmp_path / "empty.py"
+    source.write_text("def noop():\n    return None\n", encoding="utf-8")
+    sidecar = tmp_path / "llm-provenance.jsonl"
+    output = tmp_path / "audit.json"
+    monkeypatch.setenv("CONTROLS_GATE", "invalid-mode-for-probe")
+    args = audit_module.build_parser().parse_args(
+        [
+            "--code-file",
+            str(source),
+            "--format",
+            "json",
+            "--output",
+            str(output),
+            "--llm-provenance-output",
+            str(sidecar),
+        ]
+    )
+    with pytest.raises(ValueError, match="invalid CONTROLS_GATE"):
+        audit_module.main(args)
+    assert llm_provenance.llm_provenance_capture_active() is False
 
 
 def test_self_healing_lazy_client_fresh_config_is_captured_during_active_run(monkeypatch):

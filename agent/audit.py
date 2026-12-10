@@ -2326,12 +2326,11 @@ def main(args: argparse.Namespace | None = None) -> AuditResult | AuditDirectory
         from agent.llm_provenance import start_llm_provenance_run
 
         start_llm_provenance_run()
-    config = AgentConfig(
-        mumei_lean_repo=getattr(args, "mumei_lean_repo", None),
-        llm_provenance_capture=bool(llm_provenance_output),
-    )
-    pipeline = AuditPipeline(config=config, heal_output_dir=args.heal_output_dir)
     try:
+        config = AgentConfig(
+            mumei_lean_repo=getattr(args, "mumei_lean_repo", None),
+        )
+        pipeline = AuditPipeline(config=config, heal_output_dir=args.heal_output_dir)
         result = pipeline.audit_file(
             args.code_file,
             args.language,

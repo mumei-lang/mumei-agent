@@ -85,14 +85,31 @@ def _default_request_param(client: OpenAI, name: str, value: object) -> None:
     completions.create = create_with_default
 
 
-def _capture_llm_provenance(client: OpenAI) -> None:
+def _capture_llm_provenance(
+    client: OpenAI,
+    *,
+    automatic_recorder: object | None = None,
+) -> None:
     """Capture final response/error provenance for every chat completion.
 
     This wrapper reads only the request ``model`` kwarg and provider metadata
     on the returned object or exception. It never inspects messages, response
     content, headers as a whole, authorization material, or error bodies.
     """
-    from agent.llm_provenance import record_openai_error, record_openai_response
+    from agent.llm_provenance import (
+        default_recorder,
+        llm_provenance_capture_active,
+        record_openai_error,
+        record_openai_response,
+    )
+
+    def should_record() -> bool:
+        if automatic_recorder is None:
+            return True
+        return (
+            llm_provenance_capture_active()
+            and default_recorder() is automatic_recorder
+        )
 
     completions = client.chat.completions
     create = completions.create
@@ -103,12 +120,13 @@ def _capture_llm_provenance(client: OpenAI) -> None:
         try:
             response = create(*args, **kwargs)
         except Exception as exc:
-            record_openai_error(exc, model=model)
+            if should_record():
+                record_openai_error(exc, model=model)
             raise
         # Streaming responses are chunked objects rather than one final chat
         # completion response. This minimum slice does not manufacture null-ID
         # success rows for them; current agent call sites are non-streaming.
-        if kwargs.get("stream") is not True:
+        if kwargs.get("stream") is not True and should_record():
             record_openai_response(response, model=model)
         return response
 
@@ -354,8 +372,10 @@ class AgentConfig:
         client = OpenAI(**kwargs)
         if self.llm_temperature is not None:
             _default_request_param(client, "temperature", self.llm_temperature)
-        from agent.llm_provenance import llm_provenance_capture_active
+        from agent.llm_provenance import default_recorder, llm_provenance_capture_active
 
-        if self.llm_provenance_capture or llm_provenance_capture_active():
+        if self.llm_provenance_capture:
             _capture_llm_provenance(client)
+        elif llm_provenance_capture_active():
+            _capture_llm_provenance(client, automatic_recorder=default_recorder())
         return client

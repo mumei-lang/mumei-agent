@@ -14,9 +14,11 @@ The minimum capture slice records only chat completions created through
 `AgentConfig.create_client` in the audit process. The CLI activates this
 process-wide factory capture while the audit pipeline runs, so audit-internal
 components that construct a fresh capture-disabled `AgentConfig` (including
-the in-process self-healing lazy client) use the same provenance run. Outside
-that active audit window, factory capture remains opt-in through
-`AgentConfig(llm_provenance_capture=True)`.
+the in-process self-healing lazy client) use the same provenance run. Automatic
+capture is bound to that run: such a client does not record after the window
+stops or into a later provenance run. Outside that active audit window, factory
+capture remains opt-in through `AgentConfig(llm_provenance_capture=True)`.
+Explicit opt-in clients intentionally retain their capture behavior.
 
 The slice captures the final parsed SDK result or final SDK exception. OpenAI
 SDK-internal retries are collapsed into that final event; intermediate retry
@@ -36,6 +38,11 @@ Out of scope for this slice:
 - concurrent independent audit invocations in one Python process, because this
   slice has no logical-run context propagation (the CLI starts a fresh
   process-wide run for each sequential invocation);
+- unrelated non-audit factory clients in the same Python process during an
+  active audit window, because this slice cannot distinguish them from audit
+  calls without logical-callsite propagation;
+- factory clients constructed before the active audit window and reused during
+  it, because automatic capture is attached at client-construction time;
 - unmanaged programmatic capture in long-running processes, because the
   minimum recorder is an unbounded in-memory buffer until exported/reset;
 - logical callsite, source-file, artifact-digest, logical-call, cache-hit,
@@ -118,7 +125,8 @@ checks UTF-8 decoding, row JSON shape, exact key sets, schema/type values,
 run identity consistency, contiguous sequence values, event count consistency,
 provider/operation/status vocabulary, bounded identifier shape, HTTP status
 shape, timestamp shape/calendar validity, success/error metadata consistency,
-and attribution key/value shape.
+attribution key/value shape, and exact canonical v1 `limitations`
+set/order/count.
 
 ## Relationship to audit JSON
 
