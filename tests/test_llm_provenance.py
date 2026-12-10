@@ -837,6 +837,26 @@ def test_preexisting_capture_disabled_client_is_not_retroactively_wrapped(monkey
         llm_provenance.stop_llm_provenance_capture()
 
 
+
+
+def test_preexisting_explicit_opt_in_client_records_into_active_run(monkeypatch):
+    import httpx2 as httpx
+
+    def handler(request):
+        return httpx.Response(200, json=_completion_body("chatcmpl-preexisting-explicit"), headers={"x-request-id": "req-preexisting-explicit"})
+
+    client = _client_with_transport(monkeypatch, handler, capture=True)
+    llm_provenance.start_llm_provenance_run()
+    try:
+        client.chat.completions.create(model="m", messages=[])
+    finally:
+        llm_provenance.stop_llm_provenance_capture()
+    events = _events()
+    assert len(events) == 1
+    assert events[0]["response_id"] == "chatcmpl-preexisting-explicit"
+    assert events[0]["request_id"] == "req-preexisting-explicit"
+
+
 def test_automatic_capture_client_does_not_record_after_window_or_into_new_run(monkeypatch):
     import httpx2 as httpx
 
