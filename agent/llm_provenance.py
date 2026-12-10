@@ -25,6 +25,13 @@ from typing import Any
 SCHEMA = "mumei-agent.llm-provenance/v1"
 PROVIDER_OPENAI_COMPATIBLE = "openai-compatible"
 OPERATION_CHAT_COMPLETIONS_CREATE = "chat.completions.create"
+CAPTURE_LIMITATIONS = (
+    "sdk-internal retry attempts are collapsed into the final success or error event",
+    "injected clients, direct OpenAI construction outside AgentConfig.create_client, MCP sampling, successful streaming completions, alternate SDK accessors, and subprocesses are outside this capture path",
+    "concurrent independent audit invocations in one Python process are outside this capture path",
+    "programmatic capture in long-running processes uses an unbounded in-memory buffer unless the caller manages the recorder lifecycle",
+    "source-file, callsite, cache-hit, logical-call, transport-attempt, commit/config-digest, process, and thread attribution are not captured by this minimum slice",
+)
 _MAX_TEXT_CHARS = 256
 _SAFE_TEXT_RE = re.compile(r"^[!-~]+$")
 _TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
@@ -180,12 +187,7 @@ class LLMProvenanceRecorder:
             "timestamp_utc": self.started_at_utc,
             "capture_scope": "openai_compatible_chat_completions_final_response",
             "capture_coverage": "agent_config_create_client_only",
-            "limitations": [
-                "sdk-internal retry attempts are collapsed into the final success or error event",
-                "injected clients, direct OpenAI construction outside AgentConfig.create_client, MCP sampling, streaming completions, alternate SDK accessors, and subprocesses are outside this capture path",
-                "concurrent independent audit invocations in one Python process are outside this capture path",
-                "source-file, callsite, cache-hit, logical-call, transport-attempt, commit/config-digest, process, and thread attribution are not captured by this minimum slice",
-            ],
+            "limitations": list(CAPTURE_LIMITATIONS),
         }
         end = {
             "schema": SCHEMA,
@@ -230,6 +232,7 @@ class LLMProvenanceRecorder:
 
 _RECORDER_LOCK = threading.Lock()
 _RECORDER = LLMProvenanceRecorder()
+_CAPTURE_ACTIVE = False
 
 
 def default_recorder() -> LLMProvenanceRecorder:
@@ -238,21 +241,37 @@ def default_recorder() -> LLMProvenanceRecorder:
 
 
 def start_llm_provenance_run() -> None:
-    """Start a fresh process-wide provenance run.
+    """Start a fresh process-wide provenance run and activate factory capture.
 
     The minimum slice has no logical-call context propagation, so concurrent
     independent audit invocations in one Python process are outside its
     coverage boundary. Sequential CLI/API invocations use this reset to avoid
     cumulative cross-run attribution.
     """
-    global _RECORDER
+    global _RECORDER, _CAPTURE_ACTIVE
     with _RECORDER_LOCK:
         _RECORDER = LLMProvenanceRecorder()
+        _CAPTURE_ACTIVE = True
+
+
+def stop_llm_provenance_capture() -> None:
+    """Stop automatic factory capture without discarding recorded events."""
+    global _CAPTURE_ACTIVE
+    with _RECORDER_LOCK:
+        _CAPTURE_ACTIVE = False
+
+
+def llm_provenance_capture_active() -> bool:
+    with _RECORDER_LOCK:
+        return _CAPTURE_ACTIVE
 
 
 def reset_llm_provenance_for_tests() -> None:
     """Reset process-wide provenance state (test isolation helper)."""
-    start_llm_provenance_run()
+    global _RECORDER, _CAPTURE_ACTIVE
+    with _RECORDER_LOCK:
+        _RECORDER = LLMProvenanceRecorder()
+        _CAPTURE_ACTIVE = False
 
 
 def record_openai_response(response: object, *, model: object = None) -> None:
@@ -346,8 +365,8 @@ def validate_jsonl_bytes(data: bytes) -> list[str]:
     if start.get("capture_coverage") != "agent_config_create_client_only":
         problems.append("run_start capture_coverage outside the pinned v1 vocabulary")
     limitations = start.get("limitations")
-    if not isinstance(limitations, list) or not all(isinstance(item, str) for item in limitations):
-        problems.append("run_start limitations must be a list of strings")
+    if limitations != list(CAPTURE_LIMITATIONS):
+        problems.append("run_start limitations differ from the pinned v1 limitation set")
     if not _is_plain_int(end.get("event_count")) or end.get("event_count") != len(events):
         problems.append("run_end event_count does not equal the number of event rows")
     for index, event in enumerate(events, 1):

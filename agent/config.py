@@ -354,6 +354,8 @@ class AgentConfig:
         client = OpenAI(**kwargs)
         if self.llm_temperature is not None:
             _default_request_param(client, "temperature", self.llm_temperature)
-        if self.llm_provenance_capture:
+        from agent.llm_provenance import llm_provenance_capture_active
+
+        if self.llm_provenance_capture or llm_provenance_capture_active():
             _capture_llm_provenance(client)
         return client

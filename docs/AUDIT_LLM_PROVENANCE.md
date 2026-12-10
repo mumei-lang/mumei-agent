@@ -11,10 +11,16 @@ not proof that any audit finding is true or false.
 ## Capture boundary
 
 The minimum capture slice records only chat completions created through
-`AgentConfig.create_client` in the audit process. It captures the final parsed
-SDK result or final SDK exception. OpenAI SDK-internal retries are collapsed
-into that final event; intermediate retry response IDs are not captured by
-this slice.
+`AgentConfig.create_client` in the audit process. The CLI activates this
+process-wide factory capture while the audit pipeline runs, so audit-internal
+components that construct a fresh capture-disabled `AgentConfig` (including
+the in-process self-healing lazy client) use the same provenance run. Outside
+that active audit window, factory capture remains opt-in through
+`AgentConfig(llm_provenance_capture=True)`.
+
+The slice captures the final parsed SDK result or final SDK exception. OpenAI
+SDK-internal retries are collapsed into that final event; intermediate retry
+response IDs are not captured by this slice.
 
 Out of scope for this slice:
 
@@ -22,13 +28,16 @@ Out of scope for this slice:
 - `OpenAI(...)` clients constructed outside `AgentConfig.create_client`;
 - MCP sampling, which has no OpenAI-compatible response object;
 - subprocesses, including separately spawned audit/summary workers;
-- streaming chat completions, whose chunked objects are not one final response
-  object (current agent call sites are non-streaming);
+- successful streaming chat completions, whose chunked objects are not one final
+  response object (current agent call sites are non-streaming); a streaming
+  call that raises before a successful return may still produce an error event;
 - alternate SDK accessors such as `with_raw_response` / `with_streaming_response`
   (current agent call sites use `chat.completions.create`);
 - concurrent independent audit invocations in one Python process, because this
   slice has no logical-run context propagation (the CLI starts a fresh
   process-wide run for each sequential invocation);
+- unmanaged programmatic capture in long-running processes, because the
+  minimum recorder is an unbounded in-memory buffer until exported/reset;
 - logical callsite, source-file, artifact-digest, logical-call, cache-hit,
   transport-attempt, mumei-agent commit/config-digest, process, and thread
   attribution.
@@ -45,7 +54,10 @@ content, provider error bodies, wholesale headers, cookies, API keys,
 authorization material, or environment dumps. Identifier strings are accepted
 only as bounded printable ASCII; malformed or overlong values become `null`.
 Export writes through a temporary file with restrictive owner-only permissions
-and atomically replaces the requested path.
+and atomically replaces the requested path. If the path already exists, it is
+replaced atomically; this follows the other audit output flags rather than
+providing immutable-output or `--force` semantics. Consumers that need immutable
+evidence should write to a fresh path and digest-pin the resulting bytes.
 
 ## JSONL shape
 

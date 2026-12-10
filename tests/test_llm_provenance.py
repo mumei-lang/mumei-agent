@@ -62,6 +62,29 @@ def _events():
     return llm_provenance.default_recorder().events()
 
 
+
+
+def test_agent_config_positional_construction_compatibility_regression():
+    import inspect
+
+    config = AgentConfig("key", "base", "model", "mumei-bin", 1, 2, 3, 0.0)
+    assert config.api_key == "key"
+    assert config.base_url == "base"
+    assert config.model == "model"
+    assert config.mumei_bin == "mumei-bin"
+    assert config.max_retries == 1
+    assert config.max_context_tokens == 2
+    assert config.llm_max_tokens == 3
+    assert config.llm_temperature == 0.0
+    assert config.llm_provenance_capture is False
+    init_parameters = [
+        name
+        for name, parameter in inspect.signature(AgentConfig).parameters.items()
+        if parameter.kind in {parameter.POSITIONAL_OR_KEYWORD, parameter.KEYWORD_ONLY}
+    ]
+    assert init_parameters[-1] == "llm_provenance_capture"
+
+
 def test_capture_disabled_by_default(monkeypatch):
     import httpx2 as httpx
 
@@ -243,6 +266,17 @@ def test_exported_sidecar_has_owner_only_permissions(tmp_path):
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
 
 
+
+
+def test_export_atomically_replaces_existing_sidecar_path(tmp_path):
+    target = tmp_path / "provenance.jsonl"
+    target.write_text("old artifact\n", encoding="utf-8")
+    llm_provenance.default_recorder().export_jsonl(target)
+    data = target.read_bytes()
+    assert b"old artifact" not in data
+    assert llm_provenance.validate_jsonl_bytes(data) == []
+
+
 def test_jsonl_export_contains_no_prompt_response_or_credential_material(tmp_path):
     recorder = llm_provenance.default_recorder()
     recorder.record_openai_response(SimpleNamespace(id="chatcmpl-public", _request_id="req-public"), model="m")
@@ -338,6 +372,47 @@ def test_streaming_calls_do_not_create_null_id_success_rows():
     assert _events() == []
     fake_client.chat.completions.create(model="m", messages=[], stream=False)
     assert len(_events()) == 1
+
+
+
+
+def test_positive_control_wire_content_headers_and_completion_never_enter_sidecar(tmp_path, monkeypatch):
+    import httpx2 as httpx
+
+    body = _completion_body("chatcmpl-redaction")
+    body["choices"][0]["message"]["content"] = "assistant completion sentinel"
+
+    def handler(request):
+        assert request.headers.get("authorization") == "Bearer sk-test-not-real"
+        assert request.headers.get("cookie") == "session=cookie-sentinel"
+        return httpx.Response(
+            200,
+            json=body,
+            headers={
+                "x-request-id": "req-redaction",
+                "x-provider-debug": "provider header sentinel",
+            },
+        )
+
+    client = _client_with_transport(monkeypatch, handler)
+    client.chat.completions.create(
+        model="m",
+        messages=[{"role": "user", "content": "user prompt sentinel"}],
+        extra_headers={"cookie": "session=cookie-sentinel"},
+    )
+    target = tmp_path / "provenance.jsonl"
+    llm_provenance.default_recorder().export_jsonl(target)
+    data = target.read_bytes()
+    assert b"req-redaction" in data
+    for sentinel in (
+        b"sk-test-not-real",
+        b"authorization",
+        b"cookie-sentinel",
+        b"provider header sentinel",
+        b"user prompt sentinel",
+        b"assistant completion sentinel",
+    ):
+        assert sentinel.lower() not in data.lower()
 
 
 def test_parallel_recording_has_unique_lossless_sequences():
@@ -480,6 +555,34 @@ def test_validator_rejects_nonfinite_json_constants():
     assert any("malformed JSON" in problem for problem in llm_provenance.validate_jsonl_bytes(data))
 
 
+
+
+
+
+def test_schema_limitations_exactly_match_python_canonical_v1_set():
+    schema = json.loads((Path(__file__).resolve().parents[1] / "schema" / "llm-provenance-row.schema.json").read_text(encoding="utf-8"))
+    limitation_schema = schema["oneOf"][0]["properties"]["limitations"]
+    assert limitation_schema == {"enum": [list(llm_provenance.CAPTURE_LIMITATIONS)]}
+
+
+def test_validator_rejects_limitations_tampering_and_freeform_payload():
+    recorder = llm_provenance.default_recorder()
+    rows = [json.loads(line) for line in recorder.jsonl_lines()]
+    rows[0]["limitations"] = ["secret prompt payload can live here", "x" * 10000]
+    data = ("\n".join(json.dumps(row) for row in rows) + "\n").encode()
+    assert any("limitations" in problem for problem in llm_provenance.validate_jsonl_bytes(data))
+
+
+def test_json_schema_rejects_limitations_tampering():
+    jsonschema = pytest.importorskip("jsonschema")
+    schema = json.loads((Path(__file__).resolve().parents[1] / "schema" / "llm-provenance-row.schema.json").read_text(encoding="utf-8"))
+    row = json.loads(llm_provenance.default_recorder().jsonl_lines()[0])
+    jsonschema.validate(row, schema)
+    row["limitations"] = ["arbitrary payload"]
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(row, schema)
+
+
 def test_json_schema_accepts_every_generated_row_and_rejects_tampering():
     jsonschema = pytest.importorskip("jsonschema")
     schema_path = Path(__file__).resolve().parents[1] / "schema" / "llm-provenance-row.schema.json"
@@ -501,6 +604,69 @@ def test_json_schema_file_is_closed_world_for_all_row_types():
     for row_schema in schema["oneOf"]:
         assert row_schema["additionalProperties"] is False
         assert set(row_schema["required"]) == set(row_schema["properties"])
+
+
+
+
+def _conflict_args(source: Path, **overrides):
+    values = {
+        "output": None,
+        "code_file": str(source),
+        "sarif_output": None,
+        "baseline": None,
+        "write_baseline": None,
+        "migration_readiness_output": None,
+        "migration_execution_output": None,
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "output",
+        "sarif_output",
+        "baseline",
+        "write_baseline",
+        "migration_readiness_output",
+        "migration_execution_output",
+    ],
+)
+def test_provenance_output_conflict_matrix_covers_all_audit_outputs(tmp_path, field):
+    import agent.audit as audit_module
+
+    source = tmp_path / "source.py"
+    source.write_text("def noop():\n    return None\n", encoding="utf-8")
+    target = tmp_path / "artifact.json"
+    target.write_text("existing\n", encoding="utf-8")
+    args = _conflict_args(source, **{field: str(target)})
+    assert audit_module._llm_provenance_output_conflicts(str(target), args, ()) is True
+
+
+def test_provenance_output_conflict_matrix_covers_code_file_and_declared_inputs(tmp_path):
+    import agent.audit as audit_module
+
+    source = tmp_path / "source.py"
+    source.write_text("def noop():\n    return None\n", encoding="utf-8")
+    declared = tmp_path / "schedule.json"
+    declared.write_text("{}\n", encoding="utf-8")
+    args = _conflict_args(source)
+    assert audit_module._llm_provenance_output_conflicts(str(source), args, ()) is True
+    assert audit_module._llm_provenance_output_conflicts(str(declared), args, (str(declared),)) is True
+    distinct = tmp_path / "provenance.jsonl"
+    assert audit_module._llm_provenance_output_conflicts(str(distinct), args, (str(declared),)) is False
+
+
+def test_provenance_output_conflict_detects_source_inside_directory_input(tmp_path):
+    import agent.audit as audit_module
+
+    source_dir = tmp_path / "src"
+    source_dir.mkdir()
+    nested = source_dir / "nested.py"
+    nested.write_text("def noop():\n    return None\n", encoding="utf-8")
+    args = _conflict_args(source_dir)
+    assert audit_module._llm_provenance_output_conflicts(str(nested), args, ()) is True
 
 
 def test_audit_sidecar_zero_llm_calls_is_valid_and_audit_json_unchanged(tmp_path, monkeypatch):
@@ -627,6 +793,124 @@ def test_audit_sidecar_captures_create_client_llm_call_end_to_end(tmp_path, monk
     assert b"sk-test-not-real" not in data
     audit_payload = json.loads(output.read_text())
     assert "llm_provenance" not in audit_payload
+
+
+
+
+def test_active_provenance_run_covers_fresh_capture_disabled_agent_config(monkeypatch):
+    import httpx2 as httpx
+
+    def handler(request):
+        return httpx.Response(200, json=_completion_body(), headers={"x-request-id": "req-active"})
+
+    llm_provenance.start_llm_provenance_run()
+    try:
+        client = _client_with_transport(monkeypatch, handler, capture=False)
+        client.chat.completions.create(model="m", messages=[])
+        assert len(_events()) == 1
+    finally:
+        llm_provenance.stop_llm_provenance_capture()
+    client = _client_with_transport(monkeypatch, handler, capture=False)
+    client.chat.completions.create(model="m", messages=[])
+    assert len(_events()) == 1
+
+
+
+
+def test_self_healing_lazy_client_fresh_config_is_captured_during_active_run(monkeypatch):
+    import httpx2 as httpx
+    from agent.self_healing import _LazyLLMClient
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json=_completion_body("chatcmpl-self-healing"),
+            headers={"x-request-id": "req-self-healing"},
+        )
+
+    httpx_client = httpx.Client(transport=httpx.MockTransport(handler))
+    openai = pytest.importorskip("openai")
+    import agent.config as config_module
+
+    monkeypatch.setattr(config_module, "OpenAI", lambda **kw: openai.OpenAI(http_client=httpx_client, **kw))
+    monkeypatch.setenv("LLM_API_KEY", "sk-test-not-real")
+    monkeypatch.setenv("LLM_BASE_URL", "http://llm.invalid/v1")
+    llm_provenance.start_llm_provenance_run()
+    try:
+        client = _LazyLLMClient(AgentConfig())
+        client.chat.completions.create(model="m", messages=[])
+    finally:
+        llm_provenance.stop_llm_provenance_capture()
+    events = _events()
+    assert len(events) == 1
+    assert events[0]["response_id"] == "chatcmpl-self-healing"
+    assert events[0]["request_id"] == "req-self-healing"
+
+
+def test_audit_capture_window_covers_fresh_agent_config_like_self_healing(tmp_path, monkeypatch):
+    import httpx2 as httpx
+
+    source = tmp_path / "empty.py"
+    source.write_text("def noop():\n    return None\n", encoding="utf-8")
+    sidecar = tmp_path / "llm-provenance.jsonl"
+    output = tmp_path / "audit.json"
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json=_completion_body("chatcmpl-fresh-config"),
+            headers={"x-request-id": "req-fresh-config"},
+        )
+
+    httpx_client = httpx.Client(transport=httpx.MockTransport(handler))
+    openai = pytest.importorskip("openai")
+    import agent.config as config_module
+    import agent.audit as audit_module
+    from agent.audit_models import AuditResult
+    from agent.audit_reporting import _finalize_audit_result
+
+    monkeypatch.setattr(config_module, "OpenAI", lambda **kw: openai.OpenAI(http_client=httpx_client, **kw))
+    monkeypatch.setenv("LLM_API_KEY", "sk-test-not-real")
+    monkeypatch.setenv("LLM_BASE_URL", "http://llm.invalid/v1")
+
+    class FakePipeline:
+        def __init__(self, config=None, **_kwargs):
+            self.config = config
+
+        def audit_file(self, source_file, language=None, **_kwargs):
+            # Model the audit-internal self-healing path: it constructs a fresh
+            # capture-disabled AgentConfig inside the active audit window.
+            fresh_config = AgentConfig()
+            assert fresh_config.llm_provenance_capture is False
+            fresh_config.create_client().chat.completions.create(model="m", messages=[])
+            return _finalize_audit_result(
+                AuditResult(
+                    success=True,
+                    source_file=str(source_file),
+                    language=language or "python",
+                    spec_extracted=True,
+                )
+            )
+
+    monkeypatch.setattr(audit_module, "AuditPipeline", FakePipeline)
+    args = audit_module.build_parser().parse_args(
+        [
+            "--code-file",
+            str(source),
+            "--format",
+            "json",
+            "--output",
+            str(output),
+            "--llm-provenance-output",
+            str(sidecar),
+        ]
+    )
+    audit_module.main(args)
+    rows = [json.loads(line) for line in sidecar.read_text().splitlines()]
+    assert rows[-1]["event_count"] == 1
+    assert rows[1]["response_id"] == "chatcmpl-fresh-config"
+    assert rows[1]["request_id"] == "req-fresh-config"
+    assert llm_provenance.llm_provenance_capture_active() is False
 
 
 def test_audit_sidecar_rejects_conflicting_output_path(tmp_path):

@@ -2036,6 +2036,21 @@ def _output_conflicts_with_audit_inputs(
     return conflicting
 
 
+def _llm_provenance_output_conflicts(
+    output_path: str,
+    args: argparse.Namespace,
+    declared_input_paths: tuple[str, ...],
+) -> bool:
+    return (
+        _output_conflicts_with_audit_inputs(output_path, args, declared_input_paths)
+        or _same_output_path(output_path, getattr(args, "sarif_output", None))
+        or _same_output_path(output_path, getattr(args, "baseline", None))
+        or _same_output_path(output_path, getattr(args, "write_baseline", None))
+        or _same_output_path(output_path, getattr(args, "migration_readiness_output", None))
+        or _same_output_path(output_path, getattr(args, "migration_execution_output", None))
+    )
+
+
 def main(args: argparse.Namespace | None = None) -> AuditResult | AuditDirectoryResult:
     args = args or build_parser().parse_args()
     if getattr(args, "enable_summary_attempts", False) and not getattr(
@@ -2214,13 +2229,8 @@ def main(args: argparse.Namespace | None = None) -> AuditResult | AuditDirectory
     migration_execution_output = getattr(args, "migration_execution_output", None)
     llm_provenance_output = getattr(args, "llm_provenance_output", None)
     if llm_provenance_output:
-        provenance_conflicting = (
-            _output_conflicts_with_audit_inputs(llm_provenance_output, args, declared_input_paths)
-            or _same_output_path(llm_provenance_output, sarif_output)
-            or _same_output_path(llm_provenance_output, baseline_input)
-            or _same_output_path(llm_provenance_output, write_baseline_path)
-            or _same_output_path(llm_provenance_output, migration_readiness_output)
-            or _same_output_path(llm_provenance_output, migration_execution_output)
+        provenance_conflicting = _llm_provenance_output_conflicts(
+            llm_provenance_output, args, declared_input_paths
         )
         if provenance_conflicting:
             print(
@@ -2321,38 +2331,44 @@ def main(args: argparse.Namespace | None = None) -> AuditResult | AuditDirectory
         llm_provenance_capture=bool(llm_provenance_output),
     )
     pipeline = AuditPipeline(config=config, heal_output_dir=args.heal_output_dir)
-    result = pipeline.audit_file(
-        args.code_file,
-        args.language,
-        domain_hint=args.domain_hint,
-        auto_migrate=args.auto_migrate,
-        auto_heal=args.auto_heal or bool(migration_execution_output),
-        **(
-            {"migration_heal_functions": list(getattr(args, "migration_function", []) or [])}
-            if migration_execution_output and getattr(args, "migration_function", None)
-            else {}
-        ),
-        enable_lean_bridge=bool(getattr(args, "enable_lean_bridge", False)),
-        include_tests=bool(getattr(args, "include_tests", False)),
-        enable_body_port=bool(getattr(args, "enable_body_port", False)),
-        enable_native_replay=bool(getattr(args, "enable_native_replay", False)),
-        enable_summaries=bool(getattr(args, "enable_summaries", False)),
-        go_types=getattr(args, "go_types", None),
-        summaries_manifest_map=manifest_map,
-        enable_summary_attempts=bool(
-            getattr(args, "enable_summary_attempts", False)
-        ),
-        summary_attempt_timeout_ms=getattr(
-            args, "summary_attempt_timeout", None
-        ),
-        enable_summary_plan=bool(getattr(args, "enable_summary_plan", False)),
-        summary_plan_stamp=getattr(args, "summary_plan_stamp", 1),
-        summary_plan_tool_version=getattr(
-            args, "summary_plan_tool_version", None
-        ),
-        summary_plan_histories=getattr(args, "summary_plan_histories", None),
-        scheduled_verification=scheduled_verification,
-    )
+    try:
+        result = pipeline.audit_file(
+            args.code_file,
+            args.language,
+            domain_hint=args.domain_hint,
+            auto_migrate=args.auto_migrate,
+            auto_heal=args.auto_heal or bool(migration_execution_output),
+            **(
+                {"migration_heal_functions": list(getattr(args, "migration_function", []) or [])}
+                if migration_execution_output and getattr(args, "migration_function", None)
+                else {}
+            ),
+            enable_lean_bridge=bool(getattr(args, "enable_lean_bridge", False)),
+            include_tests=bool(getattr(args, "include_tests", False)),
+            enable_body_port=bool(getattr(args, "enable_body_port", False)),
+            enable_native_replay=bool(getattr(args, "enable_native_replay", False)),
+            enable_summaries=bool(getattr(args, "enable_summaries", False)),
+            go_types=getattr(args, "go_types", None),
+            summaries_manifest_map=manifest_map,
+            enable_summary_attempts=bool(
+                getattr(args, "enable_summary_attempts", False)
+            ),
+            summary_attempt_timeout_ms=getattr(
+                args, "summary_attempt_timeout", None
+            ),
+            enable_summary_plan=bool(getattr(args, "enable_summary_plan", False)),
+            summary_plan_stamp=getattr(args, "summary_plan_stamp", 1),
+            summary_plan_tool_version=getattr(
+                args, "summary_plan_tool_version", None
+            ),
+            summary_plan_histories=getattr(args, "summary_plan_histories", None),
+            scheduled_verification=scheduled_verification,
+        )
+    finally:
+        if llm_provenance_output:
+            from agent.llm_provenance import stop_llm_provenance_capture
+
+            stop_llm_provenance_capture()
     if baseline_input:
         apply_baseline(result, baseline_fingerprints)
     if write_baseline_path:

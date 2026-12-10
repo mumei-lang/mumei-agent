@@ -17,18 +17,36 @@
         "limitations"
       ],
       "properties": {
-        "schema": {"const": "mumei-agent.llm-provenance/v1"},
-        "record_type": {"const": "run_start"},
-        "run_id": {"type": "string", "pattern": "^[!-~]{1,256}$"},
+        "schema": {
+          "const": "mumei-agent.llm-provenance/v1"
+        },
+        "record_type": {
+          "const": "run_start"
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^[!-~]{1,256}$"
+        },
         "timestamp_utc": {
           "type": "string",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
         },
-        "capture_scope": {"const": "openai_compatible_chat_completions_final_response"},
-        "capture_coverage": {"const": "agent_config_create_client_only"},
+        "capture_scope": {
+          "const": "openai_compatible_chat_completions_final_response"
+        },
+        "capture_coverage": {
+          "const": "agent_config_create_client_only"
+        },
         "limitations": {
-          "type": "array",
-          "items": {"type": "string"}
+          "enum": [
+            [
+              "sdk-internal retry attempts are collapsed into the final success or error event",
+              "injected clients, direct OpenAI construction outside AgentConfig.create_client, MCP sampling, successful streaming completions, alternate SDK accessors, and subprocesses are outside this capture path",
+              "concurrent independent audit invocations in one Python process are outside this capture path",
+              "programmatic capture in long-running processes uses an unbounded in-memory buffer unless the caller manages the recorder lifecycle",
+              "source-file, callsite, cache-hit, logical-call, transport-attempt, commit/config-digest, process, and thread attribution are not captured by this minimum slice"
+            ]
+          ]
         }
       }
     },
@@ -52,45 +70,86 @@
         "attribution"
       ],
       "properties": {
-        "schema": {"const": "mumei-agent.llm-provenance/v1"},
-        "record_type": {"const": "event"},
-        "run_id": {"type": "string", "pattern": "^[!-~]{1,256}$"},
-        "sequence": {"type": "integer", "minimum": 1},
+        "schema": {
+          "const": "mumei-agent.llm-provenance/v1"
+        },
+        "record_type": {
+          "const": "event"
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^[!-~]{1,256}$"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
         "timestamp_utc": {
           "type": "string",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
         },
-        "provider": {"const": "openai-compatible"},
-        "operation": {"const": "chat.completions.create"},
+        "provider": {
+          "const": "openai-compatible"
+        },
+        "operation": {
+          "const": "chat.completions.create"
+        },
         "model": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "pattern": "^[!-~]{1,256}$"
         },
-        "status": {"enum": ["success", "error"]},
+        "status": {
+          "enum": [
+            "success",
+            "error"
+          ]
+        },
         "status_code": {
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 100,
           "maximum": 599
         },
         "error_type": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "pattern": "^[!-~]{1,256}$"
         },
         "response_id": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "pattern": "^[!-~]{1,256}$"
         },
         "request_id": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "pattern": "^[!-~]{1,256}$"
         },
         "attribution": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["source_file", "callsite"],
+          "required": [
+            "source_file",
+            "callsite"
+          ],
           "properties": {
-            "source_file": {"type": "null"},
-            "callsite": {"type": "null"}
+            "source_file": {
+              "type": "null"
+            },
+            "callsite": {
+              "type": "null"
+            }
           }
         }
       }
@@ -106,14 +165,24 @@
         "event_count"
       ],
       "properties": {
-        "schema": {"const": "mumei-agent.llm-provenance/v1"},
-        "record_type": {"const": "run_end"},
-        "run_id": {"type": "string", "pattern": "^[!-~]{1,256}$"},
+        "schema": {
+          "const": "mumei-agent.llm-provenance/v1"
+        },
+        "record_type": {
+          "const": "run_end"
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^[!-~]{1,256}$"
+        },
         "timestamp_utc": {
           "type": "string",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
         },
-        "event_count": {"type": "integer", "minimum": 0}
+        "event_count": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     }
   ]
