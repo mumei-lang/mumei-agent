@@ -1359,6 +1359,14 @@ def build_parser(parser: argparse.ArgumentParser | None = None) -> argparse.Argu
     )
     parser.add_argument("--output", help="Optional output path.")
     parser.add_argument(
+        "--llm-provenance-output",
+        metavar="PATH",
+        help=(
+            "Optional sidecar JSONL path for final OpenAI-compatible response/request ID provenance. "
+            "Provider metadata only; prompts, completions, headers, and credentials are not recorded."
+        ),
+    )
+    parser.add_argument(
         "--spec-quality-evidence-dir",
         metavar="PATH",
         default=None,
@@ -2204,6 +2212,22 @@ def main(args: argparse.Namespace | None = None) -> AuditResult | AuditDirectory
 
     migration_readiness_output = getattr(args, "migration_readiness_output", None)
     migration_execution_output = getattr(args, "migration_execution_output", None)
+    llm_provenance_output = getattr(args, "llm_provenance_output", None)
+    if llm_provenance_output:
+        provenance_conflicting = (
+            _output_conflicts_with_audit_inputs(llm_provenance_output, args, declared_input_paths)
+            or _same_output_path(llm_provenance_output, sarif_output)
+            or _same_output_path(llm_provenance_output, baseline_input)
+            or _same_output_path(llm_provenance_output, write_baseline_path)
+            or _same_output_path(llm_provenance_output, migration_readiness_output)
+            or _same_output_path(llm_provenance_output, migration_execution_output)
+        )
+        if provenance_conflicting:
+            print(
+                "audit: --llm-provenance-output must not overwrite --output, --sarif-output, --baseline, --write-baseline, migration outputs, --code-file, or a declared audit input",
+                file=sys.stderr,
+            )
+            raise SystemExit(2)
     if migration_readiness_output and not args.auto_migrate:
         print(
             "audit: --migration-readiness-output requires --auto-migrate",
@@ -2288,7 +2312,14 @@ def main(args: argparse.Namespace | None = None) -> AuditResult | AuditDirectory
             )
             raise SystemExit(2)
 
-    config = AgentConfig(mumei_lean_repo=getattr(args, "mumei_lean_repo", None))
+    if llm_provenance_output:
+        from agent.llm_provenance import start_llm_provenance_run
+
+        start_llm_provenance_run()
+    config = AgentConfig(
+        mumei_lean_repo=getattr(args, "mumei_lean_repo", None),
+        llm_provenance_capture=bool(llm_provenance_output),
+    )
     pipeline = AuditPipeline(config=config, heal_output_dir=args.heal_output_dir)
     result = pipeline.audit_file(
         args.code_file,
@@ -2384,6 +2415,25 @@ def main(args: argparse.Namespace | None = None) -> AuditResult | AuditDirectory
         from agent.spec_quality_evidence import assess_spec_quality
 
         result.specification_quality = assess_spec_quality(evidence_dir)
+    if llm_provenance_output:
+        from agent.llm_provenance import default_recorder, validate_jsonl_bytes
+
+        try:
+            default_recorder().export_jsonl(llm_provenance_output)
+            provenance_problems = validate_jsonl_bytes(
+                Path(llm_provenance_output).expanduser().read_bytes()
+            )
+        except (OSError, ValueError) as exc:
+            print(f"audit: failed to write LLM provenance output: {exc}", file=sys.stderr)
+            raise SystemExit(2) from exc
+        if provenance_problems:
+            print(
+                "audit: internal LLM provenance validation failed; generated sidecar is invalid and the audit fails closed",
+                file=sys.stderr,
+            )
+            for problem in provenance_problems[:5]:
+                print(f"audit: llm provenance: {problem}", file=sys.stderr)
+            raise SystemExit(2)
     canonical_tier_payload = json.loads(_format_result(result, "json"))
     tier_validation = validate_audit_payload(canonical_tier_payload)
     if tier_validation["status"] != "validated":

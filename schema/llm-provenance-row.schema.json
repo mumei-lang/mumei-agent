@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei.dev/schemas/llm-provenance-row.schema.json",
+  "title": "mumei-agent.llm-provenance/v1 row",
+  "description": "Closed-world schema for one JSON-lines row in the opt-in audit LLM provenance sidecar. Operational provenance metadata only: never correctness, approval, production adequacy, or semantic-equivalence evidence.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "record_type",
+        "run_id",
+        "timestamp_utc",
+        "capture_scope",
+        "capture_coverage",
+        "limitations"
+      ],
+      "properties": {
+        "schema": {"const": "mumei-agent.llm-provenance/v1"},
+        "record_type": {"const": "run_start"},
+        "run_id": {"type": "string", "pattern": "^[!-~]{1,256}$"},
+        "timestamp_utc": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        },
+        "capture_scope": {"const": "openai_compatible_chat_completions_final_response"},
+        "capture_coverage": {"const": "agent_config_create_client_only"},
+        "limitations": {
+          "type": "array",
+          "items": {"type": "string"}
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "record_type",
+        "run_id",
+        "sequence",
+        "timestamp_utc",
+        "provider",
+        "operation",
+        "model",
+        "status",
+        "status_code",
+        "error_type",
+        "response_id",
+        "request_id",
+        "attribution"
+      ],
+      "properties": {
+        "schema": {"const": "mumei-agent.llm-provenance/v1"},
+        "record_type": {"const": "event"},
+        "run_id": {"type": "string", "pattern": "^[!-~]{1,256}$"},
+        "sequence": {"type": "integer", "minimum": 1},
+        "timestamp_utc": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        },
+        "provider": {"const": "openai-compatible"},
+        "operation": {"const": "chat.completions.create"},
+        "model": {
+          "type": ["string", "null"],
+          "pattern": "^[!-~]{1,256}$"
+        },
+        "status": {"enum": ["success", "error"]},
+        "status_code": {
+          "type": ["integer", "null"],
+          "minimum": 100,
+          "maximum": 599
+        },
+        "error_type": {
+          "type": ["string", "null"],
+          "pattern": "^[!-~]{1,256}$"
+        },
+        "response_id": {
+          "type": ["string", "null"],
+          "pattern": "^[!-~]{1,256}$"
+        },
+        "request_id": {
+          "type": ["string", "null"],
+          "pattern": "^[!-~]{1,256}$"
+        },
+        "attribution": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source_file", "callsite"],
+          "properties": {
+            "source_file": {"type": "null"},
+            "callsite": {"type": "null"}
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "record_type",
+        "run_id",
+        "timestamp_utc",
+        "event_count"
+      ],
+      "properties": {
+        "schema": {"const": "mumei-agent.llm-provenance/v1"},
+        "record_type": {"const": "run_end"},
+        "run_id": {"type": "string", "pattern": "^[!-~]{1,256}$"},
+        "timestamp_utc": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        },
+        "event_count": {"type": "integer", "minimum": 0}
+      }
+    }
+  ]
+}

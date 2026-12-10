@@ -1,0 +1,117 @@
+# Audit LLM provenance sidecar
+
+`mumei-agent audit --llm-provenance-output PATH` writes an opt-in JSON-lines
+sidecar containing final OpenAI-compatible chat-completion provenance metadata
+for the audit process.
+
+This artifact is operational provenance only. It is not correctness evidence,
+not approval, not production adequacy, not semantic-equivalence evidence, and
+not proof that any audit finding is true or false.
+
+## Capture boundary
+
+The minimum capture slice records only chat completions created through
+`AgentConfig.create_client` in the audit process. It captures the final parsed
+SDK result or final SDK exception. OpenAI SDK-internal retries are collapsed
+into that final event; intermediate retry response IDs are not captured by
+this slice.
+
+Out of scope for this slice:
+
+- clients injected directly by tests or library consumers;
+- `OpenAI(...)` clients constructed outside `AgentConfig.create_client`;
+- MCP sampling, which has no OpenAI-compatible response object;
+- subprocesses, including separately spawned audit/summary workers;
+- streaming chat completions, whose chunked objects are not one final response
+  object (current agent call sites are non-streaming);
+- alternate SDK accessors such as `with_raw_response` / `with_streaming_response`
+  (current agent call sites use `chat.completions.create`);
+- concurrent independent audit invocations in one Python process, because this
+  slice has no logical-run context propagation (the CLI starts a fresh
+  process-wide run for each sequential invocation);
+- logical callsite, source-file, artifact-digest, logical-call, cache-hit,
+  transport-attempt, mumei-agent commit/config-digest, process, and thread
+  attribution.
+
+`response_id` is the response body's `id` when present. `request_id` is the
+HTTP `x-request-id` header exposed by the SDK as the final response object's
+documented `_request_id` attribute when present. Absent values are explicit
+JSON `null`; the recorder never fabricates an identifier.
+
+## What is never recorded
+
+The recorder never reads or writes prompts, messages, completions, response
+content, provider error bodies, wholesale headers, cookies, API keys,
+authorization material, or environment dumps. Identifier strings are accepted
+only as bounded printable ASCII; malformed or overlong values become `null`.
+Export writes through a temporary file with restrictive owner-only permissions
+and atomically replaces the requested path.
+
+## JSONL shape
+
+Schema/version: `mumei-agent.llm-provenance/v1`.
+
+The sidecar contains:
+
+1. exactly one `run_start` row;
+2. zero or more `event` rows with contiguous one-based `sequence` values;
+3. exactly one `run_end` row whose `event_count` equals the number of event
+   rows.
+
+Row shapes are closed-world: consumers should reject unknown or missing keys
+rather than silently absorbing schema drift.
+
+`run_start` exact keys:
+
+- `schema`
+- `record_type` (`run_start`)
+- `run_id`
+- `timestamp_utc`
+- `capture_scope`
+- `capture_coverage`
+- `limitations`
+
+`event` exact keys:
+
+- `schema`
+- `record_type` (`event`)
+- `run_id`
+- `sequence`
+- `timestamp_utc`
+- `provider` (`openai-compatible`)
+- `operation` (`chat.completions.create`)
+- `model` (bounded printable ASCII string or `null`)
+- `status` (`success` or `error`)
+- `status_code` (integer HTTP status or `null`)
+- `error_type` (bounded printable ASCII exception class name or `null`)
+- `response_id` (bounded printable ASCII string or `null`)
+- `request_id` (bounded printable ASCII string or `null`)
+- `attribution` (exact keys `source_file` and `callsite`, both `null` in this
+  minimum slice)
+
+`run_end` exact keys:
+
+- `schema`
+- `record_type` (`run_end`)
+- `run_id`
+- `timestamp_utc`
+- `event_count`
+
+The per-row JSON Schema is
+[`schema/llm-provenance-row.schema.json`](../schema/llm-provenance-row.schema.json).
+Because the artifact is JSON Lines, validate each line independently against
+that row schema and then validate cross-row ordering/count consistency. The
+implementation validator is `agent.llm_provenance.validate_jsonl_bytes`. It
+checks UTF-8 decoding, row JSON shape, exact key sets, schema/type values,
+run identity consistency, contiguous sequence values, event count consistency,
+provider/operation/status vocabulary, bounded identifier shape, HTTP status
+shape, timestamp shape/calendar validity, success/error metadata consistency,
+and attribution key/value shape.
+
+## Relationship to audit JSON
+
+The audit JSON schema and fixed audit keys are unchanged. The sidecar is a
+separate opt-in artifact; this slice does not embed response/request ID history
+or a sidecar digest in audit JSON. Historical artifacts without IDs remain
+unrecoverable and must not be retroactively annotated as if the IDs had been
+captured.

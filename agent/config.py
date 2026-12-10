@@ -85,6 +85,36 @@ def _default_request_param(client: OpenAI, name: str, value: object) -> None:
     completions.create = create_with_default
 
 
+def _capture_llm_provenance(client: OpenAI) -> None:
+    """Capture final response/error provenance for every chat completion.
+
+    This wrapper reads only the request ``model`` kwarg and provider metadata
+    on the returned object or exception. It never inspects messages, response
+    content, headers as a whole, authorization material, or error bodies.
+    """
+    from agent.llm_provenance import record_openai_error, record_openai_response
+
+    completions = client.chat.completions
+    create = completions.create
+
+    @functools.wraps(create)
+    def create_with_provenance(*args, **kwargs):
+        model = kwargs.get("model")
+        try:
+            response = create(*args, **kwargs)
+        except Exception as exc:
+            record_openai_error(exc, model=model)
+            raise
+        # Streaming responses are chunked objects rather than one final chat
+        # completion response. This minimum slice does not manufacture null-ID
+        # success rows for them; current agent call sites are non-streaming.
+        if kwargs.get("stream") is not True:
+            record_openai_response(response, model=model)
+        return response
+
+    completions.create = create_with_provenance
+
+
 _CONTROLS_GATE_MODES = {"off", "warn", "require"}
 
 
@@ -251,6 +281,13 @@ class AgentConfig:
     )
     controls_gate: str = field(default_factory=lambda: _env_str("CONTROLS_GATE", "warn"))
 
+    # Opt-in in-process capture of final OpenAI-compatible response/request
+    # identifiers. Appended at the end so existing positional construction is
+    # unchanged. Disabled by default because the identifiers are
+    # provider-correlatable operational metadata and long-running MCP servers
+    # do not need an unbounded in-memory event buffer.
+    llm_provenance_capture: bool = False
+
     def lean_ai_proof_active(self) -> bool:
         """True only when AI Lean proof generation may actually run."""
         return bool(
@@ -317,4 +354,6 @@ class AgentConfig:
         client = OpenAI(**kwargs)
         if self.llm_temperature is not None:
             _default_request_param(client, "temperature", self.llm_temperature)
+        if self.llm_provenance_capture:
+            _capture_llm_provenance(client)
         return client

@@ -24,7 +24,7 @@ A bare `python -m agent <file>` invocation uses `heal` mode. The `mumei-heal`,
 | `harness-ablation` | 3 | Compare harness_metrics aggregates across --harness-profile runs against a baseline (module ablation report). |
 | `scale-report` | 5 | Report large-scale composability and trust-surface measurements through the fixed verification_status / verification_violations / next_steps keys. |
 | `health` | 3 | Measure proof health metrics for the mumei std library (SI-5 Phase 3-A). |
-| `audit` | 43 | Audit existing code by extracting specs, verifying contracts, emitting cross_validation_gaps, and optionally producing migration_hints. |
+| `audit` | 44 | Audit existing code by extracting specs, verifying contracts, emitting cross_validation_gaps, and optionally producing migration_hints. |
 | `validate-audit-tiers` | 2 | Validate evidence-tier metadata consistency in a mumei audit JSON artifact. |
 | `extract-spec` | 22 | Extract Mumei specifications from natural language text. Optionally generate and verify code in one step. |
 | `mine-requirements` | 2 | Mine atomic requirement candidates from Markdown/plain text. Output is discovery input for human review, not approved specification. |
@@ -291,6 +291,7 @@ Audit existing code by extracting specs, verifying contracts, emitting cross_val
 | `--json` | — | no | — | Output the full result as JSON. |
 | `--format` | `{human, markdown, json, text}` | no | human | Output format (default: human). |
 | `--output` | `<OUTPUT>` | no | — | Optional output path. |
+| `--llm-provenance-output` | `<PATH>` | no | — | Optional sidecar JSONL path for final OpenAI-compatible response/request ID provenance. Provider metadata only; prompts, completions, headers, and credentials are not recorded. |
 | `--spec-quality-evidence-dir` | `<PATH>` | no | — | Report-only: assess specification-quality evidence artifacts in this directory and embed the assessment in JSON output. |
 | `--sarif-output` | `<PATH>` | no | — | Write a SARIF 2.1.0 report for CI annotation. This artifact is independent of --format/--output and uses the stable audit keys. |
 | `--baseline` | `<PATH>` | no | — | Read an audit baseline (mumei.audit-baseline/v1) and suppress matching finding fingerprints. |
