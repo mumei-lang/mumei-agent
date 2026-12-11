@@ -23,9 +23,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA = "mumei-agent.llm-provenance/v1"
+SCHEMA_V1 = "mumei-agent.llm-provenance/v1"
+SCHEMA_V2 = "mumei-agent.llm-provenance/v2"
+SCHEMA = SCHEMA_V1
+SCHEMA_BY_VERSION = {1: SCHEMA_V1, 2: SCHEMA_V2}
 PROVIDER_OPENAI_COMPATIBLE = "openai-compatible"
 OPERATION_CHAT_COMPLETIONS_CREATE = "chat.completions.create"
+REQUEST_ID_CAPTURE_STATES = ("unobserved", "absent", "unambiguous", "conflict", "invalid")
+REQUEST_ID_SOURCES = ("response_header", "sdk_fallback", "none")
 CAPTURE_LIMITATIONS = (
     "sdk-internal retry attempts are collapsed into the final success or error event",
     "injected clients, direct OpenAI construction outside AgentConfig.create_client, MCP sampling, successful streaming completions, alternate SDK accessors, and subprocesses are outside this capture path",
@@ -44,7 +49,7 @@ _CAPTURED_RESPONSE_HEADERS = threading.local()
 
 def _note_response_headers(headers: object) -> None:
     """Retain only the two allowlisted request-ID header values for this thread."""
-    selected: dict[str, object] = {}
+    selected: dict[str, object] | None = {}
     try:
         for name in _REQUEST_ID_HEADER_NAMES:
             value = headers.get(name)
@@ -53,7 +58,7 @@ def _note_response_headers(headers: object) -> None:
             elif value is not None:
                 selected[name] = object()
     except Exception:
-        selected = {}
+        selected = None
     _CAPTURED_RESPONSE_HEADERS.value = selected
 
 
@@ -121,58 +126,103 @@ def _safe_text(value: Any, *, max_chars: int = _MAX_TEXT_CHARS) -> str | None:
     return value
 
 
+def _safe_getattr(value: object, name: str) -> object:
+    try:
+        return getattr(value, name)
+    except Exception:
+        return None
+
+
 def _status_code(exc: BaseException) -> int | None:
-    value = getattr(exc, "status_code", None)
+    value = _safe_getattr(exc, "status_code")
     if _is_plain_int(value) and 100 <= value <= 599:
         return value
     return None
 
 
-def _request_id_header_state(headers: object) -> tuple[str, str | None]:
+def _request_id_header_details(headers: object) -> tuple[str, str | None, list[str]]:
+    """Classify the two allowlisted request-ID response-header values.
+
+    ``unobserved`` means no final response-header mapping reached the recorder.
+    ``absent`` means a mapping was observed and neither allowlisted name was
+    present. Neither state is proof about the wire or about provider behavior.
+    """
     if headers is None:
-        return "absent", None
+        return "unobserved", None, []
     try:
         values = []
+        names = []
         for name in _REQUEST_ID_HEADER_NAMES:
             value = headers.get(name)
             if value is not None:
+                names.append(name)
                 values.append(value)
     except Exception:
-        return "absent", None
+        return "unobserved", None, []
     if not values:
-        return "absent", None
+        return "absent", None, []
     first = values[0]
-    if any(value != first for value in values[1:]):
-        return "conflict", None
+    try:
+        values_conflict = any(value != first for value in values[1:])
+    except Exception:
+        return "invalid", None, names
+    if values_conflict:
+        return "conflict", None, names
     safe = _safe_text(first)
     if safe is None:
-        return "invalid", None
-    return "unambiguous", safe
+        return "invalid", None, names
+    return "unambiguous", safe, names
+
+
+def _request_id_header_state(headers: object) -> tuple[str, str | None]:
+    state, value, _names = _request_id_header_details(headers)
+    if state == "unobserved":
+        return "absent", None
+    return state, value
+
+
+def _request_id_metadata(
+    fallback_value: object,
+    headers: object,
+) -> tuple[str | None, str, str, list[str]]:
+    state, header_value, names = _request_id_header_details(headers)
+    if state in {"conflict", "invalid"}:
+        return None, state, "none", names
+    if state == "unambiguous":
+        return header_value, state, "response_header", names
+    fallback = _safe_text(fallback_value)
+    if state == "unobserved" and fallback is not None:
+        return fallback, state, "sdk_fallback", names
+    return None, state, "none", names
+
+
+def _exception_request_id_metadata(exc: BaseException) -> tuple[str | None, str, str, list[str]]:
+    response = _safe_getattr(exc, "response")
+    return _request_id_metadata(_safe_getattr(exc, "request_id"), _safe_getattr(response, "headers"))
+
+
+def _response_request_id_metadata(response: object, headers: object = None) -> tuple[str | None, str, str, list[str]]:
+    return _request_id_metadata(_safe_getattr(response, "_request_id"), headers)
 
 
 def _exception_request_id(exc: BaseException) -> str | None:
-    response = getattr(exc, "response", None)
-    state, header_value = _request_id_header_state(getattr(response, "headers", None))
-    if state in {"conflict", "invalid"}:
-        return None
-    if state == "unambiguous":
-        return header_value
-    return _safe_text(getattr(exc, "request_id", None))
+    request_id, _state, _source, _names = _exception_request_id_metadata(exc)
+    return request_id
 
 
 def _response_request_id(response: object, headers: object = None) -> str | None:
-    state, header_value = _request_id_header_state(headers)
-    if state in {"conflict", "invalid"}:
-        return None
-    if state == "unambiguous":
-        return header_value
-    return _safe_text(getattr(response, "_request_id", None))
+    request_id, _state, _source, _names = _response_request_id_metadata(response, headers)
+    return request_id
 
 
 class LLMProvenanceRecorder:
     """Thread-safe in-process recorder for OpenAI-compatible response IDs."""
 
-    def __init__(self, *, run_id: str | None = None) -> None:
+    def __init__(self, *, run_id: str | None = None, schema_version: int = 1) -> None:
+        if type(schema_version) is not int or schema_version not in SCHEMA_BY_VERSION:
+            raise ValueError(f"unsupported LLM provenance schema version: {schema_version!r}")
+        self.schema_version = schema_version
+        self.schema = SCHEMA_BY_VERSION[schema_version]
         self.run_id = run_id or uuid.uuid4().hex
         self.started_at_utc = _utc_now()
         self._lock = threading.Lock()
@@ -190,45 +240,61 @@ class LLMProvenanceRecorder:
 
     def record_openai_response(self, response: object, *, model: object = None, response_headers: object = None) -> None:
         """Record the final successful response object from one SDK call."""
-        self._append_event(
-            {
-                "schema": SCHEMA,
-                "record_type": "event",
-                "run_id": self.run_id,
-                "sequence": 0,
-                "timestamp_utc": _utc_now(),
-                "provider": PROVIDER_OPENAI_COMPATIBLE,
-                "operation": OPERATION_CHAT_COMPLETIONS_CREATE,
-                "model": _safe_text(model),
-                "status": "success",
-                "status_code": None,
-                "error_type": None,
-                "response_id": _safe_text(getattr(response, "id", None)),
-                "request_id": _response_request_id(response, response_headers),
-                "attribution": {"source_file": None, "callsite": None},
-            }
-        )
+        request_id, capture_state, source, header_names = _response_request_id_metadata(response, response_headers)
+        event = {
+            "schema": self.schema,
+            "record_type": "event",
+            "run_id": self.run_id,
+            "sequence": 0,
+            "timestamp_utc": _utc_now(),
+            "provider": PROVIDER_OPENAI_COMPATIBLE,
+            "operation": OPERATION_CHAT_COMPLETIONS_CREATE,
+            "model": _safe_text(model),
+            "status": "success",
+            "status_code": None,
+            "error_type": None,
+            "response_id": _safe_text(_safe_getattr(response, "id")),
+            "request_id": request_id,
+            "attribution": {"source_file": None, "callsite": None},
+        }
+        if self.schema_version == 2:
+            event.update(
+                {
+                    "request_id_capture_state": capture_state,
+                    "request_id_source": source,
+                    "request_id_header_names": header_names,
+                }
+            )
+        self._append_event(event)
 
     def record_openai_error(self, exc: BaseException, *, model: object = None) -> None:
         """Record final error metadata without copying the error body/message."""
-        self._append_event(
-            {
-                "schema": SCHEMA,
-                "record_type": "event",
-                "run_id": self.run_id,
-                "sequence": 0,
-                "timestamp_utc": _utc_now(),
-                "provider": PROVIDER_OPENAI_COMPATIBLE,
-                "operation": OPERATION_CHAT_COMPLETIONS_CREATE,
-                "model": _safe_text(model),
-                "status": "error",
-                "status_code": _status_code(exc),
-                "error_type": _safe_text(type(exc).__name__),
-                "response_id": None,
-                "request_id": _exception_request_id(exc),
-                "attribution": {"source_file": None, "callsite": None},
-            }
-        )
+        request_id, capture_state, source, header_names = _exception_request_id_metadata(exc)
+        event = {
+            "schema": self.schema,
+            "record_type": "event",
+            "run_id": self.run_id,
+            "sequence": 0,
+            "timestamp_utc": _utc_now(),
+            "provider": PROVIDER_OPENAI_COMPATIBLE,
+            "operation": OPERATION_CHAT_COMPLETIONS_CREATE,
+            "model": _safe_text(model),
+            "status": "error",
+            "status_code": _status_code(exc),
+            "error_type": _safe_text(type(exc).__name__),
+            "response_id": None,
+            "request_id": request_id,
+            "attribution": {"source_file": None, "callsite": None},
+        }
+        if self.schema_version == 2:
+            event.update(
+                {
+                    "request_id_capture_state": capture_state,
+                    "request_id_source": source,
+                    "request_id_header_names": header_names,
+                }
+            )
+        self._append_event(event)
 
     def events(self) -> list[dict[str, object]]:
         with self._lock:
@@ -238,7 +304,7 @@ class LLMProvenanceRecorder:
         """Return the complete sidecar as canonical JSON-lines strings."""
         events = self.events()
         start = {
-            "schema": SCHEMA,
+            "schema": self.schema,
             "record_type": "run_start",
             "run_id": self.run_id,
             "timestamp_utc": self.started_at_utc,
@@ -247,7 +313,7 @@ class LLMProvenanceRecorder:
             "limitations": list(CAPTURE_LIMITATIONS),
         }
         end = {
-            "schema": SCHEMA,
+            "schema": self.schema,
             "record_type": "run_end",
             "run_id": self.run_id,
             "timestamp_utc": _utc_now(),
@@ -297,7 +363,7 @@ def default_recorder() -> LLMProvenanceRecorder:
         return _RECORDER
 
 
-def start_llm_provenance_run() -> None:
+def start_llm_provenance_run(schema_version: int = 1) -> None:
     """Start a fresh process-wide provenance run and activate factory capture.
 
     The minimum slice has no logical-call context propagation, so concurrent
@@ -306,8 +372,9 @@ def start_llm_provenance_run() -> None:
     cumulative cross-run attribution.
     """
     global _RECORDER, _CAPTURE_ACTIVE
+    recorder = LLMProvenanceRecorder(schema_version=schema_version)
     with _RECORDER_LOCK:
-        _RECORDER = LLMProvenanceRecorder()
+        _RECORDER = recorder
         _CAPTURE_ACTIVE = True
 
 
@@ -374,6 +441,9 @@ def validate_jsonl_bytes(data: bytes) -> list[str]:
     start = rows[0]
     end = rows[-1]
     events = rows[1:-1]
+    schema = start.get("schema")
+    schema_version = 2 if schema == SCHEMA_V2 else 1
+    expected_schema = schema if schema in SCHEMA_BY_VERSION.values() else None
     start_keys = {
         "schema",
         "record_type",
@@ -399,10 +469,12 @@ def validate_jsonl_bytes(data: bytes) -> list[str]:
         "request_id",
         "attribution",
     }
+    if schema_version == 2:
+        event_keys |= {"request_id_capture_state", "request_id_source", "request_id_header_names"}
     end_keys = {"schema", "record_type", "run_id", "timestamp_utc", "event_count"}
-    if set(start) != start_keys or start.get("schema") != SCHEMA or start.get("record_type") != "run_start":
+    if set(start) != start_keys or expected_schema is None or start.get("record_type") != "run_start":
         problems.append("run_start row has invalid schema, type, or exact key set")
-    if set(end) != end_keys or end.get("schema") != SCHEMA or end.get("record_type") != "run_end":
+    if set(end) != end_keys or end.get("schema") != schema or end.get("record_type") != "run_end":
         problems.append("run_end row has invalid schema, type, or exact key set")
     run_id = start.get("run_id")
     if (
@@ -419,16 +491,16 @@ def validate_jsonl_bytes(data: bytes) -> list[str]:
     if end.get("run_id") != run_id:
         problems.append("run_end run_id does not match run_start")
     if start.get("capture_scope") != "openai_compatible_chat_completions_final_response":
-        problems.append("run_start capture_scope outside the pinned v1 vocabulary")
+        problems.append("run_start capture_scope outside the pinned vocabulary")
     if start.get("capture_coverage") != "agent_config_create_client_only":
-        problems.append("run_start capture_coverage outside the pinned v1 vocabulary")
+        problems.append("run_start capture_coverage outside the pinned vocabulary")
     limitations = start.get("limitations")
     if limitations != list(CAPTURE_LIMITATIONS):
-        problems.append("run_start limitations differ from the pinned v1 limitation set")
+        problems.append("run_start limitations differ from the pinned limitation set")
     if not _is_plain_int(end.get("event_count")) or end.get("event_count") != len(events):
         problems.append("run_end event_count does not equal the number of event rows")
     for index, event in enumerate(events, 1):
-        if set(event) != event_keys or event.get("schema") != SCHEMA or event.get("record_type") != "event":
+        if set(event) != event_keys or event.get("schema") != schema or event.get("record_type") != "event":
             problems.append(f"event {index}: invalid schema, type, or exact key set")
             continue
         if event.get("run_id") != run_id:
@@ -453,7 +525,7 @@ def validate_jsonl_bytes(data: bytes) -> list[str]:
         if not isinstance(attribution, dict) or set(attribution) != {"source_file", "callsite"}:
             problems.append(f"event {index}: attribution exact key set violation")
         elif attribution.get("source_file") is not None or attribution.get("callsite") is not None:
-            problems.append(f"event {index}: v1 attribution values must be explicit null")
+            problems.append(f"event {index}: attribution values must be explicit null")
         for key in ("model", "error_type", "response_id", "request_id"):
             value = event.get(key)
             if value is not None and not _safe_text(value):
@@ -461,4 +533,42 @@ def validate_jsonl_bytes(data: bytes) -> list[str]:
         status_code = event.get("status_code")
         if status_code is not None and not (_is_plain_int(status_code) and 100 <= status_code <= 599):
             problems.append(f"event {index}: invalid status_code")
+        if schema_version == 2:
+            capture_state = event.get("request_id_capture_state")
+            source = event.get("request_id_source")
+            header_names = event.get("request_id_header_names")
+            if capture_state not in REQUEST_ID_CAPTURE_STATES:
+                problems.append(f"event {index}: unsupported request_id_capture_state")
+            if source not in REQUEST_ID_SOURCES:
+                problems.append(f"event {index}: unsupported request_id_source")
+            names_valid = isinstance(header_names, list) and all(isinstance(name, str) for name in header_names)
+            if not names_valid:
+                problems.append(f"event {index}: request_id_header_names is not a string list")
+                header_names = []
+            else:
+                if len(set(header_names)) != len(header_names) or any(name not in _REQUEST_ID_HEADER_NAMES for name in header_names):
+                    problems.append(f"event {index}: request_id_header_names outside the pinned allowlist")
+                canonical_names = [name for name in _REQUEST_ID_HEADER_NAMES if name in header_names]
+                if header_names != canonical_names:
+                    problems.append(f"event {index}: request_id_header_names is not in pinned allowlist order")
+            if capture_state in ("unobserved", "absent") and header_names:
+                problems.append(f"event {index}: absent or unobserved capture state carries header names")
+            if capture_state == "conflict" and header_names != list(_REQUEST_ID_HEADER_NAMES):
+                problems.append(f"event {index}: conflict capture state must carry both header names")
+            if capture_state in ("unambiguous", "invalid") and not header_names:
+                problems.append(f"event {index}: capture state requires at least one header name")
+            if capture_state == "unambiguous":
+                if source != "response_header" or event.get("request_id") is None:
+                    problems.append(f"event {index}: unambiguous capture state contradicts request_id source/value")
+            elif source == "response_header":
+                problems.append(f"event {index}: response_header source requires unambiguous capture state")
+            if capture_state in ("conflict", "invalid"):
+                if source != "none" or event.get("request_id") is not None:
+                    problems.append(f"event {index}: conflict or invalid capture state must fail closed to null")
+            if capture_state == "absent" and source == "sdk_fallback":
+                problems.append(f"event {index}: sdk_fallback source requires unobserved capture state")
+            if capture_state == "unobserved" and source == "sdk_fallback" and event.get("request_id") is None:
+                problems.append(f"event {index}: sdk_fallback source without request_id")
+            if source == "none" and event.get("request_id") is not None:
+                problems.append(f"event {index}: request_id present despite none source")
     return problems

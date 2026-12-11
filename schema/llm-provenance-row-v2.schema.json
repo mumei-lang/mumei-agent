@@ -1,0 +1,445 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei.dev/schemas/llm-provenance-row-v2.schema.json",
+  "title": "mumei-agent.llm-provenance/v2 row",
+  "description": "Closed-world schema for one JSON-lines row in the opt-in audit LLM provenance sidecar. Version 2 adds request-ID capture-state/source attribution without wholesale response headers. Operational provenance metadata only: never correctness, approval, production adequacy, or semantic-equivalence evidence.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "record_type",
+        "run_id",
+        "timestamp_utc",
+        "capture_scope",
+        "capture_coverage",
+        "limitations"
+      ],
+      "properties": {
+        "schema": {
+          "const": "mumei-agent.llm-provenance/v2"
+        },
+        "record_type": {
+          "const": "run_start"
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^[!-~]{1,256}$"
+        },
+        "timestamp_utc": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        },
+        "capture_scope": {
+          "const": "openai_compatible_chat_completions_final_response"
+        },
+        "capture_coverage": {
+          "const": "agent_config_create_client_only"
+        },
+        "limitations": {
+          "enum": [
+            [
+              "sdk-internal retry attempts are collapsed into the final success or error event",
+              "injected clients, direct OpenAI construction outside AgentConfig.create_client, MCP sampling, successful streaming completions, alternate SDK accessors, and subprocesses are outside this capture path",
+              "concurrent independent audit invocations in one Python process are outside this capture path",
+              "programmatic capture in long-running processes uses an unbounded in-memory buffer unless the caller manages the recorder lifecycle",
+              "unrelated non-audit factory clients in the same Python process during an active audit window cannot be distinguished from audit calls",
+              "capture-disabled factory clients constructed before the active audit window and reused during it are outside this capture path",
+              "source-file, callsite, cache-hit, logical-call, transport-attempt, commit/config-digest, process, and thread attribution are not captured by this minimum slice"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "record_type",
+        "run_id",
+        "sequence",
+        "timestamp_utc",
+        "provider",
+        "operation",
+        "model",
+        "status",
+        "status_code",
+        "error_type",
+        "response_id",
+        "request_id",
+        "attribution",
+        "request_id_capture_state",
+        "request_id_source",
+        "request_id_header_names"
+      ],
+      "properties": {
+        "schema": {
+          "const": "mumei-agent.llm-provenance/v2"
+        },
+        "record_type": {
+          "const": "event"
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^[!-~]{1,256}$"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "timestamp_utc": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        },
+        "provider": {
+          "const": "openai-compatible"
+        },
+        "operation": {
+          "const": "chat.completions.create"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[!-~]{1,256}$"
+        },
+        "status": {
+          "enum": [
+            "success",
+            "error"
+          ]
+        },
+        "status_code": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 100,
+          "maximum": 599
+        },
+        "error_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[!-~]{1,256}$"
+        },
+        "response_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[!-~]{1,256}$"
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[!-~]{1,256}$"
+        },
+        "attribution": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source_file",
+            "callsite"
+          ],
+          "properties": {
+            "source_file": {
+              "type": "null"
+            },
+            "callsite": {
+              "type": "null"
+            }
+          }
+        },
+        "request_id_capture_state": {
+          "enum": [
+            "unobserved",
+            "absent",
+            "unambiguous",
+            "conflict",
+            "invalid"
+          ],
+          "description": "unobserved means no final response-header mapping reached the recorder; absent means an observed mapping contained neither allowlisted request-ID header name. Neither is provider or wire truth."
+        },
+        "request_id_source": {
+          "enum": [
+            "response_header",
+            "sdk_fallback",
+            "none"
+          ],
+          "description": "Which bounded capture subpath produced request_id, or none. This is capture-path attribution only, not wire-level proof."
+        },
+        "request_id_header_names": {
+          "enum": [
+            [],
+            [
+              "x-request-id"
+            ],
+            [
+              "request-id"
+            ],
+            [
+              "x-request-id",
+              "request-id"
+            ]
+          ],
+          "description": "Allowlisted response-header names observed by the capture hook in pinned order. Header values other than the validated request_id are not recorded."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "request_id_capture_state": {
+                "enum": [
+                  "unobserved",
+                  "absent"
+                ]
+              }
+            },
+            "required": [
+              "request_id_capture_state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "request_id_header_names": {
+                "enum": [
+                  []
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "request_id_capture_state": {
+                "enum": [
+                  "conflict"
+                ]
+              }
+            },
+            "required": [
+              "request_id_capture_state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "request_id_header_names": {
+                "enum": [
+                  [
+                    "x-request-id",
+                    "request-id"
+                  ]
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "request_id_capture_state": {
+                "enum": [
+                  "unambiguous",
+                  "invalid"
+                ]
+              }
+            },
+            "required": [
+              "request_id_capture_state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "request_id_header_names": {
+                "not": {
+                  "enum": [
+                    []
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "request_id_capture_state": {
+                "enum": [
+                  "unambiguous"
+                ]
+              }
+            },
+            "required": [
+              "request_id_capture_state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "request_id_source": {
+                "const": "response_header"
+              },
+              "request_id": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "request_id_capture_state": {
+                "enum": [
+                  "conflict",
+                  "invalid"
+                ]
+              }
+            },
+            "required": [
+              "request_id_capture_state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "request_id_source": {
+                "const": "none"
+              },
+              "request_id": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "request_id_capture_state": {
+                "enum": [
+                  "absent"
+                ]
+              }
+            },
+            "required": [
+              "request_id_capture_state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "request_id_source": {
+                "const": "none"
+              },
+              "request_id": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "request_id_capture_state": {
+                "enum": [
+                  "unobserved"
+                ]
+              }
+            },
+            "required": [
+              "request_id_capture_state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "request_id_source": {
+                "enum": [
+                  "sdk_fallback",
+                  "none"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "request_id_source": {
+                "enum": [
+                  "sdk_fallback"
+                ]
+              }
+            },
+            "required": [
+              "request_id_source"
+            ]
+          },
+          "then": {
+            "properties": {
+              "request_id": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "request_id_source": {
+                "enum": [
+                  "none"
+                ]
+              }
+            },
+            "required": [
+              "request_id_source"
+            ]
+          },
+          "then": {
+            "properties": {
+              "request_id": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "record_type",
+        "run_id",
+        "timestamp_utc",
+        "event_count"
+      ],
+      "properties": {
+        "schema": {
+          "const": "mumei-agent.llm-provenance/v2"
+        },
+        "record_type": {
+          "const": "run_end"
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^[!-~]{1,256}$"
+        },
+        "timestamp_utc": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        },
+        "event_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  ]
+}
