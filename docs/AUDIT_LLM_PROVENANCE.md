@@ -33,8 +33,10 @@ Out of scope for this slice:
 - successful streaming chat completions, whose chunked objects are not one final
   response object (current agent call sites are non-streaming); a streaming
   call that raises before a successful return may still produce an error event;
-- alternate SDK accessors such as `with_raw_response` / `with_streaming_response`
-  (current agent call sites use `chat.completions.create`);
+- alternate SDK accessors invoked directly by application code, such as
+  `with_raw_response` / `with_streaming_response` (current agent call sites use
+  `chat.completions.create`; the capture wrapper itself may observe transport
+  metadata internally without changing the request shape);
 - concurrent independent audit invocations in one Python process, because this
   slice has no logical-run context propagation (the CLI starts a fresh
   process-wide run for each sequential invocation);
@@ -51,10 +53,14 @@ Out of scope for this slice:
   transport-attempt, mumei-agent commit/config-digest, process, and thread
   attribution.
 
-`response_id` is the response body's `id` when present. `request_id` is the
-HTTP `x-request-id` header exposed by the SDK as the final response object's
-documented `_request_id` attribute when present. Absent values are explicit
-JSON `null`; the recorder never fabricates an identifier.
+`response_id` is the response body's `id` when present. `request_id` is one
+unambiguous HTTP `x-request-id` or `request-id` response-header value when the
+capture path can observe it. The two header names are the only header values
+read by the capture hook; matching duplicate values are accepted, conflicting
+distinct values fail closed to `null`, and the SDK-populated `_request_id`
+attribute remains a fallback for clients or test doubles outside the hook
+path. Absent values are explicit JSON `null`; the recorder never fabricates an
+identifier.
 
 ## What is never recorded
 

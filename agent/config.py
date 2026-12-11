@@ -92,11 +92,15 @@ def _capture_llm_provenance(
 ) -> None:
     """Capture final response/error provenance for every chat completion.
 
-    This wrapper reads only the request ``model`` kwarg and provider metadata
-    on the returned object or exception. It never inspects messages, response
-    content, headers as a whole, authorization material, or error bodies.
+    This wrapper reads only the request ``model`` kwarg, provider metadata on
+    the returned object or exception, and the two allowlisted request-ID
+    response-header names. It never inspects messages, response content,
+    headers as a whole, authorization material, or error bodies.
     """
     from agent.llm_provenance import (
+        _clear_response_headers,
+        _consume_response_headers,
+        _note_response_headers,
         default_recorder,
         llm_provenance_capture_active,
         record_openai_error,
@@ -111,23 +115,52 @@ def _capture_llm_provenance(
             and default_recorder() is automatic_recorder
         )
 
+    http_client = getattr(client, "_client", None)
+    event_hooks = getattr(http_client, "event_hooks", None)
+    response_hooks = event_hooks.get("response") if isinstance(event_hooks, dict) else None
+    if isinstance(response_hooks, list) and not any(
+        getattr(hook, "_mumei_llm_provenance_hook", False) for hook in response_hooks
+    ):
+        def response_hook(response):
+            try:
+                headers = getattr(response, "headers", None)
+            except Exception:
+                headers = None
+            _note_response_headers(headers)
+
+        response_hook._mumei_llm_provenance_hook = True
+        response_hooks.append(response_hook)
+
     completions = client.chat.completions
     create = completions.create
+
+    def uses_raw_response_control_header(kwargs) -> bool:
+        extra_headers = kwargs.get("extra_headers")
+        if extra_headers is None:
+            return False
+        try:
+            return any(str(key).lower() == "x-stainless-raw-response" for key in extra_headers)
+        except Exception:
+            return False
 
     @functools.wraps(create)
     def create_with_provenance(*args, **kwargs):
         model = kwargs.get("model")
+        in_capture_path = not uses_raw_response_control_header(kwargs)
+        _clear_response_headers()
         try:
             response = create(*args, **kwargs)
         except Exception as exc:
-            if should_record():
+            _consume_response_headers()
+            if in_capture_path and should_record():
                 record_openai_error(exc, model=model)
             raise
+        response_headers = _consume_response_headers()
         # Streaming responses are chunked objects rather than one final chat
         # completion response. This minimum slice does not manufacture null-ID
         # success rows for them; current agent call sites are non-streaming.
-        if kwargs.get("stream") is not True and should_record():
-            record_openai_response(response, model=model)
+        if in_capture_path and kwargs.get("stream") is not True and should_record():
+            record_openai_response(response, model=model, response_headers=response_headers)
         return response
 
     completions.create = create_with_provenance
