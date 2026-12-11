@@ -1414,9 +1414,63 @@ def test_v2_error_unobserved_sdk_fallback_is_attributed():
     assert event["request_id_source"] == "sdk_fallback"
 
 
-def test_schema_version_rejects_unknown_value():
+def test_v2_error_with_throwing_status_property_degrades_status_code_to_null():
+    class ThrowingStatusError(Exception):
+        @property
+        def status_code(self):
+            raise RuntimeError("status unavailable")
+
+    recorder = llm_provenance.LLMProvenanceRecorder(schema_version=2)
+    exc = ThrowingStatusError("error")
+    exc.request_id = "req-sdk-error"
+    exc.response = None
+    recorder.record_openai_error(exc, model="m")
+    event = recorder.events()[0]
+    assert event["status_code"] is None
+    assert event["request_id"] == "req-sdk-error"
+
+
+def test_v2_error_with_throwing_header_property_is_unobserved_not_a_crash():
+    class ThrowingHeaders:
+        @property
+        def headers(self):
+            raise RuntimeError("headers unavailable")
+
+    recorder = llm_provenance.LLMProvenanceRecorder(schema_version=2)
+    exc = Exception("error")
+    exc.status_code = 500
+    exc.request_id = "req-sdk-error"
+    exc.response = ThrowingHeaders()
+    recorder.record_openai_error(exc, model="m")
+    event = recorder.events()[0]
+    assert event["request_id"] == "req-sdk-error"
+    assert event["request_id_capture_state"] == "unobserved"
+    assert event["request_id_source"] == "sdk_fallback"
+
+
+def test_v2_success_with_throwing_id_properties_degrades_to_null_ids():
+    class ThrowingResponse:
+        @property
+        def id(self):
+            raise RuntimeError("id unavailable")
+
+        @property
+        def _request_id(self):
+            raise RuntimeError("request id unavailable")
+
+    recorder = llm_provenance.LLMProvenanceRecorder(schema_version=2)
+    recorder.record_openai_response(ThrowingResponse(), model="m", response_headers={})
+    event = recorder.events()[0]
+    assert event["response_id"] is None
+    assert event["request_id"] is None
+    assert event["request_id_capture_state"] == "absent"
+    assert event["request_id_source"] == "none"
+
+
+@pytest.mark.parametrize("version", [3, 0, True, 1.0, "2", None])
+def test_schema_version_rejects_unknown_or_non_plain_int_value(version):
     with pytest.raises(ValueError, match="unsupported LLM provenance schema version"):
-        llm_provenance.LLMProvenanceRecorder(schema_version=3)
+        llm_provenance.LLMProvenanceRecorder(schema_version=version)
 
 
 def _valid_v2_rows():

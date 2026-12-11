@@ -126,8 +126,15 @@ def _safe_text(value: Any, *, max_chars: int = _MAX_TEXT_CHARS) -> str | None:
     return value
 
 
+def _safe_getattr(value: object, name: str) -> object:
+    try:
+        return getattr(value, name)
+    except Exception:
+        return None
+
+
 def _status_code(exc: BaseException) -> int | None:
-    value = getattr(exc, "status_code", None)
+    value = _safe_getattr(exc, "status_code")
     if _is_plain_int(value) and 100 <= value <= 599:
         return value
     return None
@@ -190,12 +197,12 @@ def _request_id_metadata(
 
 
 def _exception_request_id_metadata(exc: BaseException) -> tuple[str | None, str, str, list[str]]:
-    response = getattr(exc, "response", None)
-    return _request_id_metadata(getattr(exc, "request_id", None), getattr(response, "headers", None))
+    response = _safe_getattr(exc, "response")
+    return _request_id_metadata(_safe_getattr(exc, "request_id"), _safe_getattr(response, "headers"))
 
 
 def _response_request_id_metadata(response: object, headers: object = None) -> tuple[str | None, str, str, list[str]]:
-    return _request_id_metadata(getattr(response, "_request_id", None), headers)
+    return _request_id_metadata(_safe_getattr(response, "_request_id"), headers)
 
 
 def _exception_request_id(exc: BaseException) -> str | None:
@@ -212,7 +219,7 @@ class LLMProvenanceRecorder:
     """Thread-safe in-process recorder for OpenAI-compatible response IDs."""
 
     def __init__(self, *, run_id: str | None = None, schema_version: int = 1) -> None:
-        if schema_version not in SCHEMA_BY_VERSION:
+        if type(schema_version) is not int or schema_version not in SCHEMA_BY_VERSION:
             raise ValueError(f"unsupported LLM provenance schema version: {schema_version!r}")
         self.schema_version = schema_version
         self.schema = SCHEMA_BY_VERSION[schema_version]
@@ -246,7 +253,7 @@ class LLMProvenanceRecorder:
             "status": "success",
             "status_code": None,
             "error_type": None,
-            "response_id": _safe_text(getattr(response, "id", None)),
+            "response_id": _safe_text(_safe_getattr(response, "id")),
             "request_id": request_id,
             "attribution": {"source_file": None, "callsite": None},
         }
