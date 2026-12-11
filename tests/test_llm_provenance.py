@@ -129,6 +129,89 @@ def test_absent_request_id_is_explicit_null(monkeypatch):
     assert _events()[0]["request_id"] is None
 
 
+def test_success_capture_includes_plain_request_id_header(monkeypatch):
+    import httpx2 as httpx
+
+    def handler(request):
+        assert "x-stainless-raw-response" not in request.headers
+        return httpx.Response(
+            200,
+            json=_completion_body("chatcmpl-plain-header", "m"),
+            headers={"request-id": "req-plain"},
+        )
+
+    client = _client_with_transport(monkeypatch, handler)
+    response = client.chat.completions.create(model="m", messages=[])
+    assert response.id == "chatcmpl-plain-header"
+    assert getattr(response, "_request_id", None) is None
+    assert _events()[0]["request_id"] == "req-plain"
+
+
+def test_success_capture_accepts_matching_request_id_header_names(monkeypatch):
+    import httpx2 as httpx
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json=_completion_body(),
+            headers={"x-request-id": "req-same", "request-id": "req-same"},
+        )
+
+    client = _client_with_transport(monkeypatch, handler)
+    client.chat.completions.create(model="m", messages=[])
+    assert _events()[0]["request_id"] == "req-same"
+
+
+def test_success_capture_does_not_choose_between_conflicting_request_id_headers(monkeypatch):
+    import httpx2 as httpx
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json=_completion_body(),
+            headers={"x-request-id": "req-x", "request-id": "req-plain"},
+        )
+
+    client = _client_with_transport(monkeypatch, handler)
+    client.chat.completions.create(model="m", messages=[])
+    assert _events()[0]["request_id"] is None
+
+
+def test_error_capture_includes_plain_request_id_header(monkeypatch):
+    import httpx2 as httpx
+
+    def handler(request):
+        return httpx.Response(
+            403,
+            json={"error": {"message": "provider detail must not be copied"}},
+            headers={"request-id": "req-error-plain"},
+        )
+
+    client = _client_with_transport(monkeypatch, handler, max_retries=0)
+    with pytest.raises(Exception):
+        client.chat.completions.create(model="m", messages=[])
+    events = _events()
+    assert events[0]["status"] == "error"
+    assert events[0]["request_id"] == "req-error-plain"
+    assert "provider detail" not in json.dumps(events)
+
+
+def test_error_capture_does_not_choose_between_conflicting_request_id_headers(monkeypatch):
+    import httpx2 as httpx
+
+    def handler(request):
+        return httpx.Response(
+            403,
+            json={"error": {"message": "provider detail"}},
+            headers={"x-request-id": "req-x-error", "request-id": "req-plain-error"},
+        )
+
+    client = _client_with_transport(monkeypatch, handler, max_retries=0)
+    with pytest.raises(Exception):
+        client.chat.completions.create(model="m", messages=[])
+    assert _events()[0]["request_id"] is None
+
+
 def test_temperature_default_composition_still_reaches_wire(monkeypatch):
     import httpx2 as httpx
 
@@ -171,7 +254,8 @@ def test_call_site_temperature_override_still_wins(monkeypatch):
     assert len(_events()) == 1
 
 
-def test_retry_minimum_capture_is_final_success_only(monkeypatch):
+@pytest.mark.parametrize("header_name", ["x-request-id", "request-id"])
+def test_retry_minimum_capture_is_final_success_only(monkeypatch, header_name):
     import httpx2 as httpx
 
     attempts = []
@@ -179,8 +263,8 @@ def test_retry_minimum_capture_is_final_success_only(monkeypatch):
     def handler(request):
         attempts.append(request)
         if len(attempts) == 1:
-            return httpx.Response(500, json={"error": {"message": "retry"}}, headers={"x-request-id": "req-first"})
-        return httpx.Response(200, json=_completion_body("chatcmpl-final"), headers={"x-request-id": "req-final"})
+            return httpx.Response(500, json={"error": {"message": "retry"}}, headers={header_name: "req-first"})
+        return httpx.Response(200, json=_completion_body("chatcmpl-final"), headers={header_name: "req-final"})
 
     client = _client_with_transport(monkeypatch, handler, max_retries=1)
     client.chat.completions.create(model="m", messages=[])
@@ -223,6 +307,44 @@ def test_safe_text_rejects_control_and_overlong_values():
     assert llm_provenance._safe_text("x" * 257) is None
     assert llm_provenance._safe_text("") is None
     assert llm_provenance._safe_text(None) is None
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        ({"x-request-id": "req-x"}, ("unambiguous", "req-x")),
+        ({"request-id": "req-plain"}, ("unambiguous", "req-plain")),
+        ({"x-request-id": "req-same", "request-id": "req-same"}, ("unambiguous", "req-same")),
+        ({"x-request-id": "bad id", "request-id": "req-plain"}, ("conflict", None)),
+        ({"x-request-id": "bad id"}, ("invalid", None)),
+        ({"x-request-id": "x" * 257}, ("invalid", None)),
+        ({}, ("absent", None)),
+        (None, ("absent", None)),
+    ],
+)
+def test_header_request_id_state_is_allowlisted_bounded_and_conservative(headers, expected):
+    assert llm_provenance._request_id_header_state(headers) == expected
+
+
+def test_conflicting_success_headers_do_not_fall_back_to_sdk_x_request_id():
+    response = SimpleNamespace(id="chatcmpl-conflict", _request_id="req-x")
+    headers = {"x-request-id": "req-x", "request-id": "req-plain"}
+    assert llm_provenance._response_request_id(response, headers) is None
+
+
+def test_response_hook_retains_only_bounded_allowlisted_values():
+    llm_provenance._note_response_headers(
+        {
+            "request-id": "x" * 10000,
+            "x-provider-debug": "provider header sentinel",
+        }
+    )
+    captured = llm_provenance._consume_response_headers()
+    assert captured is not None
+    assert set(captured) == {"request-id"}
+    assert len(captured["request-id"]) == 257
+    assert llm_provenance._response_request_id(SimpleNamespace(id="chatcmpl-long"), captured) is None
+    assert llm_provenance._consume_response_headers() is None
 
 
 def test_response_object_without_ids_does_not_crash_or_fabricate():
@@ -374,6 +496,26 @@ def test_streaming_calls_do_not_create_null_id_success_rows():
     assert len(_events()) == 1
 
 
+def test_direct_raw_accessor_remains_outside_capture_path(monkeypatch):
+    import httpx2 as httpx
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json=_completion_body("chatcmpl-raw-accessor"),
+            headers={"request-id": "req-raw-accessor"},
+        )
+
+    client = _client_with_transport(monkeypatch, handler)
+    raw = client.chat.completions.with_raw_response.create(model="m", messages=[])
+    assert raw.parse().id == "chatcmpl-raw-accessor"
+    assert _events() == []
+    client.chat.completions.create(model="m", messages=[])
+    events = _events()
+    assert len(events) == 1
+    assert events[0]["request_id"] == "req-raw-accessor"
+
+
 
 
 def test_positive_control_wire_content_headers_and_completion_never_enter_sidecar(tmp_path, monkeypatch):
@@ -390,6 +532,7 @@ def test_positive_control_wire_content_headers_and_completion_never_enter_sideca
             json=body,
             headers={
                 "x-request-id": "req-redaction",
+                "request-id": "req-redaction",
                 "x-provider-debug": "provider header sentinel",
             },
         )
@@ -413,6 +556,42 @@ def test_positive_control_wire_content_headers_and_completion_never_enter_sideca
         b"assistant completion sentinel",
     ):
         assert sentinel.lower() not in data.lower()
+
+
+def test_parallel_client_calls_keep_response_header_capture_thread_isolated(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import httpx2 as httpx
+
+    barrier = threading.Barrier(2)
+
+    def handler(request):
+        body = json.loads(request.content)
+        model = body["model"]
+        barrier.wait(timeout=5)
+        return httpx.Response(
+            200,
+            json=_completion_body(f"chatcmpl-{model}", model),
+            headers={"request-id": f"req-{model}"},
+        )
+
+    client = _client_with_transport(monkeypatch, handler)
+
+    def call(model):
+        return client.chat.completions.create(model=model, messages=[]).id
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        ids = list(executor.map(call, ["m-a", "m-b"]))
+
+    assert ids == ["chatcmpl-m-a", "chatcmpl-m-b"]
+    events = _events()
+    assert len(events) == 2
+    assert {(event["model"], event["request_id"]) for event in events} == {
+        ("m-a", "req-m-a"),
+        ("m-b", "req-m-b"),
+    }
+    assert sorted(event["sequence"] for event in events) == [1, 2]
 
 
 def test_parallel_recording_has_unique_lossless_sequences():

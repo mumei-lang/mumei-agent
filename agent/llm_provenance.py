@@ -1,9 +1,10 @@
 """Opt-in OpenAI-compatible LLM provenance capture.
 
 This module records provider response/request identifiers only. It never
-records prompts, completions, headers, cookies, authorization material, or
-provider error bodies. The minimum capture boundary is intentionally narrow:
-responses created through :meth:`agent.config.AgentConfig.create_client` are
+records prompts, completions, wholesale headers, cookies, authorization
+material, or provider error bodies. The minimum capture boundary is
+intentionally narrow: responses created through
+:meth:`agent.config.AgentConfig.create_client` are
 recorded after the logical SDK call finishes. SDK-internal retries are
 collapsed into the final success or final error and are not represented as
 separate HTTP-attempt events.
@@ -37,6 +38,33 @@ CAPTURE_LIMITATIONS = (
 _MAX_TEXT_CHARS = 256
 _SAFE_TEXT_RE = re.compile(r"^[!-~]+$")
 _TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
+_REQUEST_ID_HEADER_NAMES = ("x-request-id", "request-id")
+_CAPTURED_RESPONSE_HEADERS = threading.local()
+
+
+def _note_response_headers(headers: object) -> None:
+    """Retain only the two allowlisted request-ID header values for this thread."""
+    selected: dict[str, object] = {}
+    try:
+        for name in _REQUEST_ID_HEADER_NAMES:
+            value = headers.get(name)
+            if isinstance(value, str):
+                selected[name] = value[: _MAX_TEXT_CHARS + 1]
+            elif value is not None:
+                selected[name] = object()
+    except Exception:
+        selected = {}
+    _CAPTURED_RESPONSE_HEADERS.value = selected
+
+
+def _clear_response_headers() -> None:
+    _CAPTURED_RESPONSE_HEADERS.value = None
+
+
+def _consume_response_headers() -> dict[str, object] | None:
+    value = getattr(_CAPTURED_RESPONSE_HEADERS, "value", None)
+    _CAPTURED_RESPONSE_HEADERS.value = None
+    return value
 
 
 def _utc_now() -> str:
@@ -100,18 +128,45 @@ def _status_code(exc: BaseException) -> int | None:
     return None
 
 
-def _exception_request_id(exc: BaseException) -> str | None:
-    direct = _safe_text(getattr(exc, "request_id", None))
-    if direct:
-        return direct
-    response = getattr(exc, "response", None)
-    headers = getattr(response, "headers", None)
+def _request_id_header_state(headers: object) -> tuple[str, str | None]:
     if headers is None:
-        return None
+        return "absent", None
     try:
-        return _safe_text(headers.get("x-request-id"))
+        values = []
+        for name in _REQUEST_ID_HEADER_NAMES:
+            value = headers.get(name)
+            if value is not None:
+                values.append(value)
     except Exception:
+        return "absent", None
+    if not values:
+        return "absent", None
+    first = values[0]
+    if any(value != first for value in values[1:]):
+        return "conflict", None
+    safe = _safe_text(first)
+    if safe is None:
+        return "invalid", None
+    return "unambiguous", safe
+
+
+def _exception_request_id(exc: BaseException) -> str | None:
+    response = getattr(exc, "response", None)
+    state, header_value = _request_id_header_state(getattr(response, "headers", None))
+    if state in {"conflict", "invalid"}:
         return None
+    if state == "unambiguous":
+        return header_value
+    return _safe_text(getattr(exc, "request_id", None))
+
+
+def _response_request_id(response: object, headers: object = None) -> str | None:
+    state, header_value = _request_id_header_state(headers)
+    if state in {"conflict", "invalid"}:
+        return None
+    if state == "unambiguous":
+        return header_value
+    return _safe_text(getattr(response, "_request_id", None))
 
 
 class LLMProvenanceRecorder:
@@ -133,7 +188,7 @@ class LLMProvenanceRecorder:
             event["sequence"] = self._next_sequence()
             self._events.append(event)
 
-    def record_openai_response(self, response: object, *, model: object = None) -> None:
+    def record_openai_response(self, response: object, *, model: object = None, response_headers: object = None) -> None:
         """Record the final successful response object from one SDK call."""
         self._append_event(
             {
@@ -149,7 +204,7 @@ class LLMProvenanceRecorder:
                 "status_code": None,
                 "error_type": None,
                 "response_id": _safe_text(getattr(response, "id", None)),
-                "request_id": _safe_text(getattr(response, "_request_id", None)),
+                "request_id": _response_request_id(response, response_headers),
                 "attribution": {"source_file": None, "callsite": None},
             }
         )
@@ -271,13 +326,14 @@ def llm_provenance_capture_active() -> bool:
 def reset_llm_provenance_for_tests() -> None:
     """Reset process-wide provenance state (test isolation helper)."""
     global _RECORDER, _CAPTURE_ACTIVE
+    _CAPTURED_RESPONSE_HEADERS.value = None
     with _RECORDER_LOCK:
         _RECORDER = LLMProvenanceRecorder()
         _CAPTURE_ACTIVE = False
 
 
-def record_openai_response(response: object, *, model: object = None) -> None:
-    default_recorder().record_openai_response(response, model=model)
+def record_openai_response(response: object, *, model: object = None, response_headers: object = None) -> None:
+    default_recorder().record_openai_response(response, model=model, response_headers=response_headers)
 
 
 def record_openai_error(exc: BaseException, *, model: object = None) -> None:
