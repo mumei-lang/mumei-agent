@@ -55,12 +55,23 @@ Out of scope for this slice:
 
 `response_id` is the response body's `id` when present. `request_id` is one
 unambiguous HTTP `x-request-id` or `request-id` response-header value when the
-capture path can observe it. The two header names are the only header values
-read by the capture hook; matching duplicate values are accepted, conflicting
-distinct values fail closed to `null`, and the SDK-populated `_request_id`
-attribute remains a fallback for clients or test doubles outside the hook
-path. Absent values are explicit JSON `null`; the recorder never fabricates an
-identifier.
+capture path can observe it. The capture hook reads only these two header
+names; equal values across both names are accepted, conflicting distinct
+values fail closed to `null`, and the SDK-populated `_request_id` attribute
+remains a fallback for clients or test doubles outside the hook path. Absent
+values are explicit JSON `null`; the recorder never fabricates an identifier.
+
+Schema v2 additionally records capture-state attribution for that header path:
+`unobserved` means no final response-header mapping reached the recorder,
+`absent` means an observed mapping contained neither allowlisted header name,
+`unambiguous` means a valid value was observed, `conflict` means the two names
+carried distinct values, and `invalid` means the otherwise selected value was
+malformed or was not bounded printable ASCII. `unobserved` and `absent` are
+capture-path facts only; neither is proof of provider emission, provider
+non-emission, or complete wire visibility. Schema v2 records only the fixed
+allowlisted header names that were present and the bounded capture source
+(`response_header`, `sdk_fallback`, or `none`); it does not record wholesale
+response-header mappings.
 
 ## What is never recorded
 
@@ -76,7 +87,10 @@ evidence should write to a fresh path and digest-pin the resulting bytes.
 
 ## JSONL shape
 
-Schema/version: `mumei-agent.llm-provenance/v1`.
+Schema/version: `mumei-agent.llm-provenance/v1` by default for compatibility.
+`mumei-agent audit --llm-provenance-output PATH --llm-provenance-schema-version 2`
+selects `mumei-agent.llm-provenance/v2`. The version flag requires the output
+flag; v1 and v2 rows must not be mixed in one sidecar.
 
 The sidecar contains:
 
@@ -116,6 +130,19 @@ rather than silently absorbing schema drift.
 - `attribution` (exact keys `source_file` and `callsite`, both `null` in this
   minimum slice)
 
+Schema v2 event rows add exactly these keys:
+
+- `request_id_capture_state` (`unobserved`, `absent`, `unambiguous`,
+  `conflict`, or `invalid`)
+- `request_id_source` (`response_header`, `sdk_fallback`, or `none`)
+- `request_id_header_names` (the present subset of the fixed allowlist
+  `x-request-id`, `request-id`, in that pinned order)
+
+The validator enforces consistency among these fields: unambiguous IDs must
+come from response headers, conflict/invalid states must fail closed to null,
+SDK fallback IDs are allowed only when header capture is unobserved, and
+header-name presence must match the capture state.
+
 `run_end` exact keys:
 
 - `schema`
@@ -124,17 +151,20 @@ rather than silently absorbing schema drift.
 - `timestamp_utc`
 - `event_count`
 
-The per-row JSON Schema is
-[`schema/llm-provenance-row.schema.json`](../schema/llm-provenance-row.schema.json).
-Because the artifact is JSON Lines, validate each line independently against
-that row schema and then validate cross-row ordering/count consistency. The
-implementation validator is `agent.llm_provenance.validate_jsonl_bytes`. It
-checks UTF-8 decoding, row JSON shape, exact key sets, schema/type values,
-run identity consistency, contiguous sequence values, event count consistency,
-provider/operation/status vocabulary, bounded identifier shape, HTTP status
-shape, timestamp shape/calendar validity, success/error metadata consistency,
-attribution key/value shape, and exact canonical v1 `limitations`
-set/order/count.
+The per-row JSON Schemas are
+[`schema/llm-provenance-row.schema.json`](../schema/llm-provenance-row.schema.json)
+for v1 and
+[`schema/llm-provenance-row-v2.schema.json`](../schema/llm-provenance-row-v2.schema.json)
+for v2. Because the artifact is JSON Lines, validate each line independently
+against the row schema selected by the sidecar and then validate cross-row
+ordering/count consistency. The implementation validator is
+`agent.llm_provenance.validate_jsonl_bytes`. It checks UTF-8 decoding, row
+JSON shape, exact key sets, schema/type values, run identity consistency,
+contiguous sequence values, event count consistency, provider/operation/status
+vocabulary, bounded identifier shape, HTTP status shape, timestamp
+shape/calendar validity, success/error metadata consistency, attribution
+key/value shape, exact canonical `limitations` set/order/count, and schema-v2
+request-ID capture-state/source consistency.
 
 ## Relationship to audit JSON
 

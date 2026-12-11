@@ -177,6 +177,88 @@ def test_success_capture_does_not_choose_between_conflicting_request_id_headers(
     assert _events()[0]["request_id"] is None
 
 
+@pytest.mark.parametrize(
+    ("response_headers", "expected_state", "expected_source", "expected_id", "expected_names"),
+    [
+        ({}, "absent", "none", None, []),
+        ({"request-id": "req-v2-hook"}, "unambiguous", "response_header", "req-v2-hook", ["request-id"]),
+        (
+            {"x-request-id": "req-x-v2-hook", "request-id": "req-plain-v2-hook"},
+            "conflict",
+            "none",
+            None,
+            ["x-request-id", "request-id"],
+        ),
+    ],
+)
+def test_v2_mock_transport_records_hook_capture_state(
+    monkeypatch,
+    response_headers,
+    expected_state,
+    expected_source,
+    expected_id,
+    expected_names,
+):
+    import httpx2 as httpx
+
+    llm_provenance.start_llm_provenance_run(schema_version=2)
+
+    def handler(request):
+        assert "x-stainless-raw-response" not in request.headers
+        return httpx.Response(200, json=_completion_body(), headers=response_headers)
+
+    client = _client_with_transport(monkeypatch, handler)
+    client.chat.completions.create(model="m", messages=[])
+    event = _events()[0]
+    assert event["schema"] == llm_provenance.SCHEMA_V2
+    assert event["request_id_capture_state"] == expected_state
+    assert event["request_id_source"] == expected_source
+    assert event["request_id"] == expected_id
+    assert event["request_id_header_names"] == expected_names
+
+
+@pytest.mark.parametrize(
+    ("response_headers", "expected_state", "expected_source", "expected_id", "expected_names"),
+    [
+        ({}, "absent", "none", None, []),
+        ({"request-id": "req-v2-error-hook"}, "unambiguous", "response_header", "req-v2-error-hook", ["request-id"]),
+        (
+            {"x-request-id": "req-x-v2-error", "request-id": "req-plain-v2-error"},
+            "conflict",
+            "none",
+            None,
+            ["x-request-id", "request-id"],
+        ),
+    ],
+)
+def test_v2_mock_transport_error_records_capture_state(
+    monkeypatch,
+    response_headers,
+    expected_state,
+    expected_source,
+    expected_id,
+    expected_names,
+):
+    import httpx2 as httpx
+
+    llm_provenance.start_llm_provenance_run(schema_version=2)
+
+    def handler(request):
+        return httpx.Response(403, json={"error": {"message": "provider detail"}}, headers=response_headers)
+
+    client = _client_with_transport(monkeypatch, handler, max_retries=0)
+    with pytest.raises(Exception):
+        client.chat.completions.create(model="m", messages=[])
+    event = _events()[0]
+    assert event["schema"] == llm_provenance.SCHEMA_V2
+    assert event["status"] == "error"
+    assert event["request_id_capture_state"] == expected_state
+    assert event["request_id_source"] == expected_source
+    assert event["request_id"] == expected_id
+    assert event["request_id_header_names"] == expected_names
+    assert "provider detail" not in json.dumps(event)
+
+
 def test_error_capture_includes_plain_request_id_header(monkeypatch):
     import httpx2 as httpx
 
@@ -1203,6 +1285,433 @@ def test_audit_sidecar_rejects_conflicting_output_path(tmp_path):
             str(tmp_path / "audit.json"),
             "--llm-provenance-output",
             str(tmp_path / "audit.json"),
+        ]
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        audit_module.main(args)
+    assert excinfo.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("headers", "fallback", "expected"),
+    [
+        (None, "req-sdk", ("req-sdk", "unobserved", "sdk_fallback", [])),
+        (None, None, (None, "unobserved", "none", [])),
+        ({}, "req-sdk", (None, "absent", "none", [])),
+        ({"x-request-id": "req-x"}, None, ("req-x", "unambiguous", "response_header", ["x-request-id"])),
+        ({"request-id": "req-plain"}, None, ("req-plain", "unambiguous", "response_header", ["request-id"])),
+        (
+            {"x-request-id": "req-same", "request-id": "req-same"},
+            "req-sdk",
+            ("req-same", "unambiguous", "response_header", ["x-request-id", "request-id"]),
+        ),
+        (
+            {"x-request-id": "req-x", "request-id": "req-plain"},
+            "req-sdk",
+            (None, "conflict", "none", ["x-request-id", "request-id"]),
+        ),
+        ({"x-request-id": "bad id"}, "req-sdk", (None, "invalid", "none", ["x-request-id"])),
+        ({"request-id": "x" * 257}, "req-sdk", (None, "invalid", "none", ["request-id"])),
+    ],
+)
+def test_v2_request_id_metadata_matrix(headers, fallback, expected):
+    assert llm_provenance._request_id_metadata(fallback, headers) == expected
+
+
+def test_v2_incomparable_header_values_fail_closed_without_crashing():
+    class ExplodingEquality:
+        def __eq__(self, other):
+            raise RuntimeError("malformed header equality")
+
+    state, value, names = llm_provenance._request_id_header_details(
+        {"x-request-id": ExplodingEquality(), "request-id": "req-plain"}
+    )
+    assert (state, value, names) == ("invalid", None, ["x-request-id", "request-id"])
+
+
+def test_v2_success_event_records_capture_state_source_and_header_names():
+    recorder = llm_provenance.LLMProvenanceRecorder(schema_version=2)
+    response = SimpleNamespace(id="chatcmpl-v2", _request_id=None)
+    recorder.record_openai_response(
+        response,
+        model="m",
+        response_headers={"x-request-id": "req-v2", "request-id": "req-v2"},
+    )
+    event = recorder.events()[0]
+    assert event["schema"] == llm_provenance.SCHEMA_V2
+    assert event["request_id"] == "req-v2"
+    assert event["request_id_capture_state"] == "unambiguous"
+    assert event["request_id_source"] == "response_header"
+    assert event["request_id_header_names"] == ["x-request-id", "request-id"]
+    assert llm_provenance.validate_jsonl_bytes(("\n".join(recorder.jsonl_lines()) + "\n").encode()) == []
+
+
+def test_v2_unobserved_sdk_fallback_is_explicitly_attributed():
+    recorder = llm_provenance.LLMProvenanceRecorder(schema_version=2)
+    recorder.record_openai_response(SimpleNamespace(id="chatcmpl-v2-sdk", _request_id="req-sdk"), model="m")
+    event = recorder.events()[0]
+    assert event["request_id"] == "req-sdk"
+    assert event["request_id_capture_state"] == "unobserved"
+    assert event["request_id_source"] == "sdk_fallback"
+    assert event["request_id_header_names"] == []
+
+
+def test_v1_absent_observed_headers_do_not_use_sdk_fallback_or_add_v2_keys():
+    recorder = llm_provenance.LLMProvenanceRecorder(schema_version=1)
+    recorder.record_openai_response(
+        SimpleNamespace(id="chatcmpl-v1-absent", _request_id="req-sdk"),
+        model="m",
+        response_headers={},
+    )
+    event = recorder.events()[0]
+    assert event["schema"] == llm_provenance.SCHEMA_V1
+    assert event["request_id"] is None
+    assert "request_id_capture_state" not in event
+    assert "request_id_source" not in event
+    assert "request_id_header_names" not in event
+
+
+def test_v2_absent_observed_headers_do_not_use_sdk_fallback():
+    recorder = llm_provenance.LLMProvenanceRecorder(schema_version=2)
+    recorder.record_openai_response(
+        SimpleNamespace(id="chatcmpl-v2-absent", _request_id="req-sdk"),
+        model="m",
+        response_headers={},
+    )
+    event = recorder.events()[0]
+    assert event["request_id"] is None
+    assert event["request_id_capture_state"] == "absent"
+    assert event["request_id_source"] == "none"
+    assert event["request_id_header_names"] == []
+
+
+def test_v2_error_event_records_capture_metadata_without_error_body():
+    recorder = llm_provenance.LLMProvenanceRecorder(schema_version=2)
+    exc = Exception("sensitive provider detail")
+    exc.status_code = 429
+    exc.request_id = None
+    exc.response = SimpleNamespace(headers={"request-id": "req-error-v2"})
+    recorder.record_openai_error(exc, model="m")
+    event = recorder.events()[0]
+    assert event["status"] == "error"
+    assert event["request_id"] == "req-error-v2"
+    assert event["request_id_capture_state"] == "unambiguous"
+    assert event["request_id_source"] == "response_header"
+    assert event["request_id_header_names"] == ["request-id"]
+    assert "sensitive provider detail" not in json.dumps(recorder.events())
+
+
+def test_v2_error_unobserved_sdk_fallback_is_attributed():
+    recorder = llm_provenance.LLMProvenanceRecorder(schema_version=2)
+    exc = Exception("error")
+    exc.status_code = 500
+    exc.request_id = "req-sdk-error"
+    exc.response = None
+    recorder.record_openai_error(exc, model="m")
+    event = recorder.events()[0]
+    assert event["request_id"] == "req-sdk-error"
+    assert event["request_id_capture_state"] == "unobserved"
+    assert event["request_id_source"] == "sdk_fallback"
+
+
+def test_schema_version_rejects_unknown_value():
+    with pytest.raises(ValueError, match="unsupported LLM provenance schema version"):
+        llm_provenance.LLMProvenanceRecorder(schema_version=3)
+
+
+def _valid_v2_rows():
+    recorder = llm_provenance.LLMProvenanceRecorder(schema_version=2, run_id="run-v2")
+    recorder.record_openai_response(
+        SimpleNamespace(id="chatcmpl-v2-valid", _request_id=None),
+        model="m",
+        response_headers={"request-id": "req-v2-valid"},
+    )
+    return [json.loads(line) for line in recorder.jsonl_lines()]
+
+
+def _v2_bytes(rows):
+    return ("\n".join(json.dumps(row) for row in rows) + "\n").encode()
+
+
+def test_v2_validator_accepts_valid_sidecar_and_schema_v2_file_is_closed_world():
+    rows = _valid_v2_rows()
+    assert llm_provenance.validate_jsonl_bytes(_v2_bytes(rows)) == []
+    schema = json.loads((Path(__file__).resolve().parents[1] / "schema" / "llm-provenance-row-v2.schema.json").read_text(encoding="utf-8"))
+    jsonschema_module = pytest.importorskip("jsonschema")
+    jsonschema_module.Draft202012Validator.check_schema(schema)
+    assert len(schema["oneOf"]) == 3
+    for row_schema in schema["oneOf"]:
+        assert row_schema["additionalProperties"] is False
+        assert set(row_schema["required"]) == set(row_schema["properties"])
+    event_schema = next(row for row in schema["oneOf"] if row["properties"]["record_type"]["const"] == "event")
+    assert event_schema["properties"]["schema"]["const"] == llm_provenance.SCHEMA_V2
+    for key in ("request_id_capture_state", "request_id_source", "request_id_header_names"):
+        assert key in event_schema["required"]
+
+
+def test_v2_json_schema_accepts_every_generated_row_and_rejects_tampering():
+    jsonschema = pytest.importorskip("jsonschema")
+    schema = json.loads(
+        (Path(__file__).resolve().parents[1] / "schema" / "llm-provenance-row-v2.schema.json").read_text(encoding="utf-8")
+    )
+    rows = _valid_v2_rows()
+    for row in rows:
+        jsonschema.validate(row, schema)
+    tampered = dict(rows[1])
+    tampered["unexpected"] = True
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(tampered, schema)
+
+
+@pytest.mark.parametrize(
+    ("state", "source", "request_id", "names"),
+    [
+        ("absent", "none", None, ["request-id"]),
+        ("conflict", "none", None, ["request-id"]),
+        ("unambiguous", "sdk_fallback", "req-v2-valid", ["request-id"]),
+        ("unambiguous", "response_header", None, ["request-id"]),
+        ("invalid", "none", "req-v2-valid", ["request-id"]),
+        ("unobserved", "sdk_fallback", None, []),
+        ("unobserved", "none", "req-v2-valid", []),
+    ],
+)
+def test_v2_json_schema_rejects_capture_state_source_inconsistencies(state, source, request_id, names):
+    jsonschema = pytest.importorskip("jsonschema")
+    schema = json.loads(
+        (Path(__file__).resolve().parents[1] / "schema" / "llm-provenance-row-v2.schema.json").read_text(encoding="utf-8")
+    )
+    row = dict(_valid_v2_rows()[1])
+    row["request_id_capture_state"] = state
+    row["request_id_source"] = source
+    row["request_id"] = request_id
+    row["request_id_header_names"] = names
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(row, schema)
+
+
+def test_v2_capture_metadata_consistency_is_exhaustively_aligned_with_json_schema():
+    jsonschema = pytest.importorskip("jsonschema")
+    schema = json.loads(
+        (Path(__file__).resolve().parents[1] / "schema" / "llm-provenance-row-v2.schema.json").read_text(encoding="utf-8")
+    )
+    base_rows = _valid_v2_rows()
+    name_variants = [[], ["x-request-id"], ["request-id"], ["x-request-id", "request-id"]]
+    valid_combinations = {
+        ("unobserved", "sdk_fallback", "req-v2-valid", ()),
+        ("unobserved", "none", None, ()),
+        ("absent", "none", None, ()),
+        ("unambiguous", "response_header", "req-v2-valid", ("x-request-id",)),
+        ("unambiguous", "response_header", "req-v2-valid", ("request-id",)),
+        ("unambiguous", "response_header", "req-v2-valid", ("x-request-id", "request-id")),
+        ("conflict", "none", None, ("x-request-id", "request-id")),
+        ("invalid", "none", None, ("x-request-id",)),
+        ("invalid", "none", None, ("request-id",)),
+        ("invalid", "none", None, ("x-request-id", "request-id")),
+    }
+    checked = 0
+    for state in llm_provenance.REQUEST_ID_CAPTURE_STATES:
+        for source in llm_provenance.REQUEST_ID_SOURCES:
+            for request_id in (None, "req-v2-valid"):
+                for names in name_variants:
+                    rows = json.loads(json.dumps(base_rows))
+                    event = rows[1]
+                    event["request_id_capture_state"] = state
+                    event["request_id_source"] = source
+                    event["request_id"] = request_id
+                    event["request_id_header_names"] = names
+                    expected = (state, source, request_id, tuple(names)) in valid_combinations
+                    try:
+                        jsonschema.validate(event, schema)
+                        schema_valid = True
+                    except jsonschema.ValidationError:
+                        schema_valid = False
+                    validator_valid = not llm_provenance.validate_jsonl_bytes(_v2_bytes(rows))
+                    assert schema_valid is expected, (state, source, request_id, names)
+                    assert validator_valid is expected, (state, source, request_id, names)
+                    checked += 1
+    assert checked == 120
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "drop_state",
+        "drop_source",
+        "drop_names",
+        "extra_key",
+        "bad_state",
+        "bad_source",
+        "names_not_list",
+        "names_duplicate",
+        "names_outside",
+        "names_wrong_order",
+        "absent_with_names",
+        "conflict_missing_name",
+        "unambiguous_without_name",
+        "unambiguous_wrong_source",
+        "conflict_with_id",
+        "invalid_with_id",
+        "absent_sdk_fallback",
+        "unobserved_sdk_without_id",
+        "none_source_with_id",
+    ],
+)
+def test_v2_validator_rejects_capture_metadata_inconsistencies(mutation):
+    rows = _valid_v2_rows()
+    event = rows[1]
+    if mutation == "drop_state":
+        del event["request_id_capture_state"]
+    elif mutation == "drop_source":
+        del event["request_id_source"]
+    elif mutation == "drop_names":
+        del event["request_id_header_names"]
+    elif mutation == "extra_key":
+        event["raw_headers"] = {}
+    elif mutation == "bad_state":
+        event["request_id_capture_state"] = "provider_absent"
+    elif mutation == "bad_source":
+        event["request_id_source"] = "wire"
+    elif mutation == "names_not_list":
+        event["request_id_header_names"] = "request-id"
+    elif mutation == "names_duplicate":
+        event["request_id_header_names"] = ["request-id", "request-id"]
+    elif mutation == "names_outside":
+        event["request_id_header_names"] = ["x-provider-debug"]
+    elif mutation == "names_wrong_order":
+        event["request_id_header_names"] = ["request-id", "x-request-id"]
+    elif mutation == "absent_with_names":
+        event["request_id_capture_state"] = "absent"
+    elif mutation == "conflict_missing_name":
+        event["request_id_capture_state"] = "conflict"
+        event["request_id"] = None
+        event["request_id_source"] = "none"
+    elif mutation == "unambiguous_without_name":
+        event["request_id_header_names"] = []
+    elif mutation == "unambiguous_wrong_source":
+        event["request_id_source"] = "sdk_fallback"
+    elif mutation == "conflict_with_id":
+        event["request_id_capture_state"] = "conflict"
+        event["request_id_header_names"] = ["x-request-id", "request-id"]
+    elif mutation == "invalid_with_id":
+        event["request_id_capture_state"] = "invalid"
+    elif mutation == "absent_sdk_fallback":
+        event["request_id_capture_state"] = "absent"
+        event["request_id_header_names"] = []
+        event["request_id_source"] = "sdk_fallback"
+    elif mutation == "unobserved_sdk_without_id":
+        event["request_id_capture_state"] = "unobserved"
+        event["request_id_header_names"] = []
+        event["request_id_source"] = "sdk_fallback"
+        event["request_id"] = None
+    elif mutation == "none_source_with_id":
+        event["request_id_source"] = "none"
+    problems = llm_provenance.validate_jsonl_bytes(_v2_bytes(rows))
+    assert problems, mutation
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("request_id_capture_state", []),
+        ("request_id_capture_state", {"state": "absent"}),
+        ("request_id_capture_state", None),
+        ("request_id_source", []),
+        ("request_id_source", {"source": "none"}),
+        ("request_id_header_names", {"name": "request-id"}),
+    ],
+)
+def test_v2_validator_rejects_malformed_capture_metadata_types_without_crashing(key, value):
+    rows = _valid_v2_rows()
+    rows[1][key] = value
+    assert llm_provenance.validate_jsonl_bytes(_v2_bytes(rows))
+
+
+@pytest.mark.parametrize("row_index", [0, 1, 2])
+def test_v2_validator_rejects_mixed_schema_versions(row_index):
+    rows = _valid_v2_rows()
+    rows[row_index]["schema"] = llm_provenance.SCHEMA_V1
+    assert llm_provenance.validate_jsonl_bytes(_v2_bytes(rows))
+
+
+def test_v1_validator_rejects_v2_only_event_keys():
+    recorder = llm_provenance.LLMProvenanceRecorder(schema_version=1)
+    recorder.record_openai_response(SimpleNamespace(id="chatcmpl-v1", _request_id="req-v1"), model="m")
+    rows = [json.loads(line) for line in recorder.jsonl_lines()]
+    rows[1]["request_id_capture_state"] = "unobserved"
+    rows[1]["request_id_source"] = "sdk_fallback"
+    rows[1]["request_id_header_names"] = []
+    assert any("exact key set" in problem for problem in llm_provenance.validate_jsonl_bytes(_v2_bytes(rows)))
+
+
+def test_note_response_headers_exception_or_none_is_unobserved_not_absent():
+    llm_provenance._note_response_headers(None)
+    assert llm_provenance._consume_response_headers() is None
+    state, value, names = llm_provenance._request_id_header_details(None)
+    assert (state, value, names) == ("unobserved", None, [])
+
+
+def test_audit_sidecar_schema_v2_zero_call_end_to_end(tmp_path, monkeypatch):
+    source = tmp_path / "empty.py"
+    source.write_text("def noop():\n    return None\n", encoding="utf-8")
+    sidecar = tmp_path / "llm-provenance.jsonl"
+    output = tmp_path / "audit.json"
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    import agent.audit as audit_module
+    from agent.audit_models import AuditResult
+    from agent.audit_reporting import _finalize_audit_result
+
+    class FakePipeline:
+        def __init__(self, config=None, **_kwargs):
+            self.config = config
+
+        def audit_file(self, source_file, language=None, **_kwargs):
+            return _finalize_audit_result(
+                AuditResult(
+                    success=True,
+                    source_file=str(source_file),
+                    language=language or "python",
+                    spec_extracted=True,
+                )
+            )
+
+    monkeypatch.setattr(audit_module, "AuditPipeline", FakePipeline)
+    args = audit_module.build_parser().parse_args(
+        [
+            "--code-file",
+            str(source),
+            "--format",
+            "json",
+            "--output",
+            str(output),
+            "--llm-provenance-output",
+            str(sidecar),
+            "--llm-provenance-schema-version",
+            "2",
+        ]
+    )
+    audit_module.main(args)
+    data = sidecar.read_bytes()
+    assert llm_provenance.validate_jsonl_bytes(data) == []
+    rows = [json.loads(line) for line in data.decode().splitlines()]
+    assert rows[0]["schema"] == llm_provenance.SCHEMA_V2
+    assert rows[-1]["schema"] == llm_provenance.SCHEMA_V2
+    assert rows[-1]["event_count"] == 0
+
+
+@pytest.mark.parametrize("version", ["1", "2"])
+def test_audit_schema_version_requires_provenance_output(tmp_path, version):
+    source = tmp_path / "empty.py"
+    source.write_text("def noop():\n    return None\n", encoding="utf-8")
+    import agent.audit as audit_module
+
+    args = audit_module.build_parser().parse_args(
+        [
+            "--code-file",
+            str(source),
+            "--llm-provenance-schema-version",
+            version,
         ]
     )
     with pytest.raises(SystemExit) as excinfo:

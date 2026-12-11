@@ -1321,6 +1321,15 @@ class AuditPipeline:
         proof_cert = _read_json_dict(Path(cert_path))
         return self.spec_health_checker.check_all(verify_result, proof_cert)
 
+
+class _TrackExplicitValue(argparse.Action):
+    """Record whether an argparse value was explicitly supplied."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, values)
+        setattr(namespace, f"_{self.dest}_explicit", True)
+
+
 def build_parser(parser: argparse.ArgumentParser | None = None) -> argparse.ArgumentParser:
     _epilog = (
         "One-command migration/heal contract: "
@@ -1363,7 +1372,18 @@ def build_parser(parser: argparse.ArgumentParser | None = None) -> argparse.Argu
         metavar="PATH",
         help=(
             "Optional sidecar JSONL path for final OpenAI-compatible response/request ID provenance. "
-            "Provider metadata only; prompts, completions, headers, and credentials are not recorded."
+            "Provider metadata only; prompts, completions, wholesale response headers, and credentials are not recorded."
+        ),
+    )
+    parser.add_argument(
+        "--llm-provenance-schema-version",
+        action=_TrackExplicitValue,
+        type=int,
+        choices=[1, 2],
+        default=1,
+        help=(
+            "Closed-world schema version for --llm-provenance-output (default: 1). "
+            "Version 2 adds request-ID capture-state/source attribution without wholesale response headers."
         ),
     )
     parser.add_argument(
@@ -2228,6 +2248,14 @@ def main(args: argparse.Namespace | None = None) -> AuditResult | AuditDirectory
     migration_readiness_output = getattr(args, "migration_readiness_output", None)
     migration_execution_output = getattr(args, "migration_execution_output", None)
     llm_provenance_output = getattr(args, "llm_provenance_output", None)
+    llm_provenance_schema_version = getattr(args, "llm_provenance_schema_version", 1)
+    schema_version_explicit = getattr(args, "_llm_provenance_schema_version_explicit", False)
+    if schema_version_explicit and not llm_provenance_output:
+        print(
+            "audit: --llm-provenance-schema-version requires --llm-provenance-output",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
     if llm_provenance_output:
         provenance_conflicting = _llm_provenance_output_conflicts(
             llm_provenance_output, args, declared_input_paths
@@ -2325,7 +2353,7 @@ def main(args: argparse.Namespace | None = None) -> AuditResult | AuditDirectory
     if llm_provenance_output:
         from agent.llm_provenance import start_llm_provenance_run
 
-        start_llm_provenance_run()
+        start_llm_provenance_run(schema_version=llm_provenance_schema_version)
     try:
         config = AgentConfig(
             mumei_lean_repo=getattr(args, "mumei_lean_repo", None),
