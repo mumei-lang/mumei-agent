@@ -22,6 +22,7 @@ _MAX_CLAUSE_CHARS = 2_000
 _MAX_FUNCTION_NODES = 256
 _MAX_EAFP_DIVISORS = 3
 _MAX_EAFP_ENCODED_CHARS = 8_000
+_MAX_MODULE_CHARS = 16_000
 _SCALAR_TYPES = {"int": "i64", "bool": "bool"}
 _ARITHMETIC = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*"}
 _COMPARISONS = {ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">="}
@@ -359,6 +360,10 @@ def _probe_module(
         guard_statements = [(s, False) for s in statements[:-1]]
         tail = statements[-1].value
     guards: list[str] = []
+    # Shared cross-expression budget: the same substitution text is copied
+    # into every post-try guard predicate and the tail, so per-expression
+    # caps alone do not bound the total module size.
+    total_estimate = 0
     for guard, after_try in guard_statements:
         if (
             not isinstance(guard, ast.If) or guard.orelse
@@ -369,6 +374,9 @@ def _probe_module(
         # there raises NameError in Python, so it stays unsupported rather than
         # being substituted (which would invent returning paths).
         guard_substitutions = substitutions if after_try else None
+        total_estimate += _estimate_encoded_size(guard.test, guard_substitutions)
+        if total_estimate > _MAX_EAFP_ENCODED_CHARS:
+            raise _Unsupported
         if guard_substitutions:
             _check_encoding_budget(guard.test, substitutions=guard_substitutions)
         predicate, kind = _expr(
@@ -380,6 +388,9 @@ def _probe_module(
     if eafp_body is not None:
         body, body_type = eafp_body
     elif tail is not None:
+        total_estimate += _estimate_encoded_size(tail, substitutions)
+        if total_estimate > _MAX_EAFP_ENCODED_CHARS:
+            raise _Unsupported
         if substitutions:
             _check_encoding_budget(tail, substitutions=substitutions)
         body, body_type = _expr(tail, params, substitutions=substitutions)
@@ -398,13 +409,16 @@ def _probe_module(
     if guards:
         ensures = f"({' || '.join(guards)} || {ensures})"
     signature = ", ".join(f"{name}: {kind}" for name, kind in params.items())
-    return (
+    module = (
         f"atom python_implementation({signature}) -> {returns} {{\n"
         "    requires: true;\n"
         f"    ensures: {ensures};\n"
         f"    body: {{ {body} }}\n"
         "}\n"
     )
+    if len(module) > _MAX_MODULE_CHARS:
+        raise _Unsupported
+    return module
 
 
 def _check_one(

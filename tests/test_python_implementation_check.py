@@ -768,6 +768,70 @@ def test_estimate_is_upper_bound_of_actual_encoding() -> None:
         assert estimate >= len(encoded), f"undershoot on {sample[:40]}: {estimate} < {len(encoded)}"
 
 
+def test_cross_guard_substitution_total_budget_enforced() -> None:
+    # Form B branch text is copied into every post-try guard predicate. When
+    # the try division uses a long parameter name, the substitution text is
+    # kilobytes per guard, so 20 guards produce ~150k characters of module
+    # text even though each individual expression looks small. The shared
+    # cross-expression budget must reject this fail-closed.
+    long_p = "p" * 1200
+    guards = "".join(f"    if x > {i}:\n        raise ValueError\n" for i in range(20))
+    source = (
+        f"def f({long_p}: int, b: int) -> int:\n"
+        "    try:\n"
+        f"        x = {long_p} // b\n"
+        "    except ZeroDivisionError:\n"
+        "        x = 0\n"
+        f"{guards}"
+        "    return x\n"
+    )
+    check, verifier = _check(source, params=(long_p, "b"))
+    assert check.status == "unverifiable"
+    assert not verifier.modules
+
+
+def test_few_guards_positive_control() -> None:
+    # A couple of small post-try guards stay inside the shared budget.
+    check, verifier = _check(
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        x = a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        x = 0\n"
+        "    if x > 100:\n"
+        "        raise ValueError\n"
+        "    return x\n"
+    )
+    assert verifier.modules, "small guard counts should still encode"
+
+
+def test_estimate_upper_bound_extended_shapes() -> None:
+    # Extended property coverage: unary/negative literals, equality,
+    # multi-way BoolOp, and substitution-aware leaf costs.
+    from agent.python_implementation_check import _estimate_encoded_size, _expr
+
+    names = {"x": "i64", "y": "i64", "z" * 200: "i64"}
+    long_z = "z" * 200
+    samples = [
+        "-x // y",
+        "x // -5",
+        f"x == {long_z}",
+        "(x > 1) and (y > 2) and (x < y) or (x == 0)",
+        f"({long_z} // x) - y",
+    ]
+    for sample in samples:
+        tree = ast.parse(sample, mode="eval").body
+        estimate = _estimate_encoded_size(tree)
+        encoded, _ = _expr(tree, names, divisors=[])
+        assert estimate >= len(encoded), f"undershoot on {sample[:40]}: {estimate} < {len(encoded)}"
+    # Substitution-aware leaves cost the substituted text length.
+    tree = ast.parse(f"{long_z} + x", mode="eval").body
+    substituted = ("Q" * 5000, "i64")
+    estimate = _estimate_encoded_size(tree, {long_z: substituted})
+    encoded, _ = _expr(tree, names, substitutions={long_z: substituted})
+    assert estimate >= len(encoded)
+
+
 def test_probe_module_rejects_unsupported_directly() -> None:
     node = _function(
         "def f(a: int, b: int) -> int:\n"
