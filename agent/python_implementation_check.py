@@ -105,6 +105,17 @@ def _expr(
         if op in _COMPARISONS and left_kind == right_kind == "i64":
             return f"({lhs} {_COMPARISONS[op]} {rhs})", "bool"
     if isinstance(node, ast.BoolOp):
+        # Python `and`/`or` short-circuit: a floor division inside a BoolOp
+        # subtree may never evaluate, so "exception iff some divisor is zero"
+        # is no longer the exact branching condition. Rather than modeling
+        # short-circuit evaluation, keep the EAFP lane fail-closed and reject
+        # any division nested under a BoolOp.
+        if divisors is not None and any(
+            isinstance(descendant, ast.FloorDiv)
+            for value in node.values
+            for descendant in ast.walk(value)
+        ):
+            raise _Unsupported
         parts = [_expr(value, names, divisors=divisors, substitutions=substitutions) for value in node.values]
         if all(kind == "bool" for _, kind in parts):
             op = " && " if isinstance(node.op, ast.And) else " || "

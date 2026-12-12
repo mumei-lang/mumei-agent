@@ -55,11 +55,25 @@ class _RecordingVerifier:
         return {"success": True, "report": {"status": "verified"}}
 
 
-def _check(source: str, ensures: str = "result == result") -> tuple[ImplementationCheck, _RecordingVerifier]:
+def _check(
+    source: str, ensures: str = "result == result", return_type: str | None = None,
+) -> tuple[ImplementationCheck, _RecordingVerifier]:
     verifier = _RecordingVerifier()
     tree = ast.parse(source)
     node = tree.body[0]
+    if return_type is None:
+        # Infer the atom return type from the source annotation so negative
+        # fixtures exercise the intended rejection rather than a trivial
+        # return-type mismatch.
+        annotation = node.returns
+        return_type = {"bool": "bool", "int": "i64"}.get(
+            annotation.id if isinstance(annotation, ast.Name) else "", "i64",
+        )
     atom = _atom(node.name, ensures)
+    atom = MumeiContractAtom(
+        name=atom.name, params=atom.params, return_type=return_type,
+        requires=atom.requires, ensures=atom.ensures, effects=atom.effects,
+    )
     checks = check_python_implementations(source, [atom], verifier, source_names={node.name})
     assert len(checks) == 1
     return checks[0], verifier
@@ -226,6 +240,16 @@ def test_refutation_propagates_for_wrong_postcondition() -> None:
         "def f(a: int, b: int) -> int:\n    try:\n        a = a // b\n    except ZeroDivisionError:\n        a = 0\n    return a\n",
         # Multiple statements inside the try body.
         "def f(a: int, b: int) -> int:\n    try:\n        x = a // b\n        x = x + 1\n    except ZeroDivisionError:\n        x = 0\n    return x\n",
+        # Floor division inside a short-circuiting BoolOp may never evaluate,
+        # so zero divisors do not always raise: the branching condition would
+        # be inexact. Must stay unsupported (form A).
+        "def f(a: int, b: int) -> bool:\n    try:\n        return (a > 0) and ((a // b) > 1)\n    except ZeroDivisionError:\n        return True\n",
+        # `or` side of the same short-circuit gap.
+        "def f(a: int, b: int) -> bool:\n    try:\n        return (a <= 0) or ((a // b) > 1)\n    except ZeroDivisionError:\n        return True\n",
+        # Nested BoolOps do not rescue exactness.
+        "def f(a: int, b: int) -> bool:\n    try:\n        return ((a > 0) and (b != 0)) and ((a // b) > 1)\n    except ZeroDivisionError:\n        return True\n",
+        # Form B variant: division under BoolOp in the assigned expression.
+        "def f(a: int, b: int) -> bool:\n    try:\n        x = (a > 0) and ((a // b) > 1)\n    except ZeroDivisionError:\n        x = True\n    return x\n",
     ],
     ids=[
         "except-exception",
@@ -249,12 +273,86 @@ def test_refutation_propagates_for_wrong_postcondition() -> None:
         "guard-before-try-unbound",
         "target-collides-param",
         "multi-statement-try",
+        "boolop-and-short-circuit-form-a",
+        "boolop-or-short-circuit-form-a",
+        "boolop-nested-short-circuit",
+        "boolop-short-circuit-form-b",
     ],
 )
 def test_outside_narrow_lane_stays_unverifiable(source: str) -> None:
     check, verifier = _check(source)
     assert check.status == "unverifiable"
     assert not verifier.modules
+
+
+def test_short_circuit_boolop_division_never_generates_module() -> None:
+    # Regression for the exact unsound shape: with a <= 0 and b == 0, Python
+    # short-circuits `(a > 0)` to False without evaluating `a // b`, so no
+    # ZeroDivisionError arises and the result is False. The previous encoding
+    # sent every zero-divisor input to the handler (True), inventing a wrong
+    # implementation model. The lane must fail closed instead.
+    source = (
+        "def f(a: int, b: int) -> bool:\n"
+        "    try:\n"
+        "        return (a > 0) and ((a // b) > 1)\n"
+        "    except ZeroDivisionError:\n"
+        "        return True\n"
+    )
+    node = _function(source)
+    atom = MumeiContractAtom(
+        name="f",
+        params=[ContractParam("a", "i64"), ContractParam("b", "i64")],
+        return_type="bool",
+        requires="true",
+        ensures="result or !(a <= 0)",
+    )
+    with pytest.raises(_Unsupported):
+        _probe_module(node, atom)
+    check, verifier = _check(source)
+    assert check.status == "unverifiable"
+    assert not verifier.modules
+
+
+def test_division_under_leftmost_boolop_operand_also_rejected() -> None:
+    # Conservative lane: even though the leftmost BoolOp operand always
+    # evaluates in Python, any division that is a descendant of a BoolOp is
+    # rejected rather than special-casing positions.
+    check, verifier = _check(
+        "def f(a: int, b: int) -> bool:\n"
+        "    try:\n"
+        "        return ((a // b) > 1) and (a > 0)\n"
+        "    except ZeroDivisionError:\n"
+        "        return True\n"
+    )
+    assert check.status == "unverifiable"
+    assert not verifier.modules
+
+
+def test_bool_comparison_division_outside_boolop_still_modeled() -> None:
+    # A comparison over a division evaluates unconditionally in Python, so the
+    # branching condition stays exact and the shape is still modeled.
+    check, verifier = _check(
+        "def f(a: int, b: int) -> bool:\n"
+        "    try:\n"
+        "        return (a // b) > 1\n"
+        "    except ZeroDivisionError:\n"
+        "        return True\n"
+)
+    assert check.status == "verified"
+    assert verifier.modules
+
+
+def test_boolop_without_division_in_try_still_modeled() -> None:
+    # BoolOps in the try expression are fine when no division sits under them.
+    check, verifier = _check(
+        "def f(a: int, b: int) -> bool:\n"
+        "    try:\n"
+        "        return ((a // b) > 1) == True\n"
+        "    except ZeroDivisionError:\n"
+        "        return (a > 0) and (b > 0)\n"
+    )
+    assert check.status == "verified"
+    assert verifier.modules
 
 
 def test_async_eafp_stays_unverifiable() -> None:
