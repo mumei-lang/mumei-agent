@@ -7483,6 +7483,39 @@ def _go_loop_count_nonzero_params(body: str, param_names: set[str]) -> set[str]:
     }
 
 
+def _go_nested_scoped_define_names(body: str) -> set[str]:
+    """Names declared by ``:=``/``var`` inside a nested lexical scope.
+
+    Regex-based nonzero-divisor facts are function-wide, so a nested shadow
+    must not make the outer binding look nonzero after the shadow's scope has
+    closed. This is deliberately conservative: precise Go redeclaration
+    semantics are unnecessary here because dataflow already tracks exact
+    inner-scope facts; the filter only prevents those inner facts from leaking
+    outward through a function-wide heuristic.
+    """
+    tree = tree_sitter_extract.extract_statements(body, "go")
+    if tree is None:
+        return set()
+    names: set[str] = set()
+
+    def visit(statements: tuple[tree_sitter_extract.Statement, ...], depth: int) -> None:
+        for statement in statements:
+            nested_depth = depth + 1
+            if statement.kind in {"define", "var"} and depth > 0:
+                names.update(
+                    target
+                    for target in statement.targets
+                    if re.fullmatch(r"[A-Za-z_]\w*", target)
+                )
+            visit(statement.init, nested_depth)
+            visit(statement.body, nested_depth)
+            visit(statement.orelse, nested_depth)
+            visit(statement.post, nested_depth)
+
+    visit(tree.statements, 0)
+    return names
+
+
 def _go_local_nonzero_variables(body: str) -> set[str]:
     """Return local Go variables that are always assigned a nonzero literal.
 
@@ -7490,6 +7523,11 @@ def _go_local_nonzero_variables(body: str) -> set[str]:
     nonzero in every assignment and is therefore safe as a divisor/modulus.
     """
     stripped = _strip_go_rust_literals_and_comments(body)
+    if re.search(r"\bfunc\b", stripped):
+        # Function-literal bodies are still visible to this regex scan, but
+        # their assignments execute under an independent closure call scope.
+        # Do not let those writes manufacture function-wide nonzero facts.
+        return set()
     assignments: dict[str, list[str]] = {}
     # ``var x T`` or ``var x = expr`` declarations.
     for match in re.finditer(
@@ -11995,15 +12033,16 @@ def _detect_go_safety_issues(
             orig_source = original_source or source
             orig_start = orig_source.find(header) if original_source else -1
             suppress_bounds = _go_doc_comment_suppresses_bounds(orig_source, orig_start if orig_start >= 0 else fn.start_char)
+            return_divisor_nonzero = _go_return_divisor_nonzero_params(body, fn.params_text)
             guaranteed_nonzero = (
                 _go_nonzero_constants(package_source)
                 | _go_known_nonzero_selectors(package_source)
                 | _go_scale_nonzero_params(fn.name, fn.params_text)
                 | _go_time_interval_nonzero_params(fn.name, fn.params_text)
                 | _go_div_nonzero_params(fn.name, fn.params_text)
-                | _go_return_divisor_nonzero_params(body, fn.params_text)
+                | return_divisor_nonzero
                 | _go_loop_count_nonzero_params(body, set(param_types.keys()))
-                | _go_local_nonzero_variables(body)
+                | (_go_local_nonzero_variables(body) - _go_nested_scoped_define_names(body))
                 | _go_align_nonzero_params(body)
                 | _go_rounded_factor_nonzero(body)
                 | _go_beacon_config_nonzero_locals(body, original_source or source)
@@ -12053,6 +12092,24 @@ def _detect_go_safety_issues(
                 contract_results=contract_results,
                 contract_outputs=contract_outputs,
             )
+            assignment_flow = flow
+            if return_divisor_nonzero:
+                # The sole-return divisor heuristic is post-operation
+                # caller-contract evidence, not a pre-operation fact. Do not
+                # let it circularly suppress the first division/modulo in an
+                # assignment merely because the same divisor appears in the
+                # sole return expression.
+                assignment_flow = dataflow_facts.analyze_function(
+                    body,
+                    "go",
+                    constants=known_constants or {},
+                    param_names=set(param_types),
+                    nonneg_names=unsigned_vars,
+                    nonzero_names=guaranteed_nonzero - return_divisor_nonzero,
+                    sequence_names=sequence_names,
+                    contract_results=contract_results,
+                    contract_outputs=contract_outputs,
+                )
             for index, expression in enumerate(expressions):
                 facts = flow.facts_for_expression(expression) if flow is not None else None
                 expr_constants = dict(known_constants or {})
@@ -12181,16 +12238,18 @@ def _detect_go_safety_issues(
             }
             for expression, shadowed_at_use, expression_position in _go_assignment_division_expressions(body):
                 facts = (
-                    flow.facts_for_assignment_expression(expression, expression_position)
-                    if flow is not None
+                    assignment_flow.facts_for_assignment_expression(expression, expression_position)
+                    if assignment_flow is not None
                     else None
                 )
                 expr_constants = dict(known_constants or {})
-                if flow is not None:
-                    expr_constants.update(flow.constants)
+                if assignment_flow is not None:
+                    expr_constants.update(assignment_flow.constants)
                 if facts is not None:
                     expr_constants.update(facts.consts)
-                expr_nonzero = guaranteed_nonzero | (facts.nonzero if facts is not None else set())
+                expr_nonzero = (guaranteed_nonzero - return_divisor_nonzero) | (
+                    facts.nonzero if facts is not None else set()
+                )
                 expr_guarded = guarded_indices | (
                     facts.bounded_indices(_go_index_accesses(expression))
                     if facts is not None
@@ -12258,17 +12317,16 @@ def _detect_go_safety_issues(
                     if "can divide by" not in issue.message or issue.message in existing_division_messages:
                         continue
                     contract = issue.required_contracts[0] if issue.required_contracts else ""
-                    if "len(" not in contract:
-                        continue
-                    length_receiver = simple_length_receiver(contract)
-                    if (
-                        length_receiver is not None
-                        and fixed_array_length(length_receiver) is not None
-                        and length_receiver not in shadowed_at_use
-                    ):
-                        continue
-                    if provably_nonzero_fixed_length_expression(contract):
-                        continue
+                    if "len(" in contract:
+                        length_receiver = simple_length_receiver(contract)
+                        if (
+                            length_receiver is not None
+                            and fixed_array_length(length_receiver) is not None
+                            and length_receiver not in shadowed_at_use
+                        ):
+                            continue
+                        if provably_nonzero_fixed_length_expression(contract):
+                            continue
                     existing_division_messages.add(issue.message)
                     issues.append(issue)
             if flow is not None:
@@ -13208,11 +13266,10 @@ def _go_assignment_division_expressions(
 ) -> tuple[tuple[str, frozenset[str], tuple[int, int]], ...]:
     """Return Go assignment RHSs with shadowed parameter names visible at each use.
 
-    Safety scanning historically followed return expressions only. Division by
-    a collection length in an intermediate assignment is the same runtime
-    operation, so collect just those RHS expressions syntax-aware-ly and let
-    the caller reuse the normal expression checker. Other divisors are ignored
-    to keep this a narrow recall fix rather than a broad new dataflow analysis.
+    Safety scanning historically followed return expressions only. Division or
+    modulo in an intermediate assignment is the same runtime operation, so
+    collect those RHS expressions syntax-aware-ly and let the caller reuse the
+    normal expression checker with path-sensitive nonzero facts.
     """
     tree = tree_sitter_extract.extract_statements(body, "go")
     if tree is None:
@@ -13227,11 +13284,24 @@ def _go_assignment_division_expressions(
         for statement in statements:
             if statement.kind in {"define", "assign", "var"}:
                 for value_index, value in enumerate(statement.values):
-                    if "/" not in value and "%" not in value:
+                    scan_value = value
+                    if (
+                        statement.kind == "assign"
+                        and statement.operator in {"/=", "%="}
+                        and value_index < len(statement.targets)
+                    ):
+                        scan_value = f"{statement.targets[value_index]} {statement.operator[0]} {value}"
+                    if "/" not in scan_value and "%" not in scan_value:
                         continue
-                    findings = tree_sitter_extract.analyze_expression(value, "go")
-                    if findings is not None and any("len(" in divisor for divisor in findings.divisors):
-                        expressions.append((value, frozenset(shadowed), (statement.start, value_index)))
+                    if re.search(r"\bfunc\b", scan_value):
+                        # Function literals are not evaluated when the outer
+                        # assignment executes, and Go closures capture variables
+                        # by reference. Creation-time nonzero facts therefore do
+                        # not prove anything about divisions inside the closure.
+                        continue
+                    findings = tree_sitter_extract.analyze_expression(scan_value, "go")
+                    if findings is not None:
+                        expressions.append((scan_value, frozenset(shadowed), (statement.start, value_index)))
             nested_shadowed = frozenset(shadowed)
             if statement.kind in {"if", "for", "switch"}:
                 init_defined = {

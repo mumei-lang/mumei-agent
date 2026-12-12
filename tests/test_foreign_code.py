@@ -8676,7 +8676,8 @@ func average(total int64, divisor int64) int64 {
     return average
 }
 """
-    assert not [i for i in _detect_safety_issues(non_length, "go") if "divide" in i.message]
+    non_length_issues = [i for i in _detect_safety_issues(non_length, "go") if "divide" in i.message]
+    assert [i.required_contracts for i in non_length_issues] == [("divisor != 0",)]
 
     mixed = """package main
 func mixed(total int, xs []int, d int) int {
@@ -8703,7 +8704,8 @@ func fixedshadow(total int, xs [4]int, cond bool) int {
     return 0
 }
 """
-    assert not [i for i in _detect_safety_issues(mixed, "go") if "divide" in i.message]
+    mixed_issues = [i for i in _detect_safety_issues(mixed, "go") if "divide" in i.message]
+    assert [i.required_contracts for i in mixed_issues] == [("d != 0",)]
     assert not [i for i in _detect_safety_issues(fixed_array, "go") if "divide" in i.message]
     fixed_minus_one = """package main
 func fixedminusone(total int, xs [4]int) int {
@@ -8750,6 +8752,219 @@ func rangereassign(total int, xs [4]int, arrays [][4]int) int {
     assert [i for i in _detect_safety_issues(range_shadow, "go") if "divide" in i.message]
     assert [i for i in _detect_safety_issues(switch_shadow, "go") if "divide" in i.message]
     assert not [i for i in _detect_safety_issues(range_assign_same_array, "go") if "divide" in i.message]
+
+
+def test_go_assignment_division_broadened_guard_and_scope_facts() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    modulo = """package main
+func remainder(total int64, divisor int64) int64 {
+    remainder := total % divisor
+    return remainder
+}
+"""
+    guarded = """package main
+func quotient(total int64, divisor int64) int64 {
+    if divisor == 0 { return 0 }
+    quotient := total / divisor
+    return quotient
+}
+"""
+    late_guard = """package main
+func quotient(total int64, divisor int64) int64 {
+    quotient := total / divisor
+    if divisor == 0 { return 0 }
+    return quotient
+}
+"""
+    assert [i.required_contracts for i in _detect_safety_issues(modulo, "go") if "divide" in i.message] == [("divisor != 0",)]
+    assert not [i for i in _detect_safety_issues(guarded, "go") if "divide" in i.message]
+    assert [i.required_contracts for i in _detect_safety_issues(late_guard, "go") if "divide" in i.message] == [("divisor != 0",)]
+
+    multi = """package main
+func pair(total int, d int, e int) int {
+    q, r := total/d, total%e
+    return q+r
+}
+"""
+    compound = """package main
+func compound(total int, d int, e int) int {
+    x := total
+    y := total
+    x /= d
+    y %= e
+    return x+y
+}
+"""
+    compound_guarded = """package main
+func compound(total int, d int) int {
+    if d == 0 { return 0 }
+    x := total
+    x /= d
+    return x
+}
+"""
+    assert [i.required_contracts for i in _detect_safety_issues(multi, "go") if "divide" in i.message] == [("d != 0",), ("e != 0",)]
+    assert [i.required_contracts for i in _detect_safety_issues(compound, "go") if "divide" in i.message] == [("d != 0",), ("e != 0",)]
+    assert not [i for i in _detect_safety_issues(compound_guarded, "go") if "divide" in i.message]
+
+    branch_guarded = """package main
+func branch(total int, d int) int {
+    q := 0
+    if d != 0 { q = total / d }
+    return q
+}
+"""
+    branch_wrong = """package main
+func branch(total int, d int) int {
+    q := 0
+    if d == 0 { q = total / d }
+    return q
+}
+"""
+    index_compound = """package main
+func indexcompound(xs []int, i int, d int) int {
+    xs[i] /= d
+    return xs[i]
+}
+"""
+    field_compound = """package main
+type T struct{ x int }
+func fieldcompound(t *T, d int) int {
+    t.x %= d
+    return t.x
+}
+"""
+    assert not [i for i in _detect_safety_issues(branch_guarded, "go") if "divide" in i.message]
+    assert [i.required_contracts for i in _detect_safety_issues(branch_wrong, "go") if "divide" in i.message] == [("d != 0",)]
+    assert [i.required_contracts for i in _detect_safety_issues(index_compound, "go") if "divide" in i.message] == [("d != 0",)]
+    assert [i.required_contracts for i in _detect_safety_issues(field_compound, "go") if "divide" in i.message] == [("d != 0",)]
+
+
+def test_go_assignment_division_positive_loop_counter_facts() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    positive = """package main
+func total(a int, n int) int {
+    total := 0
+    for i := 1; i <= n; i++ {
+        total += a / i
+    }
+    return total
+}
+"""
+    positive_step = """package main
+func total(a int, n int) int {
+    total := 0
+    for i := 1; i <= n; i += 2 {
+        total += a / i
+    }
+    return total
+}
+"""
+    zero_start = """package main
+func total(a int, n int) int {
+    total := 0
+    for i := 0; i <= n; i++ {
+        total += a / i
+    }
+    return total
+}
+"""
+    negative_start = """package main
+func total(a int, n int) int {
+    total := 0
+    for i := -1; i <= n; i++ {
+        total += a / i
+    }
+    return total
+}
+"""
+    negative_step = """package main
+func total(a int, n int) int {
+    total := 0
+    for i := 1; i <= n; i += -1 {
+        total += a / i
+    }
+    return total
+}
+"""
+    body_reassigned = """package main
+func total(a int, n int) int {
+    total := 0
+    for i := 1; i <= n; i++ {
+        i = 0
+        total += a / i
+    }
+    return total
+}
+"""
+    assert not [i for i in _detect_safety_issues(positive, "go") if "divide" in i.message]
+    assert not [i for i in _detect_safety_issues(positive_step, "go") if "divide" in i.message]
+    for source in (zero_start, negative_start, negative_step, body_reassigned):
+        assert [i.required_contracts for i in _detect_safety_issues(source, "go") if "divide" in i.message] == [("i != 0",)]
+
+
+def test_go_assignment_division_skips_closure_bodies() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    closure = """package main
+func f(total int, d int) int {
+    closure := func() int { q := total / d; return q }
+    _ = closure
+    return 0
+}
+"""
+    assert not [i for i in _detect_safety_issues(closure, "go") if "divide" in i.message]
+
+
+def test_go_assignment_division_does_not_use_circular_return_divisor_fact() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    circular = """package main
+func randInt() int
+func f(n int) int {
+    x := randInt() % n
+    return x % n
+}
+"""
+    assert [i.required_contracts for i in _detect_safety_issues(circular, "go") if "divide" in i.message] == [("n != 0",)]
+
+
+def test_go_assignment_division_nested_shadow_does_not_leak_nonzero_fact() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    outer_zero_inner_nonzero = """package main
+func f(total int, cond bool) int {
+    var d int
+    if cond { d := 2; _ = d }
+    q := total / d
+    return q
+}
+"""
+    outer_nonzero_inner_shadow = """package main
+func f(total int, cond bool) int {
+    d := 2
+    if cond { d := 3; _ = d }
+    q := total / d
+    return q
+}
+"""
+    closure_shadow = """package main
+func f(total int) int {
+    var d int
+    fn := func() {
+        d := 2
+        _ = d
+    }
+    _ = fn
+    q := total / d
+    return q
+}
+"""
+    assert [i.required_contracts for i in _detect_safety_issues(outer_zero_inner_nonzero, "go") if "divide" in i.message] == [("d != 0",)]
+    assert not [i for i in _detect_safety_issues(outer_nonzero_inner_shadow, "go") if "divide" in i.message]
+    assert [i.required_contracts for i in _detect_safety_issues(closure_shadow, "go") if "divide" in i.message] == [("d != 0",)]
 
 
 def test_rust_collection_len_divisor_detected_only_without_empty_guard() -> None:

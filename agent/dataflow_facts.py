@@ -1778,8 +1778,15 @@ class _Walker:
         kind = statement.kind
         if kind in {"define", "assign", "var"}:
             for value_index, value in enumerate(statement.values):
-                if value and ("/" in value or "%" in value):
-                    key = (statement.start, value_index, _norm(value))
+                scan_value = value
+                if (
+                    kind == "assign"
+                    and statement.operator in {"/=", "%="}
+                    and value_index < len(statement.targets)
+                ):
+                    scan_value = f"{statement.targets[value_index]} {statement.operator[0]} {value}"
+                if scan_value and ("/" in scan_value or "%" in scan_value):
+                    key = (statement.start, value_index, _norm(scan_value))
                     self.expression_facts.setdefault(key, []).append(env.copy())
         if kind in {
             "define", "assign", "inc", "dec", "expr",
@@ -2337,6 +2344,8 @@ class _Walker:
         # A counter that only moves monotonically in the update clause keeps
         # the one-sided bound established by its initializer: ``i--`` keeps
         # ``i < len(a)`` from ``i := len(a) - 1``; ``i++`` keeps ``i >= 0``.
+        # In the same integer model, a counter initialized positive and only
+        # increased by a positive constant also stays non-zero inside the loop.
         decreasing = {
             _norm(t)
             for post in statement.post
@@ -2349,12 +2358,30 @@ class _Walker:
             if post.kind == "inc" or (post.kind == "assign" and post.operator == "+=")
             for t in post.targets
         } - body_assigned
+        positive_increasing = {
+            _norm(t)
+            for post in statement.post
+            if post.kind == "inc"
+            or (
+                post.kind == "assign"
+                and post.operator == "+="
+                and len(post.values) == 1
+                and (step := outer.value_of(post.values[0], self.constants)) is not None
+                and step > 0
+            )
+            for t in post.targets
+        } - body_assigned
         kept_lt_len = {p for p in outer.lt_len if p[0] in decreasing and p[1] not in assigned}
         kept_nonneg = {n for n in outer.nonneg if n in increasing}
+        kept_nonzero = {
+            n for n in outer.nonzero
+            if n in positive_increasing and n in outer.nonneg
+        }
         for name in assigned:
             loop_env.kill(name)
         loop_env.lt_len |= kept_lt_len
         loop_env.nonneg |= kept_nonneg
+        loop_env.nonzero |= kept_nonzero
         self._keep_nil_maps(loop_env, outer, statement.body + statement.post)
         body_env = self._apply_condition(loop_env, statement.condition, True) if statement.condition else loop_env
         self.break_targets.append([])
