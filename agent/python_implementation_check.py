@@ -123,6 +123,30 @@ def _expr(
     raise _Unsupported
 
 
+def _module_binds_name(tree: ast.AST, name: str) -> bool:
+    """Conservative scan: is `name` bound anywhere in the module AST?
+
+    Covers Store/Del contexts (assignments, for/with targets, walrus),
+    function/class definitions, import bindings and except-as bindings.
+    Conservatively includes bindings inside nested scopes, since a
+    `global` assignment in any other function can rebind the module name.
+    """
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, (ast.Store, ast.Del)):
+            return True
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == name:
+            return True
+        if isinstance(node, ast.Import):
+            if any((alias.asname or alias.name.split(".")[0]) == name for alias in node.names):
+                return True
+        if isinstance(node, ast.ImportFrom):
+            if any((alias.asname or alias.name) == name for alias in node.names):
+                return True
+        if isinstance(node, ast.ExceptHandler) and node.name == name:
+            return True
+    return False
+
+
 def _eafp_shapes(node: ast.Try) -> tuple[ast.expr, ast.expr, str | None]:
     """Validate the narrow ZeroDivisionError EAFP shape.
 
@@ -195,7 +219,9 @@ def _annotation_type(node: ast.AST | None) -> str:
     raise _Unsupported
 
 
-def _probe_module(node: ast.FunctionDef, atom: MumeiContractAtom) -> str:
+def _probe_module(
+    node: ast.FunctionDef, atom: MumeiContractAtom, *, shadowed_names: AbstractSet[str] = frozenset(),
+) -> str:
     args = node.args
     if (
         node.decorator_list or args.vararg or args.kwarg or args.kwonlyargs
@@ -223,6 +249,14 @@ def _probe_module(node: ast.FunctionDef, atom: MumeiContractAtom) -> str:
     if len(try_indexes) > 1:
         raise _Unsupported
     if try_indexes:
+        if "ZeroDivisionError" in params or "ZeroDivisionError" in shadowed_names:
+            # A binding of ZeroDivisionError — whether a function parameter,
+            # or a module-level assignment/import/def/class/except-as — means
+            # the handler type no longer necessarily evaluates to the builtin
+            # exception, so the modeled branch could invent handler paths.
+            # Cross-module monkeypatching is a documented boundary, but
+            # statically visible bindings must fail closed.
+            raise _Unsupported
         try_expression, handler_expression, target = _eafp_shapes(statements[try_indexes[0]])
         encoded, kind = _eafp_branch(try_expression, handler_expression, params)
         if target is None:
@@ -236,7 +270,7 @@ def _probe_module(node: ast.FunctionDef, atom: MumeiContractAtom) -> str:
         else:
             # Form B: both branches assign the same name; substitute the
             # encoded branch for that name in the final return expression.
-            if target in params or not isinstance(statements[-1], ast.Return):
+            if target in params or target == "ZeroDivisionError" or not isinstance(statements[-1], ast.Return):
                 raise _Unsupported
             substitutions = {target: (encoded, kind)}
             guard_statements = [
@@ -294,11 +328,12 @@ def _probe_module(node: ast.FunctionDef, atom: MumeiContractAtom) -> str:
 
 def _check_one(
     node: ast.FunctionDef, atom: MumeiContractAtom, verifier: MumeiVerifyClientLike,
+    *, shadowed_names: AbstractSet[str] = frozenset(),
 ) -> ImplementationCheck:
     name = redact_secrets(atom.name)
     inconclusive = ImplementationCheck(name, "unverifiable")
     try:
-        module = _probe_module(node, atom)
+        module = _probe_module(node, atom, shadowed_names=shadowed_names)
         if redact_secrets(module) != module:
             return inconclusive
         with tempfile.TemporaryDirectory(prefix="mumei-python-implementation-") as tmp:
@@ -380,6 +415,9 @@ def check_python_implementations(
     if tree is None:
         return [ImplementationCheck(redact_secrets(atom.name), "unverifiable") for atom in candidates]
     module_functions, _, declared_names = _python_function_scopes(tree)
+    shadowed_names = frozenset(
+        name for name in ("ZeroDivisionError",) if _module_binds_name(tree, name)
+    )
     checks = []
     for atom in candidates:
         if atom.name not in declared_names:
@@ -388,5 +426,5 @@ def check_python_implementations(
         if not isinstance(node, ast.FunctionDef):
             checks.append(ImplementationCheck(redact_secrets(atom.name), "unverifiable"))
         else:
-            checks.append(_check_one(node, atom, verifier))
+            checks.append(_check_one(node, atom, verifier, shadowed_names=shadowed_names))
     return checks

@@ -60,7 +60,8 @@ def _check(
 ) -> tuple[ImplementationCheck, _RecordingVerifier]:
     verifier = _RecordingVerifier()
     tree = ast.parse(source)
-    node = tree.body[0]
+    functions = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    node = next((n for n in functions if n.name == "f"), functions[0] if functions else tree.body[0])
     if return_type is None:
         # Infer the atom return type from the source annotation so negative
         # fixtures exercise the intended rejection rather than a trivial
@@ -351,6 +352,149 @@ def test_boolop_without_division_in_try_still_modeled() -> None:
         "    except ZeroDivisionError:\n"
         "        return (a > 0) and (b > 0)\n"
     )
+    assert check.status == "verified"
+    assert verifier.modules
+
+
+# ---------------------------------------------------------------------------
+# Exception-name binding exactness: handler must really match the builtin
+# ---------------------------------------------------------------------------
+
+def test_form_b_target_named_zero_division_error_unverifiable() -> None:
+    # Assigning the name makes it function-local everywhere, so the except
+    # clause type evaluation itself raises UnboundLocalError when the division
+    # fails — the handler value 0 is never reached. Modeling it as the builtin
+    # handler would invent returning paths. Verified independently against the
+    # Python runtime: f(4, 0) raises UnboundLocalError.
+    source = (
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        ZeroDivisionError = a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        ZeroDivisionError = 0\n"
+        "    return ZeroDivisionError\n"
+    )
+    check, verifier = _check(source)
+    assert check.status == "unverifiable"
+    assert not verifier.modules
+
+
+@pytest.mark.parametrize(
+    "shadowing_line",
+    [
+        "ZeroDivisionError = ValueError",
+        "import ZeroDivisionError",
+        "from exceptions import ZeroDivisionError",
+        "def ZeroDivisionError():\n    pass",
+        "class ZeroDivisionError:\n    pass",
+    ],
+    ids=["assign", "import", "from-import", "def", "class"],
+)
+def test_module_level_shadowing_stays_unverifiable(shadowing_line: str) -> None:
+    # When ZeroDivisionError is statically bound at module scope, the handler
+    # matches that binding, not the builtin: a raised ZeroDivisionError escapes
+    # while the model would invent the handler path.
+    source = (
+        shadowing_line + "\n"
+        "\n"
+        "\n"
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        return a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    check, verifier = _check(source)
+    assert check.status == "unverifiable"
+    assert not verifier.modules
+
+
+def test_shadowing_in_other_function_still_unverifiable() -> None:
+    # A global assignment inside another function can rebind the module name
+    # at runtime; conservatively fail closed even though it may never run.
+    source = (
+        "def rebind():\n"
+        "    global ZeroDivisionError\n"
+        "    ZeroDivisionError = ValueError\n"
+        "\n"
+        "\n"
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        return a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    check, verifier = _check(source)
+    assert check.status == "unverifiable"
+    assert not verifier.modules
+
+
+def test_except_as_binding_elsewhere_still_unverifiable() -> None:
+    source = (
+        "def other():\n"
+        "    try:\n"
+        "        pass\n"
+        "    except Exception as ZeroDivisionError:\n"
+        "        pass\n"
+        "\n"
+        "\n"
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        return a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    check, verifier = _check(source)
+    assert check.status == "unverifiable"
+    assert not verifier.modules
+
+
+def test_param_named_zero_division_error_unverifiable() -> None:
+    # A parameter binding shadows the builtin inside the function, so the
+    # handler type evaluates to the parameter value, not the builtin.
+    source = (
+        "def f(ZeroDivisionError: int, b: int) -> int:\n"
+        "    try:\n"
+        "        return ZeroDivisionError // b\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    tree = ast.parse(source)
+    node = tree.body[0]
+    atom = MumeiContractAtom(
+        name="f",
+        params=[ContractParam("ZeroDivisionError", "i64"), ContractParam("b", "i64")],
+        return_type="i64",
+        requires="true",
+        ensures="result == result",
+    )
+    verifier = _RecordingVerifier()
+    checks = check_python_implementations(source, [atom], verifier, source_names={"f"})
+    assert checks[0].status == "unverifiable"
+    assert not verifier.modules
+
+
+def test_unrelated_module_content_does_not_block_lane() -> None:
+    # Module content that does not bind ZeroDivisionError must not affect the
+    # positive lane.
+    source = (
+        "import os\n"
+        "\n"
+        "ZeroDivisionErrorHelper = 1\n"
+        "\n"
+        "\n"
+        "def helper():\n"
+        "    x = 1\n"
+        "    return x\n"
+        "\n"
+        "\n"
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        return a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    check, verifier = _check(source)
     assert check.status == "verified"
     assert verifier.modules
 
