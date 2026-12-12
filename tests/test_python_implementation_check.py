@@ -712,6 +712,62 @@ def test_shallow_nested_floor_division_positive_control() -> None:
     assert "if" in verifier.modules[0]
 
 
+def test_long_parameter_names_rejected_before_encoding() -> None:
+    # The estimator must use actual leaf lengths: a 1400-character parameter
+    # name at depth 1 encodes to ~8500 chars, over the 8000 cap, while a
+    # fixed-width leaf estimate would pass it and build the text anyway.
+    long_a = "a" * 1400
+    long_b = "b" * 300
+    source = (
+        f"def f({long_a}: int, {long_b}: int) -> int:\n"
+        "    try:\n"
+        f"        return {long_a} // {long_b}\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    check, verifier = _check(source, params=(long_a, long_b))
+    assert check.status == "unverifiable"
+    assert not verifier.modules
+
+
+def test_long_parameter_names_depth_two_rejected() -> None:
+    long_a = "a" * 300
+    long_b = "b" * 300
+    source = (
+        f"def f({long_a}: int, {long_b}: int) -> int:\n"
+        "    try:\n"
+        f"        return ({long_a} // {long_b}) // {long_b}\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    check, verifier = _check(source, params=(long_a, long_b))
+    assert check.status == "unverifiable"
+    assert not verifier.modules
+
+
+def test_estimate_is_upper_bound_of_actual_encoding() -> None:
+    # Property: for encodable shapes the estimator never undershoots the real
+    # encoded length. If leaf costs regress to fixed widths this fails on the
+    # long-name cases.
+    from agent.python_implementation_check import _estimate_encoded_size, _expr
+
+    names = {"a" * 100: "i64", "b" * 100: "i64", "x": "i64", "y": "i64"}
+    long_a, long_b = "a" * 100, "b" * 100
+    samples = [
+        f"{long_a} // {long_b}",
+        f"({long_a} // {long_b}) // x",
+        "x // y",
+        "x + y",
+        "(x > 1) and (y < 2)",
+        f"({long_a} + {long_b}) - x",
+    ]
+    for sample in samples:
+        tree = ast.parse(sample, mode="eval").body
+        estimate = _estimate_encoded_size(tree)
+        encoded, _ = _expr(tree, names, divisors=[])
+        assert estimate >= len(encoded), f"undershoot on {sample[:40]}: {estimate} < {len(encoded)}"
+
+
 def test_probe_module_rejects_unsupported_directly() -> None:
     node = _function(
         "def f(a: int, b: int) -> int:\n"

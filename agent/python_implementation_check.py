@@ -209,40 +209,55 @@ def _eafp_shapes(node: ast.Try) -> tuple[ast.expr, ast.expr, str | None]:
     raise _Unsupported
 
 
-def _estimate_encoded_size(node: ast.AST) -> int:
-    """Estimate the encoded mumei text size of an expression before encoding.
+def _estimate_encoded_size(
+    node: ast.AST, substitutions: dict[str, tuple[str, str]] | None = None,
+) -> int:
+    """Upper-bound estimate of the encoded mumei text size, before encoding.
 
-    `_floor_division` duplicates its operands textually about six times per
-    nesting level, so nested floor divisions grow exponentially (~6**depth);
-    checking the final string length after construction cannot prevent the
-    CPU/memory cost of building it. This estimator mirrors the duplication
-    structurally on the AST so oversized expressions are rejected before any
-    encoding happens.
+    `_floor_division` duplicates its operands textually six times per nesting
+    level, so nested floor divisions grow exponentially (~6**depth) and the
+    post-construction length cap cannot prevent the CPU/memory cost of
+    building the text. This estimator mirrors the duplication structurally on
+    the AST and must stay an upper bound of the real encoding: leaf costs use
+    the actual name/literal length (or the actual substituted text length),
+    and the per-node overheads cover every fixed character of the templates.
     """
-    if isinstance(node, (ast.Name, ast.Constant)):
-        return 16
+    if isinstance(node, ast.Name):
+        if substitutions and node.id in substitutions:
+            return len(substitutions[node.id][0])
+        return len(node.id)
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool):
+            return 5
+        if isinstance(node.value, int):
+            return len(str(node.value))
+        return 64
     if isinstance(node, ast.UnaryOp):
-        return _estimate_encoded_size(node.operand) + 4
+        return _estimate_encoded_size(node.operand, substitutions) + 8
     if isinstance(node, ast.BinOp):
-        left = _estimate_encoded_size(node.left)
-        right = _estimate_encoded_size(node.right)
+        left = _estimate_encoded_size(node.left, substitutions)
+        right = _estimate_encoded_size(node.right, substitutions)
         if isinstance(node.op, ast.FloorDiv):
-            return 6 * (left + right) + 80
+            # The floor template repeats each operand six times; its fixed
+            # text is under 128 characters.
+            return 6 * (left + right) + 128
         return left + right + 8
     if isinstance(node, ast.Compare):
         return (
-            _estimate_encoded_size(node.left)
-            + sum(_estimate_encoded_size(comparator) for comparator in node.comparators)
+            _estimate_encoded_size(node.left, substitutions)
+            + sum(_estimate_encoded_size(comparator, substitutions) for comparator in node.comparators)
             + 8
         )
     if isinstance(node, ast.BoolOp):
-        return sum(_estimate_encoded_size(value) for value in node.values) + 8
+        return sum(_estimate_encoded_size(value, substitutions) for value in node.values) + 8 * len(node.values)
     return 64
 
 
-def _check_encoding_budget(*expressions: ast.expr) -> None:
+def _check_encoding_budget(
+    *expressions: ast.expr, substitutions: dict[str, tuple[str, str]] | None = None,
+) -> None:
     for expression in expressions:
-        if _estimate_encoded_size(expression) > _MAX_EAFP_ENCODED_CHARS:
+        if _estimate_encoded_size(expression, substitutions) > _MAX_EAFP_ENCODED_CHARS:
             raise _Unsupported
 
 
@@ -353,8 +368,11 @@ def _probe_module(
         # A guard before the try cannot see the assigned name: referencing it
         # there raises NameError in Python, so it stays unsupported rather than
         # being substituted (which would invent returning paths).
+        guard_substitutions = substitutions if after_try else None
+        if guard_substitutions:
+            _check_encoding_budget(guard.test, substitutions=guard_substitutions)
         predicate, kind = _expr(
-            guard.test, params, substitutions=substitutions if after_try else None,
+            guard.test, params, substitutions=guard_substitutions,
         )
         if kind != "bool":
             raise _Unsupported
@@ -362,6 +380,8 @@ def _probe_module(
     if eafp_body is not None:
         body, body_type = eafp_body
     elif tail is not None:
+        if substitutions:
+            _check_encoding_budget(tail, substitutions=substitutions)
         body, body_type = _expr(tail, params, substitutions=substitutions)
     else:
         raise _Unsupported
