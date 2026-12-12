@@ -57,6 +57,7 @@ class _RecordingVerifier:
 
 def _check(
     source: str, ensures: str = "result == result", return_type: str | None = None,
+    params: tuple[str, ...] = ("a", "b"),
 ) -> tuple[ImplementationCheck, _RecordingVerifier]:
     verifier = _RecordingVerifier()
     tree = ast.parse(source)
@@ -70,7 +71,7 @@ def _check(
         return_type = {"bool": "bool", "int": "i64"}.get(
             annotation.id if isinstance(annotation, ast.Name) else "", "i64",
         )
-    atom = _atom(node.name, ensures)
+    atom = _atom(node.name, ensures, params=params)
     atom = MumeiContractAtom(
         name=atom.name, params=atom.params, return_type=return_type,
         requires=atom.requires, ensures=atom.ensures, effects=atom.effects,
@@ -387,8 +388,16 @@ def test_form_b_target_named_zero_division_error_unverifiable() -> None:
         "from exceptions import ZeroDivisionError",
         "def ZeroDivisionError():\n    pass",
         "class ZeroDivisionError:\n    pass",
+        "from exceptions import *",
+        "match ValueError:\n    case ZeroDivisionError:\n        pass",
+        "match (1, 2):\n    case (x, *ZeroDivisionError):\n        pass",
+        "match {'x': 1}:\n    case {'x': y, **ZeroDivisionError}:\n        pass",
+        "match ValueError:\n    case _ as ZeroDivisionError:\n        pass",
     ],
-    ids=["assign", "import", "from-import", "def", "class"],
+    ids=[
+        "assign", "import", "from-import", "def", "class",
+        "wildcard-import", "match-capture", "match-star", "match-mapping-rest", "match-as",
+    ],
 )
 def test_module_level_shadowing_stays_unverifiable(shadowing_line: str) -> None:
     # When ZeroDivisionError is statically bound at module scope, the handler
@@ -668,6 +677,39 @@ def test_real_core_wrong_spec_still_refuted() -> None:
     atom = _atom("f", "result >= 0")
     checks = check_python_implementations(source, [atom], MumeiClient(core), source_names={"f"})
     assert checks[0].status == "refuted"
+
+
+def test_deeply_nested_floor_division_rejected_before_encoding() -> None:
+    # `_floor_division` duplicates operands ~6x per nesting level: depth 7
+    # reaches megabytes and depth 10 gigabytes of text. The pre-encoding AST
+    # budget must reject these fast, before any text is built.
+    nested = "a"
+    for divisor in ("b", "c", "d", "e", "g", "h", "i"):
+        nested = f"({nested} // {divisor})"
+    source = (
+        "def f(a: int, b: int, c: int, d: int, e: int, g: int, h: int, i: int) -> int:\n"
+        "    try:\n"
+        f"        return {nested}\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    check, verifier = _check(source, params=("a", "b", "c", "d", "e", "g", "h", "i"))
+    assert check.status == "unverifiable"
+    assert not verifier.modules
+
+
+def test_shallow_nested_floor_division_positive_control() -> None:
+    # Depth 2 stays inside the budget so the lane is not vacuously closed.
+    check, verifier = _check(
+        "def f(a: int, b: int, c: int) -> int:\n"
+        "    try:\n"
+        "        return (a // b) // c\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n",
+        params=("a", "b", "c"),
+    )
+    assert verifier.modules, "depth-2 nesting should still be encoded"
+    assert "if" in verifier.modules[0]
 
 
 def test_probe_module_rejects_unsupported_directly() -> None:

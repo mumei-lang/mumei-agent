@@ -65,7 +65,10 @@ def _expr(
 ) -> tuple[str, str]:
     if isinstance(node, ast.Name):
         if substitutions and node.id in substitutions:
-            return substitutions[node.id]
+            substituted = substitutions[node.id]
+            if len(substituted[0]) > _MAX_EAFP_ENCODED_CHARS:
+                raise _Unsupported
+            return substituted
         if node.id in names:
             return node.id, names[node.id]
     if isinstance(node, ast.Constant):
@@ -123,6 +126,15 @@ def _expr(
     raise _Unsupported
 
 
+# Python 3.12 folded capture patterns into MatchAs; MatchCapture only exists
+# on 3.10/3.11, so resolve it optionally.
+_MATCH_CAPTURE_TYPES = tuple(
+    kind
+    for kind in (getattr(ast, "MatchCapture", None), ast.MatchAs, ast.MatchStar)
+    if kind is not None
+)
+
+
 def _module_binds_name(tree: ast.AST, name: str) -> bool:
     """Conservative scan: is `name` bound anywhere in the module AST?
 
@@ -143,6 +155,17 @@ def _module_binds_name(tree: ast.AST, name: str) -> bool:
             if any((alias.asname or alias.name) == name for alias in node.names):
                 return True
         if isinstance(node, ast.ExceptHandler) and node.name == name:
+            return True
+        # Wildcard imports may bind any name; whether they do is unknowable
+        # statically, so fail closed.
+        if isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names):
+            return True
+        # Structural pattern matching capture bindings rebind names at
+        # runtime (e.g. `case ZeroDivisionError:` binds the name), so treat
+        # them like any other store.
+        if isinstance(node, _MATCH_CAPTURE_TYPES) and node.name == name:
+            return True
+        if isinstance(node, ast.MatchMapping) and node.rest == name:
             return True
     return False
 
@@ -186,6 +209,43 @@ def _eafp_shapes(node: ast.Try) -> tuple[ast.expr, ast.expr, str | None]:
     raise _Unsupported
 
 
+def _estimate_encoded_size(node: ast.AST) -> int:
+    """Estimate the encoded mumei text size of an expression before encoding.
+
+    `_floor_division` duplicates its operands textually about six times per
+    nesting level, so nested floor divisions grow exponentially (~6**depth);
+    checking the final string length after construction cannot prevent the
+    CPU/memory cost of building it. This estimator mirrors the duplication
+    structurally on the AST so oversized expressions are rejected before any
+    encoding happens.
+    """
+    if isinstance(node, (ast.Name, ast.Constant)):
+        return 16
+    if isinstance(node, ast.UnaryOp):
+        return _estimate_encoded_size(node.operand) + 4
+    if isinstance(node, ast.BinOp):
+        left = _estimate_encoded_size(node.left)
+        right = _estimate_encoded_size(node.right)
+        if isinstance(node.op, ast.FloorDiv):
+            return 6 * (left + right) + 80
+        return left + right + 8
+    if isinstance(node, ast.Compare):
+        return (
+            _estimate_encoded_size(node.left)
+            + sum(_estimate_encoded_size(comparator) for comparator in node.comparators)
+            + 8
+        )
+    if isinstance(node, ast.BoolOp):
+        return sum(_estimate_encoded_size(value) for value in node.values) + 8
+    return 64
+
+
+def _check_encoding_budget(*expressions: ast.expr) -> None:
+    for expression in expressions:
+        if _estimate_encoded_size(expression) > _MAX_EAFP_ENCODED_CHARS:
+            raise _Unsupported
+
+
 def _eafp_branch(
     try_expression: ast.expr, handler_expression: ast.expr, names: dict[str, str],
 ) -> tuple[str, str]:
@@ -199,6 +259,7 @@ def _eafp_branch(
     ZeroDivisionError there escapes the function, which this encoding cannot
     represent, so those shapes stay unsupported.
     """
+    _check_encoding_budget(try_expression, handler_expression)
     divisors: list[str] = []
     try_encoded, try_kind = _expr(try_expression, names, divisors=divisors)
     if not divisors or len(divisors) > _MAX_EAFP_DIVISORS:
