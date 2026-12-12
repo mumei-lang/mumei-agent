@@ -118,6 +118,37 @@ def test_len_on_left_guard_bounds_index() -> None:
     assert ("i", "s") in facts.lt_len
 
 
+def test_positive_loop_counter_keeps_nonzero_fact() -> None:
+    body = "for i := 1; i <= n; i++ {\n    return a / i\n}\nreturn 0\n"
+    facts = _facts(body, "a / i", param_names={"a", "n"})
+    assert "i" in facts.nonzero
+
+
+def test_positive_step_loop_counter_keeps_nonzero_fact() -> None:
+    body = "for i := 1; i <= n; i += 2 {\n    return a / i\n}\nreturn 0\n"
+    facts = _facts(body, "a / i", param_names={"a", "n"})
+    assert "i" in facts.nonzero
+
+
+def test_zero_or_negative_loop_counter_start_does_not_keep_nonzero_fact() -> None:
+    for start in ("0", "-1"):
+        body = f"for i := {start}; i <= n; i++ {{\n    return a / i\n}}\nreturn 0\n"
+        facts = _facts(body, "a / i", param_names={"a", "n"})
+        assert "i" not in facts.nonzero
+
+
+def test_nonpositive_loop_step_does_not_keep_nonzero_fact() -> None:
+    body = "for i := 1; i <= n; i += -1 {\n    return a / i\n}\nreturn 0\n"
+    facts = _facts(body, "a / i", param_names={"a", "n"})
+    assert "i" not in facts.nonzero
+
+
+def test_loop_counter_reassigned_in_body_does_not_keep_nonzero_fact() -> None:
+    body = "for i := 1; i <= n; i++ {\n    i = 0\n    return a / i\n}\nreturn 0\n"
+    facts = _facts(body, "a / i", param_names={"a", "n"})
+    assert "i" not in facts.nonzero
+
+
 def test_reverse_loop_bounds_index() -> None:
     body = "for i := len(xs) - 1; i >= 0; i-- {\n    return xs[i]\n}\nreturn 0\n"
     facts = _facts(body, "xs[i]", param_names={"xs"}, sequence_names={"xs"})
