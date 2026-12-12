@@ -1,0 +1,440 @@
+"""Tests for the narrow ZeroDivisionError EAFP lane in python_implementation_check."""
+from __future__ import annotations
+
+import ast
+import os
+from pathlib import Path
+
+import pytest
+
+from agent.cross_validation_models import ContractParam, MumeiContractAtom
+from agent.mumei_client import MumeiClient
+from agent.python_implementation_check import (
+    ImplementationCheck,
+    _probe_module,
+    _Unsupported,
+    check_python_implementations,
+)
+
+
+def _function(source: str) -> ast.FunctionDef:
+    tree = ast.parse(source)
+    node = tree.body[0]
+    assert isinstance(node, ast.FunctionDef)
+    return node
+
+
+def _atom(name: str, ensures: str, params: tuple[str, ...] = ("a", "b")) -> MumeiContractAtom:
+    return MumeiContractAtom(
+        name=name,
+        params=[ContractParam(param, "i64") for param in params],
+        return_type="i64",
+        requires="true",
+        ensures=ensures,
+    )
+
+
+class _RecordingVerifier:
+    """Fake verifier capturing the generated module and answering by content."""
+
+    def __init__(self) -> None:
+        self.modules: list[str] = []
+
+    def verify(self, path: str, report_dir: str, extra_args: list[str]) -> dict:
+        module = Path(path).read_text(encoding="utf-8")
+        self.modules.append(module)
+        if "POSTCONDITION_SHOULD_FAIL" in module:
+            return {
+                "success": False,
+                "report": {
+                    "status": "failed",
+                    "failure_type": "postcondition_violated",
+                    "counterexample": {"a": "1", "b": "0"},
+                },
+            }
+        return {"success": True, "report": {"status": "verified"}}
+
+
+def _check(source: str, ensures: str = "result == result") -> tuple[ImplementationCheck, _RecordingVerifier]:
+    verifier = _RecordingVerifier()
+    tree = ast.parse(source)
+    node = tree.body[0]
+    atom = _atom(node.name, ensures)
+    checks = check_python_implementations(source, [atom], verifier, source_names={node.name})
+    assert len(checks) == 1
+    return checks[0], verifier
+
+
+# ---------------------------------------------------------------------------
+# Positive fixtures: narrow EAFP shapes are modeled, not just unverifiable
+# ---------------------------------------------------------------------------
+
+def test_form_a_try_return_is_modeled() -> None:
+    check, verifier = _check(
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        return a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    assert check.status == "verified"
+    (module,) = verifier.modules
+    assert "if ((b != 0))" in module
+    assert "} else { 0 }" in module
+    assert "atom python_implementation" in module
+
+
+def test_form_b_try_assign_is_modeled_with_substitution() -> None:
+    check, verifier = _check(
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        x = a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        x = 0\n"
+        "    return x + 1\n"
+    )
+    assert check.status == "verified"
+    (module,) = verifier.modules
+    # The branch encoding is substituted into the return expression.
+    assert "+ 1)" in module
+    assert "x" not in module.split("ensures:")[1].split(";")[0].replace("result", "")
+
+
+def test_form_b_target_used_in_guard_after_try() -> None:
+    check, verifier = _check(
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        x = a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        x = 0\n"
+        "    if x < 0:\n"
+        "        raise ValueError()\n"
+        "    return x\n",
+        ensures="result >= 0",
+    )
+    assert check.status == "verified"
+    assert verifier.modules
+
+
+def test_form_a_with_preceding_guard() -> None:
+    check, _ = _check(
+        "def f(a: int, b: int) -> int:\n"
+        "    if a < 0:\n"
+        "        raise ValueError()\n"
+        "    try:\n"
+        "        return a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    assert check.status == "verified"
+
+
+def test_floor_division_encoding_adjusts_negative_signs() -> None:
+    check, verifier = _check(
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        return a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    assert check.status == "verified"
+    (module,) = verifier.modules
+    # Truncation-to-floor adjustment must be present verbatim in the encoding.
+    assert "((a / b) - 1)" in module
+    assert "((a < 0) && (b > 0))" in module
+
+
+def test_multiple_distinct_divisors_all_guarded() -> None:
+    check, verifier = _check(
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        return (a // b) + (a // (b + 1))\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    assert check.status == "verified"
+    (module,) = verifier.modules
+    assert "(b != 0)" in module
+    assert "((b + 1) != 0)" in module
+
+
+def test_refutation_propagates_for_wrong_postcondition() -> None:
+    source = (
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        return a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    verifier = _RecordingVerifier()
+    node = _function(source)
+    atom = _atom("f", "result == result")
+    # Force the fake verifier to fail this module by content marker.
+    original_verify = verifier.verify
+
+    def verify(path: str, report_dir: str, extra_args: list[str]) -> dict:
+        module = Path(path).read_text(encoding="utf-8")
+        Path(path).write_text(module + "\n# POSTCONDITION_SHOULD_FAIL", encoding="utf-8")
+        return original_verify(path, report_dir, extra_args)
+
+    verifier.verify = verify  # type: ignore[method-assign]
+    checks = check_python_implementations(source, [atom], verifier, source_names={"f"})
+    assert checks[0].status == "refuted"
+    assert checks[0].counterexample == {"a": "1", "b": "0"}
+
+
+# ---------------------------------------------------------------------------
+# Negative fixtures: shapes outside the narrow lane stay unverifiable
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # Wrong exception types are not the modeled lane.
+        "def f(a: int, b: int) -> int:\n    try:\n        return a // b\n    except Exception:\n        return 0\n",
+        "def f(a: int, b: int) -> int:\n    try:\n        return a // b\n    except ValueError:\n        return 0\n",
+        "def f(a: int, b: int) -> int:\n    try:\n        return a // b\n    except:\n        return 0\n",
+        "def f(a: int, b: int) -> int:\n    try:\n        return a // b\n    except (ZeroDivisionError, ValueError):\n        return 0\n",
+        # Binding the exception instance is outside the lane.
+        "def f(a: int, b: int) -> int:\n    try:\n        return a // b\n    except ZeroDivisionError as exc:\n        return 0\n",
+        # else/finally regions are not modeled.
+        "def f(a: int, b: int) -> int:\n    try:\n        return a // b\n    except ZeroDivisionError:\n        return 0\n    else:\n        return 1\n",
+        "def f(a: int, b: int) -> int:\n    try:\n        return a // b\n    except ZeroDivisionError:\n        return 0\n    finally:\n        pass\n",
+        "def f(a: int, b: int) -> int:\n    try:\n        x = 1\n    finally:\n        return 0\n",
+        # Multiple handlers or nested tries are outside the lane.
+        "def f(a: int, b: int) -> int:\n    try:\n        return a // b\n    except ZeroDivisionError:\n        return 0\n    except ValueError:\n        return 1\n",
+        "def f(a: int, b: int) -> int:\n    try:\n        try:\n            return a // b\n        except ZeroDivisionError:\n            return 0\n    except ZeroDivisionError:\n        return 1\n",
+        # A division-raising handler escapes the function; not modeled.
+        "def f(a: int, b: int) -> int:\n    try:\n        return a // b\n    except ZeroDivisionError:\n        return a // b\n",
+        # Divisor containing division: guards would not be pure comparisons.
+        "def f(a: int, b: int) -> int:\n    try:\n        return a // (b // 2)\n    except ZeroDivisionError:\n        return 0\n",
+        # No division in the try body: the except is dead, outside the lane.
+        "def f(a: int, b: int) -> int:\n    try:\n        return a + b\n    except ZeroDivisionError:\n        return 0\n",
+        # Mismatched branch shapes.
+        "def f(a: int, b: int) -> int:\n    try:\n        return a // b\n    except ZeroDivisionError:\n        x = 0\n    return 1\n",
+        "def f(a: int, b: int) -> int:\n    try:\n        x = a // b\n    except ZeroDivisionError:\n        y = 0\n    return x\n",
+        # Form A with trailing statements after the try.
+        "def f(a: int, b: int) -> int:\n    try:\n        return a // b\n    except ZeroDivisionError:\n        return 0\n    x = 1\n",
+        # Form B without a final return.
+        "def f(a: int, b: int) -> int:\n    try:\n        x = a // b\n    except ZeroDivisionError:\n        x = 0\n",
+        # Floor division outside any try stays unsupported.
+        "def f(a: int, b: int) -> int:\n    return a // b\n",
+        # Guard before the try referencing the unbound target: NameError in
+        # Python, must stay unsupported rather than invent returning paths.
+        "def f(a: int, b: int) -> int:\n    if x > 0:\n        raise ValueError()\n    try:\n        x = a // b\n    except ZeroDivisionError:\n        x = 0\n    return x\n",
+        # Assignment target colliding with a parameter name.
+        "def f(a: int, b: int) -> int:\n    try:\n        a = a // b\n    except ZeroDivisionError:\n        a = 0\n    return a\n",
+        # Multiple statements inside the try body.
+        "def f(a: int, b: int) -> int:\n    try:\n        x = a // b\n        x = x + 1\n    except ZeroDivisionError:\n        x = 0\n    return x\n",
+    ],
+    ids=[
+        "except-exception",
+        "except-value-error",
+        "bare-except",
+        "tuple-except",
+        "except-as-binding",
+        "try-else",
+        "try-finally",
+        "finally-only",
+        "multiple-handlers",
+        "nested-try",
+        "division-in-handler",
+        "division-in-divisor",
+        "no-division-in-try",
+        "mixed-return-assign",
+        "differing-targets",
+        "form-a-trailing-statement",
+        "form-b-no-return",
+        "floordiv-outside-try",
+        "guard-before-try-unbound",
+        "target-collides-param",
+        "multi-statement-try",
+    ],
+)
+def test_outside_narrow_lane_stays_unverifiable(source: str) -> None:
+    check, verifier = _check(source)
+    assert check.status == "unverifiable"
+    assert not verifier.modules
+
+
+def test_async_eafp_stays_unverifiable() -> None:
+    source = (
+        "async def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        return a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    node = ast.parse(source).body[0]
+    assert isinstance(node, ast.AsyncFunctionDef)
+    check, verifier = _check(source)
+    assert check.status == "unverifiable"
+    assert not verifier.modules
+
+
+def test_too_many_divisors_stays_unverifiable() -> None:
+    source = (
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        return (a // b) + (a // (b + 1)) + (a // (b + 2)) + (a // (b + 3))\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    check, verifier = _check(source)
+    assert check.status == "unverifiable"
+    assert not verifier.modules
+
+
+# ---------------------------------------------------------------------------
+# Regression: pre-existing fragment behavior is unchanged
+# ---------------------------------------------------------------------------
+
+def test_plain_fragment_still_verified() -> None:
+    check, verifier = _check(
+        "def f(a: int, b: int) -> int:\n"
+        "    if b < 0:\n"
+        "        raise ValueError()\n"
+        "    return a - b\n",
+        ensures="result >= a || b < 0",
+    )
+    assert check.status == "verified"
+    (module,) = verifier.modules
+    assert "(b < 0) ||" in module
+
+
+def test_non_try_non_fragment_statements_stay_unverifiable() -> None:
+    check, _ = _check(
+        "def f(a: int, b: int) -> int:\n"
+        "    x = a + b\n"
+        "    return x\n"
+    )
+    assert check.status == "unverifiable"
+
+
+def test_probe_module_docstring_and_try() -> None:
+    node = _function(
+        "def f(a: int, b: int) -> int:\n"
+        '    """Docstring."""\n'
+        "    try:\n"
+        "        return a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    module = _probe_module(node, _atom("f", "result == result"))
+    assert "atom python_implementation" in module
+
+
+def test_wrong_exception_in_unprotected_region_still_defect_surface() -> None:
+    # A ZeroDivisionError raised outside the try region is not protected; this
+    # lane only models exact narrow shapes and never suppresses anything.
+    source = (
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        x = a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        x = 0\n"
+        "    return x + (a // b)\n"
+    )
+    check, verifier = _check(source)
+    # The return expression uses floor division outside the try: unsupported.
+    assert check.status == "unverifiable"
+    assert not verifier.modules
+
+
+# ---------------------------------------------------------------------------
+# Real-binary integration: the encoding is genuinely floor division
+# ---------------------------------------------------------------------------
+
+def _trusted_core() -> str:
+    core = os.environ.get("MUMEI_BIN", "")
+    if not core or not Path(core).is_absolute() or not Path(core).is_file():
+        pytest.skip("set MUMEI_BIN to an absolute trusted Core executable")
+    return core
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("ensures", "verdict"),
+    [
+        # Floor semantics: -7 // 2 == -4 in Python. Verified only when the
+        # encoding genuinely floors.
+        ("!(a == (-7) and b == 2) or result == (-4)", "verified"),
+        # Truncation semantics would give -3; a correct floor encoding refutes.
+        ("!(a == (-7) and b == 2) or result == (-3)", "refuted"),
+        # 7 // -2 == -4 in Python floor semantics.
+        ("!(a == 7 and b == (-2)) or result == (-4)", "verified"),
+        # -7 // -2 == 3 in Python floor semantics.
+        ("!(a == (-7) and b == (-2)) or result == 3", "verified"),
+        # Exact division never adjusts: 6 // 2 == 3.
+        ("!(a == 6 and b == 2) or result == 3", "verified"),
+        # Zero-divisor path returns the handler value.
+        ("!(b == 0) or result == 0", "verified"),
+    ],
+    ids=[
+        "floor-negative-dividend-verified",
+        "truncation-value-refuted",
+        "floor-negative-divisor-verified",
+        "floor-both-negative-verified",
+        "exact-division-unadjusted",
+        "zero-divisor-handler-value",
+    ],
+)
+def test_real_core_floor_semantics(ensures: str, verdict: str) -> None:
+    core = _trusted_core()
+    source = (
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        return a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    atom = _atom("f", ensures)
+    client = MumeiClient(core)
+    checks = check_python_implementations(source, [atom], client, source_names={"f"})
+    assert len(checks) == 1
+    assert checks[0].status == verdict
+
+
+@pytest.mark.integration
+def test_real_core_form_b_end_to_end() -> None:
+    core = _trusted_core()
+    source = (
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        x = a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        x = 0\n"
+        "    return x + 1\n"
+    )
+    # On the zero-divisor path x is 0, so the result is exactly 1.
+    atom = _atom("f", "!(b == 0) or result == 1")
+    checks = check_python_implementations(source, [atom], MumeiClient(core), source_names={"f"})
+    assert checks[0].status == "verified"
+
+
+@pytest.mark.integration
+def test_real_core_wrong_spec_still_refuted() -> None:
+    core = _trusted_core()
+    source = (
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        return a // b\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0\n"
+    )
+    # result >= 0 is false for positive b and negative a: must stay a defect.
+    atom = _atom("f", "result >= 0")
+    checks = check_python_implementations(source, [atom], MumeiClient(core), source_names={"f"})
+    assert checks[0].status == "refuted"
+
+
+def test_probe_module_rejects_unsupported_directly() -> None:
+    node = _function(
+        "def f(a: int, b: int) -> int:\n"
+        "    try:\n"
+        "        return a // b\n"
+        "    except Exception:\n"
+        "        return 0\n"
+    )
+    with pytest.raises(_Unsupported):
+        _probe_module(node, _atom("f", "result == result"))

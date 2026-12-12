@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 _MAX_SOURCE_CHARS = 64_000
 _MAX_CLAUSE_CHARS = 2_000
 _MAX_FUNCTION_NODES = 256
+_MAX_EAFP_DIVISORS = 3
+_MAX_EAFP_ENCODED_CHARS = 8_000
 _SCALAR_TYPES = {"int": "i64", "bool": "bool"}
 _ARITHMETIC = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*"}
 _COMPARISONS = {ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">="}
@@ -42,40 +44,138 @@ class _Unsupported(ValueError):
     pass
 
 
-def _expr(node: ast.AST | None, names: dict[str, str]) -> tuple[str, str]:
-    if isinstance(node, ast.Name) and node.id in names:
-        return node.id, names[node.id]
+def _floor_division(lhs: str, rhs: str) -> str:
+    # Python `//` floors toward negative infinity; mumei `/` truncates toward
+    # zero. Adjust exactly when the truncated remainder is nonzero and the
+    # operand signs differ. `lhs`/`rhs` are duplicated textually; callers must
+    # bound expression size.
+    return (
+        f"(if (({lhs} - (({lhs} / {rhs}) * {rhs})) != 0 && "
+        f"((({lhs} < 0) && ({rhs} > 0)) || (({lhs} > 0) && ({rhs} < 0)))) "
+        f"{{ (({lhs} / {rhs}) - 1) }} else {{ ({lhs} / {rhs}) }})"
+    )
+
+
+def _expr(
+    node: ast.AST | None,
+    names: dict[str, str],
+    *,
+    divisors: list[str] | None = None,
+    substitutions: dict[str, tuple[str, str]] | None = None,
+) -> tuple[str, str]:
+    if isinstance(node, ast.Name):
+        if substitutions and node.id in substitutions:
+            return substitutions[node.id]
+        if node.id in names:
+            return node.id, names[node.id]
     if isinstance(node, ast.Constant):
         if isinstance(node.value, bool):
             return str(node.value).lower(), "bool"
         if isinstance(node.value, int) and node.value.bit_length() <= 63:
             return str(node.value), "i64"
     if isinstance(node, ast.UnaryOp):
-        operand, kind = _expr(node.operand, names)
+        operand, kind = _expr(node.operand, names, divisors=divisors, substitutions=substitutions)
         if isinstance(node.op, ast.USub) and kind == "i64":
             return f"(-{operand})", kind
         if isinstance(node.op, ast.Not) and kind == "bool":
             return f"(!{operand})", kind
     if isinstance(node, ast.BinOp):
+        if isinstance(node.op, ast.FloorDiv):
+            if divisors is None:
+                raise _Unsupported
+            lhs, left_kind = _expr(node.left, names, divisors=divisors, substitutions=substitutions)
+            # The divisor must itself be division-free so the nonzero guards
+            # stay pure comparisons, safe to evaluate on every path.
+            rhs, right_kind = _expr(node.right, names, substitutions=substitutions)
+            if left_kind == right_kind == "i64":
+                divisors.append(rhs)
+                return _floor_division(lhs, rhs), "i64"
+            raise _Unsupported
         op = _ARITHMETIC.get(type(node.op))
-        lhs, left_kind = _expr(node.left, names)
-        rhs, right_kind = _expr(node.right, names)
+        lhs, left_kind = _expr(node.left, names, divisors=divisors, substitutions=substitutions)
+        rhs, right_kind = _expr(node.right, names, divisors=divisors, substitutions=substitutions)
         if op and left_kind == right_kind == "i64":
             return f"({lhs} {op} {rhs})", "i64"
     if isinstance(node, ast.Compare) and len(node.ops) == 1:
         op = type(node.ops[0])
-        lhs, left_kind = _expr(node.left, names)
-        rhs, right_kind = _expr(node.comparators[0], names)
+        lhs, left_kind = _expr(node.left, names, divisors=divisors, substitutions=substitutions)
+        rhs, right_kind = _expr(node.comparators[0], names, divisors=divisors, substitutions=substitutions)
         if op in _EQUALITIES and left_kind == right_kind:
             return f"({lhs} {_EQUALITIES[op]} {rhs})", "bool"
         if op in _COMPARISONS and left_kind == right_kind == "i64":
             return f"({lhs} {_COMPARISONS[op]} {rhs})", "bool"
     if isinstance(node, ast.BoolOp):
-        parts = [_expr(value, names) for value in node.values]
+        parts = [_expr(value, names, divisors=divisors, substitutions=substitutions) for value in node.values]
         if all(kind == "bool" for _, kind in parts):
             op = " && " if isinstance(node.op, ast.And) else " || "
             return f"({op.join(expr for expr, _ in parts)})", "bool"
     raise _Unsupported
+
+
+def _eafp_shapes(node: ast.Try) -> tuple[ast.expr, ast.expr, str | None]:
+    """Validate the narrow ZeroDivisionError EAFP shape.
+
+    Returns (try_expression, handler_expression, assignment_target). The
+    target is None when both branches return directly (form A); otherwise both
+    branches assign the same plain name (form B). Anything outside these two
+    shapes raises _Unsupported so the function stays unverifiable as before.
+    """
+    if node.orelse or node.finalbody or len(node.handlers) != 1 or len(node.body) != 1:
+        raise _Unsupported
+    handler = node.handlers[0]
+    if not (isinstance(handler.type, ast.Name) and handler.type.id == "ZeroDivisionError"):
+        raise _Unsupported
+    if handler.name or len(handler.body) != 1:
+        raise _Unsupported
+    if any(
+        isinstance(nested, ast.Try)
+        for child in ast.iter_child_nodes(node)
+        for nested in ast.walk(child)
+    ):
+        raise _Unsupported
+    body_statement, handler_statement = node.body[0], handler.body[0]
+    if isinstance(body_statement, ast.Return) and isinstance(handler_statement, ast.Return):
+        if body_statement.value is None or handler_statement.value is None:
+            raise _Unsupported
+        return body_statement.value, handler_statement.value, None
+    if (
+        isinstance(body_statement, ast.Assign)
+        and isinstance(handler_statement, ast.Assign)
+        and len(body_statement.targets) == 1
+        and len(handler_statement.targets) == 1
+        and isinstance(body_statement.targets[0], ast.Name)
+        and isinstance(handler_statement.targets[0], ast.Name)
+        and body_statement.targets[0].id == handler_statement.targets[0].id
+    ):
+        return body_statement.value, handler_statement.value, body_statement.targets[0].id
+    raise _Unsupported
+
+
+def _eafp_branch(
+    try_expression: ast.expr, handler_expression: ast.expr, names: dict[str, str],
+) -> tuple[str, str]:
+    """Encode the branch `if all divisors nonzero { try } else { handler }`.
+
+    Within this fragment the only exception source is integer floor division
+    by zero: arithmetic never raises and comparisons never raise. The try path
+    raises ZeroDivisionError exactly when some divisor evaluates to zero, so
+    the conjunction of nonzero divisor conditions is the exact branching
+    condition. The handler expression must be division-free: a re-raised
+    ZeroDivisionError there escapes the function, which this encoding cannot
+    represent, so those shapes stay unsupported.
+    """
+    divisors: list[str] = []
+    try_encoded, try_kind = _expr(try_expression, names, divisors=divisors)
+    if not divisors or len(divisors) > _MAX_EAFP_DIVISORS:
+        raise _Unsupported
+    handler_encoded, handler_kind = _expr(handler_expression, names)
+    if try_kind != handler_kind:
+        raise _Unsupported
+    guard = " && ".join(f"({divisor} != 0)" for divisor in dict.fromkeys(divisors))
+    encoded = f"(if ({guard}) {{ {try_encoded} }} else {{ {handler_encoded} }})"
+    if len(encoded) > _MAX_EAFP_ENCODED_CHARS:
+        raise _Unsupported
+    return encoded, try_kind
 
 
 def _annotation_type(node: ast.AST | None) -> str:
@@ -104,20 +204,63 @@ def _probe_module(node: ast.FunctionDef, atom: MumeiContractAtom) -> str:
     statements = node.body
     if ast.get_docstring(node) is not None:
         statements = statements[1:]
-    if not statements or not isinstance(statements[-1], ast.Return):
+    if not statements:
         raise _Unsupported
+    try_indexes = [index for index, statement in enumerate(statements) if isinstance(statement, ast.Try)]
+    substitutions: dict[str, tuple[str, str]] | None = None
+    eafp_body: tuple[str, str] | None = None
+    if len(try_indexes) > 1:
+        raise _Unsupported
+    if try_indexes:
+        try_expression, handler_expression, target = _eafp_shapes(statements[try_indexes[0]])
+        encoded, kind = _eafp_branch(try_expression, handler_expression, params)
+        if target is None:
+            # Form A: both branches return, so the try must be the final
+            # statement and there is no trailing return expression.
+            if try_indexes[0] != len(statements) - 1:
+                raise _Unsupported
+            eafp_body = encoded, kind
+            guard_statements = [(s, False) for s in statements[:-1]]
+            tail: ast.expr | None = None
+        else:
+            # Form B: both branches assign the same name; substitute the
+            # encoded branch for that name in the final return expression.
+            if target in params or not isinstance(statements[-1], ast.Return):
+                raise _Unsupported
+            substitutions = {target: (encoded, kind)}
+            guard_statements = [
+                (s, i > try_indexes[0]) for i, s in enumerate(statements[:-1]) if i != try_indexes[0]
+            ]
+            tail = statements[-1].value
+    else:
+        if not isinstance(statements[-1], ast.Return):
+            raise _Unsupported
+        guard_statements = [(s, False) for s in statements[:-1]]
+        tail = statements[-1].value
     guards: list[str] = []
-    for guard in statements[:-1]:
+    for guard, after_try in guard_statements:
         if (
             not isinstance(guard, ast.If) or guard.orelse
             or len(guard.body) != 1 or not isinstance(guard.body[0], ast.Raise)
         ):
             raise _Unsupported
-        predicate, kind = _expr(guard.test, params)
+        # A guard before the try cannot see the assigned name: referencing it
+        # there raises NameError in Python, so it stays unsupported rather than
+        # being substituted (which would invent returning paths).
+        predicate, kind = _expr(
+            guard.test, params, substitutions=substitutions if after_try else None,
+        )
         if kind != "bool":
             raise _Unsupported
         guards.append(predicate)
-    body, body_type = _expr(statements[-1].value, params)
+    if eafp_body is not None:
+        body, body_type = eafp_body
+    elif tail is not None:
+        body, body_type = _expr(tail, params, substitutions=substitutions)
+    else:
+        raise _Unsupported
+    if len(body) > _MAX_EAFP_ENCODED_CHARS:
+        raise _Unsupported
     clause = atom.ensures.replace("&&", " and ").replace("||", " or ")
     clause = re.sub(r"!(?!=)", " not ", clause)
     clause = re.sub(r"\b(true|false)\b", lambda match: match[0].capitalize(), clause)
