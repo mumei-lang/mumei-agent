@@ -242,17 +242,17 @@ def build_parser(parser):
         "--human-decision",
         choices=("approved", "rejected"),
         default=None,
-        help="Explicit human decision (requires --human-reviewer; approved also requires --external-reference)",
+        help="Explicit human decision in human_required mode (requires --human-reviewer; approved also requires --external-reference)",
     )
     parser.add_argument(
         "--human-reviewer",
         default=None,
-        help="Human reviewer identity when recording a human decision",
+        help="Human reviewer identity when recording a human decision in human_required mode",
     )
     parser.add_argument(
         "--external-reference",
         default=None,
-        help="Optional external PR, issue, or review URL",
+        help="Optional external PR, issue, or review URL (human_required mode only)",
     )
     parser.add_argument(
         "--timeout-ms",

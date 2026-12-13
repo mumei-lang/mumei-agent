@@ -340,6 +340,8 @@ def validate_refinement_decision(record: object) -> list[str]:
             problems.append("auto_provisional approval requires decision_mode='auto_provisional'")
         if record.get("before_spec_sha256") == record.get("after_spec_sha256"):
             problems.append("auto_provisional requires distinct before and after spec digests")
+        if record.get("block_reasons") != []:
+            problems.append("auto_provisional MUST NOT carry non-empty block_reasons")
         if promotable is not False:
             problems.append("auto_provisional MUST NOT set promotable_to_production_acceptance=True")
         if adequacy_status != "not_established":
@@ -365,6 +367,8 @@ def validate_refinement_decision(record: object) -> list[str]:
     elif approval_mode == "human_approved":
         if record.get("before_spec_sha256") == record.get("after_spec_sha256"):
             problems.append("human_approved requires distinct before and after spec digests")
+        if record.get("block_reasons") != []:
+            problems.append("human_approved MUST NOT carry non-empty block_reasons")
         if not _is_nonempty_str(record.get("human_reviewer")):
             problems.append("human_approved requires a non-empty human_reviewer")
         if not _valid_external_reference(record.get("external_reference")):
@@ -393,9 +397,9 @@ def consumer_acceptance_status(
 ) -> dict[str, Any]:
     """Independent consumer-side acceptance evaluation for a decision record.
 
-    By default (``allow_auto_provisional=False``), ``auto_provisional`` records
-    return ``status="needs_human_review"`` and are never promoted to production
-    acceptance.
+    Only explicit ``allow_auto_provisional=True`` enables provisional iteration.
+    Otherwise these records return ``status="needs_human_review"``. They are
+    never promoted to production acceptance.
     """
     problems = validate_refinement_decision(record)
     if problems:
@@ -421,7 +425,7 @@ def consumer_acceptance_status(
 
     if approval_mode == "auto_provisional":
         return {
-            "status": "accepted_provisional_only" if allow_auto_provisional else "needs_human_review",
+            "status": "accepted_provisional_only" if allow_auto_provisional is True else "needs_human_review",
             "requires_human_review": True,
             "promotable_to_production_acceptance": False,
             "adequacy_status": "not_established",
