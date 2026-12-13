@@ -163,7 +163,12 @@ def evaluate_refinement_decision(
     recorded_reviewer: str | None = None
     recorded_ref: str | None = None
 
-    if human_decision is not None:
+    # mumei#1713 §2: provisional automation cannot carry a human decision.
+    if decision_mode == "auto_provisional" and any(
+        value is not None for value in (human_decision, human_reviewer, external_reference)
+    ):
+        block_reasons.append("human decision fields require decision_mode='human_required'")
+    elif human_decision is not None:
         if human_decision == "approved":
             if before_sha == after_sha:
                 block_reasons.append("before and after spec digests are identical — no transition to approve")
@@ -318,6 +323,15 @@ def validate_refinement_decision(record: object) -> list[str]:
             if depth_capped:
                 problems.append(f"{field_name} exceeds scan depth bound")
 
+    # mumei#1713 §2: reject mixed-mode evidence even when it bypasses the producer.
+    if record.get("decision_mode") == "auto_provisional":
+        if approval_mode in ("human_approved", "rejected"):
+            problems.append("human approval or rejection requires decision_mode='human_required'")
+        if record.get("human_reviewer") is not None:
+            problems.append("auto_provisional MUST NOT claim a human_reviewer")
+        if record.get("external_reference") is not None:
+            problems.append("auto_provisional MUST NOT claim an external_reference")
+
     # Trust-boundary invariants by approval_mode.
     strength_relation = record.get("strength_relation")
     failure_classification = record.get("failure_classification")
@@ -326,6 +340,8 @@ def validate_refinement_decision(record: object) -> list[str]:
             problems.append("auto_provisional approval requires decision_mode='auto_provisional'")
         if record.get("before_spec_sha256") == record.get("after_spec_sha256"):
             problems.append("auto_provisional requires distinct before and after spec digests")
+        if record.get("block_reasons") != []:
+            problems.append("auto_provisional MUST NOT carry non-empty block_reasons")
         if promotable is not False:
             problems.append("auto_provisional MUST NOT set promotable_to_production_acceptance=True")
         if adequacy_status != "not_established":
@@ -348,13 +364,11 @@ def validate_refinement_decision(record: object) -> list[str]:
             problems.append("auto_provisional requires vacuity_checked=True and vacuous=False")
         if record.get("contract_satisfiable") is not True:
             problems.append("auto_provisional requires contract_satisfiable=True")
-        if record.get("human_reviewer") is not None:
-            problems.append("auto_provisional MUST NOT claim a human_reviewer")
-        if record.get("external_reference") is not None:
-            problems.append("auto_provisional MUST NOT claim an external_reference")
     elif approval_mode == "human_approved":
         if record.get("before_spec_sha256") == record.get("after_spec_sha256"):
             problems.append("human_approved requires distinct before and after spec digests")
+        if record.get("block_reasons") != []:
+            problems.append("human_approved MUST NOT carry non-empty block_reasons")
         if not _is_nonempty_str(record.get("human_reviewer")):
             problems.append("human_approved requires a non-empty human_reviewer")
         if not _valid_external_reference(record.get("external_reference")):
@@ -383,9 +397,9 @@ def consumer_acceptance_status(
 ) -> dict[str, Any]:
     """Independent consumer-side acceptance evaluation for a decision record.
 
-    By default (``allow_auto_provisional=False``), ``auto_provisional`` records
-    return ``status="needs_human_review"`` and are never promoted to production
-    acceptance.
+    Only explicit ``allow_auto_provisional=True`` enables provisional iteration.
+    Otherwise these records return ``status="needs_human_review"``. They are
+    never promoted to production acceptance.
     """
     problems = validate_refinement_decision(record)
     if problems:
@@ -411,7 +425,7 @@ def consumer_acceptance_status(
 
     if approval_mode == "auto_provisional":
         return {
-            "status": "accepted_provisional_only" if allow_auto_provisional else "needs_human_review",
+            "status": "accepted_provisional_only" if allow_auto_provisional is True else "needs_human_review",
             "requires_human_review": True,
             "promotable_to_production_acceptance": False,
             "adequacy_status": "not_established",

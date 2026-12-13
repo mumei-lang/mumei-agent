@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from agent.spec_refinement_decision import (
     SCHEMA,
     STRENGTH_SCHEMA,
@@ -87,6 +89,21 @@ def test_opt_in_auto_provisional_accepts_guard_but_never_promotes() -> None:
     assert opt_in_consumer["requires_human_review"] is True
     assert opt_in_consumer["promotable_to_production_acceptance"] is False
     assert opt_in_consumer["adequacy_status"] == "not_established"
+
+
+@pytest.mark.parametrize("opt_in", ["false", "true", 1, {"enabled": True}])
+def test_consumer_requires_boolean_opt_in_for_auto_provisional(opt_in: object) -> None:
+    record = evaluate_refinement_decision(
+        atom="split_cents",
+        strength_report=_strength_report(),
+        failure_classification="missing_assumption",
+        rationale="Valid provisional",
+        decision_mode="auto_provisional",
+    )
+    verdict = consumer_acceptance_status(record, allow_auto_provisional=opt_in)
+    assert verdict["status"] == "needs_human_review"
+    assert verdict["requires_human_review"] is True
+    assert verdict["promotable_to_production_acceptance"] is False
 
 
 def test_auto_provisional_rejects_weakening_fail_closed() -> None:
@@ -217,6 +234,24 @@ def test_validator_rejects_laundered_auto_provisional_promotion() -> None:
     tampered_extra = dict(record, lgtm=True)
     assert any("unknown key" in p for p in validate_refinement_decision(tampered_extra))
 
+    tampered_blockers = dict(record, block_reasons=["unresolved blocker"])
+    verdict = consumer_acceptance_status(tampered_blockers, allow_auto_provisional=True)
+    assert verdict["status"] == "rejected_malformed"
+    assert any("block_reasons" in problem for problem in verdict["problems"])
+
+    for mutation in (
+        {"HumanApproval": True},
+        {"human-approval": True},
+        {"approval_mode": "HUMAN_APPROVED"},
+        {"decision_mode": "AUTO_PROVISIONAL"},
+        {"approval_mode": {"human_approved": True}},
+        {"block_reasons": [{"review": [{"HumanApproved": True}]}]},
+    ):
+        verdict = consumer_acceptance_status(dict(record, **mutation), allow_auto_provisional=True)
+        assert verdict["status"] == "rejected_malformed", mutation
+        assert verdict["adequacy_status"] == "not_established"
+        assert verdict["promotable_to_production_acceptance"] is False
+
 
 def test_strength_report_atom_mismatch_blocks_decision() -> None:
     record = evaluate_refinement_decision(
@@ -245,6 +280,14 @@ def test_validator_rejects_inconsistent_human_approved_and_decision_mode_mismatc
     assert consumer_acceptance_status(bad_promotable)["status"] == "rejected_malformed"
     bad_adequacy = dict(approved, adequacy_status="not_established")
     assert consumer_acceptance_status(bad_adequacy)["status"] == "rejected_malformed"
+    bad_blockers = dict(approved, block_reasons=["unresolved blocker"])
+    assert consumer_acceptance_status(bad_blockers)["status"] == "rejected_malformed"
+    for relation in ("domain_narrowing_with_guard", "weakening"):
+        mixed_approval = dict(approved, decision_mode="auto_provisional", strength_relation=relation)
+        verdict = consumer_acceptance_status(mixed_approval, allow_auto_provisional=True)
+        assert verdict["status"] == "rejected_malformed"
+        assert verdict["adequacy_status"] == "not_established"
+        assert verdict["promotable_to_production_acceptance"] is False
 
     provisional = evaluate_refinement_decision(
         atom="split_cents",
@@ -256,6 +299,14 @@ def test_validator_rejects_inconsistent_human_approved_and_decision_mode_mismatc
     wrong_mode = dict(provisional, decision_mode="human_required")
     assert any("decision_mode" in p for p in validate_refinement_decision(wrong_mode))
     assert consumer_acceptance_status(wrong_mode, allow_auto_provisional=True)["status"] == "rejected_malformed"
+
+    for claims in (
+        {"approval_mode": "rejected"},
+        {"approval_mode": "pending_human", "human_reviewer": "example-reviewer"},
+        {"approval_mode": "blocked_needs_human", "external_reference": "https://example.invalid/review"},
+    ):
+        mixed_record = dict(provisional, **claims)
+        assert consumer_acceptance_status(mixed_record)["status"] == "rejected_malformed"
 
 
 def test_validator_handles_unhashable_fields_without_crashing() -> None:

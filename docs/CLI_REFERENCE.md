@@ -449,9 +449,9 @@ Run a closed-loop specification refinement step: Z3 strength comparison, weakeni
 | `--atom` | `<ATOM>` | no | — | Target atom name (optional for single-atom files, required for multi-atom files) |
 | `--decision-mode` | `{human_required, auto_provisional}` | no | human_required | Decision gate mode (default: human_required; auto_provisional is opt-in and never production-promotable) |
 | `--consumer-mode` | `{strict, provisional_iteration}` | no | strict | Consumer recheck mode (default: strict -> needs_human_review for auto_provisional) |
-| `--human-decision` | `{approved, rejected}` | no | — | Explicit human decision (requires --human-reviewer; approved also requires --external-reference) |
-| `--human-reviewer` | `<HUMAN_REVIEWER>` | no | — | Human reviewer identity when recording a human decision |
-| `--external-reference` | `<EXTERNAL_REFERENCE>` | no | — | Optional external PR, issue, or review URL |
+| `--human-decision` | `{approved, rejected}` | no | — | Explicit human decision in human_required mode (requires --human-reviewer; approved also requires --external-reference) |
+| `--human-reviewer` | `<HUMAN_REVIEWER>` | no | — | Human reviewer identity when recording a human decision in human_required mode |
+| `--external-reference` | `<EXTERNAL_REFERENCE>` | no | — | Optional external PR, issue, or review URL (human_required mode only) |
 | `--timeout-ms` | `<TIMEOUT_MS>` | no | 2000 | Z3 timeout in milliseconds per implication check (default: 2000) |
 | `--output` | `<OUTPUT>` | no | — | Optional output path for the full mumei.spec-refinement-loop/v0 JSON artifact (defaults to stdout) |
 | `--decision-record-output` | `<DECISION_RECORD_OUTPUT>` | no | — | Optional output path for the standalone mumei.spec-refinement-decision/v0 JSON record |
