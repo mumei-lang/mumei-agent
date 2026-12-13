@@ -163,7 +163,12 @@ def evaluate_refinement_decision(
     recorded_reviewer: str | None = None
     recorded_ref: str | None = None
 
-    if human_decision is not None:
+    # mumei#1713 §2: provisional automation cannot carry a human decision.
+    if decision_mode == "auto_provisional" and any(
+        value is not None for value in (human_decision, human_reviewer, external_reference)
+    ):
+        block_reasons.append("human decision fields require decision_mode='human_required'")
+    elif human_decision is not None:
         if human_decision == "approved":
             if before_sha == after_sha:
                 block_reasons.append("before and after spec digests are identical — no transition to approve")
@@ -318,6 +323,15 @@ def validate_refinement_decision(record: object) -> list[str]:
             if depth_capped:
                 problems.append(f"{field_name} exceeds scan depth bound")
 
+    # mumei#1713 §2: reject mixed-mode evidence even when it bypasses the producer.
+    if record.get("decision_mode") == "auto_provisional":
+        if approval_mode in ("human_approved", "rejected"):
+            problems.append("human approval or rejection requires decision_mode='human_required'")
+        if record.get("human_reviewer") is not None:
+            problems.append("auto_provisional MUST NOT claim a human_reviewer")
+        if record.get("external_reference") is not None:
+            problems.append("auto_provisional MUST NOT claim an external_reference")
+
     # Trust-boundary invariants by approval_mode.
     strength_relation = record.get("strength_relation")
     failure_classification = record.get("failure_classification")
@@ -348,10 +362,6 @@ def validate_refinement_decision(record: object) -> list[str]:
             problems.append("auto_provisional requires vacuity_checked=True and vacuous=False")
         if record.get("contract_satisfiable") is not True:
             problems.append("auto_provisional requires contract_satisfiable=True")
-        if record.get("human_reviewer") is not None:
-            problems.append("auto_provisional MUST NOT claim a human_reviewer")
-        if record.get("external_reference") is not None:
-            problems.append("auto_provisional MUST NOT claim an external_reference")
     elif approval_mode == "human_approved":
         if record.get("before_spec_sha256") == record.get("after_spec_sha256"):
             problems.append("human_approved requires distinct before and after spec digests")

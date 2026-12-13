@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from agent.spec_refinement_loop import SCHEMA, run_spec_refinement_step
 
 _BEFORE_DIV = """
@@ -121,10 +123,15 @@ def test_weakening_and_vacuity_and_solver_limitation_fail_closed() -> None:
     assert solver_limited["next_action"] == "blocked_needs_human"
 
 
-def test_human_approved_with_external_reference_allows_production() -> None:
+@pytest.mark.parametrize(
+    "after_source",
+    [_AFTER_DIV_GUARDED, _AFTER_DIV_WEAKENED],
+    ids=["guarded", "weakening"],
+)
+def test_human_approved_with_external_reference_allows_production(after_source: str) -> None:
     bundle = run_spec_refinement_step(
         before_source=_BEFORE_DIV,
-        after_source=_AFTER_DIV_GUARDED,
+        after_source=after_source,
         failure_classification="missing_assumption",
         rationale="Domain owner confirmed n > 0 invariant",
         human_decision="approved",
@@ -137,6 +144,48 @@ def test_human_approved_with_external_reference_allows_production() -> None:
     assert bundle["next_action"] == "apply_production"
     assert bundle["promotable_to_production_acceptance"] is True
     assert bundle["adequacy_status"] == "human_attested"
+
+
+@pytest.mark.parametrize(
+    ("after_source", "human_fields"),
+    [
+        (_AFTER_DIV_GUARDED, {"human_decision": "approved"}),
+        (_AFTER_DIV_WEAKENED, {"human_decision": "approved"}),
+        (_AFTER_DIV_GUARDED, {"human_decision": "rejected"}),
+        (_AFTER_DIV_GUARDED, {"human_reviewer": "example-reviewer"}),
+        (_AFTER_DIV_GUARDED, {"external_reference": "https://example.invalid/review"}),
+    ],
+    ids=["approval", "approval-and-weakening", "rejection", "reviewer-only", "reference-only"],
+)
+def test_auto_provisional_blocks_human_decision_fields(after_source: str, human_fields: dict) -> None:
+    if "human_decision" in human_fields:
+        human_fields = {
+            **human_fields,
+            "human_reviewer": "example-reviewer",
+            "external_reference": "https://example.invalid/review",
+        }
+    bundle = run_spec_refinement_step(
+        before_source=_BEFORE_DIV,
+        after_source=after_source,
+        failure_classification="missing_assumption",
+        rationale="Exercise mixed-mode gating",
+        decision_mode="auto_provisional",
+        allow_auto_provisional_consumer=True,
+        **human_fields,
+    )
+    record = bundle["decision_record"]
+    assert record["decision_mode"] == "auto_provisional"
+    assert record["approval_mode"] == "blocked_needs_human"
+    assert record["human_reviewer"] is None
+    assert record["external_reference"] is None
+    assert record["adequacy_status"] == "not_established"
+    assert record["promotable_to_production_acceptance"] is False
+    assert "human decision fields require decision_mode='human_required'" in record["block_reasons"]
+    assert bundle["decision_validation_problems"] == []
+    assert bundle["consumer_verdict"]["status"] == "not_established"
+    assert bundle["next_action"] == "blocked_needs_human"
+    assert bundle["can_apply_provisional_iteration"] is False
+    assert bundle["promotable_to_production_acceptance"] is False
 
 
 def test_missing_common_atom_fails_closed_cleanly() -> None:
@@ -454,6 +503,47 @@ def test_cli_refine_spec_default_provisional_and_human_decisions(tmp_path) -> No
         check=False,
     )
     assert proc_bad.returncode == 1
+
+
+@pytest.mark.parametrize(
+    "human_flags",
+    [
+        ["--human-decision", "approved", "--human-reviewer", "example-reviewer",
+         "--external-reference", "https://example.invalid/review"],
+        ["--human-decision", "rejected", "--human-reviewer", "example-reviewer"],
+        ["--human-reviewer", "example-reviewer"],
+        ["--external-reference", "https://example.invalid/review"],
+    ],
+    ids=["approval", "rejection", "reviewer-only", "reference-only"],
+)
+def test_cli_refine_spec_rejects_mixed_mode_without_writing_evidence(tmp_path, human_flags: list[str]) -> None:
+    import subprocess
+    import sys
+
+    before_file = tmp_path / "before.mm"
+    after_file = tmp_path / "after.mm"
+    before_file.write_text(_BEFORE_DIV, encoding="utf-8")
+    after_file.write_text(_AFTER_DIV_WEAKENED, encoding="utf-8")
+    bundle_path = tmp_path / "loop.json"
+    record_path = tmp_path / "decision.json"
+    proc = subprocess.run(
+        [
+            sys.executable, "-m", "agent", "refine-spec",
+            "--before", str(before_file), "--after", str(after_file),
+            "--failure-classification", "spec_error", "--rationale", "Mixed-mode flags",
+            "--decision-mode", "auto_provisional",
+            "--output", str(bundle_path), "--decision-record-output", str(record_path),
+            *human_flags,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 1
+    assert "require --decision-mode human_required" in proc.stderr
+    assert proc.stdout == ""
+    assert not bundle_path.exists()
+    assert not record_path.exists()
 
 
 def test_cli_refine_spec_sanitizes_url_blocks_path_collisions_and_invalid_record(tmp_path) -> None:

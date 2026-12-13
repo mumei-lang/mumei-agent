@@ -308,6 +308,15 @@ def main(args) -> None:
     import sys
     from pathlib import Path
 
+    if args.decision_mode == "auto_provisional" and any(
+        value is not None for value in (args.human_decision, args.human_reviewer, args.external_reference)
+    ):
+        print(
+            "Error: --human-decision, --human-reviewer, and --external-reference require --decision-mode human_required",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     if args.timeout_ms <= 0:
         print("Error: --timeout-ms must be positive", file=sys.stderr)
         sys.exit(1)
