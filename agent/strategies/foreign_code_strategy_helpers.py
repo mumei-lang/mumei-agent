@@ -10535,7 +10535,6 @@ def _python_string_masked_expression_text(expr: ast.AST) -> str:
 _PYTHON_INDEX_MAPPING_TYPES = {"dict", "Dict", "Mapping", "MutableMapping"}
 _PYTHON_INDEX_TYPE_MODULES = {"typing", "collections.abc"}
 _PYTHON_NON_INTEGER_INDEX_TYPES = {"str", "bytes", "bytearray"}
-_PYTHON_INDEX_GUARD_TYPES = {"int", "bool"}
 
 
 def _python_index_annotation_names(tree: ast.Module) -> dict[str, str]:
@@ -10550,7 +10549,7 @@ def _python_index_annotation_names(tree: ast.Module) -> dict[str, str]:
         for alias in stmt.names
     )
     names = {
-        name: name for name in _PYTHON_NON_INTEGER_INDEX_TYPES | _PYTHON_INDEX_GUARD_TYPES | {"dict", "isinstance"}
+        name: name for name in _PYTHON_NON_INTEGER_INDEX_TYPES | {"dict"}
         if not bindings[name]
     }
     for stmt in tree.body:
@@ -10603,55 +10602,6 @@ def _python_local_index_types(
         if annotation is not None and isinstance(target, ast.Name) and bindings[target.id] == 1:
             names[target.id] = annotation
     return names
-
-
-def _python_index_guard_facts(
-    func: ast.FunctionDef, bindings: Counter[str], annotation_names: dict[str, str]
-) -> dict[int, dict[str, tuple[bool, str]]]:
-    """Track exact builtin tests through branches and their straight-line exits."""
-    returns: dict[int, dict[str, tuple[bool, str]]] = {}
-    parameters = {arg.arg for arg in _python_args(func.args)}
-
-    def visit(stmts: list[ast.stmt], facts: dict[str, tuple[bool, str]]) -> bool:
-        for stmt in stmts:
-            if isinstance(stmt, ast.Return):
-                returns[id(stmt)] = facts.copy()
-                return False
-            if isinstance(stmt, ast.Raise):
-                return False
-            if not isinstance(stmt, ast.If):
-                continue
-            test = stmt.test
-            positive = not (isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not))
-            if not positive and isinstance(test, ast.UnaryOp):
-                test = test.operand
-            yes, no = facts.copy(), facts.copy()
-            if (
-                isinstance(test, ast.Call)
-                and isinstance(test.func, ast.Name)
-                and test.func.id == "isinstance"
-                and "isinstance" in annotation_names
-                and len(test.args) == 2
-                and not test.keywords
-                and isinstance(test.args[0], ast.Name)
-                and test.args[0].id in parameters
-                and not bindings[test.args[0].id]
-                and isinstance(test.args[1], ast.Name)
-                and test.args[1].id in _PYTHON_INDEX_GUARD_TYPES
-                and test.args[1].id in annotation_names
-            ):
-                name, kind = test.args[0].id, test.args[1].id
-                yes[name], no[name] = (positive, kind), (not positive, kind)
-            yes_live = visit(stmt.body, yes)
-            no_live = visit(stmt.orelse, no)
-            if not yes_live and not no_live:
-                return False
-            if yes_live != no_live:
-                facts = yes if yes_live else no
-        return True
-
-    visit(func.body, {})
-    return returns
 
 
 def _python_constructor_mapping_state(
@@ -10801,7 +10751,6 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
         index_guards = _python_negative_index_exit_guards(node)
         index_assigned = _python_index_assignment_lines(node)
         bindings = Counter(name for _, name in index_assigned)
-        index_guard_facts = _python_index_guard_facts(node, bindings, annotation_names)
         integer_checked_names = {
             part.args[0].id
             for part in ast.walk(node)
@@ -10901,26 +10850,14 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
                     for part in comprehensions
                     for name in _python_assignment_target_names(part.target)
                 }
-                path_facts = index_guard_facts.get(id(ret), {})
-
-                def non_integer_on_return(key: str) -> bool:
-                    if key in path_facts:
-                        positive, kind = path_facts[key]
-                        if kind == "int":
-                            return not positive and key in non_integer_keys
-                        if positive and kind == "bool":
-                            return False
-                    return key not in integer_checked_names and (
-                        key in non_integer_keys or local_types.get(key) in _PYTHON_NON_INTEGER_INDEX_TYPES
-                    )
-
                 guarded_index_pairs.update(
                     (container, key)
                     for container, key in subscript_pairs
                     if (
                         (
                             not comprehensions
-                            and non_integer_on_return(key)
+                            and key not in integer_checked_names
+                            and (key in non_integer_keys or local_types.get(key) in _PYTHON_NON_INTEGER_INDEX_TYPES)
                         )
                         or (
                             container not in comprehension_bindings

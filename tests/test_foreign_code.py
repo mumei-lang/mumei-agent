@@ -14151,7 +14151,7 @@ def test_python_starlette_mapping_lookup_has_no_counterexample_or_refinement_can
     assert candidates[0]["message"].endswith(": positional")
 
 
-def test_python_isinstance_branches_keep_bounds_only_on_integer_path() -> None:
+def test_python_isinstance_branches_keep_bounds_on_both_indexable_paths() -> None:
     source = (
         "def lookup(strings, items, key: str):\n"
         "    if isinstance(key, int):\n"
@@ -14160,15 +14160,15 @@ def test_python_isinstance_branches_keep_bounds_only_on_integer_path() -> None:
         "        return strings[key]\n"
     )
     issues = _detect_python_safety_issues(source)
-    assert len(issues) == 1
-    assert "items[key]" in issues[0].message
-    assert issues[0].counterexample["len_items"] == 0
+    assert len(issues) == 2
+    assert any("items[key]" in issue.message for issue in issues)
+    assert any("strings[key]" in issue.message for issue in issues)
 
 
 @pytest.mark.parametrize(
     ("annotation", "guard", "after", "expected"),
     [
-        (": str", "if isinstance(key, int):", "", False),
+        (": str", "if isinstance(key, int):", "", True),
         (": bytes", "if not isinstance(key, bytes):", "", False),
         ("", "if isinstance(key, int):", "", True),
         (": str", "if isinstance(key, int):", "    key = 0\n", True),
