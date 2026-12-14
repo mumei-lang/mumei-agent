@@ -10687,14 +10687,24 @@ def _python_mapping_state_observations(source: str) -> list[tuple[str, int, str]
     for method, owner in class_methods.items():
         if method.name == "__init__" and isinstance(method, ast.FunctionDef):
             continue
+        if any(
+            _python_path_name(decorator) in {"staticmethod", "classmethod", "builtins.staticmethod", "builtins.classmethod"}
+            for decorator in method.decorator_list
+        ):
+            continue
         receiver = next(iter(method.args.posonlyargs + method.args.args), None)
         if receiver is None:
             continue
+        declarations = {
+            part.target for part in ast.walk(method)
+            if isinstance(part, ast.AnnAssign) and part.value is None
+        }
         rebound_fields.setdefault(owner, set()).update(
             part.attr for part in ast.walk(method)
             if isinstance(part, ast.Attribute)
             and isinstance(part.ctx, (ast.Store, ast.Del))
             and _python_simple_name(part.value) == receiver.arg
+            and part not in declarations
         )
     rows: list[tuple[str, int, str]] = []
     functions = [part for part in ast.walk(tree) if isinstance(part, (ast.FunctionDef, ast.AsyncFunctionDef))]

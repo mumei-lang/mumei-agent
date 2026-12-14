@@ -14273,6 +14273,28 @@ def test_python_mapping_key_error_observation_excludes_replaced_field(method_kin
     assert any("without a bounds contract" in issue.message for issue in _detect_python_safety_issues(source))
 
 
+@pytest.mark.parametrize(
+    "method",
+    [
+        "    @staticmethod\n    def change(other):\n        other.scope = []\n",
+        "    @classmethod\n    def change(cls):\n        cls.scope = []\n",
+        "    def change(self):\n        self.scope: list\n",
+    ],
+    ids=["staticmethod", "classmethod", "annotation-only"],
+)
+def test_python_mapping_key_error_observation_keeps_unrebound_field(method: str) -> None:
+    source = (
+        "class Connection:\n"
+        "    def __init__(self, scope: dict):\n"
+        "        scope['type']\n"
+        "        self.scope = scope\n"
+        "    def lookup(self, key):\n"
+        "        return self.scope[key]\n"
+    ) + method
+    rows = _production_coverage_rows(source, "python", [])
+    assert [row["line"] for row in rows if row["pattern"] == "python_mapping_key_error"] == [6]
+
+
 def test_python_mapping_key_error_observation_covers_async_returns() -> None:
     source = (
         "async def lookup(scope: dict, key):\n"
