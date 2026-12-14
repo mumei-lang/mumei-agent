@@ -14053,6 +14053,104 @@ def test_python_negative_bound_exit_guard_suppresses_index_finding() -> None:
     assert not [issue for issue in _detect_python_safety_issues(source) if "items[i]" in issue.message]
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def lookup(cache, key: bytes):\n    return cache[key]\n",
+        "def lookup(cache: dict[int, str], key: int):\n    return cache[key]\n",
+        "from collections.abc import Mapping as Map\n"
+        "def lookup(cache: 'Map[int, str]', key):\n    return cache[key]\n",
+        "def lookup(key):\n    cache = {}\n    return cache[key]\n",
+        "def lookup(cache, value):\n    key: str = value\n    return cache[key]\n",
+        "from collections.abc import Mapping\n"
+        "def lookup(cache: Mapping[str, int], keys):\n    return [(cache[key], cache[other]) for key, other in keys]\n",
+        "import collections\nimport collections.abc\n"
+        "def lookup(cache: collections.abc.Mapping[int, str], key: int):\n    return cache[key]\n",
+    ],
+    ids=[
+        "bytes", "dict-int-key", "mapping-alias", "dict-literal", "local-key", "mapping-comprehension",
+        "collections-and-abc",
+    ],
+)
+def test_python_static_index_ignores_nonpositional_lookups(source: str) -> None:
+    assert not _detect_python_safety_issues(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def lookup(items: list[int], key: int):\n    return items[key]\n",
+        "def lookup(items: list[int], key: float):\n    return items[key]\n",
+        "def lookup(items: list[int], key: complex):\n    if isinstance(key, int):\n        return items[key]\n",
+        "def lookup(items: list[int], key: str):\n    if isinstance(key, (str, int)):\n        return items[key]\n",
+        "def lookup(items, key):\n    return items[key]\n",
+        "def lookup(items, key: str):\n    key = 0\n    return items[key]\n",
+        "def lookup(items: dict, key):\n    items = []\n    return items[key]\n",
+        "def lookup(items, key: str | int):\n    return items[key]\n",
+        "Mapping = list\ndef lookup(items: Mapping, key):\n    return items[key]\n",
+        "def lookup(items, key: str):\n    match 0:\n        case key:\n            return items[key]\n",
+        "from collections.abc import Mapping\n"
+        "def lookup(items: Mapping[int, int], arrays, key):\n    return [(items[key],) for items in arrays]\n",
+        "import collections\nimport collections.abc\ncollections = custom_types\n"
+        "def lookup(items: collections.abc.Mapping[int, int], key):\n    return items[key]\n",
+    ],
+    ids=[
+        "list-int", "numeric-tower-float", "numeric-tower-complex-narrowed", "runtime-int-check",
+        "unknown", "key-rebound", "receiver-rebound", "union", "custom-type", "key-shadowed",
+        "mapping-shadowed-in-comprehension", "collections-rebound",
+    ],
+)
+def test_python_static_index_keeps_bounds_without_nonpositional_type_evidence(source: str) -> None:
+    issues = _detect_python_safety_issues(source)
+    assert len(issues) == 1
+    assert "without a bounds contract" in issues[0].message
+    assert issues[0].counterexample["len_items"] == 0
+
+
+def test_python_starlette_mapping_lookup_has_no_counterexample_or_refinement_candidate() -> None:
+    from agent.audit_models import AuditResult
+    from agent.audit_reporting import (
+        _counterexample_value_dicts,
+        _finalize_audit_result,
+        _verification_issue_strings,
+    )
+
+    source = (
+        "from collections.abc import Mapping, MutableMapping\n"
+        "from typing import Any\n"
+        "Scope = MutableMapping[str, Any]\n"
+        "class HTTPConnection(Mapping[str, Any]):\n"
+        "    def __init__(self, scope: Scope):\n"
+        "        assert scope[\"type\"] in (\"http\", \"websocket\")\n"
+        "        self.scope = scope\n"
+        "    def __getitem__(self, key: str) -> Any:\n"
+        "        return self.scope[key]\n"
+        "def positional(items: list[int], index: int):\n"
+        "    return items[index]\n"
+    )
+    mumei = MagicMock()
+    mumei.verify.return_value = {"success": True, "report": {"status": "verified"}}
+    verification = ForeignCodeVerifier(mumei_client=mumei).verify(source, "python")
+    values = _counterexample_value_dicts(verification)
+    violations = _verification_issue_strings(verification)
+    assert [entry["function_name"] for entry in values] == ["positional"]
+    assert len(violations) == 1 and "positional" in violations[0]
+
+    result = AuditResult(
+        success=False,
+        source_file="requests_shape.py",
+        language="python",
+        spec_extracted=True,
+        verification_status="refuted",
+        verification_violations=violations,
+        counterexample_values=values,
+    )
+    _finalize_audit_result(result)
+    candidates = [row for row in result.findings if row["verification_basis"] == "refinement-counterexample"]
+    assert len(candidates) == 1
+    assert candidates[0]["message"].endswith(": positional")
+
+
 def test_python_negative_bound_guard_wrong_container_still_flags() -> None:
     source = (
         "def f(items, other, i):\n"
@@ -14231,7 +14329,7 @@ def test_python_mapping_receiver_state_fresh_local_dict_classifies_lookup() -> N
     assert issues[0].handled_pattern == "python_mapping_receiver_state"
 
 
-def test_python_mapping_receiver_state_custom_mapping_annotation_stays_visible() -> None:
+def test_python_mapping_receiver_state_abstract_mapping_has_no_integer_bounds() -> None:
     source = (
         "from collections.abc import MutableMapping\n"
         "def f(cache: MutableMapping, key):\n"
@@ -14239,8 +14337,7 @@ def test_python_mapping_receiver_state_custom_mapping_annotation_stays_visible()
         "    return cache[key]\n"
     )
     issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
-    assert len(issues) == 1
-    assert issues[0].handled_pattern is None
+    assert not issues
 
 
 def test_python_mapping_receiver_state_setdefault_classifies_lookup() -> None:
@@ -14270,7 +14367,7 @@ def test_python_mapping_receiver_state_exact_local_alias_classifies_lookup() -> 
         assert issues[0].confidence == "low", name
 
 
-def test_python_mapping_receiver_state_alias_negative_controls_remain_defects() -> None:
+def test_python_mapping_receiver_state_alias_negative_controls_do_not_claim_key_presence() -> None:
     cases = {
         "alias_container_capture": "def f(cache: dict, key):\n    cache[key] = 1\n    other = cache\n    box = [other]\n    return cache[key]\n",
         "root_container_capture": "def f(cache: dict, key):\n    cache[key] = 1\n    box = [cache]\n    return cache[key]\n",
@@ -14300,11 +14397,10 @@ def test_python_mapping_receiver_state_alias_negative_controls_remain_defects() 
     }
     for name, source in cases.items():
         issues = [issue for issue in _detect_python_safety_issues(source) if "can index" in issue.message]
-        assert issues, name
         assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues), name
 
 
-def test_python_mapping_receiver_state_negative_controls_remain_defects() -> None:
+def test_python_mapping_receiver_state_negative_controls_do_not_claim_key_presence() -> None:
     cases = {
         "clear_after_write": "def f(cache: dict, key):\n    cache[key] = 1\n    cache.clear()\n    return cache[key]\n",
         "popitem_after_write": "def f(cache: dict, key):\n    cache[key] = 1\n    cache.popitem()\n    return cache[key]\n",
@@ -14327,7 +14423,8 @@ def test_python_mapping_receiver_state_negative_controls_remain_defects() -> Non
             for issue in _detect_python_safety_issues(source)
             if "can index" in issue.message
         ]
-        assert issues, name
+        if name in {"receiver_rebound", "unannotated_param", "attribute_receiver", "tuple_receiver_rebound"}:
+            assert issues, name
         assert all(issue.handled_pattern is None for issue in issues), name
 
 
@@ -14478,7 +14575,6 @@ def test_python_mapping_receiver_state_if_else_join_negative_controls() -> None:
     }
     for name, source in cases.items():
         issues = [issue for issue in _detect_python_safety_issues(source) if "can index" in issue.message]
-        assert issues, name
         assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues), name
 
 
@@ -14493,8 +14589,7 @@ def test_python_mapping_receiver_state_if_else_join_does_not_preserve_prior_fact
         "    return cache[other_key]\n"
     )
     issues = [issue for issue in _detect_python_safety_issues(source) if "cache[other_key]" in issue.message]
-    assert len(issues) == 1
-    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+    assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues)
 
 
 def test_python_mapping_receiver_state_single_write_try_except_join_classifies_lookup() -> None:
@@ -14530,7 +14625,6 @@ def test_python_mapping_receiver_state_try_except_join_negative_controls() -> No
     }
     for name, source in cases.items():
         issues = [issue for issue in _detect_python_safety_issues(source) if "can index" in issue.message]
-        assert issues, name
         assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues), name
 
 
@@ -14545,8 +14639,7 @@ def test_python_mapping_receiver_state_try_except_join_does_not_preserve_prior_f
         "    return cache[other_key]\n"
     )
     issues = [issue for issue in _detect_python_safety_issues(source) if "cache[other_key]" in issue.message]
-    assert len(issues) == 1
-    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+    assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues)
 
 
 def test_python_mapping_receiver_state_try_except_join_multiple_exact_handlers() -> None:
@@ -14582,8 +14675,7 @@ def test_python_mapping_receiver_state_unknown_lossy_receiver_may_alias_paramete
     }
     for name, source in cases.items():
         issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
-        assert len(issues) == 1, name
-        assert issues[0].handled_pattern != "python_mapping_receiver_state", name
+        assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues), name
 
 
 def test_python_mapping_receiver_state_fresh_distinctness_lost_after_escape_or_alias() -> None:
@@ -14594,8 +14686,7 @@ def test_python_mapping_receiver_state_fresh_distinctness_lost_after_escape_or_a
     }
     for name, source in cases.items():
         issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[fresh_key]" in issue.message]
-        assert len(issues) == 1, name
-        assert issues[0].handled_pattern != "python_mapping_receiver_state", name
+        assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues), name
 
 
 def test_python_mapping_receiver_state_return_unknown_lossy_mutation_may_alias() -> None:
@@ -14605,8 +14696,7 @@ def test_python_mapping_receiver_state_return_unknown_lossy_mutation_may_alias()
         "    return foo.clear(), cache[key]\n"
     )
     issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
-    assert len(issues) == 1
-    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+    assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues)
 
 
 def test_python_mapping_receiver_state_distinctness_rebinding_negative_controls() -> None:
@@ -14644,8 +14734,7 @@ def test_python_mapping_receiver_state_key_augassign_invalidates_key_fact() -> N
         "    return cache[key]\n"
     )
     issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
-    assert len(issues) == 1
-    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+    assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues)
 
 
 def test_python_mapping_receiver_state_alias_inplace_update_may_rebind() -> None:
@@ -14659,8 +14748,7 @@ def test_python_mapping_receiver_state_alias_inplace_update_may_rebind() -> None
         "    return fresh[key]\n"
     )
     issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
-    assert len(issues) == 1
-    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+    assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues)
 
 
 def test_python_mapping_receiver_state_lambda_default_walrus_rebinds_outer_key() -> None:
@@ -14671,8 +14759,7 @@ def test_python_mapping_receiver_state_lambda_default_walrus_rebinds_outer_key()
         "    return cache[key]\n"
     )
     issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
-    assert len(issues) == 1
-    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+    assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues)
 
 
 
@@ -14687,8 +14774,7 @@ def test_python_mapping_receiver_state_conditional_lambda_alias_rebind_drops_fre
         "    return fresh[key]\n"
     )
     issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
-    assert len(issues) == 1
-    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+    assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues)
 
 
 def test_python_mapping_receiver_state_inplace_update_may_rebind_alias() -> None:
@@ -14700,8 +14786,7 @@ def test_python_mapping_receiver_state_inplace_update_may_rebind_alias() -> None
         "    return cache[key]\n"
     )
     issues = [issue for issue in _detect_python_safety_issues(source) if "cache[key]" in issue.message]
-    assert len(issues) == 1
-    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+    assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues)
 
 
 
@@ -14732,8 +14817,7 @@ def test_python_mapping_receiver_state_annotation_only_does_not_rebind_alias() -
         "    return fresh[key]\n"
     )
     issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
-    assert len(issues) == 1
-    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+    assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues)
 
 
 def test_python_mapping_receiver_state_walrus_value_clear_happens_before_rebind() -> None:
@@ -14746,8 +14830,7 @@ def test_python_mapping_receiver_state_walrus_value_clear_happens_before_rebind(
         "    return fresh[key]\n"
     )
     issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
-    assert len(issues) == 1
-    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+    assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues)
 
 
 def test_python_mapping_receiver_state_compare_short_circuit_can_keep_alias() -> None:
@@ -14761,8 +14844,7 @@ def test_python_mapping_receiver_state_compare_short_circuit_can_keep_alias() ->
         "    return fresh[key]\n"
     )
     issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
-    assert len(issues) == 1
-    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+    assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues)
 
 
 
@@ -14775,8 +14857,7 @@ def test_python_mapping_receiver_state_walrus_rebind_before_setdefault_is_not_jo
         "    return fresh[key]\n"
     )
     issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
-    assert len(issues) == 1
-    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+    assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues)
 
 
 
@@ -14801,8 +14882,7 @@ def test_python_mapping_receiver_state_compare_short_circuited_setdefault_is_not
         "    return fresh[key]\n"
     )
     issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
-    assert len(issues) == 1
-    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+    assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues)
 
 
 def test_python_mapping_receiver_state_nested_pop_after_setdefault_is_not_joined() -> None:
@@ -14814,8 +14894,7 @@ def test_python_mapping_receiver_state_nested_pop_after_setdefault_is_not_joined
         "    return fresh[key]\n"
     )
     issues = [issue for issue in _detect_python_safety_issues(source) if "fresh[key]" in issue.message]
-    assert len(issues) == 1
-    assert issues[0].handled_pattern != "python_mapping_receiver_state"
+    assert all(issue.handled_pattern != "python_mapping_receiver_state" for issue in issues)
 
 
 def _shell_injection_issues(source: str, language: str):
