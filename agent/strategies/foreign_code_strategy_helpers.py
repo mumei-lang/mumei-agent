@@ -10710,18 +10710,27 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
             }
             receiver_state_pairs = _python_receiver_state_pairs(node, ret)
             coverage_pairs = (receiver_state_pairs.keys() & subscript_pairs) - guarded_index_pairs
-            if not any(isinstance(part, (ast.Lambda, ast.comprehension)) for part in parts):
+            if not any(isinstance(part, (ast.Lambda, ast.GeneratorExp)) for part in parts):
                 local_types = _python_local_index_types(node, ret, bindings, annotation_names)
+                comprehensions = [part for part in parts if isinstance(part, ast.comprehension)]
+                comprehension_bindings = {
+                    name
+                    for part in comprehensions
+                    for name in _python_assignment_target_names(part.target)
+                }
                 guarded_index_pairs.update(
                     (container, key)
                     for container, key in subscript_pairs
                     if (
                         (
-                            key not in integer_checked_names
+                            not comprehensions
+                            and key not in integer_checked_names
                             and (key in non_integer_keys or local_types.get(key) in _PYTHON_NON_INTEGER_INDEX_TYPES)
                         )
-                        or container in mapping_parameters
-                        or local_types.get(container) in _PYTHON_INDEX_MAPPING_TYPES
+                        or (
+                            container not in comprehension_bindings
+                            and (container in mapping_parameters or local_types.get(container) in _PYTHON_INDEX_MAPPING_TYPES)
+                        )
                     )
                 )
             expression_issues = _issues_for_expression(
