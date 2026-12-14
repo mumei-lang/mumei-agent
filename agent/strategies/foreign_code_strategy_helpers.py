@@ -9585,7 +9585,7 @@ def _python_populate_guarded_returns(func: ast.FunctionDef) -> dict[int, tuple[s
     return guarded
 
 
-def _python_own_returns(func: ast.FunctionDef) -> list[ast.Return]:
+def _python_own_returns(func: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.Return]:
     returns: list[ast.Return] = []
 
     def visit(node: ast.AST) -> None:
@@ -10583,7 +10583,10 @@ def _python_index_annotation(annotation: ast.expr | None, names: dict[str, str])
 
 
 def _python_local_index_types(
-    func: ast.FunctionDef, ret: ast.Return, bindings: Counter[str], annotation_names: dict[str, str]
+    func: ast.FunctionDef | ast.AsyncFunctionDef,
+    ret: ast.Return,
+    bindings: Counter[str],
+    annotation_names: dict[str, str],
 ) -> dict[str, str]:
     names: dict[str, str] = {}
     for stmt in func.body:
@@ -10677,26 +10680,25 @@ def _python_mapping_state_observations(source: str) -> list[tuple[str, int, str]
         for owner in ast.walk(tree)
         if isinstance(owner, ast.ClassDef)
         for method in owner.body
-        if isinstance(method, ast.FunctionDef)
+        if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
     initialized_fields: dict[ast.ClassDef, set[str]] = {}
     rebound_fields: dict[ast.ClassDef, set[str]] = {}
-    for owner in set(class_methods.values()):
-        for method in owner.body:
-            if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) or method.name == "__init__":
-                continue
-            receiver = next(iter(method.args.posonlyargs + method.args.args), None)
-            if receiver is None:
-                continue
-            rebound_fields.setdefault(owner, set()).update(
-                part.attr for part in ast.walk(method)
-                if isinstance(part, ast.Attribute)
-                and isinstance(part.ctx, (ast.Store, ast.Del))
-                and _python_simple_name(part.value) == receiver.arg
-            )
+    for method, owner in class_methods.items():
+        if method.name == "__init__" and isinstance(method, ast.FunctionDef):
+            continue
+        receiver = next(iter(method.args.posonlyargs + method.args.args), None)
+        if receiver is None:
+            continue
+        rebound_fields.setdefault(owner, set()).update(
+            part.attr for part in ast.walk(method)
+            if isinstance(part, ast.Attribute)
+            and isinstance(part.ctx, (ast.Store, ast.Del))
+            and _python_simple_name(part.value) == receiver.arg
+        )
     rows: list[tuple[str, int, str]] = []
-    functions = [part for part in ast.walk(tree) if isinstance(part, ast.FunctionDef)]
-    function_types: dict[ast.FunctionDef, tuple[Counter[str], set[str]]] = {}
+    functions = [part for part in ast.walk(tree) if isinstance(part, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    function_types: dict[ast.FunctionDef | ast.AsyncFunctionDef, tuple[Counter[str], set[str]]] = {}
     for func in functions:
         assigned = Counter(name for _, name in _python_index_assignment_lines(func))
         mappings = {
@@ -10705,7 +10707,7 @@ def _python_mapping_state_observations(source: str) -> list[tuple[str, int, str]
             and _python_index_annotation(arg.annotation, annotation_names) in _PYTHON_INDEX_MAPPING_TYPES
         }
         function_types[func] = assigned, mappings
-        if func not in class_methods:
+        if func not in class_methods or not isinstance(func, ast.FunctionDef):
             continue
         for field, lookup, asserted in _python_constructor_mapping_state(func, mappings):
             initialized_fields.setdefault(class_methods[func], set()).add(field)

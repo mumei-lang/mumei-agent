@@ -14273,6 +14273,24 @@ def test_python_mapping_key_error_observation_excludes_replaced_field(method_kin
     assert any("without a bounds contract" in issue.message for issue in _detect_python_safety_issues(source))
 
 
+def test_python_mapping_key_error_observation_covers_async_returns() -> None:
+    source = (
+        "async def lookup(scope: dict, key):\n"
+        "    return scope[key]\n"
+        "class Connection:\n"
+        "    def __init__(self, scope: dict):\n"
+        "        scope['type']\n"
+        "        self.scope = scope\n"
+        "    async def lookup(self, key):\n"
+        "        return self.scope[key]\n"
+    )
+    observed = [
+        row for row in _production_coverage_rows(source, "python", [])
+        if row["pattern"] == "python_mapping_key_error"
+    ]
+    assert [row["line"] for row in observed] == [2, 8]
+
+
 def test_python_negative_bound_guard_wrong_container_still_flags() -> None:
     source = (
         "def f(items, other, i):\n"
