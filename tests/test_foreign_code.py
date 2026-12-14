@@ -14064,8 +14064,13 @@ def test_python_negative_bound_exit_guard_suppresses_index_finding() -> None:
         "def lookup(cache, value):\n    key: str = value\n    return cache[key]\n",
         "from collections.abc import Mapping\n"
         "def lookup(cache: Mapping[str, int], keys):\n    return [(cache[key], cache[other]) for key, other in keys]\n",
+        "import collections\nimport collections.abc\n"
+        "def lookup(cache: collections.abc.Mapping[int, str], key: int):\n    return cache[key]\n",
     ],
-    ids=["bytes", "dict-int-key", "mapping-alias", "dict-literal", "local-key", "mapping-comprehension"],
+    ids=[
+        "bytes", "dict-int-key", "mapping-alias", "dict-literal", "local-key", "mapping-comprehension",
+        "collections-and-abc",
+    ],
 )
 def test_python_static_index_ignores_nonpositional_lookups(source: str) -> None:
     assert not _detect_python_safety_issues(source)
@@ -14086,11 +14091,13 @@ def test_python_static_index_ignores_nonpositional_lookups(source: str) -> None:
         "def lookup(items, key: str):\n    match 0:\n        case key:\n            return items[key]\n",
         "from collections.abc import Mapping\n"
         "def lookup(items: Mapping[int, int], arrays, key):\n    return [(items[key],) for items in arrays]\n",
+        "import collections\nimport collections.abc\ncollections = custom_types\n"
+        "def lookup(items: collections.abc.Mapping[int, int], key):\n    return items[key]\n",
     ],
     ids=[
         "list-int", "numeric-tower-float", "numeric-tower-complex-narrowed", "runtime-int-check",
         "unknown", "key-rebound", "receiver-rebound", "union", "custom-type", "key-shadowed",
-        "mapping-shadowed-in-comprehension",
+        "mapping-shadowed-in-comprehension", "collections-rebound",
     ],
 )
 def test_python_static_index_keeps_bounds_without_nonpositional_type_evidence(source: str) -> None:

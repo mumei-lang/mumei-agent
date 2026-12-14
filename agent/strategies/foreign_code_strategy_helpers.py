@@ -10542,6 +10542,12 @@ def _python_index_annotation_names(tree: ast.Module) -> dict[str, str]:
     bindings.update(node.arg for node in ast.walk(tree) if isinstance(node, ast.arg))
     if bindings["*"]:
         return {}
+    collections_imports = sum(
+        alias.name == "collections" and alias.asname is None
+        for stmt in tree.body
+        if isinstance(stmt, ast.Import)
+        for alias in stmt.names
+    )
     names = {
         name: name for name in _PYTHON_NON_INTEGER_INDEX_TYPES | {"dict"}
         if not bindings[name]
@@ -10557,7 +10563,8 @@ def _python_index_annotation_names(tree: ast.Module) -> dict[str, str]:
                 if alias.name not in _PYTHON_INDEX_TYPE_MODULES:
                     continue
                 root = alias.name.split(".", 1)[0]
-                if bindings[alias.asname or root] == 1:
+                compatible_imports = collections_imports if alias.name == "collections.abc" and alias.asname is None else 0
+                if bindings[alias.asname or root] == 1 + compatible_imports:
                     for mapping_type in _PYTHON_INDEX_MAPPING_TYPES - {"dict"}:
                         names[f"{alias.asname or alias.name}.{mapping_type}"] = mapping_type
     return names
