@@ -10680,6 +10680,20 @@ def _python_mapping_state_observations(source: str) -> list[tuple[str, int, str]
         if isinstance(method, ast.FunctionDef)
     }
     initialized_fields: dict[ast.ClassDef, set[str]] = {}
+    rebound_fields: dict[ast.ClassDef, set[str]] = {}
+    for owner in set(class_methods.values()):
+        for method in owner.body:
+            if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) or method.name == "__init__":
+                continue
+            receiver = next(iter(method.args.posonlyargs + method.args.args), None)
+            if receiver is None:
+                continue
+            rebound_fields.setdefault(owner, set()).update(
+                part.attr for part in ast.walk(method)
+                if isinstance(part, ast.Attribute)
+                and isinstance(part.ctx, (ast.Store, ast.Del))
+                and _python_simple_name(part.value) == receiver.arg
+            )
     rows: list[tuple[str, int, str]] = []
     functions = [part for part in ast.walk(tree) if isinstance(part, ast.FunctionDef)]
     function_types: dict[ast.FunctionDef, tuple[Counter[str], set[str]]] = {}
@@ -10705,7 +10719,11 @@ def _python_mapping_state_observations(source: str) -> list[tuple[str, int, str]
             ))
     for func in functions:
         assigned, mappings = function_types[func]
-        fields = initialized_fields.get(class_methods[func], set()) if func in class_methods else set()
+        owner = class_methods.get(func)
+        fields = (
+            initialized_fields.get(owner, set()) - rebound_fields.get(owner, set())
+            if owner is not None else set()
+        )
         receiver = next((arg.arg for arg in _python_args(func.args)), None)
         receiver_paths = {f"{receiver}.{field}" for field in fields} if receiver and not assigned[receiver] else set()
         for ret in _python_own_returns(func):
