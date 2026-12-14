@@ -10535,7 +10535,7 @@ def _python_string_masked_expression_text(expr: ast.AST) -> str:
 _PYTHON_INDEX_MAPPING_TYPES = {"dict", "Dict", "Mapping", "MutableMapping"}
 _PYTHON_INDEX_TYPE_MODULES = {"typing", "collections.abc"}
 _PYTHON_NON_INTEGER_INDEX_TYPES = {"str", "bytes", "bytearray"}
-_PYTHON_INDEX_GUARD_TYPES = _PYTHON_NON_INTEGER_INDEX_TYPES | {"int", "bool"}
+_PYTHON_INDEX_GUARD_TYPES = {"int", "bool"}
 
 
 def _python_index_annotation_names(tree: ast.Module) -> dict[str, str]:
@@ -10550,7 +10550,7 @@ def _python_index_annotation_names(tree: ast.Module) -> dict[str, str]:
         for alias in stmt.names
     )
     names = {
-        name: name for name in _PYTHON_INDEX_GUARD_TYPES | {"dict", "isinstance"}
+        name: name for name in _PYTHON_NON_INTEGER_INDEX_TYPES | _PYTHON_INDEX_GUARD_TYPES | {"dict", "isinstance"}
         if not bindings[name]
     }
     for stmt in tree.body:
@@ -10652,6 +10652,131 @@ def _python_index_guard_facts(
 
     visit(func.body, {})
     return returns
+
+
+def _python_constructor_mapping_state(
+    func: ast.FunctionDef, mappings: set[str]
+) -> list[tuple[str, ast.Subscript, bool]]:
+    if func.name != "__init__" or not (parameters := list(_python_args(func.args))):
+        return []
+    receiver = parameters[0].arg
+    reads: dict[str, tuple[ast.Subscript, bool]] = {}
+    fields: dict[str, tuple[ast.Subscript, bool]] = {}
+    for stmt in func.body:
+        if isinstance(stmt, ast.Return) and (stmt.value is None or (
+            isinstance(stmt.value, ast.Constant) and stmt.value.value is None
+        )):
+            break
+        lookup = None
+        if isinstance(stmt, ast.Assert) and stmt.msg is None and isinstance(stmt.test, ast.Compare):
+            if (
+                len(stmt.test.ops) == 1
+                and isinstance(stmt.test.ops[0], (ast.In, ast.Eq))
+                and all(
+                    isinstance(part, (ast.Constant, ast.Tuple, ast.Load))
+                    for comparator in stmt.test.comparators
+                    for part in ast.walk(comparator)
+                )
+            ):
+                lookup = stmt.test.left
+        elif isinstance(stmt, ast.Expr):
+            if isinstance(stmt.value, ast.Constant):
+                continue
+            lookup = stmt.value
+        elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target = stmt.targets[0]
+            if isinstance(target, ast.Attribute) and _python_simple_name(target.value) == receiver:
+                if isinstance(stmt.value, (ast.Name, ast.Constant)):
+                    source = _python_simple_name(stmt.value)
+                    fields.pop(target.attr, None)
+                    if source is not None and source in reads:
+                        fields[target.attr] = reads[source]
+                    continue
+        if (
+            not isinstance(lookup, ast.Subscript)
+            or (source := _python_simple_name(lookup.value)) is None
+            or source not in mappings
+            or not isinstance(lookup.slice, ast.Constant)
+            or type(lookup.slice.value) not in (str, bytes, int)
+        ):
+            return []
+        reads[source] = (lookup, isinstance(stmt, ast.Assert))
+    return [(field, lookup, asserted) for field, (lookup, asserted) in fields.items()]
+
+
+def _python_mapping_state_observations(source: str) -> list[tuple[str, int, str]]:
+    """Project key-access and constructor facts without treating them as defect evidence."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    annotation_names = _python_index_annotation_names(tree)
+    bindings = Counter(name for _, name in _python_index_assignment_lines(tree))
+    for stmt in tree.body:
+        if (
+            isinstance(stmt, ast.Assign)
+            and len(stmt.targets) == 1
+            and (name := _python_simple_name(stmt.targets[0])) is not None
+            and bindings[name] == 1
+            and (kind := _python_index_annotation(stmt.value, annotation_names)) in _PYTHON_INDEX_MAPPING_TYPES
+            and kind is not None
+        ):
+            annotation_names[name] = kind
+    class_methods = {
+        method: owner
+        for owner in ast.walk(tree)
+        if isinstance(owner, ast.ClassDef)
+        for method in owner.body
+        if isinstance(method, ast.FunctionDef)
+    }
+    initialized_fields: dict[ast.ClassDef, set[str]] = {}
+    rows: list[tuple[str, int, str]] = []
+    functions = [part for part in ast.walk(tree) if isinstance(part, ast.FunctionDef)]
+    function_types: dict[ast.FunctionDef, tuple[Counter[str], set[str]]] = {}
+    for func in functions:
+        assigned = Counter(name for _, name in _python_index_assignment_lines(func))
+        mappings = {
+            arg.arg for arg in _python_args(func.args)
+            if not assigned[arg.arg]
+            and _python_index_annotation(arg.annotation, annotation_names) in _PYTHON_INDEX_MAPPING_TYPES
+        }
+        function_types[func] = assigned, mappings
+        if func not in class_methods:
+            continue
+        for field, lookup, asserted in _python_constructor_mapping_state(func, mappings):
+            initialized_fields.setdefault(class_methods[func], set()).add(field)
+            qualifier = " with assertions enabled" if asserted else ""
+            rows.append((
+                "python_mapping_constructor_state",
+                lookup.lineno,
+                f"{func.name} reads a key before storing the Mapping in {field}; on normal "
+                f"construction{qualifier}, an ordinary dict has at least one key at the successful lookup. "
+                "This does not constrain later state or custom Mapping behavior.",
+            ))
+    for func in functions:
+        assigned, mappings = function_types[func]
+        fields = initialized_fields.get(class_methods[func], set()) if func in class_methods else set()
+        receiver = next((arg.arg for arg in _python_args(func.args)), None)
+        receiver_paths = {f"{receiver}.{field}" for field in fields} if receiver and not assigned[receiver] else set()
+        for ret in _python_own_returns(func):
+            if ret.value is None:
+                continue
+            parts = list(ast.walk(ret.value))
+            if any(isinstance(part, (ast.Lambda, ast.comprehension)) for part in parts):
+                continue
+            local_types = _python_local_index_types(func, ret, assigned, annotation_names)
+            for part in parts:
+                if not isinstance(part, ast.Subscript) or (path := _python_path_name(part.value)) is None:
+                    continue
+                if path not in mappings and path not in receiver_paths and local_types.get(path) not in _PYTHON_INDEX_MAPPING_TYPES:
+                    continue
+                rows.append((
+                    "python_mapping_key_error",
+                    part.lineno,
+                    f"{func.name} looks up a key in {path}; if the receiver is a Mapping and the key "
+                    "is missing, the lookup may raise KeyError, not a sequence bounds violation.",
+                ))
+    return rows
 
 
 def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
@@ -10781,10 +10906,10 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
                 def non_integer_on_return(key: str) -> bool:
                     if key in path_facts:
                         positive, kind = path_facts[key]
-                        if positive:
-                            return kind in _PYTHON_NON_INTEGER_INDEX_TYPES
                         if kind == "int":
-                            return key in non_integer_keys or local_types.get(key) in _PYTHON_NON_INTEGER_INDEX_TYPES
+                            return not positive and key in non_integer_keys
+                        if positive and kind == "bool":
+                            return False
                     return key not in integer_checked_names and (
                         key in non_integer_keys or local_types.get(key) in _PYTHON_NON_INTEGER_INDEX_TYPES
                     )

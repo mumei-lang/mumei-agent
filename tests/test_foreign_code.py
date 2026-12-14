@@ -14153,11 +14153,11 @@ def test_python_starlette_mapping_lookup_has_no_counterexample_or_refinement_can
 
 def test_python_isinstance_branches_keep_bounds_only_on_integer_path() -> None:
     source = (
-        "def lookup(strings, items, key):\n"
-        "    if isinstance(key, str):\n"
-        "        return strings[key]\n"
-        "    elif isinstance(key, int):\n"
+        "def lookup(strings, items, key: str):\n"
+        "    if isinstance(key, int):\n"
         "        return items[key]\n"
+        "    else:\n"
+        "        return strings[key]\n"
     )
     issues = _detect_python_safety_issues(source)
     assert len(issues) == 1
@@ -14169,11 +14169,12 @@ def test_python_isinstance_branches_keep_bounds_only_on_integer_path() -> None:
     ("annotation", "guard", "after", "expected"),
     [
         (": str", "if isinstance(key, int):", "", False),
-        ("", "if not isinstance(key, bytes):", "", False),
+        (": bytes", "if not isinstance(key, bytes):", "", False),
         ("", "if isinstance(key, int):", "", True),
-        ("", "if not isinstance(key, bytes):", "    key = 0\n", True),
+        (": str", "if isinstance(key, int):", "    key = 0\n", True),
+        ("", "if not isinstance(key, bytes):", "", True),
     ],
-    ids=["annotated-int-exit", "positive-by-exit", "unknown-not-int", "rebound-after-guard"],
+    ids=["annotated-int-exit", "annotated-by-exit", "unknown-not-int", "rebound-after-guard", "subclass-may-index"],
 )
 def test_python_isinstance_exit_facts(annotation: str, guard: str, after: str, expected: bool) -> None:
     source = f"def lookup(items, key{annotation}):\n    {guard}\n        raise ValueError\n{after}    return items[key]\n"
@@ -14187,6 +14188,71 @@ def test_python_shadowed_isinstance_does_not_refine_index_type() -> None:
         "        return items[key]\n"
     )
     assert _detect_python_safety_issues(source)
+
+
+def test_python_constructor_mapping_state_is_distinct_from_key_error_review() -> None:
+    from agent.audit_findings import build_file_findings
+    from agent.audit_models import AuditResult
+
+    source = (
+        "from collections.abc import MutableMapping\n"
+        "Scope = MutableMapping[str, object]\n"
+        "class HTTPConnection:\n"
+        "    def __init__(self, scope: Scope):\n"
+        "        assert scope['type'] in ('http', 'websocket')\n"
+        "        self.scope = scope\n"
+        "    def __getitem__(self, key: str):\n"
+        "        return self.scope[key]\n"
+    )
+    mumei = MagicMock()
+    mumei.verify.return_value = {"success": True, "report": {"status": "verified"}}
+    verified = ForeignCodeVerifier(mumei_client=mumei).verify(source, "python")
+    assert not verified["errors"]
+    assert "counterexample" not in verified
+    result = AuditResult(
+        success=True, source_file="connection.py", language="python", spec_extracted=True,
+        coverage_limitations=verified["coverage_limitations"],
+    )
+    findings = build_file_findings(result)
+    constructor = next(row for row in findings if "(python_mapping_constructor_state)" in row["message"])
+    key_error = next(row for row in findings if "(python_mapping_key_error)" in row["message"])
+    assert constructor["line"] == 5
+    assert "with assertions enabled" in constructor["message"]
+    assert "does not constrain later state" in constructor["message"]
+    assert key_error["line"] == 8
+    assert "may raise KeyError" in key_error["message"]
+    assert {constructor["evidence_tier"], key_error["evidence_tier"]} == {"unsupported_extraction"}
+
+
+def test_python_constructor_mapping_state_is_not_inferred_past_unknown_mutation() -> None:
+    source = (
+        "class Connection:\n"
+        "    def __init__(self, scope: dict):\n"
+        "        assert scope['type'] == 'http'\n"
+        "        self.scope = scope\n"
+        "        scope.clear()\n"
+        "    def lookup(self, key):\n"
+        "        return self.scope[key]\n"
+    )
+    rows = _production_coverage_rows(source, "python", [])
+    assert not any(row["pattern"] in {"python_mapping_constructor_state", "python_mapping_key_error"} for row in rows)
+    assert any("without a bounds contract" in issue.message for issue in _detect_python_safety_issues(source))
+
+
+def test_python_mapping_key_error_observation_excludes_integer_sequences() -> None:
+    source = (
+        "def mapping(table: dict[int, str], index):\n"
+        "    return table[index]\n"
+        "def sequence(items: list[str], index: int):\n"
+        "    return items[index]\n"
+    )
+    observed = [
+        row for row in _production_coverage_rows(source, "python", [])
+        if row["pattern"] == "python_mapping_key_error"
+    ]
+    assert [row["line"] for row in observed] == [2]
+    issues = _detect_python_safety_issues(source)
+    assert [issue.function_name for issue in issues] == ["sequence"]
 
 
 def test_python_negative_bound_guard_wrong_container_still_flags() -> None:
