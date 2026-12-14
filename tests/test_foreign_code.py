@@ -14151,6 +14151,44 @@ def test_python_starlette_mapping_lookup_has_no_counterexample_or_refinement_can
     assert candidates[0]["message"].endswith(": positional")
 
 
+def test_python_isinstance_branches_keep_bounds_only_on_integer_path() -> None:
+    source = (
+        "def lookup(strings, items, key):\n"
+        "    if isinstance(key, str):\n"
+        "        return strings[key]\n"
+        "    elif isinstance(key, int):\n"
+        "        return items[key]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert len(issues) == 1
+    assert "items[key]" in issues[0].message
+    assert issues[0].counterexample["len_items"] == 0
+
+
+@pytest.mark.parametrize(
+    ("annotation", "guard", "after", "expected"),
+    [
+        (": str", "if isinstance(key, int):", "", False),
+        ("", "if not isinstance(key, bytes):", "", False),
+        ("", "if isinstance(key, int):", "", True),
+        ("", "if not isinstance(key, bytes):", "    key = 0\n", True),
+    ],
+    ids=["annotated-int-exit", "positive-by-exit", "unknown-not-int", "rebound-after-guard"],
+)
+def test_python_isinstance_exit_facts(annotation: str, guard: str, after: str, expected: bool) -> None:
+    source = f"def lookup(items, key{annotation}):\n    {guard}\n        raise ValueError\n{after}    return items[key]\n"
+    assert bool(_detect_python_safety_issues(source)) is expected
+
+
+def test_python_shadowed_isinstance_does_not_refine_index_type() -> None:
+    source = (
+        "def lookup(items, key, isinstance):\n"
+        "    if isinstance(key, bytes):\n"
+        "        return items[key]\n"
+    )
+    assert _detect_python_safety_issues(source)
+
+
 def test_python_negative_bound_guard_wrong_container_still_flags() -> None:
     source = (
         "def f(items, other, i):\n"
