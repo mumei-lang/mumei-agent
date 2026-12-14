@@ -60,6 +60,7 @@ from agent.strategies.foreign_code_strategy_helpers import (
     _python_inferred_divisor_params,
     _python_index_guard_len_targets,
     _python_indexed_param_accesses,
+    _python_mapping_state_observations,
     _python_type,
     _python_type_name,
     _return_expressions,
@@ -769,6 +770,11 @@ def _production_coverage_rows(
     rows and fail-closed behavior are deliberately outside this helper.
     """
     rows = list(scan_source(source_code, language))
+    if language == "python":
+        rows.extend(
+            coverage_row(pattern, line=line, detail=detail)
+            for pattern, line, detail in _python_mapping_state_observations(source_code)
+        )
     seen = {
         (row.get("pattern"), row.get("line"), row.get("detail"))
         for row in rows

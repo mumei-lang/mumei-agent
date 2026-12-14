@@ -14151,6 +14151,191 @@ def test_python_starlette_mapping_lookup_has_no_counterexample_or_refinement_can
     assert candidates[0]["message"].endswith(": positional")
 
 
+def test_python_isinstance_branches_keep_bounds_on_both_indexable_paths() -> None:
+    source = (
+        "def lookup(strings, items, key: str):\n"
+        "    if isinstance(key, int):\n"
+        "        return items[key]\n"
+        "    else:\n"
+        "        return strings[key]\n"
+    )
+    issues = _detect_python_safety_issues(source)
+    assert len(issues) == 2
+    assert any("items[key]" in issue.message for issue in issues)
+    assert any("strings[key]" in issue.message for issue in issues)
+
+
+@pytest.mark.parametrize(
+    ("annotation", "guard", "after", "expected"),
+    [
+        (": str", "if isinstance(key, int):", "", True),
+        (": bytes", "if not isinstance(key, bytes):", "", False),
+        ("", "if isinstance(key, int):", "", True),
+        (": str", "if isinstance(key, int):", "    key = 0\n", True),
+        ("", "if not isinstance(key, bytes):", "", True),
+    ],
+    ids=["annotated-int-exit", "annotated-by-exit", "unknown-not-int", "rebound-after-guard", "subclass-may-index"],
+)
+def test_python_isinstance_exit_facts(annotation: str, guard: str, after: str, expected: bool) -> None:
+    source = f"def lookup(items, key{annotation}):\n    {guard}\n        raise ValueError\n{after}    return items[key]\n"
+    assert bool(_detect_python_safety_issues(source)) is expected
+
+
+def test_python_shadowed_isinstance_does_not_refine_index_type() -> None:
+    source = (
+        "def lookup(items, key, isinstance):\n"
+        "    if isinstance(key, bytes):\n"
+        "        return items[key]\n"
+    )
+    assert _detect_python_safety_issues(source)
+
+
+def test_python_constructor_mapping_state_is_distinct_from_key_error_review() -> None:
+    from agent.audit_findings import build_file_findings
+    from agent.audit_models import AuditResult
+
+    source = (
+        "from collections.abc import MutableMapping\n"
+        "Scope = MutableMapping[str, object]\n"
+        "class HTTPConnection:\n"
+        "    def __init__(self, scope: Scope):\n"
+        "        assert scope['type'] in ('http', 'websocket')\n"
+        "        self.scope = scope\n"
+        "    def __getitem__(self, key: str):\n"
+        "        return self.scope[key]\n"
+    )
+    mumei = MagicMock()
+    mumei.verify.return_value = {"success": True, "report": {"status": "verified"}}
+    verified = ForeignCodeVerifier(mumei_client=mumei).verify(source, "python")
+    assert not verified["errors"]
+    assert "counterexample" not in verified
+    result = AuditResult(
+        success=True, source_file="connection.py", language="python", spec_extracted=True,
+        coverage_limitations=verified["coverage_limitations"],
+    )
+    findings = build_file_findings(result)
+    constructor = next(row for row in findings if "(python_mapping_constructor_state)" in row["message"])
+    key_error = next(row for row in findings if "(python_mapping_key_error)" in row["message"])
+    assert constructor["line"] == 5
+    assert "with assertions enabled" in constructor["message"]
+    assert "does not constrain later state" in constructor["message"]
+    assert key_error["line"] == 8
+    assert "may raise KeyError" in key_error["message"]
+    assert {constructor["evidence_tier"], key_error["evidence_tier"]} == {"unsupported_extraction"}
+
+
+def test_python_constructor_mapping_state_is_not_inferred_past_unknown_mutation() -> None:
+    source = (
+        "class Connection:\n"
+        "    def __init__(self, scope: dict):\n"
+        "        assert scope['type'] == 'http'\n"
+        "        self.scope = scope\n"
+        "        scope.clear()\n"
+        "    def lookup(self, key):\n"
+        "        return self.scope[key]\n"
+    )
+    rows = _production_coverage_rows(source, "python", [])
+    assert not any(row["pattern"] in {"python_mapping_constructor_state", "python_mapping_key_error"} for row in rows)
+    assert any("without a bounds contract" in issue.message for issue in _detect_python_safety_issues(source))
+
+
+def test_python_mapping_key_error_observation_excludes_integer_sequences() -> None:
+    source = (
+        "def mapping(table: dict[int, str], index):\n"
+        "    return table[index]\n"
+        "def sequence(items: list[str], index: int):\n"
+        "    return items[index]\n"
+    )
+    observed = [
+        row for row in _production_coverage_rows(source, "python", [])
+        if row["pattern"] == "python_mapping_key_error"
+    ]
+    assert [row["line"] for row in observed] == [2]
+    issues = _detect_python_safety_issues(source)
+    assert [issue.function_name for issue in issues] == ["sequence"]
+
+
+@pytest.mark.parametrize("method_kind", ["def", "async def"])
+def test_python_mapping_key_error_observation_excludes_replaced_field(method_kind: str) -> None:
+    source = (
+        "class Connection:\n"
+        "    def __init__(self, scope: dict):\n"
+        "        scope['type']\n"
+        "        self.scope = scope\n"
+        f"    {method_kind} reset(connection):\n"
+        "        connection.scope = []\n"
+        "    def lookup(self, key):\n"
+        "        return self.scope[key]\n"
+    )
+    rows = _production_coverage_rows(source, "python", [])
+    assert any(row["pattern"] == "python_mapping_constructor_state" for row in rows)
+    assert not any(row["pattern"] == "python_mapping_key_error" for row in rows)
+    assert any("without a bounds contract" in issue.message for issue in _detect_python_safety_issues(source))
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        "    @staticmethod\n    def change(other):\n        other.scope = []\n",
+        "    @classmethod\n    def change(cls):\n        cls.scope = []\n",
+        "    def change(self):\n        self.scope: list\n",
+    ],
+    ids=["staticmethod", "classmethod", "annotation-only"],
+)
+def test_python_mapping_key_error_observation_keeps_unrebound_field(method: str) -> None:
+    source = (
+        "class Connection:\n"
+        "    def __init__(self, scope: dict):\n"
+        "        scope['type']\n"
+        "        self.scope = scope\n"
+        "    def lookup(self, key):\n"
+        "        return self.scope[key]\n"
+    ) + method
+    rows = _production_coverage_rows(source, "python", [])
+    assert [row["line"] for row in rows if row["pattern"] == "python_mapping_key_error"] == [6]
+
+
+@pytest.mark.parametrize("decorator", ["classmethod", "staticmethod"])
+def test_python_mapping_key_error_observation_requires_instance_receiver(decorator: str) -> None:
+    source = (
+        "class Connection:\n"
+        "    def __init__(self, scope: dict):\n"
+        "        scope['type']\n"
+        "        self.scope = scope\n"
+        "    def lookup(connection, key):\n"
+        "        return connection.scope[key]\n"
+        f"    @{decorator}\n"
+        "    def other_lookup(receiver, key, table: dict):\n"
+        "        receiver.scope = [0]\n"
+        "        return receiver.scope[key], table[key]\n"
+    )
+    observed = [
+        row for row in _production_coverage_rows(source, "python", [])
+        if row["pattern"] == "python_mapping_key_error"
+    ]
+    assert [row["line"] for row in observed] == [6, 10]
+    assert "key in connection.scope;" in observed[0]["detail"]
+    assert "key in table;" in observed[1]["detail"]
+
+
+def test_python_mapping_key_error_observation_covers_async_returns() -> None:
+    source = (
+        "async def lookup(scope: dict, key):\n"
+        "    return scope[key]\n"
+        "class Connection:\n"
+        "    def __init__(self, scope: dict):\n"
+        "        scope['type']\n"
+        "        self.scope = scope\n"
+        "    async def lookup(self, key):\n"
+        "        return self.scope[key]\n"
+    )
+    observed = [
+        row for row in _production_coverage_rows(source, "python", [])
+        if row["pattern"] == "python_mapping_key_error"
+    ]
+    assert [row["line"] for row in observed] == [2, 8]
+
+
 def test_python_negative_bound_guard_wrong_container_still_flags() -> None:
     source = (
         "def f(items, other, i):\n"

@@ -99,6 +99,18 @@ CATALOG: tuple[EdgePattern, ...] = (
         ),
     ),
     EdgePattern(
+        pattern="python_mapping_key_error",
+        classification="coverage_limitation",
+        semantics="A known Mapping subscript uses key membership, not a positional length bound.",
+        remaining_limitation="A missing key may raise KeyError; reachability and caller exception intent are not_established.",
+    ),
+    EdgePattern(
+        pattern="python_mapping_constructor_state",
+        classification="coverage_limitation",
+        semantics="A constructor lookup constrains key presence on its normal path for an ordinary dict.",
+        remaining_limitation="A persistent invariant after mutation or aliasing is not_established by the construction-path fact.",
+    ),
+    EdgePattern(
         pattern="python_mapping_dynamic_keys",
         classification="coverage_limitation",
         semantics=(
