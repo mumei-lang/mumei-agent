@@ -5,6 +5,7 @@ import ast
 import copy
 import io
 import tokenize
+from collections import Counter
 from datetime import datetime, timezone
 from fractions import Fraction
 from functools import lru_cache
@@ -9440,7 +9441,7 @@ def _python_assignment_target_names(target: ast.AST) -> Iterable[str]:
         yield from _python_assignment_target_names(target.value)
 
 
-def _python_index_assignment_lines(func: ast.FunctionDef) -> list[tuple[int, str]]:
+def _python_index_assignment_lines(func: ast.AST) -> list[tuple[int, str]]:
     assigned: list[tuple[int, str]] = []
     for node in ast.walk(func):
         targets: list[ast.AST] = []
@@ -9466,6 +9467,10 @@ def _python_index_assignment_lines(func: ast.FunctionDef) -> list[tuple[int, str
             assigned.extend((node.lineno, alias.asname or alias.name.split(".", 1)[0]) for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             assigned.extend((node.lineno, alias.asname or alias.name) for alias in node.names)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name is not None:
+            assigned.append((node.lineno, node.name))
+        elif isinstance(node, ast.MatchMapping) and node.rest is not None:
+            assigned.append((node.lineno, node.rest))
     return assigned
 
 
@@ -10527,11 +10532,77 @@ def _python_string_masked_expression_text(expr: ast.AST) -> str:
     return ast.unparse(masked)
 
 
+_PYTHON_INDEX_MAPPING_TYPES = {"dict", "Dict", "Mapping", "MutableMapping"}
+_PYTHON_INDEX_TYPE_MODULES = {"typing", "collections.abc"}
+_PYTHON_NON_INTEGER_INDEX_TYPES = {"str", "bytes", "bytearray", "float", "complex"}
+
+
+def _python_index_annotation_names(tree: ast.Module) -> dict[str, str]:
+    bindings = Counter(name for _, name in _python_index_assignment_lines(tree))
+    bindings.update(node.arg for node in ast.walk(tree) if isinstance(node, ast.arg))
+    if bindings["*"]:
+        return {}
+    names = {
+        name: name for name in ("dict", "str", "bytes", "bytearray", "float", "complex")
+        if not bindings[name]
+    }
+    for stmt in tree.body:
+        if isinstance(stmt, ast.ImportFrom) and stmt.level == 0 and stmt.module in _PYTHON_INDEX_TYPE_MODULES:
+            for alias in stmt.names:
+                local = alias.asname or alias.name
+                if bindings[local] == 1 and alias.name in _PYTHON_INDEX_MAPPING_TYPES:
+                    names[local] = alias.name
+        elif isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                if alias.name not in _PYTHON_INDEX_TYPE_MODULES:
+                    continue
+                root = alias.name.split(".", 1)[0]
+                if bindings[alias.asname or root] == 1:
+                    for mapping_type in _PYTHON_INDEX_MAPPING_TYPES - {"dict"}:
+                        names[f"{alias.asname or alias.name}.{mapping_type}"] = mapping_type
+    return names
+
+
+def _python_index_annotation(annotation: ast.expr | None, names: dict[str, str]) -> str | None:
+    if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+        try:
+            annotation = ast.parse(annotation.value, mode="eval").body
+        except SyntaxError:
+            return None
+    if isinstance(annotation, ast.Subscript):
+        mapping_type = names.get(_python_path_name(annotation.value) or "")
+        return mapping_type if mapping_type in _PYTHON_INDEX_MAPPING_TYPES else None
+    return names.get(_python_path_name(annotation) or "") if annotation is not None else None
+
+
+def _python_local_index_types(
+    func: ast.FunctionDef, ret: ast.Return, bindings: Counter[str], annotation_names: dict[str, str]
+) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for stmt in func.body:
+        if stmt.lineno >= ret.lineno:
+            break
+        if isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+            target = stmt.target
+            annotation = _python_index_annotation(stmt.annotation, annotation_names)
+        elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target = stmt.targets[0]
+            annotation = None
+        else:
+            continue
+        if isinstance(stmt.value, (ast.Dict, ast.DictComp)):
+            annotation = "dict"
+        if annotation is not None and isinstance(target, ast.Name) and bindings[target.id] == 1:
+            names[target.id] = annotation
+    return names
+
+
 def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return []
+    annotation_names = _python_index_annotation_names(tree)
     issues: list[ForeignSafetyIssue] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.FunctionDef):
@@ -10547,6 +10618,20 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
         ]
         index_guards = _python_negative_index_exit_guards(node)
         index_assigned = _python_index_assignment_lines(node)
+        bindings = Counter(name for _, name in index_assigned)
+        non_integer_keys = {
+            arg.arg
+            for arg in _python_args(node.args)
+            if not bindings[arg.arg]
+            and _python_index_annotation(arg.annotation, annotation_names)
+            in _PYTHON_NON_INTEGER_INDEX_TYPES
+        }
+        mapping_parameters = {
+            arg.arg
+            for arg in _python_args(node.args)
+            if not bindings[arg.arg]
+            and _python_index_annotation(arg.annotation, annotation_names) in _PYTHON_INDEX_MAPPING_TYPES
+        }
         container_mutations = _python_container_mutation_lines(node)
         populate_guarded_returns = _python_populate_guarded_returns(node)
         own_return_ids = {id(ret) for ret in _python_own_returns(node)}
@@ -10601,47 +10686,53 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
                 # suppress nothing, since the outer guards do not apply.
                 # (Lambda/generator expressions cannot contain returns.)
                 continue
-            if any(isinstance(part, (ast.Lambda, ast.GeneratorExp)) for part in ast.walk(ret.value)):
+            parts = list(ast.walk(ret.value))
+            if any(isinstance(part, (ast.Lambda, ast.GeneratorExp)) for part in parts):
                 guarded_index_pairs = set()
+            subscript_pairs = {
+                (container, key)
+                for part in parts
+                if isinstance(part, ast.Subscript)
+                and (container := _python_path_name(part.value)) is not None
+                and (key := _python_simple_name(part.slice)) is not None
+            }
+            receiver_state_pairs = _python_receiver_state_pairs(node, ret)
+            coverage_pairs = (receiver_state_pairs.keys() & subscript_pairs) - guarded_index_pairs
+            if not any(isinstance(part, (ast.Lambda, ast.comprehension)) for part in parts):
+                local_types = _python_local_index_types(node, ret, bindings, annotation_names)
+                guarded_index_pairs.update(
+                    (container, key)
+                    for container, key in subscript_pairs
+                    if (
+                        key in non_integer_keys
+                        or local_types.get(key) in _PYTHON_NON_INTEGER_INDEX_TYPES
+                        or container in mapping_parameters
+                        or local_types.get(container) in _PYTHON_INDEX_MAPPING_TYPES
+                    )
+                )
             expression_issues = _issues_for_expression(
                 node.name,
                 text,
                 "Python",
                 guaranteed_nonzero=nonzero,
-                guarded_index_pairs=guarded_index_pairs,
+                guarded_index_pairs=guarded_index_pairs | receiver_state_pairs.keys(),
             )
-            receiver_state_pairs = _python_receiver_state_pairs(node, ret)
-            if receiver_state_pairs:
-                annotated_issues: list[ForeignSafetyIssue] = []
-                for issue in expression_issues:
-                    lookup = re.search(
-                        r"can index `(?P<container>[A-Za-z_][A-Za-z0-9_]*)\[(?P<index>[A-Za-z_][A-Za-z0-9_]*)\]`",
-                        issue.message,
-                    )
-                    pair = (
-                        (lookup.group("container"), lookup.group("index"))
-                        if lookup is not None
-                        else None
-                    )
-                    evidence_line = receiver_state_pairs.get(pair) if pair is not None else None
-                    if evidence_line is None:
-                        annotated_issues.append(issue)
-                        continue
-                    annotated_issues.append(
-                        replace(
-                            issue,
-                            confidence="low",
-                            line=ret.lineno,
-                            handled_pattern="python_mapping_receiver_state",
-                            message=(
-                                issue.message
-                                + f"; receiver-state evidence: `{pair[0]}[{pair[1]}]` "
-                                + f"was established by a dominating write or exact branch join at line {evidence_line} "
-                                + f"with no modeled invalidation through return line {ret.lineno}"
-                            ),
-                        )
-                    )
-                expression_issues = annotated_issues
+            expression_issues.extend(
+                ForeignSafetyIssue(
+                    function_name=node.name,
+                    confidence="low",
+                    line=ret.lineno,
+                    handled_pattern="python_mapping_receiver_state",
+                    message=(
+                        f"Python function `{node.name}` can index `{container}[{key}]`; "
+                        f"receiver-state evidence: `{container}[{key}]` was established by a "
+                        f"dominating write or exact branch join at line {receiver_state_pairs[container, key]} "
+                        f"with no modeled invalidation through return line {ret.lineno}"
+                    ),
+                )
+                for container, key in receiver_state_pairs
+                if (container, key) in coverage_pairs
+            )
             if id(ret) in eafp_handled_nodes:
                 expression_issues = [
                     replace(
