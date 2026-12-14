@@ -14295,6 +14295,29 @@ def test_python_mapping_key_error_observation_keeps_unrebound_field(method: str)
     assert [row["line"] for row in rows if row["pattern"] == "python_mapping_key_error"] == [6]
 
 
+@pytest.mark.parametrize("decorator", ["classmethod", "staticmethod"])
+def test_python_mapping_key_error_observation_requires_instance_receiver(decorator: str) -> None:
+    source = (
+        "class Connection:\n"
+        "    def __init__(self, scope: dict):\n"
+        "        scope['type']\n"
+        "        self.scope = scope\n"
+        "    def lookup(connection, key):\n"
+        "        return connection.scope[key]\n"
+        f"    @{decorator}\n"
+        "    def other_lookup(receiver, key, table: dict):\n"
+        "        receiver.scope = [0]\n"
+        "        return receiver.scope[key], table[key]\n"
+    )
+    observed = [
+        row for row in _production_coverage_rows(source, "python", [])
+        if row["pattern"] == "python_mapping_key_error"
+    ]
+    assert [row["line"] for row in observed] == [6, 10]
+    assert "key in connection.scope;" in observed[0]["detail"]
+    assert "key in table;" in observed[1]["detail"]
+
+
 def test_python_mapping_key_error_observation_covers_async_returns() -> None:
     source = (
         "async def lookup(scope: dict, key):\n"

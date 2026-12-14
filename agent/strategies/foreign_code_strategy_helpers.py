@@ -10675,25 +10675,22 @@ def _python_mapping_state_observations(source: str) -> list[tuple[str, int, str]
             and kind is not None
         ):
             annotation_names[name] = kind
-    class_methods = {
-        method: owner
+    instance_methods = {
+        method: (owner, positional[0].arg)
         for owner in ast.walk(tree)
         if isinstance(owner, ast.ClassDef)
         for method in owner.body
         if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and (positional := method.args.posonlyargs + method.args.args)
+        and not any(
+            _python_path_name(decorator) in {"staticmethod", "classmethod", "builtins.staticmethod", "builtins.classmethod"}
+            for decorator in method.decorator_list
+        )
     }
     initialized_fields: dict[ast.ClassDef, set[str]] = {}
     rebound_fields: dict[ast.ClassDef, set[str]] = {}
-    for method, owner in class_methods.items():
+    for method, (owner, receiver) in instance_methods.items():
         if method.name == "__init__" and isinstance(method, ast.FunctionDef):
-            continue
-        if any(
-            _python_path_name(decorator) in {"staticmethod", "classmethod", "builtins.staticmethod", "builtins.classmethod"}
-            for decorator in method.decorator_list
-        ):
-            continue
-        receiver = next(iter(method.args.posonlyargs + method.args.args), None)
-        if receiver is None:
             continue
         declarations = {
             part.target for part in ast.walk(method)
@@ -10703,7 +10700,7 @@ def _python_mapping_state_observations(source: str) -> list[tuple[str, int, str]
             part.attr for part in ast.walk(method)
             if isinstance(part, ast.Attribute)
             and isinstance(part.ctx, (ast.Store, ast.Del))
-            and _python_simple_name(part.value) == receiver.arg
+            and _python_simple_name(part.value) == receiver
             and part not in declarations
         )
     rows: list[tuple[str, int, str]] = []
@@ -10717,10 +10714,11 @@ def _python_mapping_state_observations(source: str) -> list[tuple[str, int, str]
             and _python_index_annotation(arg.annotation, annotation_names) in _PYTHON_INDEX_MAPPING_TYPES
         }
         function_types[func] = assigned, mappings
-        if func not in class_methods or not isinstance(func, ast.FunctionDef):
+        if func not in instance_methods or not isinstance(func, ast.FunctionDef):
             continue
+        owner, _ = instance_methods[func]
         for field, lookup, asserted in _python_constructor_mapping_state(func, mappings):
-            initialized_fields.setdefault(class_methods[func], set()).add(field)
+            initialized_fields.setdefault(owner, set()).add(field)
             qualifier = " with assertions enabled" if asserted else ""
             rows.append((
                 "python_mapping_constructor_state",
@@ -10731,13 +10729,12 @@ def _python_mapping_state_observations(source: str) -> list[tuple[str, int, str]
             ))
     for func in functions:
         assigned, mappings = function_types[func]
-        owner = class_methods.get(func)
-        fields = (
-            initialized_fields.get(owner, set()) - rebound_fields.get(owner, set())
-            if owner is not None else set()
-        )
-        receiver = next((arg.arg for arg in _python_args(func.args)), None)
-        receiver_paths = {f"{receiver}.{field}" for field in fields} if receiver and not assigned[receiver] else set()
+        receiver_paths: set[str] = set()
+        if func in instance_methods:
+            owner, receiver = instance_methods[func]
+            if not assigned[receiver]:
+                fields = initialized_fields.get(owner, set()) - rebound_fields.get(owner, set())
+                receiver_paths = {f"{receiver}.{field}" for field in fields}
         for ret in _python_own_returns(func):
             if ret.value is None:
                 continue
