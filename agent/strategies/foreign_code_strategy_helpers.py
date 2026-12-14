@@ -10534,7 +10534,7 @@ def _python_string_masked_expression_text(expr: ast.AST) -> str:
 
 _PYTHON_INDEX_MAPPING_TYPES = {"dict", "Dict", "Mapping", "MutableMapping"}
 _PYTHON_INDEX_TYPE_MODULES = {"typing", "collections.abc"}
-_PYTHON_NON_INTEGER_INDEX_TYPES = {"str", "bytes", "bytearray", "float", "complex"}
+_PYTHON_NON_INTEGER_INDEX_TYPES = {"str", "bytes", "bytearray"}
 
 
 def _python_index_annotation_names(tree: ast.Module) -> dict[str, str]:
@@ -10543,7 +10543,7 @@ def _python_index_annotation_names(tree: ast.Module) -> dict[str, str]:
     if bindings["*"]:
         return {}
     names = {
-        name: name for name in ("dict", "str", "bytes", "bytearray", "float", "complex")
+        name: name for name in _PYTHON_NON_INTEGER_INDEX_TYPES | {"dict"}
         if not bindings[name]
     }
     for stmt in tree.body:
@@ -10619,6 +10619,18 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
         index_guards = _python_negative_index_exit_guards(node)
         index_assigned = _python_index_assignment_lines(node)
         bindings = Counter(name for _, name in index_assigned)
+        integer_checked_names = {
+            part.args[0].id
+            for part in ast.walk(node)
+            if isinstance(part, ast.Call)
+            and _python_path_name(part.func) in {"isinstance", "builtins.isinstance"}
+            and len(part.args) == 2
+            and isinstance(part.args[0], ast.Name)
+            and any(
+                _python_path_name(cls) in {"int", "bool", "builtins.int", "builtins.bool"}
+                for cls in ast.walk(part.args[1])
+            )
+        }
         non_integer_keys = {
             arg.arg
             for arg in _python_args(node.args)
@@ -10704,8 +10716,10 @@ def _detect_python_safety_issues(source: str) -> list[ForeignSafetyIssue]:
                     (container, key)
                     for container, key in subscript_pairs
                     if (
-                        key in non_integer_keys
-                        or local_types.get(key) in _PYTHON_NON_INTEGER_INDEX_TYPES
+                        (
+                            key not in integer_checked_names
+                            and (key in non_integer_keys or local_types.get(key) in _PYTHON_NON_INTEGER_INDEX_TYPES)
+                        )
                         or container in mapping_parameters
                         or local_types.get(container) in _PYTHON_INDEX_MAPPING_TYPES
                     )

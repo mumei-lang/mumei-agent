@@ -14073,6 +14073,9 @@ def test_python_static_index_ignores_nonpositional_lookups(source: str) -> None:
     "source",
     [
         "def lookup(items: list[int], key: int):\n    return items[key]\n",
+        "def lookup(items: list[int], key: float):\n    return items[key]\n",
+        "def lookup(items: list[int], key: complex):\n    if isinstance(key, int):\n        return items[key]\n",
+        "def lookup(items: list[int], key: str):\n    if isinstance(key, (str, int)):\n        return items[key]\n",
         "def lookup(items, key):\n    return items[key]\n",
         "def lookup(items, key: str):\n    key = 0\n    return items[key]\n",
         "def lookup(items: dict, key):\n    items = []\n    return items[key]\n",
@@ -14080,7 +14083,10 @@ def test_python_static_index_ignores_nonpositional_lookups(source: str) -> None:
         "Mapping = list\ndef lookup(items: Mapping, key):\n    return items[key]\n",
         "def lookup(items, key: str):\n    match 0:\n        case key:\n            return items[key]\n",
     ],
-    ids=["list-int", "unknown", "key-rebound", "receiver-rebound", "union", "custom-type", "key-shadowed"],
+    ids=[
+        "list-int", "numeric-tower-float", "numeric-tower-complex-narrowed", "runtime-int-check",
+        "unknown", "key-rebound", "receiver-rebound", "union", "custom-type", "key-shadowed",
+    ],
 )
 def test_python_static_index_keeps_bounds_without_nonpositional_type_evidence(source: str) -> None:
     issues = _detect_python_safety_issues(source)
