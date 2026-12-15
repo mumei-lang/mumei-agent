@@ -43,6 +43,22 @@ def test_real_mumei_resolves_sibling_from_verify_dir(
     staged_source.write_text(dependent_code, encoding="utf-8")
 
     client = MumeiClient(mumei_bin)
+    unproven_result = client.verify(str(staged_source))
+    assert unproven_result["success"] is False, unproven_result
+    assert unproven_result["report"]["status"] == "unverifiable", unproven_result
+    assert any(
+        diagnostic["code"] == "unproven_import"
+        for diagnostic in unproven_result["report"]["diagnostics"]
+    ), unproven_result
+
+    certificate = dependency_path.parent / ".proof-cert.json"
+    proof_result = client.verify(
+        str(dependency_path),
+        extra_args=["--proof-cert", "--output", str(certificate)],
+    )
+    assert proof_result["success"] is True, proof_result
+    assert certificate.is_file()
+
     staged_result = client.verify(str(staged_source))
     assert staged_result["success"] is True, staged_result
 
