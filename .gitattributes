@@ -9,3 +9,6 @@ docs/_site/** linguist-generated
 
 # Test fixtures under tests/ are hand-reviewed inputs, not generated output.
 tests/** -linguist-generated
+
+agent/_ymd2ord_fixed.py text eol=lf
+agent/_ymd2ord_buggy.py text eol=lf
