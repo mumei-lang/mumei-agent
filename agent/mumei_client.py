@@ -11,6 +11,8 @@ from typing import Any
 
 from agent import telemetry
 
+_CONTRACT_CHECK_TIMEOUT_SECONDS = 120
+
 
 def _decidable_metrics_emit_unsupported(stderr: str) -> bool:
     text = stderr.lower()
@@ -141,6 +143,7 @@ class MumeiClient:
         cwd: str | Path | None = None,
         env: dict[str, str] | None = None,
         extra_attributes: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """Execute *cmd* inside an OTel span and return the subprocess result."""
         with self._tracer.start_as_current_span(span_name) as span:
@@ -156,7 +159,16 @@ class MumeiClient:
                 run_kwargs["env"] = run_env
             if cwd is not None:
                 run_kwargs["cwd"] = cwd
-            result = _run_subprocess(cmd, run_kwargs)
+            if timeout is not None:
+                run_kwargs["timeout"] = timeout
+            try:
+                result = _run_subprocess(cmd, run_kwargs)
+            except subprocess.TimeoutExpired:
+                if timeout is None:
+                    raise
+                result = subprocess.CompletedProcess(
+                    cmd, 124, stdout="", stderr="Mumei contract check timed out",
+                )
             duration_s = time.monotonic() - t0
             span.set_attribute("mumei.exit_code", result.returncode)
             span.set_attribute("mumei.stdout.size", len(result.stdout))
@@ -374,6 +386,7 @@ class MumeiClient:
             span_name="mumei.erosion.check",
             source_path=candidate_path,
             command_label="erosion-check",
+            timeout=_CONTRACT_CHECK_TIMEOUT_SECONDS,
         )
         report = None
         try:
@@ -473,11 +486,13 @@ class MumeiClient:
             cmd.extend(["--trust-baseline", str(trust_baseline)])
         if trust_approvals is not None:
             cmd.extend(["--trust-approvals", str(trust_approvals)])
+        trust_check = trust_inventory or trust_baseline is not None
         result = self._run_command(
             cmd,
             span_name="mumei.claims",
             source_path=path,
             command_label="claims",
+            timeout=_CONTRACT_CHECK_TIMEOUT_SECONDS if trust_check else None,
         )
         report = None
         report_path = Path(out_dir) / "claimbook.json"

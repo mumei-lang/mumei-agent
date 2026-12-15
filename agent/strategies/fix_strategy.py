@@ -286,6 +286,7 @@ class SelfCorrectionLoop:
                     history=history,
                     repair_attempts=repair_attempts,
                 ))
+            already_rejected = last_erosion_failure and path.read_text(encoding="utf-8") == fix
             path.write_text(fix, encoding="utf-8")
             repair_attempts += 1
             if stop_if_charter_tampered():
@@ -297,6 +298,9 @@ class SelfCorrectionLoop:
                     history=history,
                     repair_attempts=repair_attempts,
                 ))
+            if iteration == self.max_iterations and erosion_guard is not None and not already_rejected:
+                outcome = erosion_guard.check(mumei_client, str(path))
+                last_erosion_failure = not outcome.passed
 
         return finish(SelfCorrectionResult(
             success=False,

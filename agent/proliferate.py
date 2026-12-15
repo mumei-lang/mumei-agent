@@ -1017,6 +1017,7 @@ def _publish_dependency_group(
                         broken_info=broken,
                         mumei_client=mumei_client,
                         thought_process=forged_results[index].get("thought_process"),
+                        erosion_enabled=config.enable_erosion_guard,
                     ):
                         all_healed = False
                         break
@@ -1798,6 +1799,7 @@ def _proliferate_inner(
                         broken_info=broken,
                         mumei_client=mumei_client,
                         thought_process=thought,
+                        erosion_enabled=config.enable_erosion_guard,
                     )
                     if not healed:
                         logger.error(

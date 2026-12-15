@@ -12,12 +12,24 @@ _GATE_SCHEMA = "mumei.trust-gate/v1"
 _SOURCE_TOKENS = re.compile(r'//[^\n]*|"(?:\\.|[^"\\])*"|\w+|[^\s]')
 
 
-def without_approved_trust(source: str, kinds: set[str]) -> str:
-    """Remove trust syntax, not contract expressions, for Core's second erosion check."""
-    tokens = [
+def _source_tokens(source: str) -> list[re.Match[str]]:
+    return [
         token for token in _SOURCE_TOKENS.finditer(source)
         if not token.group().startswith("//")
     ]
+
+
+def _generic_declarations(path: str | Path) -> set[str]:
+    tokens = [token.group() for token in _source_tokens(Path(path).read_text(encoding="utf-8"))]
+    return {
+        name for keyword, name, marker in zip(tokens, tokens[1:], tokens[2:])
+        if keyword == "atom" and marker == "<" and name.isidentifier()
+    }
+
+
+def without_approved_trust(source: str, kinds: set[str]) -> str:
+    """Remove trust syntax, not contract expressions, for Core's second erosion check."""
+    tokens = _source_tokens(source)
     chunks = list(source)
     for i, token in enumerate(tokens[:-1]):
         following = i + 1
@@ -28,7 +40,7 @@ def without_approved_trust(source: str, kinds: set[str]) -> str:
                 chunks[token.start():token.end()] = " " * len(token.group())
         if "assumed_clause" in kinds and token.group() in {"requires", "ensures"}:
             mode = tokens[following]
-            if mode.group() == "assume":
+            if mode.group() in {"assume", "check"}:
                 chunks[mode.start():mode.end()] = " " * len(mode.group())
     return "".join(chunks)
 
@@ -64,6 +76,7 @@ class TrustEditCheck:
         self.baseline = work / "review-baseline.json"
         self.approvals: Path | None = None
         self.snapshot: tuple[set, set] | None = None
+        self.generic_atoms: set[str] = set()
         try:
             result = client.claims(str(source_file), None, work / "original", trust_inventory=True)
             if result["returncode"] != 0:
@@ -73,6 +86,7 @@ class TrustEditCheck:
             approval_file = Path(source_file).with_suffix(".trust-approvals.json")
             if approval_file.is_symlink() or approval_file.exists():
                 self.approvals = approval_file
+            self.generic_atoms = _generic_declarations(source_file)
             self.snapshot = boundaries, atoms
         except (AttributeError, OSError, KeyError, RuntimeError, TypeError, ValueError):
             return
@@ -104,7 +118,13 @@ class TrustEditCheck:
                 raise ValueError("Trust gate accepted without an approval file")
             if {_boundary(item) for item in added} != after - before:
                 raise ValueError("Trust gate additions disagree with inventories")
-            if old_atoms - new_atoms:
+            removed = old_atoms - new_atoms
+            new_generics = _generic_declarations(source_file)
+            removed_instances = {
+                atom for atom in removed
+                if "<" in atom and atom.endswith(">") and atom.split("<", 1)[0] in new_generics
+            }
+            if removed - removed_instances or self.generic_atoms - new_generics - new_atoms:
                 return "Repair deleted an existing atom or its specification", set()
         except (AttributeError, OSError, KeyError, RuntimeError, TypeError, ValueError):
             return "Core trust gate is unavailable or inconsistent; repair not accepted", set()

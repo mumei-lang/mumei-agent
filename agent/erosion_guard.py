@@ -167,9 +167,12 @@ class ErosionGuard:
     ) -> set[tuple[str, str]]:
         result = client.erosion_check(source_file, str(baseline or self.baseline_path))
         report = result["report"]
+        atoms = report["atoms"]
+        if not isinstance(atoms, list):
+            raise ValueError("Malformed erosion atom list")
         errors = {
             (atom["status"], atom.get("detail", ""))
-            for atom in report["atoms"]
+            for atom in atoms
             if atom["status"] not in _PRESERVED
         }
         expected = (1, "fail") if errors else (0, "pass")
