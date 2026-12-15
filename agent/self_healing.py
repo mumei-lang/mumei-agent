@@ -27,7 +27,7 @@ from agent.budget_metrics import aggregate_metrics
 from agent.charter_guard import discover_guard_or_exit
 from agent.config import AgentConfig
 from agent.controls_gate import ControlsGate, ControlsOutcome
-from agent.erosion_guard import create_guard, structured_feedback as erosion_feedback
+from agent.erosion_guard import apply_checked_edit, create_guard, structured_feedback as erosion_feedback
 from agent.meta_architect import MetaArchitect
 from agent.metrics import Metrics
 from agent.mumei_client import create_mumei_client
@@ -428,14 +428,13 @@ def main() -> None:
     max_retries = args.max_retries if args.max_retries is not None else config.max_retries
     budget_policy = load_budget_policy(args.budget_policy)
     max_retries = min(max_retries, budget_policy.max_attempts)
-    erosion_guard = create_guard(
-        source_file,
-        enabled=(
-            config.enable_erosion_guard
-            and args.generate is None
-            and not getattr(args, "allow_contract_erosion", False)
-        ),
-    )
+    erosion_guard = None
+    if args.generate is None:
+        erosion_guard = create_guard(
+            source_file,
+            enabled=config.enable_erosion_guard and not args.allow_contract_erosion,
+            client=mumei,
+        )
 
     if config.enable_self_correction and args.generate is None:
         if controls_mode != "off":
@@ -498,6 +497,7 @@ def main() -> None:
             output_file=args.output,
             max_retries=max_retries,
             mumei_client=mumei,
+            erosion_enabled=config.enable_erosion_guard,
         )
         _print_controls_ranking(controls_mode, [])
         return
@@ -1058,6 +1058,7 @@ def _run_generate_mode(
     output_file: str,
     max_retries: int,
     mumei_client,
+    erosion_enabled: bool = True,
 ) -> None:
     """Run the generate → verify → fix loop.
 
@@ -1084,7 +1085,14 @@ def _run_generate_mode(
         print("Error: Generation produced no code.")
         sys.exit(1)
 
-    Path(output_file).write_text(code, encoding="utf-8")
+    output = Path(output_file)
+    if output.is_file():
+        error = apply_checked_edit(output, code, mumei_client, erosion_enabled=erosion_enabled)
+        if error:
+            print(error, file=sys.stderr)
+            sys.exit(1)
+    else:
+        output.write_text(code, encoding="utf-8")
 
     if verified:
         print(f"Success! Generated and verified code written to {output_file}")

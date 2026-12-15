@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from mcp import types as mcp_types
 
 from agent import mcp_server
@@ -427,6 +428,10 @@ class TestForgeTask:
 
 
 class TestHealFile:
+    @pytest.fixture(autouse=True)
+    def _accept_repair_for_transport_tests(self, monkeypatch):
+        monkeypatch.setattr(mcp_server, "_check_heal_edit", lambda *_args: None)
+
     def test_empty_source_returns_error(self) -> None:
         result = _payload(mcp_server.heal_file("   "))
         assert result["status"] == "error"

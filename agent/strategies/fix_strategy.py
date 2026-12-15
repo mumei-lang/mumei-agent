@@ -19,6 +19,7 @@ from agent.metrics import Metrics
 from agent.mumei_client import MumeiClient
 from agent.pattern_library import PatternLibrary
 from agent.prompts import (
+    CONTRACT_EDIT_POLICY,
     effect_mismatch,
     effect_propagation,
     precondition,
@@ -285,6 +286,7 @@ class SelfCorrectionLoop:
                     history=history,
                     repair_attempts=repair_attempts,
                 ))
+            already_rejected = last_erosion_failure and path.read_text(encoding="utf-8") == fix
             path.write_text(fix, encoding="utf-8")
             repair_attempts += 1
             if stop_if_charter_tampered():
@@ -296,6 +298,9 @@ class SelfCorrectionLoop:
                     history=history,
                     repair_attempts=repair_attempts,
                 ))
+            if iteration == self.max_iterations and erosion_guard is not None and not already_rejected:
+                outcome = erosion_guard.check(mumei_client, str(path))
+                last_erosion_failure = not outcome.passed
 
         return finish(SelfCorrectionResult(
             success=False,
@@ -414,13 +419,14 @@ def _build_prompt_for_report(source_code: str, error_log: str, report_data: dict
     failure_type = report_data.get("failure_type", "") or _classify_structured_error(report_data)
 
     if violation_type == "effect_mismatch":
-        return effect_mismatch.build_prompt(source_code, error_log, report_data)
+        module = effect_mismatch
     elif violation_type == "effect_propagation":
-        return effect_propagation.build_prompt(source_code, error_log, report_data)
+        module = effect_propagation
     elif failure_type in _FAILURE_TYPE_MAP:
-        return _FAILURE_TYPE_MAP[failure_type].build_prompt(source_code, error_log, report_data)
+        module = _FAILURE_TYPE_MAP[failure_type]
     else:
-        return precondition.build_prompt(source_code, error_log, report_data)
+        module = precondition
+    return CONTRACT_EDIT_POLICY + "\n\n" + module.build_prompt(source_code, error_log, report_data)
 
 
 def get_fix(

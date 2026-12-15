@@ -5,6 +5,13 @@ description: Run the mumei-agent self-healing loop on failing .mm source using m
 
 Given a `.mm` source file and optional verifier error report, repair it through the self-healing loop until Mumei verification succeeds or retry limits are exhausted.
 
+Preserve existing atoms and specs: do not weaken guarantees, strengthen
+caller requirements, or delete specifications to pass verification. Adding
+`trusted` or `assume` requires a human-reviewed `mumei.trust-approvals/v1` record
+in the adjacent `<stem>.trust-approvals.json`. Never author approval records
+during repair. Core checks the trust delta and contract erosion; approval
+does not change verification scope or proof grade.
+
 # Step 1: Prepare source and error report
 
 Action:

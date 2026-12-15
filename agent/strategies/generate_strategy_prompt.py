@@ -6,6 +6,8 @@ import os
 import re
 from pathlib import Path
 
+from agent.prompts import CONTRACT_EDIT_POLICY
+
 _logger = logging.getLogger(__name__)
 
 _CORE_AXIOM_HEADER = "# Available Core Axioms (from std/core.mm)"
@@ -224,7 +226,7 @@ def _build_multi_atom_prompt(
     If atom B depends on atom A, A's contract is included as context
     in B's skeleton section.
     """
-    sections: list[str] = []
+    sections: list[str] = [CONTRACT_EDIT_POLICY]
     # Build a lookup for quick access to atom specs by name
     by_name = {a["name"]: a for a in atoms}
 

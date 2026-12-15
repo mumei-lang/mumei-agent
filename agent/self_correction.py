@@ -484,18 +484,28 @@ def run_self_correction_loop(
     erosion_guard: ErosionGuard | None = None,
 ) -> SelfCorrectionLoopResult:
     effective_config = config or AgentConfig()
+    mumei = mumei_client or create_mumei_client(effective_config.mumei_bin)
+    owned_guard = None
+    if erosion_guard is None:
+        owned_guard = create_guard(
+            source_path, enabled=effective_config.enable_erosion_guard, client=mumei,
+        )
     loop = StructuredFeedbackSelfCorrectionLoop(
         client or effective_config.create_client(),
         effective_config.model,
-        mumei_client or create_mumei_client(effective_config.mumei_bin),
+        mumei,
         max_retries=effective_config.self_correction_max_attempts,
         convergence_threshold=effective_config.self_correction_convergence_threshold,
         max_tokens=effective_config.self_correction_max_tokens,
         repair_fn=repair_fn,
         guard=guard,
-        erosion_guard=erosion_guard,
+        erosion_guard=erosion_guard or owned_guard,
     )
-    return loop.run(source_path, structured_feedback)
+    try:
+        return loop.run(source_path, structured_feedback)
+    finally:
+        if owned_guard is not None:
+            owned_guard.close()
 
 
 def build_self_correct_parser(
@@ -555,12 +565,14 @@ def main_self_correct(
         lock_arg,
         enabled=config.enable_charter_guard,
     )
+    mumei_client = create_mumei_client(config.mumei_bin)
     erosion_guard = create_guard(
         source,
         enabled=(
             config.enable_erosion_guard
             and not getattr(args, "allow_contract_erosion", False)
         ),
+        client=mumei_client,
     )
     try:
         if args.feedback:
@@ -568,12 +580,12 @@ def main_self_correct(
                 source_path=source,
                 structured_feedback=args.feedback,
                 config=config,
+                mumei_client=mumei_client,
                 guard=charter_guard,
                 erosion_guard=erosion_guard,
             )
             payload = result.to_dict()
         else:
-            mumei_client = create_mumei_client(config.mumei_bin)
             loop = fix_strategy.SelfCorrectionLoop(
                 max_iterations=args.max_iterations or config.self_correction_max_attempts,
                 convergence_threshold=float(config.self_correction_convergence_threshold),

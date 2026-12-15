@@ -569,7 +569,9 @@ def test_self_correct_cli_can_disable_erosion_guard(
         [str(source), "--feedback", '{"status":"verification_passed"}', *extra_args]
     )
     self_correction.main_self_correct(args)
-    assert captured == [None]
+    assert len(captured) == 1
+    assert captured[0]._trust is not None
+    assert not captured[0]._erosion_enabled
 
 
 @pytest.mark.parametrize(
@@ -616,9 +618,9 @@ def test_standalone_strategy_cli_wires_erosion_guard(
     )
     self_correction_strategy.main(args)
     assert len(captured) == 1
-    assert (captured[0] is not None) is erosion_enabled
-    if captured[0] is not None:
-        assert not captured[0].baseline_path.exists()
+    assert captured[0]._trust is not None
+    assert captured[0]._erosion_enabled is erosion_enabled
+    assert not captured[0].baseline_path.exists()
 
 
 @pytest.mark.parametrize("pinned", [False, True])

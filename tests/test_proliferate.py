@@ -416,6 +416,49 @@ class TestCheckBlastRadius:
 
 
 class TestAttemptHeal:
+    @pytest.fixture(autouse=True)
+    def _accept_contract_edit(self, monkeypatch):
+        def apply_edit(path, candidate, _client, *, erosion_enabled):
+            path.write_text(candidate, encoding="utf-8")
+
+        monkeypatch.setattr("agent.proliferate_healing.apply_checked_edit", apply_edit)
+
+    @pytest.mark.parametrize("accepted", [False, True])
+    def test_disabled_erosion_still_checks_trust(self, tmp_path, monkeypatch, accepted):
+        from agent.erosion_guard import apply_checked_edit
+
+        source = tmp_path / "broken.mm"
+        original = "atom x() -> i64 ensures: result == 1; body: 0;\n"
+        source.write_text(original, encoding="utf-8")
+        client = MagicMock()
+        client.verify.side_effect = [{"success": False}, {"success": accepted}]
+        original_report = {
+            "claims": [{"atom": "x"}],
+            "trust_inventory": {"schema": "mumei.trust-inventory/v1", "entries": []},
+        }
+        gate_report = {
+            **original_report,
+            "trust_gate": {"schema": "mumei.trust-gate/v1", "accepted": accepted, "added": []},
+        }
+        client.claims.side_effect = [
+            {"returncode": 0, "report": original_report},
+            {"returncode": 0 if accepted else 1, "report": gate_report},
+        ]
+        monkeypatch.setattr("agent.proliferate_healing.apply_checked_edit", apply_checked_edit)
+        edit = original.replace("body: 0", "body: 1") if accepted else "trusted " + original
+        with patch("agent.strategies.fix_strategy.get_fix", return_value=edit):
+            assert proliferate.attempt_heal(
+                client=None,
+                model="test",
+                broken_info={"file": str(source)},
+                mumei_client=client,
+                max_retries=1,
+                erosion_enabled=False,
+            ) is accepted
+        assert client.claims.call_count == 2
+        client.erosion_check.assert_not_called()
+        assert source.read_text(encoding="utf-8") == (edit if accepted else original)
+
     def test_returns_true_when_already_verified(
         self, tmp_path: Path, mock_mumei_client
     ) -> None:

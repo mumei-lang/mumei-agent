@@ -46,3 +46,9 @@ uv run python -m agent health --mumei-repo ../mumei --format json
 ```
 
 Non-dry-run LLM flows require `LLM_API_KEY` or `OPENAI_API_KEY`; `LLM_BASE_URL` and `LLM_MODEL` select the provider/model.
+
+Heal, generate, and forge must preserve the requested contracts and existing
+atoms. Never pass verification by weakening guarantees, imposing stronger
+caller requirements, or deleting atoms or specifications. Adding `trusted` or
+`assume` requires explicit human approval in `mumei.trust-approvals/v1`.
+Approval does not change verification scope or proof grade.

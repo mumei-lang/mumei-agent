@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from agent.dependency_invalidation import dependency_invalidation_map
+from agent.erosion_guard import apply_checked_edit
 from agent.mumei_client import MumeiClient
 from agent.thought_log import (
     ThoughtProcess,
@@ -127,6 +128,8 @@ def attempt_heal(
     mumei_client: MumeiClient,
     max_retries: int = 3,
     thought_process: ThoughtProcess | None = None,
+    *,
+    erosion_enabled: bool = True,
 ) -> bool:
     """Attempt to heal a broken ``.mm`` file using the fix strategy.
 
@@ -202,8 +205,12 @@ def attempt_heal(
             )
             continue
 
-        # Write fixed code and re-verify
-        Path(file_path).write_text(fixed_code, encoding="utf-8")
+        error = apply_checked_edit(
+            Path(file_path), fixed_code, mumei_client, erosion_enabled=erosion_enabled,
+        )
+        if error:
+            logger.warning("Heal attempt %d/%d rejected: %s", attempt + 1, max_retries, error)
+            continue
         source_code = fixed_code
 
     # Final check

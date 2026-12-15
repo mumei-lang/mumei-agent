@@ -76,6 +76,13 @@ from agent.mcp_server_helpers import (
     _sampling_enabled,
 )
 
+
+def _check_heal_edit(path: Path, healed: str, config: Any, mumei: Any) -> str | None:
+    from agent.erosion_guard import apply_checked_edit
+
+    return apply_checked_edit(path, healed, mumei, erosion_enabled=config.enable_erosion_guard)
+
+
 def _heal_single_file(
     code_file: Path,
     *,
@@ -151,9 +158,11 @@ def _heal_single_file(
         }
 
     try:
-        code_file.write_text(healed, encoding="utf-8")
-    except OSError as exc:
-        return {"file": str(code_file), "success": False, "attempts": 1, "error": str(exc)}
+        error = _check_heal_edit(code_file, healed, config, mumei)
+    except OSError:
+        error = "unable to check or write repair"
+    if error:
+        return {"file": str(code_file), "success": False, "attempts": 1, "error": error}
 
     return {
         "file": str(code_file),
@@ -589,6 +598,19 @@ def heal_file(
         except Exception as exc:
             return _err(f"fix_strategy.get_fix raised: {exc}")
 
+        if healed:
+            import tempfile
+
+            try:
+                with tempfile.TemporaryDirectory(prefix="mumei-inline-heal-") as directory:
+                    path = Path(directory) / "inline.mm"
+                    path.write_text(source_code, encoding="utf-8")
+                    error = _check_heal_edit(path, healed, config, mumei)
+            except OSError:
+                error = "unable to check repair"
+            if error:
+                return _ok({"healed_code": source_code, "attempts": 1, "success": False, "error": error})
+
         return _ok(
             {
                 "healed_code": healed or source_code,
@@ -615,6 +637,7 @@ def self_correct(
 
         try:
             from agent.config import AgentConfig
+            from agent.erosion_guard import ErosionGuard
             from agent.mumei_client import create_mumei_client
             from agent.strategies.fix_strategy import (
                 ConfiguredLossVectorFixClient,
@@ -638,7 +661,11 @@ def self_correct(
         loop = SelfCorrectionLoop(max_iterations=max_iterations)
         llm = ConfiguredLossVectorFixClient(config, mumei, llm_provider=llm_provider)
         try:
-            result = loop.run(path, mumei, llm)
+            guard = ErosionGuard.create(path, client=mumei, erosion_enabled=config.enable_erosion_guard)
+            try:
+                result = loop.run(path, mumei, llm, erosion_guard=guard)
+            finally:
+                guard.close()
         except Exception as exc:
             return _err(f"self-correction failed: {exc}")
         payload = result.to_dict()

@@ -7,6 +7,8 @@ standard library's style, contracts, and naming conventions.
 """
 from __future__ import annotations
 
+from agent.prompts import CONTRACT_EDIT_POLICY
+
 FORGE_SYSTEM_PROMPT = (
     "You are the Mumei Master Blacksmith (鍛冶職人).  "
     "Your sole responsibility is to forge new, formally verified atoms "
@@ -41,6 +43,7 @@ FORGE_SYSTEM_PROMPT = (
 # still import the base prompt as a simple constant.
 FORGE_SYSTEM_PROMPT += (
     "\n\n"
+    f"{CONTRACT_EDIT_POLICY}\n\n"
     "# Logical Repair Protocol (論理修復プロトコル)\n"
     "When a verification error is reported, follow this exact reasoning chain:\n\n"
     "Step 1 — Counterexample Extraction:\n"
