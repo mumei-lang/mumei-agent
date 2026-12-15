@@ -19,6 +19,8 @@ on:
       - agent/context_files.py
       - agent/contract_edit_guard.py
       - agent/erosion_guard.py
+      - agent/spec_refinement_loop.py
+      - agent/spec_strength.py
       - agent/evidence_check_*.py
       - agent/harness_metrics.py
       - agent/lean_bridge.py
@@ -39,6 +41,7 @@ on:
       - tests/test_native_*.py
       - tests/test_forge_e2e.py
       - tests/test_erosion_binary_integration.py
+      - tests/test_refine_spec_core_erosion.py
       - tests/test_contract_edit_guard.py
       - tests/fixtures/contract_edit_baseline.mm
       - tests/test_body_port.py
@@ -179,6 +182,7 @@ jobs:
               tests/test_verify_distribution.py \
               tests/test_controls_gate.py \
               tests/test_contract_edit_guard.py \
+              tests/test_refine_spec_core_erosion.py \
               tests/test_core_evidence.py \
               tests/test_evidence_accept_list.py \
               tests/test_evidence_check_adapter.py \

@@ -361,7 +361,8 @@ def main() -> None:
         parser = argparse.ArgumentParser(
             prog="python -m agent refine-spec",
             description=(
-                "Run a closed-loop specification refinement step: Z3 strength comparison, "
+                "Run a closed-loop specification refinement step: Core erosion (via MUMEI_BIN) "
+                "with a Z3Py strength cross-check, "
                 "weakening/vacuity/signature guards, decision record emission (human_required "
                 "by default; opt-in auto_provisional never promotes to production acceptance), "
                 "and consumer acceptance boundary check."

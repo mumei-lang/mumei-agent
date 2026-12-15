@@ -14,20 +14,33 @@ Trust boundary:
   ``promotable_to_production_acceptance=True``.
 - Weakening, vacuity, unrealizable contracts, unsupported syntax, solver
   limitations, and implementation bugs fail closed to ``blocked_needs_human``.
+- Configured Core erosion is authoritative for the file comparison. Z3Py
+  cross-checks the target atom; disagreement or a failed Core check requires
+  review. With no binary configured, the legacy Z3Py gate is unchanged and
+  the evidence explicitly records that Core was not checked.
 """
 
 from __future__ import annotations
 
+import os
 import re
+import tempfile
+from pathlib import Path
 from typing import Any
 
+from agent.mumei_client import MumeiClient
+from agent.secret_redaction import redact_value
 from agent.spec_refinement_decision import (
     FAILURE_CLASSIFICATIONS,
     consumer_acceptance_status,
     evaluate_refinement_decision,
     validate_refinement_decision,
 )
-from agent.spec_strength import _strip_mm_comments, compare_atom_specs
+from agent.spec_strength import (
+    AUTO_PROVISIONAL_ELIGIBLE_RELATIONS,
+    _strip_mm_comments,
+    compare_atom_specs,
+)
 
 SCHEMA = "mumei.spec-refinement-loop/v0"
 
@@ -61,6 +74,86 @@ def _extract_atom_signature(source: str, atom_name: str) -> tuple[tuple[str, ...
     return None
 
 
+def _core_erosion_crosscheck(
+    before_source: str,
+    after_source: str,
+    strength_report: dict[str, Any],
+    mumei_bin: str | None,
+    candidate_path: Path | None,
+) -> dict[str, Any]:
+    relation = strength_report["strength_relation"]
+    if relation == "not_checkable":
+        z3py_verdict = "inconclusive"
+    elif relation == "equivalent" or relation in AUTO_PROVISIONAL_ELIGIBLE_RELATIONS:
+        z3py_verdict = "pass"
+    else:
+        z3py_verdict = "fail"
+    evidence = {
+        "status": "core_unavailable",
+        "core_status": None,
+        "core_findings": [],
+        "z3py_verdict": z3py_verdict,
+        "z3py_strength_relation": relation,
+        "needs_human_review": bool(mumei_bin),
+        "reason": "no Core binary configured",
+    }
+    if not mumei_bin:
+        return evidence
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="mumei-refine-spec-") as directory:
+            baseline = Path(directory) / "baseline.mm"
+            baseline.write_text(before_source, encoding="utf-8")
+            if candidate_path is None:
+                candidate = Path(directory) / "candidate.mm"
+                candidate.write_text(after_source, encoding="utf-8")
+            else:
+                candidate = candidate_path.resolve()
+                if candidate.read_text(encoding="utf-8") != after_source:
+                    return {**evidence, "reason": "candidate changed before Core comparison"}
+            result = MumeiClient(mumei_bin).erosion_check(str(candidate), str(baseline))
+            if candidate_path is not None and candidate.read_text(encoding="utf-8") != after_source:
+                return {**evidence, "reason": "candidate changed during Core comparison"}
+    except (OSError, ValueError):
+        return {**evidence, "reason": "could not execute Core erosion comparison"}
+
+    report = result["report"]
+    core_status = {0: "pass", 1: "fail"}.get(result["returncode"])
+    if (
+        core_status is None
+        or not isinstance(report, dict)
+        or report.get("schema") != "mumei.erosion-report/v1"
+        or report.get("status") != core_status
+    ):
+        return {**evidence, "reason": "Core erosion did not return a valid comparison report"}
+    atoms = report.get("atoms")
+    if not isinstance(atoms, list) or not atoms or any(
+        not isinstance(atom, dict)
+        or not isinstance(atom.get("name"), str)
+        or not isinstance(atom.get("status"), str)
+        for atom in atoms
+    ):
+        return {**evidence, "reason": "Core erosion did not return comparable atom findings"}
+    core_passed = all(atom["status"] in ("preserved", "strengthened", "refined") for atom in atoms)
+    if core_passed != (core_status == "pass"):
+        return {**evidence, "reason": "Core erosion status does not match its atom findings"}
+
+    agreement = core_status == z3py_verdict
+    reason = None
+    if not agreement:
+        reason = "Core erosion and Z3Py verdicts differ"
+    elif not core_passed:
+        reason = "Core erosion rejected the candidate"
+    return {
+        **evidence,
+        "status": "agreement" if agreement else "mismatch",
+        "core_status": core_status,
+        "core_findings": redact_value(atoms),
+        "needs_human_review": not agreement or not core_passed,
+        "reason": reason,
+    }
+
+
 def run_spec_refinement_step(
     *,
     before_source: str,
@@ -74,6 +167,8 @@ def run_spec_refinement_step(
     external_reference: str | None = None,
     timeout_ms: int = 2000,
     allow_auto_provisional_consumer: bool = False,
+    mumei_bin: str | None = None,
+    candidate_path: Path | None = None,
 ) -> dict[str, Any]:
     """Execute one closed-loop specification refinement step and emit a linked bundle."""
     normalized_atom = atom_name.strip() if isinstance(atom_name, str) and atom_name.strip() else None
@@ -83,6 +178,9 @@ def run_spec_refinement_step(
         atom_name=normalized_atom,
         timeout_ms=timeout_ms,
     )
+    crosscheck = _core_erosion_crosscheck(
+        before_source, after_source, strength_report, mumei_bin, candidate_path,
+    )
 
     resolved_atom = normalized_atom or strength_report.get("atom", "")
     if not isinstance(resolved_atom, str) or not resolved_atom.strip():
@@ -90,6 +188,7 @@ def run_spec_refinement_step(
             "schema": SCHEMA,
             "atom": "",
             "strength_report": strength_report,
+            "core_erosion_crosscheck": crosscheck,
             "decision_record": None,
             "decision_validation_problems": [
                 "unable to resolve a unique target atom from before/after .mm sources"
@@ -107,6 +206,8 @@ def run_spec_refinement_step(
     # 2. Tautological `after_ensures` (e.g. `ensures: true` on both sides) must
     #    never be auto-provisionally adopted because it imposes zero postcondition.
     extra_block_reasons: list[str] = []
+    if crosscheck["needs_human_review"]:
+        extra_block_reasons.append(crosscheck["reason"])
     before_sig = _extract_atom_signature(before_source, resolved_atom)
     after_sig = _extract_atom_signature(after_source, resolved_atom)
     if strength_report.get("strength_relation") != "not_checkable":
@@ -198,6 +299,7 @@ def run_spec_refinement_step(
         "schema": SCHEMA,
         "atom": resolved_atom,
         "strength_report": strength_report,
+        "core_erosion_crosscheck": crosscheck,
         "decision_record": decision_record,
         "decision_validation_problems": validation_problems,
         "consumer_verdict": consumer_verdict,
@@ -306,7 +408,6 @@ def _sanitize_external_reference(ref: str | None) -> str | None:
 def main(args) -> None:
     import json
     import sys
-    from pathlib import Path
 
     if args.decision_mode == "auto_provisional" and any(
         value is not None for value in (args.human_decision, args.human_reviewer, args.external_reference)
@@ -360,6 +461,8 @@ def main(args) -> None:
         external_reference=_sanitize_external_reference(args.external_reference),
         timeout_ms=args.timeout_ms,
         allow_auto_provisional_consumer=(args.consumer_mode == "provisional_iteration"),
+        mumei_bin=os.environ.get("MUMEI_BIN", "").strip() or None,
+        candidate_path=after_path,
     )
 
     if rec_path is not None:

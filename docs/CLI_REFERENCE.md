@@ -30,7 +30,7 @@ A bare `python -m agent <file>` invocation uses `heal` mode. The `mumei-heal`,
 | `mine-requirements` | 2 | Mine atomic requirement candidates from Markdown/plain text. Output is discovery input for human review, not approved specification. |
 | `discover-spec` | 16 | Run the Specification Discovery pipeline: mine requirement candidates, acquire a spec, emit the traceability artifact. Output is discovery evidence requiring human review, not approved specification. |
 | `refine-review` | 7 | Diff two requirement traceability revisions into a specification refinement review artifact. Report-only: review evidence, not approval. |
-| `refine-spec` | 13 | Run a closed-loop specification refinement step: Z3 strength comparison, weakening/vacuity/signature guards, decision record emission (human_required by default; opt-in auto_provisional never promotes to production acceptance), and consumer acceptance boundary check. |
+| `refine-spec` | 13 | Run a closed-loop specification refinement step: Core erosion (via MUMEI_BIN) with a Z3Py strength cross-check, weakening/vacuity/signature guards, decision record emission (human_required by default; opt-in auto_provisional never promotes to production acceptance), and consumer acceptance boundary check. |
 | `classify-failure` | 5 | Emit a report-only failure-classification evidence artifact from validation/verification evidence. Taxonomy and evidence binding only — not an oracle, not approval. |
 | `validate-spec` | 6 | Validate natural-language specifications for logical health. |
 | `validate-spec-artifact` | 8 | Emit the additive mumei-agent.spec-validation/v1 artifact: consistency, vacuity and adequacy-boundary checks for a .mm specification or an extraction fixture. |
@@ -436,7 +436,7 @@ Diff two requirement traceability revisions into a specification refinement revi
 
 ## `mumei-agent refine-spec`
 
-Run a closed-loop specification refinement step: Z3 strength comparison, weakening/vacuity/signature guards, decision record emission (human_required by default; opt-in auto_provisional never promotes to production acceptance), and consumer acceptance boundary check.
+Run a closed-loop specification refinement step: Core erosion (via MUMEI_BIN) with a Z3Py strength cross-check, weakening/vacuity/signature guards, decision record emission (human_required by default; opt-in auto_provisional never promotes to production acceptance), and consumer acceptance boundary check.
 
 ### Options
 
