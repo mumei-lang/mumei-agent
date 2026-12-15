@@ -67,20 +67,25 @@ report does not reimplement each reader's parsing. Sensitive JSON entries omit
 ### Contract guards
 
 `heal` and `self-correct` protect pinned charters and the source file's original
-contracts while evaluating repairs. A passing verifier result is accepted only
-after the charter check and then the contract-erosion check pass. Erosion
-compares the candidate with a read-only snapshot of the source from the start
-of the run; it does not modify verifier semantics or write reports into the
-project.
+contracts while evaluating repairs. Changed candidates must pass Core's trust
+gate and, by default, Core's erosion check against snapshots taken at the
+start of the run. The agent also cross-checks the trust delta and checks for
+deleted atoms. Unavailable or invalid Core evidence rejects the edit rather
+than treating it as healed.
+
+Supply human-reviewed `mumei.trust-approvals/v1` records in the adjacent
+`<stem>.trust-approvals.json` (for example, `app.trust-approvals.json` for
+`app.mm`). Core validates the exact boundary keys and approval metadata.
+Copy the keys from `mumei claims --trust-inventory` for the proposed source
+using the same working directory and source path as the repair.
+Approvals never change verification scope, proof results, or proof grade.
 
 - `ENABLE_CHARTER_GUARD` (default: `true`): enable charter-lock checks.
 - `CHARTER_LOCK_PATH`: optional explicit charter-lock path.
 - `ENABLE_EROSION_GUARD` (default: `true`): reject candidates that weaken
-  original contracts. The check is skipped when the configured `mumei` binary
-  does not support `erosion`, or when the source cannot be parsed as a
-  baseline.
+  original contracts.
 - `--allow-contract-erosion`: disable erosion checks for a single `heal` or
-  `self-correct` invocation.
+  `self-correct` invocation. Neither erosion override disables the trust gate.
 
 ### OpenTelemetry Observability
 

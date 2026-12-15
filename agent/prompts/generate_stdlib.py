@@ -5,6 +5,8 @@ std/http.mm to guide the LLM in generating verified atoms with effects.
 """
 import json
 
+from agent.prompts import CONTRACT_EDIT_POLICY
+
 from agent.prompts.generate_atom import COMMON_MISTAKES
 from agent.prompts.report_formatter import (
     format_for_initial_generate,
@@ -108,7 +110,7 @@ def build_prompt(
     Returns:
         A prompt string for the LLM.
     """
-    sections: list[str] = []
+    sections: list[str] = [CONTRACT_EDIT_POLICY]
 
     sections.append(
         "You are an expert in the Mumei language. Generate a complete .mm file "

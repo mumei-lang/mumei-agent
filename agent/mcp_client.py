@@ -432,15 +432,16 @@ class MumeiMCPClient:
     def claims(
         self,
         path: str,
-        cert_path: str,
+        cert_path: str | None,
         out_dir: str | Path,
+        **options: Any,
     ) -> dict:
         """Run the Claim Book report through the CLI."""
         with self._tracer.start_as_current_span("mumei.mcp.claims") as span:
             span.set_attribute("mumei.command", "claims")
             span.set_attribute("mumei.source_path", path)
             span.set_attribute("mumei.mcp", True)
-            return self._fallback.claims(path, cert_path, out_dir)
+            return self._fallback.claims(path, cert_path, out_dir, **options)
 
     def infer_effects(self, source_path: str) -> dict[str, Any]:
         """Forward to the CLI client (no MCP equivalent for path-based input)."""

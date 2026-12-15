@@ -74,7 +74,7 @@ def test_success_requires_charter_pass(monkeypatch: pytest.MonkeyPatch, tmp_path
 
 
 def test_charter_failure_is_sent_to_fixer_then_can_recover(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, core_claims_ok
 ) -> None:
     source, _charter, _lock = _make_project(tmp_path)
     captured_reports: list[dict] = []
@@ -118,6 +118,7 @@ def test_charter_failure_is_sent_to_fixer_then_can_recover(
         captured_reports.append(report)
         return "atom app() -> i64 body: { 1 }\n"
 
+    core_claims_ok(Client)
     _configure(monkeypatch, tmp_path, client, [str(source), "--max-retries", "2"])
     monkeypatch.setattr(self_healing, "get_fix", fake_fix)
     self_healing.main()

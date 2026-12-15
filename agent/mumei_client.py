@@ -448,21 +448,31 @@ class MumeiClient:
     def claims(
         self,
         path: str,
-        cert_path: str,
+        cert_path: str | None,
         out_dir: str | Path,
+        *,
+        trust_inventory: bool = False,
+        trust_baseline: Path | None = None,
+        trust_approvals: Path | None = None,
     ) -> dict:
         """Generate and return the Claim Book JSON report for a verified file."""
         cmd = [
             *self._command_prefix(Path.cwd()),
             "claims",
             path,
-            "--cert",
-            cert_path,
             "--format",
             "json",
             "--out-dir",
             str(out_dir),
         ]
+        if cert_path is not None:
+            cmd.extend(["--cert", cert_path])
+        if trust_inventory:
+            cmd.append("--trust-inventory")
+        if trust_baseline is not None:
+            cmd.extend(["--trust-baseline", str(trust_baseline)])
+        if trust_approvals is not None:
+            cmd.extend(["--trust-approvals", str(trust_approvals)])
         result = self._run_command(
             cmd,
             span_name="mumei.claims",

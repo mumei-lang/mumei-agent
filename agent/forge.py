@@ -29,6 +29,7 @@ from openai import OpenAI
 from agent.config import AgentConfig
 from agent.context_files import load_context_files
 from agent.controls_gate import ControlsGate
+from agent.erosion_guard import ErosionGuard
 from agent.mumei_client import MumeiClient, create_mumei_client
 from agent.benchmark_feedback import BenchmarkFeedback, load_benchmark_feedback
 from agent.forge_discovery import discover_tasks, filter_completed_tasks
@@ -224,7 +225,13 @@ class MumeiForge:
                 )
 
         generation_metrics = Metrics()
+        edit_guard = None
         try:
+            if target_existed_before and mode in {"append", "replace"}:
+                edit_guard = ErosionGuard.create(
+                    target_path, client=self.mumei,
+                    erosion_enabled=self.config.enable_erosion_guard,
+                )
             if mode == "append":
                 new_code, attempts = self._forge_append(
                     task,
@@ -245,6 +252,14 @@ class MumeiForge:
                     task_id=task_id, status="failed", target_file=target_rel,
                     error=f"unknown mode: {mode}",
                 )
+            if new_code and edit_guard is not None:
+                outcome = edit_guard.check(self.mumei, target_path)
+                if not outcome.passed:
+                    _restore_target()
+                    return ForgeResult(
+                        task_id=task_id, status="failed", target_file=target_rel,
+                        attempts=attempts, error=outcome.summary,
+                    )
         except Exception as exc:
             _logger.exception("Forge task %s raised", task_id)
             _restore_target()
@@ -252,6 +267,9 @@ class MumeiForge:
                 task_id=task_id, status="failed", target_file=target_rel,
                 error=f"{type(exc).__name__}: {exc}",
             )
+        finally:
+            if edit_guard is not None:
+                edit_guard.close()
 
         if not new_code:
             # _forge_append already restores on its own retry exhaustion,

@@ -3,6 +3,11 @@ name: forge
 description: Execute Mumei std-library forge tasks with uv run python -m agent forge and inspect forge_log.json.
 ---
 
+Preserve existing and requested atoms and contracts. Do not weaken guarantees,
+strengthen caller requirements, or delete specs to pass verification. Adding
+`trusted` or `assume` requires explicit human approval in
+`mumei.trust-approvals/v1`; approval does not change verification scope or grade.
+
 Given one or more forge task specs, generate verified atoms and append or create target std modules.
 
 # Devin Secrets Needed

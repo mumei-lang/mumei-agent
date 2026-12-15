@@ -10,6 +10,7 @@ from pathlib import Path
 
 from agent.config import AgentConfig
 from agent.controls_gate import ControlsGate
+from agent.erosion_guard import apply_checked_edit
 from agent.mumei_client import create_mumei_client
 from agent.metrics import Metrics
 from agent.strategies.generate_strategy import generate_code
@@ -238,9 +239,14 @@ def main(args: argparse.Namespace | None = None) -> None:
             print(metrics.to_json())
         sys.exit(1)
 
-    # Write output
-    with open(args.output, "w", encoding="utf-8") as f:
-        f.write(generated_code)
+    output = Path(args.output)
+    if output.is_file():
+        error = apply_checked_edit(output, generated_code, mumei, erosion_enabled=config.enable_erosion_guard)
+        if error:
+            print(error, file=sys.stderr)
+            sys.exit(1)
+    else:
+        output.write_text(generated_code, encoding="utf-8")
 
     if verified:
         print(f"Generated verified code written to {args.output}")

@@ -21,6 +21,19 @@ def _configure(monkeypatch, tmp_path: Path, client: object, argv: list[str]) -> 
     monkeypatch.setattr(self_healing, "create_mumei_client", lambda _bin: client)
     monkeypatch.setattr(self_healing.time, "sleep", lambda _seconds: None)
     monkeypatch.setattr(self_healing, "ROOT_DIR", tmp_path / "agent-root")
+    if not hasattr(client, "claims"):
+        def claims(_source, _cert, _out, **options):
+            report = {
+                "claims": [],
+                "trust_inventory": {"schema": "mumei.trust-inventory/v1", "entries": []},
+            }
+            if options.get("trust_baseline") is not None:
+                report["trust_gate"] = {
+                    "schema": "mumei.trust-gate/v1", "accepted": True, "added": [],
+                }
+            return {"returncode": 0, "report": report}
+
+        monkeypatch.setattr(client, "claims", claims, raising=False)
 
     class FakePatternLibrary:
         def record(self, **_kwargs: object) -> None:
@@ -39,6 +52,7 @@ def _erosion_failure() -> dict:
     return {
         "returncode": 1,
         "report": {
+            "schema": "mumei.erosion-report/v1",
             "status": "fail",
             "atoms": [
                 {
@@ -79,7 +93,11 @@ def test_heal_retries_erosion_failure_and_accepts_later_candidate(
             return (
                 _erosion_failure()
                 if self.erosion_calls == 1
-                else {"returncode": 0, "report": {"status": "pass"}, "stderr": ""}
+                else {
+                    "returncode": 0,
+                    "report": {"schema": "mumei.erosion-report/v1", "status": "pass", "atoms": []},
+                    "stderr": "",
+                }
             )
 
     client = Client()
@@ -99,7 +117,8 @@ def test_heal_retries_erosion_failure_and_accepts_later_candidate(
     assert reports[1]["status"] == "erosion_failed"
     assert reports[1]["failure_type"] == "contract_erosion"
     assert reports[1]["loss_vector"]["error_type"] == "contract_erosion"
-    assert "x = 3" in reports[1]["reason"]
+    assert reports[1]["reason"] == "Core erosion detected a weakened contract"
+    assert "x = 3" not in str(reports[1])
     assert source.read_text(encoding="utf-8") == "candidate 2"
 
 
@@ -144,25 +163,34 @@ def test_heal_restores_after_identical_fix_exhausts_budget(
     original = source.read_bytes()
 
     class Client:
+        verify_calls = 0
+
         def verify(self, _source: str) -> dict:
-            return {"success": True, "report": {}, "stdout": "", "stderr": ""}
+            self.verify_calls += 1
+            return {
+                "success": self.verify_calls > 1,
+                "report": {"failure_type": "postcondition_violated"},
+                "stdout": "", "stderr": "",
+            }
 
         def erosion_check(self, _candidate: str, _baseline: str) -> dict:
             return _erosion_failure()
 
     fixes: list[str] = []
 
+    bad_edit = "candidate with erosion"
+
     def same_fix(*_args: object, **_kwargs: object) -> str:
         candidate = source.read_text(encoding="utf-8")
         fixes.append(candidate)
-        return candidate
+        return bad_edit
 
-    _configure(monkeypatch, tmp_path, Client(), [str(source), "--max-retries", "1"])
+    _configure(monkeypatch, tmp_path, Client(), [str(source), "--max-retries", "2"])
     monkeypatch.setattr(self_healing, "get_fix", same_fix)
     with pytest.raises(SystemExit) as exc:
         self_healing.main()
     assert exc.value.code == 1
-    assert fixes == [original.decode("utf-8")]
+    assert fixes == [original.decode("utf-8"), bad_edit]
     assert source.read_bytes() == original
     assert f"Final candidate weakened its contract; source restored from {source}" in (
         capsys.readouterr().out
@@ -206,12 +234,19 @@ def test_heal_can_disable_erosion_guard(
     assert client.erosion_calls == 0
 
 
-def test_old_mumei_skips_erosion_and_heal_succeeds(monkeypatch, tmp_path: Path):
+def test_old_mumei_rejects_a_changed_candidate(monkeypatch, tmp_path: Path):
     source = _source(tmp_path)
 
     class Client:
+        verify_calls = 0
+
         def verify(self, _source: str) -> dict:
-            return {"success": True, "report": {}, "stdout": "", "stderr": ""}
+            self.verify_calls += 1
+            return {
+                "success": self.verify_calls > 1,
+                "report": {"failure_type": "postcondition_violated"},
+                "stdout": "", "stderr": "",
+            }
 
         def erosion_check(self, _candidate: str, _baseline: str) -> dict:
             return {
@@ -220,8 +255,11 @@ def test_old_mumei_skips_erosion_and_heal_succeeds(monkeypatch, tmp_path: Path):
                 "stderr": "error: unrecognized subcommand 'erosion'",
             }
 
-    _configure(monkeypatch, tmp_path, Client(), [str(source), "--max-retries", "0"])
-    self_healing.main()
+    _configure(monkeypatch, tmp_path, Client(), [str(source), "--max-retries", "1"])
+    monkeypatch.setattr(self_healing, "get_fix", lambda *_args, **_kwargs: "changed")
+    with pytest.raises(SystemExit) as exc:
+        self_healing.main()
+    assert exc.value.code == 1
     assert source.read_text(encoding="utf-8") == "original source"
 
 

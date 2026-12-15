@@ -600,12 +600,14 @@ def main(args: argparse.Namespace | None = None) -> SelfCorrectionResult:
         lock_arg,
         enabled=config.enable_charter_guard,
     )
+    mumei_client = create_mumei_client(config.mumei_bin)
     erosion_guard = create_guard(
         args.source_file,
         enabled=(
             config.enable_erosion_guard
             and not getattr(args, "allow_contract_erosion", False)
         ),
+        client=mumei_client,
     )
     required_successes = (
         args.required_successes
@@ -616,7 +618,7 @@ def main(args: argparse.Namespace | None = None) -> SelfCorrectionResult:
         strategy = SelfCorrectionStrategy(
             config.create_client(),
             config.model,
-            create_mumei_client(config.mumei_bin),
+            mumei_client,
             max_repairs=args.max_repairs or config.self_correction_max_attempts,
             required_successes=required_successes,
             max_tokens=args.max_tokens,

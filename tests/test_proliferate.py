@@ -416,6 +416,13 @@ class TestCheckBlastRadius:
 
 
 class TestAttemptHeal:
+    @pytest.fixture(autouse=True)
+    def _accept_contract_edit(self, monkeypatch):
+        def apply_edit(path, candidate, _client):
+            path.write_text(candidate, encoding="utf-8")
+
+        monkeypatch.setattr("agent.proliferate_healing.apply_checked_edit", apply_edit)
+
     def test_returns_true_when_already_verified(
         self, tmp_path: Path, mock_mumei_client
     ) -> None:

@@ -45,9 +45,9 @@ uv run mumei-agent heal examples/sword_test.mm --controls-gate warn
 ```
 
 Repair acceptance checks run in order: verifier, pinned charter (when
-configured), contract erosion against the source snapshot, then negative
-controls when enabled. `--allow-contract-erosion` disables only the erosion
-check for that invocation; see [Configuration](CONFIGURATION.md#contract-guards)
+configured), Core's trust and contract erosion checks against the source
+snapshot, then negative controls when enabled. `--allow-contract-erosion`
+does not bypass the trust check; see [Configuration](CONFIGURATION.md#contract-guards)
 for its environment variables and defaults.
 
 The classic heal loop accepts `--controls-gate {off,warn,require}`. It defaults

@@ -75,6 +75,7 @@ REVIEWED_ALLOWLIST = {
     'approved|if human_decision == "approved":': 'approval_state_machine',
     'approved|choices=("approved", "rejected"),': 'approval_state_machine',
     'approved|APPROVED = "approved"': 'approval_state_machine',
+    'approved|if not isinstance(added, list) or not all(item["approved"] is True for item in added):': 'evidence_data_key',
     'approved|_FORBIDDEN = ("approval", "approved", "business_adequacy", "semantic_equivalence", "implementation_correctness")': 'negated_or_ceiling',
     'approved|elif approval["state"] in ("approved", "rejected") and not approval.get("actor"):': 'negated_or_ceiling',
     'approved|forbidden = ("approval", "approved", "business_adequacy", "semantic_equivalence", "implementation_correctness")': 'negated_or_ceiling',

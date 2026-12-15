@@ -29,6 +29,25 @@ def pytest_addoption(parser) -> None:
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
 
+@pytest.fixture
+def core_claims_ok(monkeypatch):
+    def claims(_self, _source, _certificate, _out_dir, **options):
+        report = {
+            "claims": [],
+            "trust_inventory": {"schema": "mumei.trust-inventory/v1", "entries": []},
+        }
+        if options.get("trust_baseline") is not None:
+            report["trust_gate"] = {
+                "schema": "mumei.trust-gate/v1", "accepted": True, "added": [],
+            }
+        return {"returncode": 0, "report": report}
+
+    def install(cls):
+        monkeypatch.setattr(cls, "claims", claims, raising=False)
+
+    return install
+
+
 # ---------------------------------------------------------------------------
 # Sample report.json data for each violation / failure type
 # ---------------------------------------------------------------------------

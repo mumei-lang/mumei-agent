@@ -10,6 +10,11 @@ import pytest
 from agent import self_healing
 
 
+@pytest.fixture(autouse=True)
+def _provide_trust_reports(core_claims_ok):
+    core_claims_ok(FakeClient)
+
+
 def _source(tmp_path: Path) -> Path:
     source = tmp_path / "app.mm"
     source.write_text("atom app() -> i64 body: { 0 }\n", encoding="utf-8")
@@ -363,14 +368,27 @@ def test_warn_fallback_restores_weak_candidate_after_final_erosion_failure(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     source = _source(tmp_path)
-    original = source.read_text(encoding="utf-8")
-    client = FakeClient(
+    first_fix = "atom app() -> i64 body: { 1 }\n"
+
+    class Client(FakeClient):
+        def verify(self, _source: str) -> dict:
+            return {
+                "success": Path(_source).read_text(encoding="utf-8") != "atom app() -> i64 body: { 0 }\n",
+                "report": {"failure_type": "postcondition_violated"}, "stdout": "", "stderr": "",
+            }
+
+    client = Client(
         [_controls_result("weak", 1)],
         [
-            {"returncode": 0, "report": {"status": "pass"}, "stderr": ""},
+            {
+                "returncode": 0,
+                "report": {"schema": "mumei.erosion-report/v1", "status": "pass", "atoms": []},
+                "stderr": "",
+            },
             {
                 "returncode": 1,
                 "report": {
+                    "schema": "mumei.erosion-report/v1",
                     "status": "fail",
                     "atoms": [{"name": "app", "status": "post_weakened"}],
                 },
@@ -382,21 +400,18 @@ def test_warn_fallback_restores_weak_candidate_after_final_erosion_failure(
         monkeypatch,
         tmp_path,
         client,
-        [str(source), "--max-retries", "1", "--controls-gate", "warn"],
+        [str(source), "--max-retries", "2", "--controls-gate", "warn"],
     )
     monkeypatch.setenv("ENABLE_EROSION_GUARD", "true")
-    monkeypatch.setattr(
-        self_healing,
-        "get_fix",
-        lambda *_args, **_kwargs: "atom app() -> i64 body: { 1 }\n",
-    )
+    fixes = iter([first_fix, "atom app() -> i64 body: { 2 }\n"])
+    monkeypatch.setattr(self_healing, "get_fix", lambda *_args, **_kwargs: next(fixes))
 
     self_healing.main()
 
     ranking = _ranking(capsys)
     assert client.erosion_calls == 2
     assert client.controls_calls == 1
-    assert source.read_text(encoding="utf-8") == original
+    assert source.read_text(encoding="utf-8") == first_fix
     assert ranking["candidates"][0]["selected"] is True
 
 

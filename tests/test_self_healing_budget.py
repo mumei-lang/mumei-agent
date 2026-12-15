@@ -14,7 +14,7 @@ def _disable_erosion_guard_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ENABLE_EROSION_GUARD", "false")
 
 
-def test_first_allowed_attempt_reaches_get_fix(monkeypatch, tmp_path) -> None:
+def test_first_allowed_attempt_reaches_get_fix(monkeypatch, tmp_path, core_claims_ok) -> None:
     source = tmp_path / "broken.mm"
     source.write_text("atom broken() -> i64 body: { 0 }\n", encoding="utf-8")
     policy = tmp_path / "budget.json"
@@ -67,6 +67,7 @@ def test_first_allowed_attempt_reaches_get_fix(monkeypatch, tmp_path) -> None:
         "create_mumei_client",
         lambda _bin: FakeMumeiClient(),
     )
+    core_claims_ok(FakeMumeiClient)
     monkeypatch.setattr(self_healing, "get_fix", fake_get_fix)
     monkeypatch.setattr(self_healing, "PatternLibrary", FakePatternLibrary)
     monkeypatch.setattr(self_healing.time, "sleep", lambda _seconds: None)
@@ -78,7 +79,7 @@ def test_first_allowed_attempt_reaches_get_fix(monkeypatch, tmp_path) -> None:
     assert verify_calls == 2
 
 
-def test_llm_token_usage_is_recorded_after_fix_selection(monkeypatch, tmp_path) -> None:
+def test_llm_token_usage_is_recorded_after_fix_selection(monkeypatch, tmp_path, core_claims_ok) -> None:
     source = tmp_path / "broken.mm"
     source.write_text("atom broken() -> i64 body: { 0 }\n", encoding="utf-8")
     policy = tmp_path / "budget.json"
@@ -137,6 +138,7 @@ def test_llm_token_usage_is_recorded_after_fix_selection(monkeypatch, tmp_path) 
         "create_mumei_client",
         lambda _bin: FakeMumeiClient(),
     )
+    core_claims_ok(FakeMumeiClient)
     monkeypatch.setattr(self_healing, "get_fix", fake_get_fix)
     monkeypatch.setattr(self_healing, "aggregate_metrics", fake_aggregate_metrics)
     monkeypatch.setattr(self_healing, "PatternLibrary", FakePatternLibrary)

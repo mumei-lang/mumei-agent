@@ -2,6 +2,8 @@
 
 import json
 
+from agent.prompts import CONTRACT_EDIT_POLICY
+
 from agent.prompts.report_formatter import (
     format_for_initial_generate,
     format_retry_report_context,
@@ -94,7 +96,7 @@ def build_prompt(
     Returns:
         A prompt string for the LLM.
     """
-    sections: list[str] = []
+    sections: list[str] = [CONTRACT_EDIT_POLICY]
 
     sections.append(
         "You are an expert in the Mumei programming language. "

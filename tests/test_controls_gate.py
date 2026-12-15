@@ -273,6 +273,7 @@ def _make_forge(tmp_path: Path, mode: str = "require") -> tuple[MumeiForge, Magi
     forge = MumeiForge(
         config=SimpleNamespace(
             controls_gate=mode,
+            enable_erosion_guard=True,
             model="test-model",
             mumei_bin="mumei",
             max_retries=1,
@@ -324,8 +325,11 @@ class TestForgeControlsGate:
 
     @pytest.mark.parametrize("mode", ["create", "replace", "append"])
     def test_require_weak_restores_target_and_does_not_commit(
-        self, tmp_path, mode: str
+        self, tmp_path, mode: str, monkeypatch
     ) -> None:
+        guard = MagicMock()
+        guard.check.return_value = SimpleNamespace(passed=True)
+        monkeypatch.setattr("agent.forge.ErosionGuard.create", lambda *_a, **_kw: guard)
         forge, mumei = _make_forge(tmp_path, "require")
         task = _deterministic_task(mode, name="added") if mode != "append" else {
             "task_id": "task-append",
@@ -574,6 +578,7 @@ class TestGenerateControlsGate:
         config = SimpleNamespace(
             controls_gate=mode,
             create_client=MagicMock(return_value=MagicMock()),
+            enable_erosion_guard=True,
             mumei_bin="mumei",
             max_retries=1,
             model="test-model",
@@ -605,6 +610,17 @@ class TestGenerateControlsGate:
             ]
         )
         return output, mumei, args
+
+    def test_existing_output_is_restored_on_trust_rejection(self, tmp_path, monkeypatch):
+        output, mumei, args = self._run(tmp_path, monkeypatch, mode="off")
+        output.write_text("atom original() body: 0;", encoding="utf-8")
+        mumei.claims.return_value = {"returncode": 4, "report": None}
+
+        with pytest.raises(SystemExit) as exc:
+            generate.main(args)
+
+        assert exc.value.code == 1
+        assert output.read_text(encoding="utf-8") == "atom original() body: 0;"
 
     def test_require_weak_exits_one_but_keeps_generated_file(
         self, tmp_path, monkeypatch, capsys

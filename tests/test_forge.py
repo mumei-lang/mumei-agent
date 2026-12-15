@@ -31,6 +31,22 @@ def _make_config():
 
 def _make_mumei(verify_success=True, check_success=True):
     m = MagicMock()
+    def claims(_path, _cert, _out, **options):
+        report = {
+            "claims": [],
+            "trust_inventory": {"schema": "mumei.trust-inventory/v1", "entries": []},
+        }
+        if options.get("trust_baseline") is not None:
+            report["trust_gate"] = {
+                "schema": "mumei.trust-gate/v1", "accepted": True, "added": [],
+            }
+        return {"returncode": 0, "report": report}
+
+    m.claims.side_effect = claims
+    m.erosion_check.return_value = {
+        "returncode": 0,
+        "report": {"schema": "mumei.erosion-report/v1", "status": "pass", "atoms": []},
+    }
     m.verify.return_value = {
         "success": verify_success,
         "report": {} if verify_success else {"status": "failed"},
@@ -248,6 +264,25 @@ class TestForgeOneAppend:
         assert result.status == "failed"
         assert result.attempts == 2
         # Original source restored
+        assert target.read_text(encoding="utf-8") == _TARGET_BEFORE
+
+    def test_trust_gate_failure_restores_original(self, tmp_path):
+        mumei = _make_mumei()
+        original_claims = mumei.claims.side_effect
+        mumei.claims.side_effect = [
+            original_claims(None, None, None),
+            {"returncode": 1, "report": {
+                "trust_gate": {"schema": "mumei.trust-gate/v1", "accepted": False},
+            }},
+        ]
+        client = _make_openai_response(f"```mumei\n{_APPEND_SNIPPET}```")
+        forge = _make_forge(tmp_path, mumei=mumei, client=client)
+        target = self._setup_target(forge)
+
+        result = forge.forge_one(self._task())
+
+        assert result.status == "failed"
+        assert result.error == "Core trust gate rejected new trust boundaries"
         assert target.read_text(encoding="utf-8") == _TARGET_BEFORE
 
     def test_missing_target_file(self, tmp_path):

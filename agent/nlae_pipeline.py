@@ -12,6 +12,7 @@ from typing import Callable, Protocol
 
 from agent import telemetry
 from agent.config import AgentConfig
+from agent.erosion_guard import ErosionGuard
 from agent.lean_bridge import run_lean_bridge as run_lean_bridge_impl
 from agent.mumei_client import create_mumei_client
 from agent.nlae_multi_agent import (
@@ -118,11 +119,18 @@ class ConfiguredSelfCorrectionRunner:
         code_file = self.work_dir / "nlae_pipeline.mm"
         code_file.write_text(code, encoding="utf-8")
         fixer = ConfiguredLossVectorFixClient(config, self.mumei_client)
-        correction = SelfCorrectionLoop(max_iterations=self.max_iterations).run(
-            code_file,
-            self.mumei_client,
-            fixer,
+        guard = ErosionGuard.create(
+            code_file, client=self.mumei_client, erosion_enabled=config.enable_erosion_guard,
         )
+        try:
+            correction = SelfCorrectionLoop(max_iterations=self.max_iterations).run(
+                code_file,
+                self.mumei_client,
+                fixer,
+                erosion_guard=guard,
+            )
+        finally:
+            guard.close()
         verify_result = self.mumei_client.verify(str(code_file))
         payload = correction.to_dict()
         payload.update({

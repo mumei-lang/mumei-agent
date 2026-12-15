@@ -3,6 +3,11 @@ name: generate
 description: Generate verified Mumei .mm code from a JSON specification with uv run python -m agent generate --spec-file.
 ---
 
+Implement every requested atom and contract. Do not weaken guarantees,
+strengthen caller requirements, or omit atoms or specifications to pass
+verification. Adding `trusted` or `assume` requires explicit human approval in
+`mumei.trust-approvals/v1`; approval does not change verification scope or grade.
+
 Given a forge task spec or atom specification JSON, generate `.mm` code and verify it with Mumei.
 
 # Step 1: Prepare the spec JSON
