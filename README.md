@@ -179,6 +179,7 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) and the [cross-project roadmap](https:/
 | Document | Contents |
 |---|---|
 | [`docs/AUDIT_CONTRACT.md`](docs/AUDIT_CONTRACT.md) | No-.mm audit contract, vocabulary, layers, and review flow |
+| [Cross-Repo Adoption Guide](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTION_GUIDE.md) | Minimal safe defaults, CI maturity, and option-risk boundaries across mumei/mumei-agent/mumei-lean |
 | [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) | Environment variables, retry budgets, OTel, and Ollama tuning |
 | [`docs/ENV_REFERENCE.md`](docs/ENV_REFERENCE.md) | Generated list of environment variables and defaults |
 | [`docs/CLI_GUIDE.md`](docs/CLI_GUIDE.md) | Examples, generate mode, E2E demos, and P11 extraction |
