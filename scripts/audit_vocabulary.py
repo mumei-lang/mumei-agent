@@ -79,6 +79,7 @@ REVIEWED_ALLOWLIST = {
     'approved|_FORBIDDEN = ("approval", "approved", "business_adequacy", "semantic_equivalence", "implementation_correctness")': 'negated_or_ceiling',
     'approved|elif approval["state"] in ("approved", "rejected") and not approval.get("actor"):': 'negated_or_ceiling',
     'approved|forbidden = ("approval", "approved", "business_adequacy", "semantic_equivalence", "implementation_correctness")': 'negated_or_ceiling',
+    'approved|forbidden = ("approved", "proof approved", "deductively correct", "correctness proven")': 'prohibition_scan_token',
     'approved|if any(w in str(key).lower() for w in ("approval", "approved")) and key != "candidates":': 'prohibition_scan_token',
     'approved|if any(word in str(key).lower() for word in ("approval", "approved")):': 'prohibition_scan_token',
     'approved|if req.approval_state in ("approved", "rejected"):': 'approval_state_machine',

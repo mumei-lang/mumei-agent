@@ -24,6 +24,7 @@ from agent.strategies.self_correction_strategy_helpers import (
     _dict_get,
     _numeric_zero,
 )
+from agent.unknown_triage import enrich_verification_result
 
 
 GenerateFn = Callable[[OpenAI, str, dict, int, MumeiClient | None], tuple[str, bool]]
@@ -206,7 +207,13 @@ class SelfCorrectionStrategy:
                     final_error="charter_tampered",
                 )
                 break
-            result = self.mumei_client.verify(str(path))
+            try:
+                current_spec_text = path.read_text(encoding="utf-8")
+            except OSError:
+                current_spec_text = ""
+            result = enrich_verification_result(
+                self.mumei_client.verify(str(path)), current_spec_text
+            )
             report = dict(result.get("report") or {})
             last_charter_failure = False
             last_erosion_failure = False

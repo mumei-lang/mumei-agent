@@ -157,6 +157,8 @@ Exported tools:
 | `go_summaries_reuse_attempt(source_files, go_types, manifest_path, attempt_timeout_ms, target_arch='amd64', imports_json='{}', timeout_s=30, memory_bound_mb=0)` | Run the `go-summaries-reuse` route as one declared attempt (same wiring as `go-summaries-reuse-attempt`): the request fingerprint also binds the manifest's bytes — returns `mumei.go-summaries-reuse-attempt-report/v1`: canonical lineage, not an accepted manifest |
 | `go_summaries_accept(source_files, go_types, manifest_path, binding, target_arch='amd64', imports_json='{}', timeout_s=30)` | Accept one declared Go summary under the strict whole-set gate (same wiring as `go-summaries-accept`) — returns `mumei.go-summary-accept/v1` with the freshly derived record |
 | `get_spec_guidelines()` | Return proof-friendly generation guidance for the Z3-stable decidable fragment and Lean escalation candidates |
+| `triage_unknown(report_json, spec_text='')` | Classify solver-unknown evidence into semantic routing categories without proof promotion |
+| `canonical_contract_input_interface()` | Return the future canonical-contract inspection consumer interface description |
 | `heal_file(source_code='', error_report='', code_file='')` | Self-heal a `.mm` source via the existing fix-strategy pipeline |
 | `list_forge_log(log_path='forge_log.json')` | Read `forge_log.json` |
 | `measure_std_health(mumei_repo)` | Delegate to `agent.std_health.measure_health` |
@@ -187,6 +189,8 @@ mumei `docs/MCP_TOOL_CONTRACT.md` table remains canonical.
 | --- | --- | --- |
 | `get_spec_guide_summary` |  |  |
 | `get_spec_guidelines` |  |  |
+| `triage_unknown` | `report_json: str, spec_text: str = ''` | `triage` |
+| `canonical_contract_input_interface` |  | `interface` |
 | `forge_task` | `task_json: str, mumei_repo: str, dry_run: bool = True, ctx: Context \| None = None` | `task_id`, `status`, `target_file`, `error`, `code_length` |
 | `heal_file` | `source_code: str = '', error_report: str = '', code_file: str = '', ctx: Context \| None = None` | `healed_code`, `attempts`, `success`, `error` |
 | `self_correct` | `code_file: str, max_iterations: int = 10, ctx: Context \| None = None` |  |

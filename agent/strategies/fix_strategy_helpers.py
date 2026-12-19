@@ -158,6 +158,10 @@ def _aggregate_heal_results(results: list[dict]) -> dict:
         }
         if result.get("error"):
             entry["error"] = str(result["error"])
+        if result.get("failure_type"):
+            entry["failure_type"] = str(result["failure_type"])
+        if result.get("spec_failure"):
+            entry["spec_failure"] = result["spec_failure"]
         if result.get("note"):
             entry["note"] = str(result["note"])
         if result.get("manual_review_required"):
@@ -172,6 +176,11 @@ def _aggregate_heal_results(results: list[dict]) -> dict:
         "failed": failed,
         "files": files,
     }
+    if len(results) == 1:
+        if results[0].get("failure_type"):
+            payload["failure_type"] = results[0]["failure_type"]
+        if results[0].get("spec_failure"):
+            payload["spec_failure"] = results[0]["spec_failure"]
     if manual_review:
         payload["manual_review_required"] = manual_review
     return payload

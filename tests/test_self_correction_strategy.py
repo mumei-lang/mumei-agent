@@ -351,3 +351,39 @@ def test_standalone_entrypoint_exits_two_for_invalid_or_pinned_source(
         self_correction_strategy.main(args)
 
     assert exc_info.value.code == 2
+
+
+def test_zero_exit_contradiction_never_counts_as_self_correction_success(monkeypatch, tmp_path: Path) -> None:
+    source = tmp_path / "contradiction.mm"
+    source.write_text("atom broken() ensures: false; body: 0;", encoding="utf-8")
+    client = FakeMumeiClient([
+        {
+            "success": True,
+            "stdout": "zero exit",
+            "stderr": "",
+            "report": {
+                "status": "success",
+                "failure_type": "requires_unsat",
+                "reason": "requires contradiction",
+            },
+        }
+    ])
+    monkeypatch.setattr(
+        self_correction_strategy.fix_strategy,
+        "get_fix",
+        lambda *args, **kwargs: None,
+    )
+    strategy = SelfCorrectionStrategy(
+        SimpleNamespace(),
+        "model",
+        client,  # type: ignore[arg-type]
+        max_repairs=1,
+        required_successes=1,
+        max_tokens=100,
+    )
+
+    result = strategy.run(source)
+
+    assert not result.converged
+    assert result.iterations[0].verification_result == "spec_contradiction"
+    assert result.iterations[0].success is False

@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mumei-lang/mumei-agent/schema/unknown-triage-v1.schema.json",
+  "title": "mumei-agent.unknown-triage/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "triage_status",
+    "primary_category",
+    "categories",
+    "recommended_action",
+    "action_rationale",
+    "alternative_actions",
+    "semantic_vocabulary",
+    "evidence_hygiene",
+    "boundary"
+  ],
+  "properties": {
+    "schema": {"const": "mumei-agent.unknown-triage/v1"},
+    "triage_status": {"const": "unknown_detected"},
+    "primary_category": {"$ref": "#/$defs/category"},
+    "categories": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["category", "recommended_action"],
+        "properties": {
+          "category": {"$ref": "#/$defs/category"},
+          "recommended_action": {"$ref": "#/$defs/action"}
+        }
+      }
+    },
+    "recommended_action": {"$ref": "#/$defs/action"},
+    "action_rationale": {"type": "string", "minLength": 1},
+    "alternative_actions": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/action"},
+      "uniqueItems": true
+    },
+    "semantic_vocabulary": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/category"},
+      "uniqueItems": true
+    },
+    "evidence_hygiene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "solver_unknown_is_proof",
+        "timeout_is_proof",
+        "resource_limit_is_proof",
+        "process_exit_code_is_proof",
+        "finite_execution_is_proof",
+        "llm_output_is_proof",
+        "secret_presence_is_evidence"
+      ],
+      "properties": {
+        "solver_unknown_is_proof": {"const": false},
+        "timeout_is_proof": {"const": false},
+        "resource_limit_is_proof": {"const": false},
+        "process_exit_code_is_proof": {"const": false},
+        "finite_execution_is_proof": {"const": false},
+        "llm_output_is_proof": {"const": false},
+        "secret_presence_is_evidence": {"const": false}
+      }
+    },
+    "boundary": {"type": "string", "minLength": 1}
+  },
+  "$defs": {
+    "category": {
+      "type": "string",
+      "enum": [
+        "quantifier_shape",
+        "nonlinear_arithmetic",
+        "string_sequence_reasoning",
+        "boundedness_insufficient",
+        "missing_invariant_or_measure",
+        "unsupported_semantic_fragment",
+        "solver_timeout_or_resource_limit",
+        "genuinely_hard_mathematical_claim"
+      ]
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "spec_rewrite",
+        "fragment_narrowing",
+        "manual_invariant",
+        "lean_escalation",
+        "human_review"
+      ]
+    }
+  }
+}

@@ -17,6 +17,7 @@ from agent.config import AgentConfig
 from agent.erosion_guard import ErosionGuard, create_guard, structured_feedback as erosion_feedback
 from agent.mumei_client import MumeiClient, create_mumei_client
 from agent.strategies import fix_strategy
+from agent.unknown_triage import enrich_verification_result
 
 MAX_REPAIR_ATTEMPTS = 10
 
@@ -241,7 +242,13 @@ class StructuredFeedbackSelfCorrectionLoop:
                 )
                 break
 
-            result = self.mumei_client.verify(str(path))
+            try:
+                current_spec_text = path.read_text(encoding="utf-8")
+            except OSError:
+                current_spec_text = ""
+            result = enrich_verification_result(
+                self.mumei_client.verify(str(path)), current_spec_text
+            )
             report = _report_dict(result.get("report"))
             current_feedback = _structured_feedback(report) or current_feedback
             if result.get("success") and not _structured_feedback(report):

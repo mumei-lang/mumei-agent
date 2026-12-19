@@ -495,3 +495,36 @@ def test_loss_vector_loop_counts_written_fixes_not_verifier_calls(tmp_path: Path
     meta = _metadata_from_payload(result.to_dict())
     assert meta["repair_attempts"] == 2
     assert meta["converged"] is True
+
+
+def test_zero_exit_contradiction_never_counts_as_structured_loop_success(tmp_path: Path) -> None:
+    source = tmp_path / "contradiction.mm"
+    source.write_text("atom broken() ensures: false; body: 0;", encoding="utf-8")
+    verify_result = {
+        "success": True,
+        "stdout": "zero exit",
+        "stderr": "",
+        "report": {
+            "status": "success",
+            "failure_type": "requires_unsat",
+            "reason": "requires contradiction",
+        },
+    }
+
+    def no_repair(*args, **_kwargs) -> str | None:
+        return None
+
+    loop = StructuredFeedbackSelfCorrectionLoop(
+        SimpleNamespace(),
+        "model",
+        FakeMumeiClient([verify_result]),  # type: ignore[arg-type]
+        max_retries=1,
+        convergence_threshold=1,
+        repair_fn=no_repair,
+    )
+
+    result = loop.run(source, {})
+
+    assert not result.converged
+    assert result.iterations[0].success is False
+    assert result.iterations[0].verification_result == "spec_contradiction"

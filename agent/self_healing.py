@@ -96,6 +96,7 @@ from agent.self_healing_report import (
     _solver_seconds_from_report,
     _spec_drift_from_report,
 )
+from agent.unknown_triage import contradiction_evidence, enrich_verification_result
 
 ROOT_DIR = Path(__file__).parent.parent.absolute()
 HISTORY_FILE = ROOT_DIR / "visualizer" / "report_history.json"
@@ -445,7 +446,13 @@ def main() -> None:
         from agent.self_correction import run_self_correction_loop
 
         try:
-            initial = mumei.verify(source_file)
+            try:
+                initial_spec_text = Path(source_file).read_text(encoding="utf-8")
+            except OSError:
+                initial_spec_text = ""
+            initial = enrich_verification_result(
+                mumei.verify(source_file), initial_spec_text
+            )
             initial_report = initial["report"] or {}
             initial_feedback = initial_report.get("structured_feedback")
             if not isinstance(initial_feedback, dict):
@@ -545,7 +552,13 @@ def main() -> None:
         for attempt in range(max_retries + 1):
             if stop_if_charter_tampered():
                 break
-            result = mumei.verify(source_file)
+            try:
+                current_spec_text = Path(source_file).read_text(encoding="utf-8")
+            except OSError:
+                current_spec_text = ""
+            result = enrich_verification_result(
+                mumei.verify(source_file), current_spec_text
+            )
             last_erosion_failure = False
             if stop_if_charter_tampered():
                 break
@@ -671,6 +684,18 @@ def main() -> None:
                     result["stdout"] = outcome.summary
                     result["stderr"] = ""
             report = result["report"] or {}
+            spec_failure = contradiction_evidence(report)
+            if spec_failure is not None:
+                print(
+                    json.dumps(
+                        {
+                            "event": "spec_failure",
+                            "failure_type": "spec_contradiction",
+                            "spec_failure": spec_failure,
+                        },
+                        ensure_ascii=False,
+                    )
+                )
             try:
                 thought.add_step(
                     action="initial_verify" if attempt == 0 else "re_verify",

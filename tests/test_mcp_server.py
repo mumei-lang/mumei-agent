@@ -2538,3 +2538,132 @@ class TestP15EntrySpans:
         monkeypatch.delenv("OTEL_ENABLED", raising=False)
         result = _payload(mcp_server.extract_spec_from_code(str(tmp_path / "nope.py")))
         assert result["status"] == "error"
+
+
+class TestUnknownTriageTools:
+    def test_triage_unknown_returns_machine_readable_action(self) -> None:
+        report = {
+            "status": "inconclusive",
+            "failure_type": "cover_solver_unknown",
+            "reason": "Z3 returned unknown",
+        }
+        result = _payload(
+            mcp_server.triage_unknown(
+                json.dumps(report),
+                "atom mul(x: i64) -> i64 requires: true; ensures: result == x * x; body: x * x;",
+            )
+        )
+        assert result["status"] == "ok"
+        triage = result["triage"]
+        assert triage["schema"] == "mumei-agent.unknown-triage/v1"
+        assert triage["primary_category"] == "nonlinear_arithmetic"
+        assert triage["recommended_action"] == "lean_escalation"
+        assert triage["evidence_hygiene"]["solver_unknown_is_proof"] is False
+
+    def test_triage_unknown_rejects_no_unknown_evidence(self) -> None:
+        result = _payload(mcp_server.triage_unknown(json.dumps({"status": "success"})))
+        assert result["status"] == "error"
+        assert "solver unknown" in result["error"]
+
+    def test_triage_unknown_does_not_echo_spec_text(self) -> None:
+        sentinel = "fake-sentinel-never-print"
+        report = {"status": "inconclusive", "z3_result_class": "unknown", "reason": "timeout"}
+        result = _payload(mcp_server.triage_unknown(json.dumps(report), sentinel))
+        assert result["status"] == "ok"
+        assert sentinel not in json.dumps(result)
+
+    def test_canonical_contract_interface_is_descriptive_not_approval(self) -> None:
+        result = _payload(mcp_server.canonical_contract_input_interface())
+        assert result["status"] == "ok"
+        interface = result["interface"]
+        assert interface["schema"] == "mumei.canonical-contract-report/v1"
+        assert "canonical_contract_hash" in interface["atom_fields"]
+        assert "inspection input" in interface["trust_boundary"]
+        assert "approval" in interface["trust_boundary"]
+
+
+class TestHealContradictionAndUnknownEnrichment:
+    @pytest.fixture(autouse=True)
+    def _accept_repair_for_transport_tests(self, monkeypatch):
+        monkeypatch.setattr(mcp_server, "_check_heal_edit", lambda *_args: None)
+
+    def _config(self):
+        fake_config = MagicMock()
+        fake_config.mumei_bin = "mumei"
+        fake_config.model = "gpt-4o"
+        fake_config.strategy = "single"
+        fake_config.create_client.return_value = MagicMock()
+        return fake_config
+
+    def test_contradiction_is_returned_before_repair_success_or_llm_fix(self) -> None:
+        error_report = json.dumps(
+            {
+                "status": "failed",
+                "failure_type": "requires_unsat",
+                "reason": "requires contradiction",
+            }
+        )
+        with (
+            patch("agent.config.AgentConfig", return_value=self._config()),
+            patch("agent.strategies.fix_strategy.get_fix") as mock_fix,
+        ):
+            result = _payload(
+                mcp_server.heal_file(
+                    "atom broken() ensures: false; body: 0;",
+                    error_report=error_report,
+                )
+            )
+        assert result["success"] is False
+        assert result["failure_type"] == "spec_contradiction"
+        assert result["spec_failure"]["recommended_action"] == "spec_rewrite"
+        mock_fix.assert_not_called()
+
+    def test_unknown_triage_is_attached_to_report_seen_by_fix_strategy(self) -> None:
+        error_report = json.dumps(
+            {
+                "status": "inconclusive",
+                "z3_result_class": "unknown",
+                "reason": "solver timeout",
+            }
+        )
+        with (
+            patch("agent.config.AgentConfig", return_value=self._config()),
+            patch(
+                "agent.strategies.fix_strategy.get_fix",
+                return_value="atom fixed() ensures: true; body: 0;",
+            ) as mock_fix,
+        ):
+            result = _payload(
+                mcp_server.heal_file(
+                    "atom hard(x: i64) -> i64 requires: true; ensures: result == x * x; body: x * x;",
+                    error_report=error_report,
+                )
+            )
+        assert result["success"] is True
+        report_data = mock_fix.call_args.kwargs["report_data"]
+        assert report_data["unknown_triage"]["schema"] == "mumei-agent.unknown-triage/v1"
+        assert report_data["unknown_triage"]["evidence_hygiene"]["timeout_is_proof"] is False
+
+    def test_zero_exit_contradiction_is_not_reported_as_already_verified(self, tmp_path) -> None:
+        source = tmp_path / "contradiction.mm"
+        source.write_text("atom broken() ensures: false; body: 0;", encoding="utf-8")
+        fake_mumei = MagicMock()
+        fake_mumei.verify.return_value = {
+            "success": True,
+            "stdout": "zero exit",
+            "stderr": "",
+            "report": {
+                "status": "success",
+                "failure_type": "requires_unsat",
+                "reason": "requires contradiction",
+            },
+        }
+        with (
+            patch("agent.config.AgentConfig", return_value=self._config()),
+            patch("agent.mumei_client.create_mumei_client", return_value=fake_mumei),
+            patch("agent.strategies.fix_strategy.get_fix") as mock_fix,
+        ):
+            result = _payload(mcp_server.heal_file(code_file=str(source)))
+        assert result["success"] is False
+        assert result["failure_type"] == "spec_contradiction"
+        mock_fix.assert_not_called()
