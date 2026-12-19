@@ -27,6 +27,10 @@ python -m agent classify-failure --validation spec-validation.json \
 
 Inputs are bound by path + sha256 digest in the artifact's `inputs` block. Categories requiring evidence references fail structural validation without them — free-text claims alone are never sufficient. Approval-state fields and overclaim vocabulary are structural validation failures.
 
+## Solver-unknown triage
+
+When verification evidence contains solver `unknown`, timeout, or resource-limit outcomes, an inconclusive classification can embed `unknown_triage` (`mumei-agent.unknown-triage/v1`). The triage artifact is semantic routing evidence only: it recommends actions such as fragment narrowing or Lean escalation without treating solver timeout, process exit status, finite execution, or LLM output as proof evidence. See `docs/UNKNOWN_TRIAGE.md`.
+
 ## Multi-atom verification inputs (#1530)
 
 Verification input parsing supports the verifier's real multi-atom `mumei verify --json` shape, atom-scoped and fail-closed:

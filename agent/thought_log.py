@@ -90,6 +90,8 @@ def summarize_z3_result(result: dict[str, Any] | None) -> dict[str, Any] | None:
         "z3_check_result",
         "status",
         "reason",
+        "unknown_triage",
+        "spec_failure",
     ):
         if key in report:
             summary[key] = report[key]

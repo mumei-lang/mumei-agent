@@ -54,6 +54,11 @@ from agent.llm_provider import (
 )
 from agent.nlae_pipeline import NLAEPipeline
 from agent.prompts.spec_guide import SPEC_GUIDE_DECIDABLE_FRAGMENT
+from agent.unknown_triage import (
+    attach_unknown_triage,
+    contradiction_override,
+    enrich_verification_result,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +129,7 @@ def _heal_single_file(
             verify = mumei.verify(str(code_file))
         except Exception as exc:
             verify = {"success": False, "stdout": "", "stderr": str(exc), "report": {}}
+        verify = enrich_verification_result(verify, source_code)
         report_data = verify.get("report") or {}
         error_log = verify.get("stderr") or verify.get("stdout") or ""
         if verify.get("success"):
@@ -133,6 +139,19 @@ def _heal_single_file(
                 "attempts": 0,
                 "note": "source already verifies; no heal needed",
             }
+
+    report_data = attach_unknown_triage(report_data, source_code)
+    contradiction = contradiction_override(report_data)
+    if contradiction is not None:
+        return {
+            "file": str(code_file),
+            "success": False,
+            "attempts": 0,
+            "error": contradiction["reason"],
+            "failure_type": "spec_contradiction",
+            "spec_failure": contradiction["spec_failure"],
+            "manual_review_required": contradiction["manual_review_required"],
+        }
 
     try:
         healed = fix_strategy.get_fix(
@@ -328,6 +347,53 @@ def get_spec_guide_summary() -> str:
 def get_spec_guidelines() -> str:
     """Return agent-facing guidance for proof-friendly Mumei specifications."""
     return _ok({"guidelines": _SPEC_GUIDELINES})
+
+
+@mcp.tool()
+def triage_unknown(report_json: str, spec_text: str = "") -> str:
+    """Classify solver ``unknown`` evidence into semantic triage vocabulary.
+
+    Args:
+        report_json: JSON object string containing a ``mumei verify`` report.
+        spec_text: Optional Mumei source/specification text used only as
+            classifier input. The output contains stable category labels and
+            never echoes this text.
+
+    Returns:
+        JSON with ``triage`` (``mumei-agent.unknown-triage/v1``) when solver
+        unknown evidence exists. The artifact is routing evidence only and is
+        never proof, approval, or a finite-execution/exit-code promotion.
+    """
+    try:
+        from agent.unknown_triage import classify_unknown, validate_triage_artifact
+    except Exception as exc:  # pragma: no cover - defensive
+        return _err(f"failed to import unknown triage module: {exc}")
+    report, error = _json_object_arg(report_json, "report_json")
+    if error:
+        return _err(error)
+    triage = classify_unknown(report, spec_text)
+    if triage is None:
+        return _err("report_json does not contain solver unknown/timeout/resource-limit evidence")
+    problems = validate_triage_artifact(triage)
+    if problems:
+        return _err("internal triage artifact validation failed", problems=problems)
+    return _ok({"triage": triage})
+
+
+@mcp.tool()
+def get_canonical_contract_input_interface() -> str:
+    """Return the future canonical-contract consumer interface description.
+
+    The interface is documentation/schema for the mumei core inspection
+    output mumei-agent will consume in a later semantic-review slice. It is
+    not an approval channel and does not make the agent a proof approver.
+    """
+    try:
+        from agent.unknown_triage import canonical_contract_input_interface as interface
+    except Exception as exc:  # pragma: no cover - defensive
+        return _err(f"failed to import canonical contract interface: {exc}")
+    return _ok({"interface": interface()})
+
 
 @mcp.tool()
 def forge_task(
@@ -565,7 +631,9 @@ def heal_file(
                 ) as tmp:
                     tmp_path = tmp.name
                     tmp.write(source_code)
-                verify = mumei.verify(tmp_path)
+                verify = enrich_verification_result(
+                    mumei.verify(tmp_path), source_code
+                )
                 report_data = verify.get("report") or {}
                 error_log = verify.get("stderr") or verify.get("stdout") or ""
                 if verify.get("success"):
@@ -583,6 +651,21 @@ def heal_file(
                         Path(tmp_path).unlink()
                     except Exception:
                         pass
+
+        report_data = attach_unknown_triage(report_data, source_code)
+        contradiction = contradiction_override(report_data)
+        if contradiction is not None:
+            return _ok(
+                {
+                    "healed_code": source_code,
+                    "attempts": 0,
+                    "success": False,
+                    "error": contradiction["reason"],
+                    "failure_type": "spec_contradiction",
+                    "spec_failure": contradiction["spec_failure"],
+                    "manual_review_required": contradiction["manual_review_required"],
+                }
+            )
 
         try:
             mumei = create_mumei_client(config.mumei_bin)

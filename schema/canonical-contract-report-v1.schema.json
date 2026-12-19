@@ -1,0 +1,373 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mumei-lang/mumei-agent/schema/canonical-contract-report-v1.schema.json",
+  "title": "mumei.canonical-contract-report/v1 consumer interface",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema",
+    "version",
+    "file",
+    "boundary",
+    "atoms",
+    "summary"
+  ],
+  "properties": {
+    "schema": {
+      "const": "mumei.canonical-contract-report/v1"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "file": {
+      "type": "string",
+      "minLength": 1
+    },
+    "boundary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "atoms": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/atom"
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "total_atoms",
+        "warning_count",
+        "unlowerable_clauses",
+        "unlowerable_quantifiers"
+      ],
+      "properties": {
+        "total_atoms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "warning_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unlowerable_clauses": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unlowerable_quantifiers": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  },
+  "description": "Consumer input contract for mumei core canonical elaborated-contract inspection. This is inspection input only, not proof approval, semantic-equivalence evidence, or a verdict-override channel.",
+  "$defs": {
+    "atom": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "name",
+        "surface",
+        "canonical",
+        "canonical_contract_hash",
+        "canonical_contract_hash_algorithm",
+        "canonical_contract_hash_scope",
+        "atom_content_hash",
+        "warnings"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "surface": {
+          "$ref": "#/$defs/surfaceContract"
+        },
+        "canonical": {
+          "$ref": "#/$defs/canonicalContract"
+        },
+        "canonical_contract_hash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "canonical_contract_hash_algorithm": {
+          "type": "string",
+          "minLength": 1
+        },
+        "canonical_contract_hash_scope": {
+          "type": "string",
+          "minLength": 1
+        },
+        "atom_content_hash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/warning"
+          }
+        }
+      }
+    },
+    "surfaceContract": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "requires",
+        "ensures",
+        "covers",
+        "decreases",
+        "effects",
+        "effect_pre",
+        "effect_post"
+      ],
+      "properties": {
+        "requires": {
+          "type": "string"
+        },
+        "ensures": {
+          "type": "string"
+        },
+        "covers": {
+          "type": "array"
+        },
+        "decreases": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effects": {
+          "type": "array"
+        },
+        "effect_pre": {
+          "type": "object"
+        },
+        "effect_post": {
+          "type": "object"
+        }
+      }
+    },
+    "canonicalContract": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "signature",
+        "clauses",
+        "quantifiers",
+        "hir_requires_text",
+        "hir_ensures_text",
+        "caller_requires_obligation",
+        "verification_views",
+        "decreases",
+        "invariant",
+        "effects",
+        "effect_pre",
+        "effect_post",
+        "resources",
+        "type_contracts",
+        "consumed_params",
+        "max_unroll",
+        "str_bound",
+        "trust_level",
+        "trust_boundaries",
+        "semantic_mode",
+        "unsupported_semantics_value",
+        "logic_fragment_tags",
+        "decidable_fragment_status"
+      ],
+      "properties": {
+        "signature": {
+          "type": "object"
+        },
+        "clauses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/clause"
+          }
+        },
+        "quantifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/quantifier"
+          }
+        },
+        "hir_requires_text": {
+          "type": "string"
+        },
+        "hir_ensures_text": {
+          "type": "string"
+        },
+        "caller_requires_obligation": {
+          "type": "string"
+        },
+        "verification_views": {
+          "type": "object"
+        },
+        "decreases": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "invariant": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effects": {
+          "type": "array"
+        },
+        "effect_pre": {
+          "type": "object"
+        },
+        "effect_post": {
+          "type": "object"
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "consumed_params": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "trust_level": {
+          "type": "string"
+        },
+        "trust_boundaries": {
+          "type": "array"
+        },
+        "semantic_mode": {
+          "type": "string"
+        },
+        "unsupported_semantics_value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "logic_fragment_tags": {
+          "type": "array"
+        },
+        "decidable_fragment_status": {
+          "type": "string"
+        },
+        "type_contracts": {
+          "type": "array"
+        },
+        "max_unroll": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "str_bound": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "clause": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "kind",
+        "mode",
+        "text",
+        "lowering_status"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "lowering_status": {
+          "type": "string"
+        }
+      }
+    },
+    "quantifier": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "kind",
+        "var",
+        "start",
+        "end",
+        "condition",
+        "lowering_status"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "var": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        },
+        "end": {
+          "type": "string"
+        },
+        "condition": {
+          "type": "string"
+        },
+        "lowering_status": {
+          "type": "string"
+        }
+      }
+    },
+    "warning": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "code",
+        "severity",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "clause_kind": {
+          "type": "string"
+        },
+        "clause_text": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

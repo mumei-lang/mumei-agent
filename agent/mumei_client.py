@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from agent import telemetry
+from agent.unknown_triage import apply_contradiction_override
 
 _CONTRACT_CHECK_TIMEOUT_SECONDS = 120
 
@@ -285,7 +286,7 @@ class MumeiClient:
             result_report["spec_code_mapping"] = spec_code_mapping or []
             if isinstance(report, dict) and (report or spec_code_mapping):
                 report.setdefault("spec_code_mapping", spec_code_mapping or [])
-            return result_report
+            return apply_contradiction_override(result_report)
 
     def verify_loss_vector(self, source_path: str) -> dict:
         """Run mumei verify --emit loss-vector and return parsed structured feedback."""

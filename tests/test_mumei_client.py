@@ -486,3 +486,22 @@ def test_missing_binary_error_names_configured_command():
             raise AssertionError("expected FileNotFoundError")
         except FileNotFoundError as exc:
             assert "/custom/path/mumei" in str(exc)
+
+
+def test_zero_exit_contradiction_is_fail_closed_in_mumei_client_verify():
+    client = MumeiClient()
+    report = {
+        "status": "success",
+        "failure_type": "requires_unsat",
+        "reason": "requires contradiction",
+    }
+    with patch("agent.mumei_client.subprocess.run") as mock_run:
+        mock_run.return_value = MagicMock(
+            returncode=0,
+            stdout=json.dumps(report),
+            stderr="",
+        )
+        result = client.verify("test.mm")
+    assert result["success"] is False
+    assert result["report"]["status"] == "spec_failure"
+    assert result["report"]["failure_type"] == "spec_contradiction"

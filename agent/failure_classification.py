@@ -21,6 +21,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from agent.unknown_triage import classify_unknown
+
 SCHEMA = "mumei-agent.failure-classification/v1"
 
 CLASSIFICATION_CATEGORIES = frozenset({
@@ -242,6 +244,46 @@ def _escape_signals(escape_artifact: dict | None, atom_name: str) -> dict:
     return signals
 
 
+def _unknown_triage_input(verification: dict, atom_name: str) -> dict:
+    """Conservatively scope verification evidence before unknown triage.
+
+    Top-level verifier fields can echo the first failure in a multi-atom file,
+    so they are retained only when no diagnostic names a different atom.
+    Per-atom diagnostics are the primary evidence source.
+    """
+    scoped: dict = {"status": verification.get("status")}
+    diagnostics = verification.get("diagnostics")
+    diag_list = diagnostics if isinstance(diagnostics, list) else []
+    named: dict[str, list[dict]] = {}
+    for diagnostic in diag_list:
+        if isinstance(diagnostic, dict) and isinstance(diagnostic.get("atom"), str) and diagnostic.get("atom"):
+            named.setdefault(diagnostic["atom"], []).append(diagnostic)
+    atom_diags = named.get(atom_name, [])
+    other_atoms = set(named) - {atom_name}
+    if atom_diags:
+        scoped["diagnostics"] = atom_diags
+    elif named:
+        return scoped
+    report_atom = verification.get("atom")
+    if isinstance(report_atom, str) and report_atom and report_atom != atom_name:
+        return scoped
+    if not other_atoms:
+        for key in (
+            "z3_result_class",
+            "z3_check_result",
+            "z3_result",
+            "failure_type",
+            "reason",
+            "raw_reason",
+            "structured_feedback",
+        ):
+            if key in verification:
+                scoped[key] = verification[key]
+        if not named and "diagnostics" in verification:
+            scoped["diagnostics"] = verification["diagnostics"]
+    return scoped
+
+
 def classify_outcome(
     atom_name: str,
     *,
@@ -394,6 +436,10 @@ def classify_outcome(
     if signals.get("solver_unknown") or vsignals.get("verify_status") in (None, "unknown"):
         entry["category"] = "inconclusive"
         entry["rationale"] = "evidence is inconclusive — unknown present without contradiction, vacuity, or counterexample signals"
+        if isinstance(verification, dict):
+            triage = classify_unknown(_unknown_triage_input(verification, atom_name))
+            if triage is not None:
+                entry["unknown_triage"] = triage
         return entry
 
     entry["category"] = "inconclusive"
