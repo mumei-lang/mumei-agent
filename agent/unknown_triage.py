@@ -344,7 +344,7 @@ def attach_unknown_triage(report: dict[str, Any], spec_text: str = "") -> dict[s
 
 def _contradiction_text(report: dict[str, Any]) -> str:
     outcome_keys = ("failure_type", "error_type", "kind", "status")
-    detail_keys = ("reason", "message", "diagnostic", "feedback_instruction", "raw_reason")
+    detail_keys = ("reason", "message", "diagnostic", "feedback_instruction", "raw_reason", "raw")
     texts: list[str] = []
     for key, value in _walk_keyed_strings(report):
         if any(token in key for token in outcome_keys) or any(token in key for token in detail_keys):

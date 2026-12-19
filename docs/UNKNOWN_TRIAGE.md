@@ -62,7 +62,7 @@ Contradiction evidence (`requires_unsat`, `ensures_unsat`, explicit mutually-con
 
 ## Canonical contract inspection consumer interface
 
-The mumei core canonical-contract inspection output is a future input to semantic review. The consumer interface is documented as `mumei.canonical-contract-report/v1` in `schema/canonical-contract-report-v1.schema.json` and exposed descriptively through the MCP tool `canonical_contract_input_interface`.
+The mumei core canonical-contract inspection output is a future input to semantic review. The consumer interface is documented as `mumei.canonical-contract-report/v1` in `schema/canonical-contract-report-v1.schema.json` and exposed descriptively through the MCP tool `get_canonical_contract_input_interface`.
 
 Expected top-level input fields:
 

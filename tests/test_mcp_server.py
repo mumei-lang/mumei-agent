@@ -2573,7 +2573,7 @@ class TestUnknownTriageTools:
         assert sentinel not in json.dumps(result)
 
     def test_canonical_contract_interface_is_descriptive_not_approval(self) -> None:
-        result = _payload(mcp_server.canonical_contract_input_interface())
+        result = _payload(mcp_server.get_canonical_contract_input_interface())
         assert result["status"] == "ok"
         interface = result["interface"]
         assert interface["schema"] == "mumei.canonical-contract-report/v1"

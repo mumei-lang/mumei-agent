@@ -381,7 +381,7 @@ def triage_unknown(report_json: str, spec_text: str = "") -> str:
 
 
 @mcp.tool()
-def canonical_contract_input_interface() -> str:
+def get_canonical_contract_input_interface() -> str:
     """Return the future canonical-contract consumer interface description.
 
     The interface is documentation/schema for the mumei core inspection

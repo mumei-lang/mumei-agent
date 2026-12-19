@@ -757,3 +757,11 @@ def test_inline_implementation_body_is_not_semantic_triage_evidence() -> None:
     assert artifact is not None
     categories = {entry["category"] for entry in artifact["categories"]}
     assert "nonlinear_arithmetic" not in categories
+
+
+def test_raw_error_report_text_is_contradiction_evidence() -> None:
+    from agent.unknown_triage import contradiction_override
+
+    override = contradiction_override({"raw": "Verification failed: requires_unsat"})
+    assert override is not None
+    assert override["failure_type"] == "spec_contradiction"
