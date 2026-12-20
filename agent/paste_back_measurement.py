@@ -6,6 +6,7 @@ import math
 import re
 import subprocess
 from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -112,11 +113,13 @@ def _expressions(surface: str, payload: object, atom: str | None) -> list[str | 
     return values or [None]
 
 
-def _run(binary: Path, args: list[str], cwd: Path) -> subprocess.CompletedProcess | None:
+def _run(
+    binary: Path, args: list[str], cwd: Path, *, env: Mapping[str, str] | None = None,
+) -> subprocess.CompletedProcess | None:
     try:
         return subprocess.run(
             [str(binary), *args], cwd=cwd, capture_output=True, encoding="utf-8",
-            stdin=subprocess.DEVNULL, timeout=60, check=False,
+            stdin=subprocess.DEVNULL, timeout=60, check=False, env=env,
         )
     except (OSError, subprocess.TimeoutExpired, UnicodeError):
         return None
@@ -171,10 +174,11 @@ def _mumei_source(expression: str, context: dict) -> str | None:
 
 def _check_mumei(
     binary: Path, source: str, cwd: Path,
+    **run_options: Mapping[str, str],
 ) -> tuple[str, str, str | None]:
     path = cwd / "probe.mm"
     path.write_text(source, encoding="utf-8")
-    process = _run(binary, ["verify", path.name, "--json", "--disable-execution-log"], cwd)
+    process = _run(binary, ["verify", path.name, "--json", "--disable-execution-log"], cwd, **run_options)
     if process is None:
         return "not_run", "not_run", None
     try:
@@ -193,13 +197,19 @@ def _check_mumei(
         ):
             return "failed", "not_run", version
         return "not_run", "not_run", version
-    if process.returncode not in {0, 1, 3} or report.get("atom") != _PASTE_ATOM:
+    # An inconclusive solver run cannot pass the replay. Unsupported fragments
+    # can still carry an explicit checked-parser failure, e.g. malformed syntax.
+    outcome = report.get("outcome_class")
+    if (
+        process.returncode not in {0, 1, 3} or report.get("atom") != _PASTE_ATOM
+        or outcome in ("timeout", "resource_limit")
+    ):
         return "not_run", "not_run", version
 
     # `mumei check` accepts some malformed contract expressions. The verify
     # report distinguishes checked clauses from skipped ones.
     outcomes = report.get("ensures_outcomes")
-    if isinstance(outcomes, list) and len(outcomes) == 1 and all(
+    if process.returncode != 3 and isinstance(outcomes, list) and len(outcomes) == 1 and all(
         isinstance(entry, dict) and isinstance(entry.get("outcome"), str)
         and entry["outcome"] in _CHECKED_CLAUSE_OUTCOMES
         for entry in outcomes
@@ -326,12 +336,16 @@ def _summary(rows: list[dict]) -> dict:
     }
 
 
-def measure(corpus: object, *, mumei_bin: Path | None = None, lean_bin: Path | None = None) -> dict:
+def measure(
+    corpus: object, *, mumei_bin: Path | None = None, lean_bin: Path | None = None,
+    mumei_env: Mapping[str, str] | None = None,
+) -> dict:
     cases = _array(corpus)
     if not cases:
         raise ValueError("corpus is empty")
     if any(binary is not None and not binary.is_absolute() for binary in (mumei_bin, lean_bin)):
         raise ValueError("tool paths must be absolute")
+    run_options = {"env": mumei_env} if mumei_env is not None else {}
     results: list[dict] = []
     case_ids: set[str] = set()
     versions: set[str] = set()
@@ -370,7 +384,7 @@ def measure(corpus: object, *, mumei_bin: Path | None = None, lean_bin: Path | N
                     source = _mumei_source(expression, _object(context))
                     if mumei_bin is not None and source is not None:
                         with TemporaryDirectory(prefix="paste-back-") as work:
-                            parse, typing, version = _check_mumei(mumei_bin, source, Path(work))
+                            parse, typing, version = _check_mumei(mumei_bin, source, Path(work), **run_options)
                         if version:
                             versions.add(version)
                 actual = {
