@@ -141,26 +141,30 @@ _TYPING_ERROR = re.compile(
 
 
 def _mumei_source(expression: str, context: dict) -> str | None:
-    if set(context) != {"bindings", "return_type"}:
-        raise ValueError("expected bindings and return_type for a Mumei expression")
-    bindings = _object(context["bindings"])
-    return_type = context["return_type"]
+    if context.keys() - {"bindings", "return_type", "requires"}:
+        raise ValueError("unknown Mumei context field")
+    bindings = _object(context.get("bindings"))
+    return_type = context.get("return_type")
+    requires = context.get("requires", "true")
     if not isinstance(return_type, str) or not all(isinstance(ty, str) for ty in bindings.values()):
         raise ValueError("expected string types for Mumei bindings and return_type")
+    if not isinstance(requires, str) or not requires.strip():
+        raise ValueError("expected a nonblank Mumei precondition")
     if return_type not in _SCALAR_LITERALS or any(
         not _IDENTIFIER.fullmatch(name) or name == "result" or not _BINDING_TYPE.fullmatch(ty)
         for name, ty in bindings.items()
     ):
         return None
     # Keep a displayed expression in one clause without accepting a new atom or clause.
-    if re.search(r"[;{}\r\n\x00]|//", expression):
+    if any(re.search(r"[;{}\r\n\x00]|//", clause) for clause in (expression, requires)):
         return None
     params = ", ".join(f"{name}: {ty}" for name, ty in bindings.items())
     # Boolean lowering still checks both operands, but proof validity does not
-    # depend on the expression or the dummy result; even literal false is eligible.
+    # depend on the expression or the dummy result. Still replay the original
+    # precondition: lowering can generate side obligations such as d != 0.
     return (
         f"atom {_PASTE_ATOM}({params}) -> {return_type}\n"
-        f"requires: true;\nensures: (({expression}) || true);\n"
+        f"requires: {requires};\nensures: (({expression}) || true);\n"
         f"body: {{ {_SCALAR_LITERALS[return_type]} }}\n"
     )
 

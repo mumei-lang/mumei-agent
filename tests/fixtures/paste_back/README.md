@@ -62,7 +62,9 @@ unknown. Rows distinguish the intended positive and negative cases from
 missing/prose controls.
 
 Verifier probes check boolean clause lowering with source-visible names and
-types; whether the clause is provable is immaterial. Loop locals are lifted
+types; whether the clause is provable is immaterial. Supply the original
+precondition as `context.requires` when it is not `true`: the verifier still
+checks side conditions such as nonzero divisors. Loop locals are lifted
 as parameters, so this does not prove an invariant at its original program
 point. Lean probes parse a term with core notation and check that it denotes
 a goal type with the supplied parenthesized binders, not that a tactic closes

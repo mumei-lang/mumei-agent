@@ -36,7 +36,7 @@
         {"adopted": ["(i <= n)", "(i >= __loop0_init_i)"], "candidates_tried": 2, "column": 14, "line": 1}
       ]
     },
-    "context": {"bindings": {"n": "i64", "i": "i64"}, "return_type": "i64"},
+    "context": {"bindings": {"n": "i64", "i": "i64"}, "return_type": "i64", "requires": "n >= 0"},
     "expected": ["type_passed", "type_failed"]
   },
   {

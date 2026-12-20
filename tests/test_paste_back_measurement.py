@@ -231,6 +231,22 @@ def test_rejects_relative_tools_and_does_not_run_unsupported_source(monkeypatch)
     assert report["results"][0]["outcome"] == "not_run"
 
 
+def test_mumei_probe_preserves_original_division_guard(monkeypatch):
+    def run(_binary, _args, cwd):
+        source = (cwd / "probe.mm").read_text(encoding="utf-8")
+        assert "ensures: ((x / d >= 0) || true);" in source
+        if "requires: d != 0;" in source:
+            return _process(_report(exit_code=0, ensures_outcomes=[{"outcome": "proved"}]))
+        return _process(_report(reason="Verification Error: Division by zero possible"), 1)
+
+    monkeypatch.setattr(paste, "_run", run)
+    case = _case("x / d >= 0")
+    case["context"]["bindings"]["d"] = "i64"
+    assert paste.measure([case], mumei_bin=TOOL)["results"][0]["outcome"] == "not_run"
+    case["context"]["requires"] = "d != 0"
+    assert paste.measure([case], mumei_bin=TOOL)["results"][0]["outcome"] == "type_passed"
+
+
 def test_unavailable_binary_does_not_count_as_a_failure(tmp_path):
     report = paste.measure([_case()], mumei_bin=tmp_path / "missing")
     assert report["overall"]["not_run"] == 1
