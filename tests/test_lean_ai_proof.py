@@ -652,6 +652,51 @@ def test_ai_proof_bridge_exit_zero_without_promotion_is_not_trusted(tmp_path: Pa
     assert result["lean_cert"]["atoms"][1]["z3_check_result"] == "unknown"
 
 
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_error"),
+    (
+        ("missing", "unknown_generation_evidence"),
+        ("unsupported", "unsupported_evidence_generation_schema"),
+        ("malformed", "malformed_evidence_generation"),
+    ),
+)
+def test_ai_proof_positive_bridge_row_requires_exact_evidence_generation(
+    tmp_path: Path, mutation: str, expected_error: str
+) -> None:
+    repo = _fake_repo(tmp_path)
+    gen = ScriptedGenerator([_good_module()])
+    inner = FakeBridge(["ok"])
+
+    def corrupt_positive_row(repo_path, **kwargs):
+        rc, log = inner(repo_path, **kwargs)
+        cert = json.loads(Path(kwargs["lean_cert_out"]).read_text(encoding="utf-8"))
+        atom = next(a for a in cert["atoms"] if a["name"] == "square_nonneg")
+        if mutation == "missing":
+            atom.pop("evidence_generation", None)
+        elif mutation == "unsupported":
+            atom["evidence_generation"]["schema"] = "mumei.evidence-generation/v2"
+        else:
+            atom["evidence_generation"]["attacker_extension"] = True
+        Path(kwargs["lean_cert_out"]).write_text(json.dumps(cert), encoding="utf-8")
+        return rc, log
+
+    with _patch_bridge(side_effect=corrupt_positive_row), patch(
+        "agent.lean_ai_proof._print_axioms", side_effect=_axioms_ok
+    ) as audit:
+        result = run_ai_proof_repair(
+            cert=_cert(), mumei_lean_repo=repo, generator=gen, max_attempts=1
+        )
+
+    assert result is not None
+    assert result["success"] is False
+    assert result["error_code"] == expected_error
+    assert result["ai_proof_used"] is False
+    assert result["lean_cert"]["atoms"][1]["z3_check_result"] == "unknown"
+    audit.assert_not_called()
+
+
 def test_ai_proof_lean_verified_without_ai_provenance_is_not_promoted(tmp_path: Path) -> None:
     """An exported atom that lacks ``ai_proof_used`` is not attributed to the AI stage."""
     repo = _fake_repo(tmp_path)

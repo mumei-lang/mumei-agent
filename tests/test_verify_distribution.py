@@ -760,6 +760,9 @@ def test_proof_certificate_evidence_generation_fail_closed(
     assert role["reason"] == reason
     assert role["evidence_generation_state"] == state
     assert role["checks_not_performed"] == ["proof_certificate_independent_recheck"]
+    rendered_role = json.dumps(role)
+    assert "mumei.evidence-generation/v2" not in rendered_role
+    assert "semantic_mode_extension" not in rendered_role
     assert not Path(str(core) + ".cert-args").exists()
 
 

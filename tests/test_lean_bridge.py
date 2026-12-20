@@ -914,6 +914,9 @@ class TestEvidenceGenerationGate:
         assert result["success"] is False
         assert result["error_code"] == error_code
         assert result["retryable"] is False
+        rendered_result = json.dumps(result)
+        assert "mumei.evidence-generation/v2" not in rendered_result
+        assert "semantic_mode_extension" not in rendered_result
         run_mock.assert_not_called()
 
     def test_merge_refuses_legacy_original_certificate(self) -> None:

@@ -1166,13 +1166,23 @@ def run_ai_proof_repair(
             failures = structured_failures_for(failure_report, item.name)
             bridge_atom = _bridge_atom(lean_cert, item.name)
             metadata = _bridge_promoted_by_ai(bridge_atom)
+            row_generation_blocker = None
+            if metadata is not None and bridge_atom is not None:
+                row_generation_blocker = semantic_evidence_generation_blocker(
+                    {"atoms": [bridge_atom]},
+                    consumer="AI Lean proof repair positive row acceptance",
+                )
+                if row_generation_blocker is not None:
+                    metadata = None
             error_code: str | None
             accepted = False
             audit_log_path = item.evidence_dir / f"attempt_{attempt}.axioms.log"
             if timed_out:
                 error_code = "timeout"
             elif metadata is None or failures:
-                if failures:
+                if row_generation_blocker is not None:
+                    error_code = row_generation_blocker["error_code"]
+                elif failures:
                     error_code = _failure_error_code(failures, "tactic_failed")
                 elif returncode != 0:
                     error_code = bridge_error or "bridge_failed"

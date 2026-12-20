@@ -204,6 +204,46 @@ def test_uninterpretable_evidence_generation_extension_fails_closed() -> None:
     assert "uninterpretable semantic-bearing extension" in assessment["detail"]
 
 
+
+
+def test_evidence_generation_blocker_never_echoes_untrusted_schema_extension_or_atom_name() -> None:
+    from agent.proofcert import semantic_evidence_generation_blocker
+    from tests.evidence_generation_fixtures import evidence_generation_v1
+
+    attacker_schema = "mumei.evidence-generation/v2-attacker-controlled-output"
+    attacker_extension = "attacker_controlled_extension_output"
+    attacker_atom = "attacker-controlled-atom-name-output"
+    metadata = evidence_generation_v1()
+    metadata["schema"] = attacker_schema
+    payload = {
+        "atoms": [
+            {
+                "name": attacker_atom,
+                "z3_check_result": "unsat",
+                "evidence_generation": metadata,
+            }
+        ]
+    }
+
+    blocker = semantic_evidence_generation_blocker(payload, consumer="test consumer")
+
+    assert blocker is not None
+    rendered = json.dumps(blocker, ensure_ascii=False)
+    assert attacker_schema not in rendered
+    assert attacker_atom not in rendered
+    assert blocker["atoms"][0]["atom_index"] == 0
+
+    metadata = evidence_generation_v1()
+    metadata[attacker_extension] = {"unexpected": True}
+    payload["atoms"][0]["evidence_generation"] = metadata
+    blocker = semantic_evidence_generation_blocker(payload, consumer="test consumer")
+
+    assert blocker is not None
+    rendered = json.dumps(blocker, ensure_ascii=False)
+    assert attacker_extension not in rendered
+    assert attacker_atom not in rendered
+
+
 def test_mixed_exact_and_legacy_atoms_do_not_become_exact_evidence() -> None:
     from agent.proofcert import assess_evidence_generation
     from tests.evidence_generation_fixtures import evidence_generation_v1
@@ -294,7 +334,7 @@ def test_unknown_schema_is_classified_before_v1_shape_interpretation() -> None:
     row = classify_atom_evidence_generation(atom)
 
     assert row["state"] == "unsupported_version"
-    assert row["schema"] == "mumei.evidence-generation/v2"
+    assert row["schema"] is None
 
 
 @pytest.mark.parametrize(

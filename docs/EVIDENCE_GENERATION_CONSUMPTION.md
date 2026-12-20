@@ -27,13 +27,25 @@ provenance metadata, remain ordinary certificate data unless a future schema
 defines them as semantic-bearing; those fields do not bypass the per-atom
 evidence-generation gate.
 
+
+## Fail-closed diagnostic hygiene
+
+Certificate metadata is untrusted input. Evidence-generation blockers therefore
+use stable, value-free reasons: they must not echo an unknown schema value, an
+unknown extension key, or a raw atom name into stderr, MCP responses,
+verify-distribution reports, Lean fallback diagnostics, or blocker JSON rows.
+Rows identify offending atoms by flattened certificate position (`atom_index`)
+and expose the schema field only for the exact understood v1 constant. This
+keeps fail-closed output useful for routing without turning untrusted
+certificate content into an output-injection or secret-echo channel.
+
 ## Consumer classification
 
 | Path | Classification | Behavior for legacy / unsupported / malformed metadata |
 | --- | --- | --- |
 | `verify-distribution` proof-certificate independent recheck | Semantic-sensitive | The proof-certificate role is `unsupported` with `unknown_generation_evidence`, `unsupported_evidence_generation_schema`, or `malformed_evidence_generation`; Core `verify-cert` is not used as silent acceptance evidence. |
 | Lean bridge certificate, escalation-bundle, and positive Lean-certificate output ingestion (`agent.lean_bridge`) | Semantic-sensitive | The bridge returns a structured failure before invoking mumei-lean, and suppresses legacy/unsupported/malformed positive `lean_verified` output rows instead of exposing them as accepted evidence. |
-| Known-witness verification, AI proof repair, and certificate merge | Semantic-sensitive | The entrypoint returns a structured failure or raises `EvidenceGenerationError`; no atom is promoted. Merge requires exact metadata on the original certificate and on each consumed positive Lean-certificate row. |
+| Known-witness verification, AI proof repair, and certificate merge | Semantic-sensitive | The entrypoint returns a structured failure or raises `EvidenceGenerationError`; no atom is promoted. AI proof repair also gates each positive bridge row locally before accepting it, so direct entrypoint calls cannot promote legacy/unsupported/malformed positive rows. Merge requires exact metadata on the original certificate and on each consumed positive Lean-certificate row. |
 | Forge/proliferate Lean fallback | Semantic-sensitive when a persisted proof-certificate artifact is consumed | `lean_fallback` records the explicit error code and does not promote unknown atoms. The legacy `proof_certificate` key in publish output is a same-run verify report and is never substituted for a certificate. Fallback reloads only the persisted artifact named by `proof_certificate_file`; when that artifact is absent or unreadable, fallback records `no_certificate`/`certificate_input_error` instead of using the report. |
 | Forge sibling-lemma extraction through `mumei claims --cert` | Semantic-sensitive persisted-certificate consumption | `_collect_g4_lemmas` validates the generated certificate before passing its path to the separate claims command. Legacy/unsupported/malformed certificates yield no shared lemmas rather than silently grading claims. |
 | Spec-health certificate analysis (`check-spec-health`, MCP `check_spec_health`, audit spec health) | Semantic-sensitive when a proof certificate is consumed | CLI/MCP report an explicit error. Audit records `evidence-generation-error`, makes the file unverifiable, and does not report audit success. |

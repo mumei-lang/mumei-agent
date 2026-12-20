@@ -305,7 +305,7 @@ def _semantic_extension_problem(value: object, path: str) -> str | None:
     extra = sorted(set(value) - _EVIDENCE_GENERATION_KEYS)
     missing = sorted(_EVIDENCE_GENERATION_KEYS - set(value))
     if extra:
-        return f"{path} carries uninterpretable semantic-bearing extension(s): {', '.join(extra)}"
+        return f"{path} carries {len(extra)} uninterpretable semantic-bearing extension(s)"
     if missing:
         return f"{path} is missing required evidence-generation field(s): {', '.join(missing)}"
     return None
@@ -321,13 +321,16 @@ def _closed_object_problem(
     extra = sorted(set(value) - expected)
     missing = sorted(expected - set(value))
     if extra:
-        return f"{path} carries uninterpretable semantic-bearing extension(s): {', '.join(extra)}"
+        return f"{path} carries {len(extra)} uninterpretable semantic-bearing extension(s)"
     if missing:
         return f"{path} is missing required evidence-generation field(s): {', '.join(missing)}"
     return None
 
 
-def classify_atom_evidence_generation(atom: AtomCertificate | Mapping[str, Any]) -> dict[str, Any]:
+def classify_atom_evidence_generation(
+    atom: AtomCertificate | Mapping[str, Any],
+    atom_index: int | None = None,
+) -> dict[str, Any]:
     """Classify one atom's evidence-generation metadata without guessing a mode.
 
     Missing metadata is ``unknown_generation``. Exact v1 is the only consumable
@@ -337,8 +340,7 @@ def classify_atom_evidence_generation(atom: AtomCertificate | Mapping[str, Any])
     """
 
     raw = atom.raw if isinstance(atom, AtomCertificate) else atom
-    name = raw.get("name") if isinstance(raw.get("name"), str) else None
-    base = {"atom": name, "schema": None}
+    base = {"atom_index": atom_index, "schema": None}
     if "evidence_generation" not in raw:
         return {
             **base,
@@ -359,13 +361,13 @@ def classify_atom_evidence_generation(atom: AtomCertificate | Mapping[str, Any])
             "state": EVIDENCE_GENERATION_MALFORMED,
             "detail": "evidence_generation.schema is missing or not a string",
         }
-    base["schema"] = schema
     if schema != EVIDENCE_GENERATION_SCHEMA_V1:
         return {
             **base,
             "state": EVIDENCE_GENERATION_UNSUPPORTED,
-            "detail": f"unsupported evidence-generation schema: {schema}",
+            "detail": "evidence-generation schema is unsupported",
         }
+    base["schema"] = schema
     problem = _semantic_extension_problem(value, "evidence_generation")
     if problem is not None:
         return {**base, "state": EVIDENCE_GENERATION_MALFORMED, "detail": problem}
@@ -436,7 +438,10 @@ def assess_evidence_generation(payload: object) -> dict[str, Any]:
     """Aggregate evidence-generation metadata state across certificate atoms."""
 
     atoms = list(iter_atoms(payload)) if isinstance(payload, (Mapping, ProofCertificate, AtomCertificate)) else []
-    rows = [classify_atom_evidence_generation(atom) for atom in atoms]
+    rows = [
+        classify_atom_evidence_generation(atom, atom_index=index)
+        for index, atom in enumerate(atoms)
+    ]
     if not rows:
         return {
             "state": EVIDENCE_GENERATION_UNKNOWN,
