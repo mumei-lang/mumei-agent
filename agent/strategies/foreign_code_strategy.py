@@ -27,6 +27,7 @@ from agent.language_patterns import language_pattern_issues
 from agent.strategies.foreign_code_strategy_helpers import (
     ForeignCodeSpec,
     ForeignSafetyIssue,
+    _MemoryFunction,
     _balanced_brace_body,
     _clean_go_doc,
     _clean_jsdoc,
@@ -39,6 +40,7 @@ from agent.strategies.foreign_code_strategy_helpers import (
     _detect_go_safety_issues,
     _detect_python_safety_issues,
     _detect_safety_issues,
+    _extract_memory_footprint,
     _filter_covered_safety_issues,
     _is_go_compiler_test,
     _is_go_experimental,
@@ -63,6 +65,7 @@ from agent.strategies.foreign_code_strategy_helpers import (
     _python_mapping_state_observations,
     _python_type,
     _python_type_name,
+    _raw_memory_parameters,
     _return_expressions,
     _rust_function_blocks,
     _rust_params,
@@ -77,6 +80,8 @@ from agent.strategies.foreign_code_strategy_helpers import (
     _typescript_type,
     _z3_i64_overflow_counterexample,
     _z3_index_counterexample,
+    export_memory_footprints as export_memory_footprints,
+    summarize_memory_footprint as summarize_memory_footprint,
     to_mumei_atom,
 )
 
@@ -118,7 +123,9 @@ def _match_function_pattern(
     return None
 
 
-def _preceding_doc_comment(source: str, start_char: int, language: str) -> str:
+def _preceding_doc_comment(
+    source: str, start_char: int, language: str, *, skip_rust_attributes: bool = False,
+) -> str:
     """Return the raw ``///`` / ``//`` / ``/** ... */`` text before a declaration."""
     if language == "typescript":
         return _preceding_jsdoc(source, start_char)
@@ -128,6 +135,8 @@ def _preceding_doc_comment(source: str, start_char: int, language: str) -> str:
         stripped = line.strip()
         if stripped.startswith(marker):
             lines.insert(0, stripped)
+        elif skip_rust_attributes and not lines and stripped.startswith("#[") and stripped.endswith("]"):
+            continue
         elif not stripped:
             continue
         else:
@@ -135,12 +144,21 @@ def _preceding_doc_comment(source: str, start_char: int, language: str) -> str:
     return "\n".join(lines)
 
 
+def _signature_memory_footprint(
+    name: str, params_text: str, language: str, comment: str, *, rust_return_type: str = "()",
+) -> _MemoryFunction | None:
+    return _extract_memory_footprint(
+        name, _raw_memory_parameters(params_text, language), language, comment, rust_return_type=rust_return_type,
+    )
+
+
 def _extract_go_caller_contracts(comment: str) -> list[str]:
     """Derive ``requires`` clauses from Go doc comments such as ``r must not be empty``."""
     contracts: list[str] = []
+    prose = "\n".join(line for line in comment.splitlines() if not line.startswith(("@footprint", "@return-borrow")))
     for match in re.finditer(
         r"\b([A-Za-z_][A-Za-z0-9_]*)\s+must\s+not\s+be\s+(?:nil|empty)\b",
-        comment,
+        prose,
         flags=re.IGNORECASE,
     ):
         contracts.append(f"{match.group(1)} != nil")
@@ -180,6 +198,10 @@ def _extract_go_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
                     preconditions=[],
                     postconditions=[],
                     source_line=fn.line,
+                    memory_footprint=_signature_memory_footprint(
+                        function_name, fn.params_text, "go",
+                        _clean_go_doc(_preceding_doc_comment(source, fn.start_char, "go")),
+                    ),
                 )
             )
             continue
@@ -216,6 +238,7 @@ def _extract_go_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
                 preconditions=preconditions,
                 postconditions=postconditions,
                 source_line=fn.line,
+                memory_footprint=_signature_memory_footprint(function_name, fn.params_text, "go", comment),
             )
         )
     return specs
@@ -244,6 +267,7 @@ def _extract_typescript_with_tree_sitter(source: str) -> list[ForeignCodeSpec] |
                 preconditions=preconditions,
                 postconditions=postconditions,
                 source_line=fn.line,
+                memory_footprint=_signature_memory_footprint(fn.name, fn.params_text, "typescript", comment),
             )
         )
     return specs
@@ -259,6 +283,9 @@ def _extract_rust_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
         if not fn.has_body:
             continue
         comment = _clean_rust_doc(_preceding_doc_comment(source, fn.start_char, "rust"))
+        memory_comment = comment or _clean_rust_doc(
+            _preceding_doc_comment(source, fn.start_char, "rust", skip_rust_attributes=True)
+        )
         preconditions, postconditions = _contract_lines(comment)
         specs.append(
             ForeignCodeSpec(
@@ -268,6 +295,9 @@ def _extract_rust_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
                 preconditions=preconditions,
                 postconditions=postconditions,
                 source_line=fn.line,
+                memory_footprint=_signature_memory_footprint(
+                    fn.name, fn.params_text, "rust", memory_comment, rust_return_type=(fn.return_type or "()").strip(),
+                ),
             )
         )
     return specs
@@ -360,6 +390,15 @@ class ForeignCodeExtractor:
             preconditions, postconditions = _contract_lines(doc)
             inferred_preconditions: list[str] = []
             annotations = {arg.arg: arg.annotation for arg in _python_args(node.args)}
+            raw_types = {
+                name: annotation.value
+                if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str)
+                else ast.unparse(annotation) if annotation is not None else ""
+                for name, annotation in annotations.items()
+            }
+            for variadic in (node.args.vararg, node.args.kwarg):
+                if variadic is not None:
+                    raw_types[variadic.arg] = ""
             for divisor in sorted(_python_inferred_divisor_params(node)):
                 if divisor not in params:
                     continue
@@ -405,6 +444,7 @@ class ForeignCodeExtractor:
                     postconditions=postconditions,
                     source_line=node.lineno,
                     inferred_preconditions=inferred_preconditions,
+                    memory_footprint=_extract_memory_footprint(node.name, raw_types, "python", doc),
                 )
             )
         return specs
@@ -424,7 +464,7 @@ class ForeignCodeExtractor:
             return []
         pattern = re.compile(
             r"(?P<comment>(?:\s*//[^\n]*\n)*)\s*"
-            r"func\s+(?:\([^)]*\)\s*)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
+            r"func\s+(?:\((?P<receiver>[^)]*)\)\s*)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
             r"(?:\[[^\]]*\])?\s*"
             r"\((?P<params>[^)]*)\)\s*"
             r"(?P<ret>(?:\([^)]*\)|[^{]+))?\s*\{",
@@ -466,6 +506,11 @@ class ForeignCodeExtractor:
                     source_line=source_lines.get(
                         function_name,
                         _line_for_offset(source, match.start("name")),
+                    ),
+                    memory_footprint=_signature_memory_footprint(
+                        function_name,
+                        ", ".join(filter(None, (match.group("receiver"), match.group("params")))),
+                        "go", comment,
                     ),
                 )
             )
@@ -514,6 +559,9 @@ class ForeignCodeExtractor:
                         preconditions=preconditions,
                         postconditions=postconditions,
                         source_line=source_line,
+                        memory_footprint=_signature_memory_footprint(
+                            _safe_identifier(match.group("name")), match.group("params"), "typescript", comment,
+                        ),
                     )
                 )
         return specs
@@ -537,6 +585,9 @@ class ForeignCodeExtractor:
         specs: list[ForeignCodeSpec] = []
         for match in pattern.finditer(source):
             comment = _clean_rust_doc(match.group("comment") or "")
+            memory_comment = comment or _clean_rust_doc(
+                _preceding_doc_comment(source, match.start(), "rust", skip_rust_attributes=True)
+            )
             preconditions, postconditions = _contract_lines(comment)
             source_line = _line_for_offset(source, match.start("name"))
             specs.append(
@@ -547,6 +598,10 @@ class ForeignCodeExtractor:
                     preconditions=preconditions,
                     postconditions=postconditions,
                     source_line=source_line,
+                    memory_footprint=_signature_memory_footprint(
+                        _safe_identifier(match.group("name")), match.group("params"), "rust", memory_comment,
+                        rust_return_type=(match.group("ret") or "()").strip(),
+                    ),
                 )
             )
         return specs
@@ -902,10 +957,14 @@ class ForeignCodeVerifier:
         # actual code-safety failure, so it must not add "mumei verify failed".
         if not verification.get("success") and not _is_inconclusive_verify(verification):
             errors.append("mumei verify failed")
+        spec_rows = [asdict(spec) for spec in specs]
+        for row in spec_rows:
+            if row["memory_footprint"] is None:
+                del row["memory_footprint"]
         return {
             "success": bool(verification.get("success")) and not active_safety_issues,
             "language": normalized_language,
-            "specs": [asdict(spec) for spec in specs],
+            "specs": spec_rows,
             "atoms": atoms,
             "source_line_map": {spec.function_name: spec.source_line for spec in specs},
             "mumei_source": mumei_source,

@@ -13,8 +13,9 @@ from dataclasses import dataclass, field, replace
 import hashlib
 import json
 import re
+import shlex
 from pathlib import Path
-from typing import Iterable, Literal, Mapping
+from typing import Iterable, Literal, Mapping, TypedDict
 
 import z3
 
@@ -115,6 +116,22 @@ _SOLIDITY_OP_TRACE_PATTERN = re.compile(
 _SOLIDITY_GUARD_UNLOCKED = z3.IntVal(0)
 _SOLIDITY_GUARD_LOCKED = z3.IntVal(1)
 
+
+class _MemoryParameter(TypedDict):
+    name: str
+    access: str
+    count: dict[str, str | int]
+    nullability: str
+    overlap: str
+    partial_write: dict[str, str]
+
+
+class _MemoryFunction(TypedDict):
+    name: str
+    parameters: list[_MemoryParameter]
+    return_borrow: dict[str, str]
+
+
 @dataclass(frozen=True)
 class ForeignCodeSpec:
     """Function-level contract inferred from foreign source code."""
@@ -131,6 +148,7 @@ class ForeignCodeSpec:
     # defect's own presence would be circular evidence. Marker-authored
     # contracts alone keep their audit-lane semantics.
     inferred_preconditions: list[str] = field(default_factory=list)
+    memory_footprint: _MemoryFunction | None = None
 
 # How certain a ``ForeignSafetyIssue`` detector is in its own finding:
 # ``high`` for findings verified against the syntax tree (or Python's
@@ -374,7 +392,7 @@ def _python_type(annotation: ast.expr | None) -> str:
 
 def _typescript_params(params_text: str) -> dict[str, str]:
     params: dict[str, str] = {}
-    for index, raw in enumerate(_split_params(params_text)):
+    for index, raw in enumerate(_split_typescript_params(params_text)):
         raw = raw.strip()
         if not raw:
             continue
@@ -399,7 +417,7 @@ def _rust_params(params_text: str) -> dict[str, str]:
 
 def _go_params(params_text: str) -> dict[str, str]:
     params: dict[str, str] = {}
-    for index, raw in enumerate(_split_params(params_text)):
+    for index, raw in enumerate(_split_top_level(params_text, ",")):
         raw = raw.strip()
         if not raw:
             continue
@@ -410,6 +428,287 @@ def _go_params(params_text: str) -> dict[str, str]:
             name_text, type_text = raw, "int"
         params[_safe_identifier(name_text or f"arg{index}")] = _go_type(type_text)
     return params
+
+
+_MEMORY_SCALARS = {
+    "python": frozenset({"bool", "complex", "float", "int", "None", "str"}),
+    "go": frozenset(
+        "bool byte complex64 complex128 float32 float64 int int8 int16 int32 int64 rune string "
+        "uint uint8 uint16 uint32 uint64 uintptr".split()
+    ),
+    "typescript": frozenset({"bigint", "boolean", "never", "null", "number", "string", "symbol", "undefined", "void"}),
+    "rust": frozenset("() bool char f32 f64 i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize".split()),
+}
+_MEMORY_ACCESS = {"read", "write", "update", "retain", "unknown"}
+_MEMORY_OVERLAP = {"disjoint", "may_alias", "same_object", "unknown"}
+
+
+def _split_typescript_params(text: str) -> Iterable[str]:
+    closers: list[str] = []
+    brackets = {"(": ")", "[": "]", "{": "}"}
+    start = 0
+    quote = ""
+    escaped = False
+    in_default = False
+    for i, char in enumerate(text):
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+        elif char in "'\"\x60":
+            quote = char
+        elif char in brackets:
+            closers.append(brackets[char])
+        elif char == "<" and not in_default:
+            closers.append(">")
+        elif closers and char == closers[-1]:
+            if char != ">" or text[i - 1] != "=":
+                closers.pop()
+        elif not closers and char == "=" and text[i:i + 2] != "=>":
+            in_default = True
+        elif not closers and char == ",":
+            yield text[start:i].strip()
+            start = i + 1
+            in_default = False
+    if tail := text[start:].strip():
+        yield tail
+
+
+def _raw_memory_parameters(params_text: str, language: str) -> dict[str, str]:
+    entries: list[tuple[str | None, str]] = []
+    if language == "go":
+        pending: list[str] = []
+        for part in _split_top_level(params_text, ","):
+            part = part.strip()
+            if not part:
+                continue
+            match = re.fullmatch(r"([^\W\d]\w*)\s+(.+)", part, flags=re.DOTALL)
+            if match and match[1] not in {"chan", "func", "interface", "map", "struct"}:
+                entries.extend((name, match[2].strip()) for name in [*pending, match[1]])
+                pending.clear()
+            elif part.isidentifier():
+                pending.append(part)
+            else:
+                entries.extend((None, name) for name in pending)
+                pending.clear()
+                entries.append((None, part))
+        entries.extend((None, name) for name in pending)
+    else:
+        parts = _split_typescript_params(params_text) if language == "typescript" else _split_signature_params(params_text)
+        for raw in parts:
+            if not raw:
+                continue
+            if language == "typescript":
+                raw = re.sub(r"^(?:(?:public|protected|private|readonly|override)\s+)+(?=[^\W\d]|\$)", "", raw)
+                match = re.match(r"(?:\.\.\.)?((?:[^\W\d]|\$)[\w$]*)\s*\??\s*(?::\s*([^=]*(?:=>[^=]*)*))?", raw)
+                entries.append((match[1], (match[2] or "").strip()) if match else (None, ""))
+            else:
+                name, separator, typ = raw.partition(":")
+                name = name.strip().removeprefix("mut ").strip()
+                if name == "self" or (separator and (name.isidentifier() or name.removeprefix("r#").isidentifier())):
+                    entries.append((name, typ.strip()))
+                elif re.fullmatch(r"&\s*(?:'\w+\s+)?(?:mut\s+)?self", name):
+                    entries.append(("self", name.removesuffix("self") + "Self"))
+                else:
+                    entries.append((None, ""))
+
+    named = {name for name, _ in entries}
+    params: dict[str, str] = {}
+    for i, (name, typ) in enumerate(entries):
+        if name is None or (name == "_" and language != "typescript"):
+            name = f"arg{i}"
+            while name in named:
+                name += "_"
+        params[name] = typ
+    return params
+
+
+def _memory_parameter(name: str, access: str = "unknown") -> _MemoryParameter:
+    return {
+        "name": name,
+        "access": access,
+        "count": {"kind": "unknown"},
+        "nullability": "unknown",
+        "overlap": "unknown",
+        "partial_write": {"kind": "none" if access == "read" else "unknown"},
+    }
+
+
+def _typed_memory_parameter(name: str, typ: str, language: str, rust_return_type: str) -> _MemoryParameter | None:
+    if language == "python":
+        typ = _python_type_name(typ)
+    if typ in _MEMORY_SCALARS[language]:
+        return None
+    # The schema's read and update modes do not allow retention. Infer them
+    # only for elided Rust borrows with no reference carried by the result.
+    if language == "rust" and rust_return_type in _MEMORY_SCALARS["rust"]:
+        ref = re.fullmatch(r"&\s*(?:(mut)\s+)?(.+)", typ, flags=re.DOTALL)
+        if ref:
+            mutable, target = ref.groups()
+            slice_type = re.fullmatch(r"\[\s*([^;\]]+?)\s*\]", target, flags=re.DOTALL)
+            if mutable and slice_type:
+                row = _memory_parameter(name, "update")
+                row["nullability"] = "non_null"
+                row["overlap"] = "disjoint"
+                return row
+            # Shared slices of opaque element types can contain interior-mutable storage.
+            if not mutable and (target == "str" or (slice_type and slice_type[1] in _MEMORY_SCALARS["rust"])):
+                row = _memory_parameter(name, "read")
+                row["nullability"] = "non_null"
+                return row
+    return _memory_parameter(name)
+
+
+def _memory_marker_fields(text: str, options: set[str]) -> tuple[str, dict[str, str]]:
+    kind, *words = shlex.split(text)
+    fields = {}
+    for word in words:
+        key, _, value = word.partition("=")
+        if key not in options or key in fields or not value.strip():
+            raise ValueError
+        fields[key] = value
+    return kind, fields
+
+
+def _annotated_memory_parameter(name: str, text: str, param_types: Mapping[str, str]) -> _MemoryParameter:
+    access, fields = _memory_marker_fields(text, {"count", "unit", "nullability", "overlap", "partial_write"})
+    if access not in _MEMORY_ACCESS:
+        raise ValueError
+    row = _memory_parameter(name, access)
+    count, separator, amount = fields.get("count", "unknown").partition(":")
+    row["count"] = {"kind": count}
+    if count == "fixed" and re.fullmatch(r"[0-9]+", amount):
+        row["count"]["value"] = int(amount)
+    elif count in {"param", "bounded_by_param"} and separator and amount in param_types:
+        row["count"]["param"] = amount
+    elif separator or count not in {"null_terminated", "unknown"}:
+        raise ValueError
+    if "unit" in fields:
+        if fields["unit"] not in {"bytes", "elements", "unknown"}:
+            raise ValueError
+        row["count"]["unit"] = fields["unit"]
+    nullability = fields.get("nullability", "unknown")
+    overlap = fields.get("overlap", "unknown")
+    if nullability not in {"non_null", "nullable", "unknown"} or overlap not in _MEMORY_OVERLAP:
+        raise ValueError
+    row["nullability"], row["overlap"] = nullability, overlap
+    partial, separator, out_param = fields.get("partial_write", row["partial_write"]["kind"]).partition(":")
+    if access == "read" and partial != "none":
+        raise ValueError
+    row["partial_write"] = {"kind": partial}
+    if partial == "prefix_by_out_param" and separator and out_param in param_types and out_param != name:
+        row["partial_write"]["out_param"] = out_param
+    elif separator or partial not in {"none", "prefix_by_return", "arbitrary", "unknown"}:
+        raise ValueError
+    return row
+
+
+def _annotated_return_borrow(text: str, param_types: Mapping[str, str]) -> dict[str, str]:
+    kind, fields = _memory_marker_fields(text, {"source_param", "lifetime"})
+    if kind not in {"none", "borrows_param", "owned", "static", "unknown"}:
+        raise ValueError
+    if kind == "borrows_param":
+        if fields.get("source_param") not in param_types:
+            raise ValueError
+    elif "source_param" in fields:
+        raise ValueError
+    return {"kind": kind, **fields}
+
+
+def _extract_memory_footprint(
+    name: str, param_types: Mapping[str, str], language: str, comment: str, *, rust_return_type: str = "()",
+) -> _MemoryFunction | None:
+    rows = {}
+    for param, typ in param_types.items():
+        row = _typed_memory_parameter(param, typ, language, rust_return_type)
+        if row is not None:
+            rows[param] = row
+
+    borrow = {"kind": "unknown"}
+    seen: set[str] = set()
+    saw_borrow = False
+    for line in comment.splitlines():
+        line = line.strip()
+        marker = re.fullmatch(r"@footprint\s+([^\s:]+)(.*)", line)
+        if marker and marker[1] in param_types:
+            param, declaration = marker.groups()
+            try:
+                if param in seen or not declaration.lstrip().startswith(":"):
+                    raise ValueError
+                rows[param] = _annotated_memory_parameter(param, declaration.lstrip()[1:], param_types)
+            except ValueError:
+                rows[param] = _memory_parameter(param)
+            seen.add(param)
+        elif return_marker := re.fullmatch(r"@return-borrow(?=[:\s]|$)(.*)", line):
+            try:
+                if saw_borrow:
+                    raise ValueError
+                borrow = _annotated_return_borrow(return_marker[1].lstrip().removeprefix(":"), param_types)
+            except ValueError:
+                borrow = {"kind": "unknown"}
+            saw_borrow = True
+
+    # A malformed marker cannot take normal extraction down or assert a stronger effect.
+    invalid = {
+        param for param, row in rows.items()
+        if (out := row["partial_write"].get("out_param")) in rows
+        and (
+            rows[out]["access"] == "read"
+            or (rows[out]["count"]["kind"] == "fixed" and rows[out]["count"].get("value") == 0)
+        )
+    }
+    for param in invalid:
+        rows[param] = _memory_parameter(param)
+    referenced = {borrow.get("source_param")}
+    for row in rows.values():
+        referenced.update((row["count"].get("param"), row["partial_write"].get("out_param")))
+    for param in param_types:
+        if param in referenced and param not in rows:
+            rows[param] = _memory_parameter(param)
+    if not rows and not saw_borrow:
+        return None
+    return {"name": name, "parameters": [rows[param] for param in param_types if param in rows], "return_borrow": borrow}
+
+
+def export_memory_footprints(specs: Iterable[ForeignCodeSpec]) -> dict[str, object]:
+    """Export declarations as v1; duplicate names cannot be represented in the same document."""
+    seen = set()
+    functions: list[_MemoryFunction] = []
+    for spec in specs:
+        if spec.function_name in seen:
+            raise ValueError("duplicate function name in extern memory footprint")
+        seen.add(spec.function_name)
+        functions.append(copy.deepcopy(spec.memory_footprint) if spec.memory_footprint is not None else {
+            "name": spec.function_name, "parameters": [], "return_borrow": {"kind": "unknown"},
+        })
+    return {
+        "schema_version": "mumei.extern-memory-footprint/v1",
+        "unannotated_policy": "conservative",
+        "functions": functions,
+    }
+
+
+def summarize_memory_footprint(spec: ForeignCodeSpec) -> dict[str, dict[str, dict[str, object]]]:
+    """Separate known and unknown access without turning unknown into a no-op."""
+    summary: dict[str, dict[str, dict[str, object]]] = {"known": {}, "unknown": {}}
+    rows = spec.memory_footprint["parameters"] if spec.memory_footprint else []
+    for row in rows:
+        access = row["access"]
+        conservative = access == "unknown"
+        summary["unknown" if conservative else "known"][row["name"]] = {
+            "access": access,
+            "conservative": conservative,
+            "is_noop": False,
+            "may_read": access != "write",
+            "may_write": access != "read",
+            "may_retain": access in {"retain", "unknown"},
+            "may_alias": conservative or row["overlap"] != "disjoint",
+        }
+    return summary
+
 
 def _clean_jsdoc(comment: str) -> str:
     lines: list[str] = []
