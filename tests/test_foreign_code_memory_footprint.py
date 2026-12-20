@@ -59,9 +59,9 @@ def footprint_by_name(spec):
         (
             "rust",
             "fn buffers(src: &[u8], dst: &mut [u8], text: &str, p: *const u8, q: *mut u8, "
-            "cell: &[Cell<u8>], opaque: &Handle, n: usize) {}",
+            "cell: &[Cell<u8>], opaque: &Handle, kept: &'static [u8], n: usize) {}",
             {"src": "read", "dst": "update", "text": "read"},
-            ["p", "q", "cell", "opaque"],
+            ["p", "q", "cell", "opaque", "kept"],
         ),
         (
             "go",
@@ -73,15 +73,15 @@ def footprint_by_name(spec):
             "typescript",
             "export function buffers(src: ReadonlyArray<number>, β: Uint8Array, raw: Buffer, "
             "list: Array<number>, opaque: View, mixed: ReadonlyArray<number> | Array<number>, n: number) {}",
-            {"src": "read"},
-            ["β", "raw", "list", "opaque", "mixed"],
+            {},
+            ["src", "β", "raw", "list", "opaque", "mixed"],
         ),
         (
             "python",
             "def buffers(src: 'bytes', dst: bytearray, view: memoryview, any_: Any, "
             "opaque: View, untyped, n: int):\n    return None",
-            {"src": "read"},
-            ["dst", "view", "any_", "opaque", "untyped"],
+            {},
+            ["src", "dst", "view", "any_", "opaque", "untyped"],
         ),
     ],
 )
@@ -112,6 +112,32 @@ def test_signature_footprints(schema, monkeypatch, language, source, known, unkn
         assert summary["known"]["dst"]["may_read"] is True
         assert summary["known"]["dst"]["may_write"] is True
         assert summary["known"]["dst"]["may_alias"] is False
+    schema.validate(export_memory_footprints([spec]))
+
+
+@pytest.mark.parametrize("fallback", [False, True], ids=["normal", "regex-fallback"])
+@pytest.mark.parametrize(
+    ("language", "source", "first"),
+    [
+        ("go", "package p\nfunc f(ch <-chan byte, buf []byte) {}", "ch"),
+        ("typescript", "function f(flag = 1 < 2, buf: Uint8Array) {}", "flag"),
+        ("typescript", "function f(pair: Pair<X, Y> = [1, 2], buf: Uint8Array) {}", "pair"),
+        ("typescript", 'function f(label = "a,<", buf: Uint8Array) {}', "label"),
+    ],
+)
+def test_parameter_splitting_preserves_trailing_buffer(schema, monkeypatch, language, source, first, fallback):
+    if fallback:
+        monkeypatch.setattr(tree_sitter_extract, "extract_functions", lambda *args: None)
+    spec = extract_one(source, language)
+    assert list(spec.params) == [first, "buf"]
+    assert list(footprint_by_name(spec)) == [first, "buf"]
+    assert summarize_memory_footprint(spec)["unknown"]["buf"] == CONSERVATIVE
+    schema.validate(export_memory_footprints([spec]))
+
+
+def test_rust_borrow_in_result_does_not_assume_no_retention(schema):
+    spec = extract_one("fn first(src: &[u8]) -> &[u8] { src }", "rust")
+    assert summarize_memory_footprint(spec)["unknown"]["src"] == CONSERVATIVE
     schema.validate(export_memory_footprints([spec]))
 
 
@@ -269,7 +295,7 @@ def fill(dst: bytearray, length: int, n: int, consumed: memoryview, context: Any
 def test_bad_markers_downgrade_affected_parameter(schema, marker):
     spec = extract_one(
         'def fill(buf: bytes, reader: bytes, empty: bytearray):\n'
-        f'    """{marker}\n@footprint empty: write count=fixed:0\n"""\n'
+        f'    """{marker}\n@footprint reader: read\n@footprint empty: write count=fixed:0\n"""\n'
         '    return None\n'
     )
     rows = footprint_by_name(spec)

@@ -29,16 +29,15 @@ For a borrowed result, use
 The lifetime is optional. Other return kinds are `none`, `owned`, `static`,
 and `unknown`; they do not take a `source_param`.
 
-Without a marker, extraction records only what the declared type indicates
-about direct access through the parameter. For example, a shared Rust slice
-of primitive elements, a Python `bytes` parameter, and a TypeScript
-`ReadonlyArray` are read-only through that interface. A Rust mutable
-slice permits reads and writes and has an exclusive borrow over its slice
-storage. These are not checks of the function body or of memory reached
-through objects stored in a buffer. Raw pointers, other mutable buffers,
-and references whose type does not establish an access mode are recorded
-as `unknown`. Malformed or repeated markers for a parameter or return
-borrow likewise leave it unknown.
+Without a marker, extraction infers access for a Rust slice of primitive
+elements or a shared string slice when the borrow has no explicit lifetime
+and the function returns a scalar or nothing. A mutable slice permits
+reads and writes and has an exclusive borrow over its storage. Read-only
+types alone do not rule out retention: Python `bytes`, TypeScript
+`ReadonlyArray`, and Rust `&'static [T]` remain `unknown` without a
+marker. Raw pointers and other mutable buffers are also `unknown`.
+Malformed or repeated markers for a parameter or return borrow likewise
+leave it unknown.
 
 `export_memory_footprints(specs)` emits the v1 declaration document with
 the conservative policy. `summarize_memory_footprint(spec)` separates

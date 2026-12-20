@@ -392,7 +392,7 @@ def _python_type(annotation: ast.expr | None) -> str:
 
 def _typescript_params(params_text: str) -> dict[str, str]:
     params: dict[str, str] = {}
-    for index, raw in enumerate(_split_params(params_text)):
+    for index, raw in enumerate(_split_typescript_params(params_text)):
         raw = raw.strip()
         if not raw:
             continue
@@ -417,7 +417,7 @@ def _rust_params(params_text: str) -> dict[str, str]:
 
 def _go_params(params_text: str) -> dict[str, str]:
     params: dict[str, str] = {}
-    for index, raw in enumerate(_split_params(params_text)):
+    for index, raw in enumerate(_split_top_level(params_text, ",")):
         raw = raw.strip()
         if not raw:
             continue
@@ -443,6 +443,40 @@ _MEMORY_ACCESS = {"read", "write", "update", "retain", "unknown"}
 _MEMORY_OVERLAP = {"disjoint", "may_alias", "same_object", "unknown"}
 
 
+def _split_typescript_params(text: str) -> Iterable[str]:
+    closers: list[str] = []
+    brackets = {"(": ")", "[": "]", "{": "}"}
+    start = 0
+    quote = ""
+    escaped = False
+    in_default = False
+    for i, char in enumerate(text):
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+        elif char in "'\"\x60":
+            quote = char
+        elif char in brackets:
+            closers.append(brackets[char])
+        elif char == "<" and not in_default:
+            closers.append(">")
+        elif closers and char == closers[-1]:
+            if char != ">" or text[i - 1] != "=":
+                closers.pop()
+        elif not closers and char == "=" and text[i:i + 2] != "=>":
+            in_default = True
+        elif not closers and char == ",":
+            yield text[start:i].strip()
+            start = i + 1
+            in_default = False
+    if tail := text[start:].strip():
+        yield tail
+
+
 def _raw_memory_parameters(params_text: str, language: str) -> dict[str, str]:
     entries: list[tuple[str | None, str]] = []
     if language == "go":
@@ -463,7 +497,10 @@ def _raw_memory_parameters(params_text: str, language: str) -> dict[str, str]:
                 entries.append((None, part))
         entries.extend((None, name) for name in pending)
     else:
-        for raw in _split_signature_params(params_text):
+        parts = _split_typescript_params(params_text) if language == "typescript" else _split_signature_params(params_text)
+        for raw in parts:
+            if not raw:
+                continue
             if language == "typescript":
                 raw = re.sub(r"^(?:(?:public|protected|private|readonly|override)\s+)+(?=[^\W\d]|\$)", "", raw)
                 match = re.match(r"(?:\.\.\.)?((?:[^\W\d]|\$)[\w$]*)\s*\??\s*(?::\s*([^=]*(?:=>[^=]*)*))?", raw)
@@ -500,20 +537,15 @@ def _memory_parameter(name: str, access: str = "unknown") -> _MemoryParameter:
     }
 
 
-def _typed_memory_parameter(name: str, typ: str, language: str) -> _MemoryParameter | None:
+def _typed_memory_parameter(name: str, typ: str, language: str, rust_return_type: str) -> _MemoryParameter | None:
     if language == "python":
         typ = _python_type_name(typ)
     if typ in _MEMORY_SCALARS[language]:
         return None
-    if language == "python" and typ == "bytes":
-        row = _memory_parameter(name, "read")
-        row["nullability"] = "non_null"
-        return row
-    if language == "typescript" and re.fullmatch(r"ReadonlyArray\s*<.+>", typ, flags=re.DOTALL):
-        if len(_split_signature_params(typ.replace("|", ",").replace("&", ","))) == 1:
-            return _memory_parameter(name, "read")
-    if language == "rust":
-        ref = re.fullmatch(r"&\s*(?:'\w+\s+)?(?:(mut)\s+)?(.+)", typ, flags=re.DOTALL)
+    # The schema's read and update modes do not allow retention. Infer them
+    # only for elided Rust borrows with no reference carried by the result.
+    if language == "rust" and rust_return_type in _MEMORY_SCALARS["rust"]:
+        ref = re.fullmatch(r"&\s*(?:(mut)\s+)?(.+)", typ, flags=re.DOTALL)
         if ref:
             mutable, target = ref.groups()
             slice_type = re.fullmatch(r"\[\s*([^;\]]+?)\s*\]", target, flags=re.DOTALL)
@@ -587,11 +619,11 @@ def _annotated_return_borrow(text: str, param_types: Mapping[str, str]) -> dict[
 
 
 def _extract_memory_footprint(
-    name: str, param_types: Mapping[str, str], language: str, comment: str,
+    name: str, param_types: Mapping[str, str], language: str, comment: str, *, rust_return_type: str = "()",
 ) -> _MemoryFunction | None:
     rows = {}
     for param, typ in param_types.items():
-        row = _typed_memory_parameter(param, typ, language)
+        row = _typed_memory_parameter(param, typ, language, rust_return_type)
         if row is not None:
             rows[param] = row
 

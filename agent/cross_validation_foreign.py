@@ -2209,7 +2209,7 @@ def _infer_go_contracts_tree_sitter(code: str) -> list[MumeiContractAtom] | None
     for fn in extracted:
         if _is_go_test_name(fn.raw_name or fn.name):
             continue
-        params = _params_from_signature(fn.params_text)
+        params = _params_from_signature(fn.params_text, language="go")
         go_param_types = _go_param_types(fn.params_text)
         params = [
             ContractParam(name=p.name, type=_mumei_return_type(go_param_types.get(p.name, p.type)))
@@ -2275,7 +2275,7 @@ def _infer_go_contracts(code: str) -> list[MumeiContractAtom]:
     atoms: list[MumeiContractAtom] = []
     known_constants = semantic_safety.collect_declared_constants(code, "go")
     for name, params_text, return_type, body in _go_function_declarations(code):
-        params = _params_from_signature(params_text)
+        params = _params_from_signature(params_text, language="go")
         go_param_types = _go_param_types(params_text)
         params = [
             ContractParam(name=p.name, type=_mumei_return_type(go_param_types.get(p.name, p.type)))
@@ -2464,7 +2464,7 @@ def _go_param_types(params_text: str) -> dict[str, str]:
     """
     types: dict[str, str] = {}
     pending: list[str] = []
-    for raw in _split_signature_params(params_text):
+    for raw in dataflow_facts._split_top_level(params_text, ","):
         raw = raw.strip()
         if not raw:
             continue
@@ -2483,9 +2483,11 @@ def _go_param_types(params_text: str) -> dict[str, str]:
     return types
 
 
-def _params_from_signature(params_text: str) -> list[ContractParam]:
+def _params_from_signature(params_text: str, *, language: str = "") -> list[ContractParam]:
     params: list[ContractParam] = []
-    for index, raw in enumerate(_split_signature_params(params_text)):
+    parts = dataflow_facts._split_top_level(params_text, ",") if language == "go" else _split_signature_params(params_text)
+    for index, part in enumerate(parts):
+        raw = part.strip()
         if not raw:
             continue
         # Skip Rust/TS method receivers such as `&mut self`, `&'a mut self`,
@@ -2637,7 +2639,7 @@ def _go_nillable_param_names(params_text: str) -> set[str]:
     """
     names: set[str] = set()
     pending: list[str] = []
-    for raw in _split_signature_params(params_text):
+    for raw in dataflow_facts._split_top_level(params_text, ","):
         raw = raw.strip()
         if not raw:
             continue

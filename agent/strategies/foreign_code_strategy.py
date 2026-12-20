@@ -144,8 +144,12 @@ def _preceding_doc_comment(
     return "\n".join(lines)
 
 
-def _signature_memory_footprint(name: str, params_text: str, language: str, comment: str) -> _MemoryFunction | None:
-    return _extract_memory_footprint(name, _raw_memory_parameters(params_text, language), language, comment)
+def _signature_memory_footprint(
+    name: str, params_text: str, language: str, comment: str, *, rust_return_type: str = "()",
+) -> _MemoryFunction | None:
+    return _extract_memory_footprint(
+        name, _raw_memory_parameters(params_text, language), language, comment, rust_return_type=rust_return_type,
+    )
 
 
 def _extract_go_caller_contracts(comment: str) -> list[str]:
@@ -291,7 +295,9 @@ def _extract_rust_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
                 preconditions=preconditions,
                 postconditions=postconditions,
                 source_line=fn.line,
-                memory_footprint=_signature_memory_footprint(fn.name, fn.params_text, "rust", memory_comment),
+                memory_footprint=_signature_memory_footprint(
+                    fn.name, fn.params_text, "rust", memory_comment, rust_return_type=(fn.return_type or "()").strip(),
+                ),
             )
         )
     return specs
@@ -594,6 +600,7 @@ class ForeignCodeExtractor:
                     source_line=source_line,
                     memory_footprint=_signature_memory_footprint(
                         _safe_identifier(match.group("name")), match.group("params"), "rust", memory_comment,
+                        rust_return_type=(match.group("ret") or "()").strip(),
                     ),
                 )
             )
