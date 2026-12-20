@@ -44,13 +44,18 @@ jobs:
       - name: Run the isolated synthetic campaign and aggregation
         # The campaign needs only Python, so self-test failures need not hide its diagnostics.
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: >-
-          python3 scripts/verifier_fault_campaign.py --mode both
-          --output artifacts/verifier-fault-campaign-report.json
-          --fail-on-undetected --fail-on-incomplete
-      - name: Upload the campaign report
-        if: ${{ !cancelled() && hashFiles('artifacts/verifier-fault-campaign-report.json') != '' }}
+        run: |
+          status=0
+          python3 scripts/verifier_fault_campaign.py --mode agent \
+            --output artifacts/verifier-fault-campaign-report.json \
+            --fail-on-undetected --fail-on-incomplete || status=$?
+          python3 scripts/verifier_fault_campaign.py --mode both \
+            --output artifacts/verifier-fault-campaign-aggregate-report.json \
+            --fail-on-undetected --fail-on-incomplete || status=$?
+          exit "$status"
+      - name: Upload the campaign reports
+        if: ${{ !cancelled() && hashFiles('artifacts/verifier-fault-campaign*-report.json') != '' }}
         uses: actions/upload-artifact@v7
         with:
           name: verifier-fault-campaign-report
-          path: artifacts/verifier-fault-campaign-report.json
+          path: artifacts/
