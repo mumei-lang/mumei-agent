@@ -82,11 +82,16 @@ class Verifier:
             "cost_report": {
                 "phase": "Phase 5: ensures verification", "metric": "primary_query_assertions",
                 "unit": "smt_assertion", "unmeasured_reason": "phase_not_reached" if no_pre else None,
-                "obligations": [{"count": 2, "unmeasured_reason": None} for _ in range(n_cost)],
+                "obligations": [
+                    {"count": 2, "unmeasured_reason": None, "wall_time_timeout": "not_timed_out"}
+                    for _ in range(n_cost)
+                ],
             },
         }
         if self.alter_restore and len(self.observed) == 3:
-            trace["cost_report"]["obligations"] = [{"count": 1, "unmeasured_reason": None}]
+            trace["cost_report"]["obligations"] = [
+                {"count": 1, "unmeasured_reason": None, "wall_time_timeout": "not_timed_out"},
+            ]
         if no_body:
             if self.alter_draft == "wall_timeout":
                 raise subprocess.TimeoutExpired(args, 60)
@@ -99,12 +104,24 @@ class Verifier:
                 return subprocess.CompletedProcess(args, code, "", "secret-stderr")
             if self.alter_draft == "missing_diagnostic":
                 report.pop("diagnostics")
+            if self.alter_draft == "changed_diagnostic":
+                report["diagnostics"][0]["severity"] = "warning"
+            if self.alter_draft == "invalid_label":
+                report["diagnostics"][0]["failure_type"] = {"secret-key": "secret-value"}
             if self.alter_draft == "missing_clause":
                 report["ensures_outcomes"].pop()
             if self.alter_draft == "cached":
                 trace["outcome"] = "cached"
             if self.alter_draft == "query_timeout":
                 trace["cost_report"]["obligations"][0]["wall_time_timeout"] = "timed_out"
+            if self.alter_draft == "unknown_query":
+                trace["cost_report"]["obligations"][0]["wall_time_timeout"] = "unknown"
+            if self.alter_draft == "cached_query":
+                trace["cost_report"]["obligations"][0]["wall_time_timeout"] = "not_observed"
+            if self.alter_draft == "missing_timeout_state":
+                trace["cost_report"]["obligations"][0].pop("wall_time_timeout")
+            if self.alter_draft == "changed_cost":
+                trace["cost_report"]["obligations"][0]["count"] = 3
             if self.alter_draft == "invalid_artifact":
                 trace["cost_report"]["obligations"][0] = None
         if not (no_body and self.alter_draft == "missing_artifact"):
@@ -155,10 +172,23 @@ def test_detector_fails_when_a_previously_displayed_clause_disappears(source_tre
     assert report["results"][BODY.name]["regressed_dimensions"] == ["paste_back"]
 
 
+@pytest.mark.parametrize(("alteration", "dimension"), [
+    ("changed_diagnostic", "diagnostics"),
+    ("changed_cost", "cost"),
+])
+def test_detector_fails_on_independent_diagnostic_or_cost_drift(source_tree, monkeypatch, capsys, alteration, dimension):
+    code, report, _ = _run(source_tree, monkeypatch, capsys, alter_draft=alteration)
+    assert code == report["regressions"] == 1
+    assert report["results"][BODY.name]["regressed_dimensions"] == [dimension]
+
+
 @pytest.mark.parametrize(("alteration", "verdict", "unmeasured"), [
     ("wall_timeout", "process_timeout", "diagnostics"),
     ("timeout", "timeout", "diagnostics"),
     ("query_timeout", "timeout", "diagnostics"),
+    ("unknown_query", "refuted", "cost"),
+    ("cached_query", "refuted", "cost"),
+    ("missing_timeout_state", "refuted", "cost"),
     ("resource_limit", "resource_limit", "diagnostics"),
     ("unknown", "inconclusive", "diagnostics"),
     ("crash", "execution_error", "diagnostics"),
@@ -167,6 +197,7 @@ def test_detector_fails_when_a_previously_displayed_clause_disappears(source_tre
     ("cached", "refuted", "cost"),
     ("invalid_artifact", "refuted", "cost"),
     ("missing_diagnostic", "refuted", "diagnostics"),
+    ("invalid_label", "refuted", "diagnostics"),
 ])
 def test_incomplete_measurements_fail(source_tree, monkeypatch, capsys, alteration, verdict, unmeasured):
     code, report, _ = _run(source_tree, monkeypatch, capsys, alter_draft=alteration)

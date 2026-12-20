@@ -158,16 +158,16 @@ jobs:
         working-directory: mumei-agent
         run: uv sync --extra test --frozen
 
+      - name: Record Core commit
+        run: |
+          CORE_SHA="$(git -C mumei rev-parse HEAD)"
+          echo "Core develop commit: \`${CORE_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Compare fixed draft and paste-back observations
         working-directory: mumei-agent
         run: |
           PYTHONPATH="$PWD" .venv/bin/python scripts/measure_draft_sweep.py \
             "$GITHUB_WORKSPACE/mumei" "$GITHUB_WORKSPACE/mumei/target/release/mumei"
-
-      - name: Record Core commit
-        run: |
-          CORE_SHA="$(git -C mumei rev-parse HEAD)"
-          echo "Core develop commit: \`${CORE_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run real-Core native integration tests
         working-directory: mumei-agent

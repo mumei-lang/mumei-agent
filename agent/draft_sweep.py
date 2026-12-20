@@ -78,10 +78,11 @@ def _diagnostics(report: dict) -> str:
         tags = note.get("tags", [])
         if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
             raise ValueError("invalid diagnostic tags")
+        labels = [note.get(key) for key in ("failure_type", "violation_type", "escalation_reason")]
+        if any(label is not None and not isinstance(label, str) for label in labels):
+            raise ValueError("invalid diagnostic labels")
         signatures.append(json.dumps(
-            [note["code"], note["severity"], note.get("failure_type"), note.get("violation_type"),
-             note.get("escalation_reason"), sorted(tags)],
-            sort_keys=True,
+            [note["code"], note["severity"], *labels, sorted(tags)],
         ))
     return hashlib.sha256(json.dumps(sorted(signatures)).encode()).hexdigest()
 
@@ -109,12 +110,14 @@ def _cost(trace: dict, atom: str, exit_code: int) -> dict:
     for item in obligations:
         if not isinstance(item, dict):
             raise ValueError("invalid cost obligation")
-        if item.get("wall_time_timeout") == "timed_out":
+        timeout_state = item["wall_time_timeout"]
+        if timeout_state == "timed_out":
             raise _CostTimeout
         count, why = item["count"], item["unmeasured_reason"]
         if not (
-            (type(count) is int and count >= 0 and why is None)
-            or (count is None and why in ("assumed", "trivial", "unsupported_clause"))
+            (type(count) is int and count >= 0 and why is None and timeout_state == "not_timed_out")
+            or (count is None and timeout_state == "not_checked"
+                and why in ("assumed", "trivial", "unsupported_clause"))
         ):
             raise ValueError("invalid assertion count")
         counts.append(count if count is not None else why)
