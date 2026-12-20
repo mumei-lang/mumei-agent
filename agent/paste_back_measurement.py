@@ -241,6 +241,18 @@ def _lean_binders_supported(binders: str) -> bool:
     return depth == 0
 
 
+def _lean_context(context: object, expressions: list[str | None]) -> list[str | None]:
+    # Goals within one diagnostic can reuse a local name with a different type.
+    # Align contexts with extracted slots, including slots with no target.
+    binders = _array(_object(context).get("binders"))
+    if len(binders) != len(expressions) or any(
+        not isinstance(item, str) if expression and expression.strip() else item is not None
+        for item, expression in zip(binders, expressions)
+    ):
+        raise ValueError("expected one Lean binder string per target and null for missing targets")
+    return binders
+
+
 def _check_lean(binary: Path, expression: str, binders: str, cwd: Path) -> tuple[str, str]:
     # Parsing a term as data first prevents type errors from being counted as
     # parse failures and checks complete consumption before interpolation.
@@ -331,6 +343,12 @@ def measure(corpus: object, *, mumei_bin: Path | None = None, lean_bin: Path | N
         expressions = _expressions(surface, case.get("payload"), case.get("atom"))
         if len(expressions) != len(expected):
             raise ValueError("expected outcome count does not match display slots")
+        context = case.get("context")
+        lean_binders = (
+            _lean_context(context, expressions)
+            if surface == "lean_goal" and any(expr and expr.strip() for expr in expressions)
+            else []
+        )
         for index, (expression, wanted) in enumerate(zip(expressions, expected), 1):
             parse = typing = "not_applicable"
             if not expression or not expression.strip():
@@ -339,16 +357,13 @@ def measure(corpus: object, *, mumei_bin: Path | None = None, lean_bin: Path | N
                 actual = "out_of_scope"
             else:
                 parse = typing = "not_run"
-                context = _object(case.get("context"))
                 if surface == "lean_goal":
-                    binders = context.get("binders")
-                    if not isinstance(binders, str):
-                        raise ValueError("expected Lean binders")
-                    if lean_bin is not None and _lean_binders_supported(binders):
+                    binders = lean_binders[index - 1]
+                    if lean_bin is not None and binders is not None and _lean_binders_supported(binders):
                         with TemporaryDirectory(prefix="paste-back-") as work:
                             parse, typing = _check_lean(lean_bin, expression, binders, Path(work))
                 else:
-                    source = _mumei_source(expression, context)
+                    source = _mumei_source(expression, _object(context))
                     if mumei_bin is not None and source is not None:
                         with TemporaryDirectory(prefix="paste-back-") as work:
                             parse, typing, version = _check_mumei(mumei_bin, source, Path(work))

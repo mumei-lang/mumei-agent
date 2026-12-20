@@ -121,7 +121,7 @@ def test_lean_empty_blocks_are_counted_even_with_another_goal(monkeypatch):
                    "warning: goal omitted\n"
                    "error: Foo.lean:1:2: unsolved goals\nx : Nat\n⊢ x = x\n"
                    "error: unsolved goals\nx : Nat\n",
-        "context": {"binders": "(x : Nat)"},
+        "context": {"binders": [None, "(x : Nat)", None]},
         "expected": ["missing", "type_passed", "missing"],
     }
     report = paste.measure([case], lean_bin=TOOL)
@@ -208,7 +208,7 @@ def test_lean_classification(monkeypatch, parse_output, type_output, outcome):
     corpus = [{
         "id": "goal", "surface": "lean_goal",
         "payload": "error: Probe.lean:2:45: unsolved goals\n⊢ x > 0\n",
-        "context": {"binders": "(x : Int)"}, "expected": ["type_passed"],
+        "context": {"binders": ["(x : Int)"]}, "expected": ["type_passed"],
     }]
     report = paste.measure(corpus, lean_bin=TOOL)
     assert report["results"][0]["outcome"] == outcome
@@ -258,11 +258,38 @@ def test_unsupported_lean_binders_do_not_reach_subprocess(monkeypatch):
     report = paste.measure([{
         "id": "goal", "surface": "lean_goal",
         "payload": "Probe.lean:2:45: error: unsolved goals\n⊢ x > 0\n",
-        "context": {"binders": "(x : Int)\n#check Int"},
+        "context": {"binders": ["(x : Int)\n#check Int"]},
         "expected": ["type_passed"],
     }], lean_bin=TOOL)
     assert report["overall"]["not_run"] == 1
     assert report["overall"]["parse_rate"] is None
+
+
+def test_lean_goals_with_same_name_use_their_own_binding_type(monkeypatch):
+    checking_sources = []
+
+    def run(_binary, args, cwd):
+        source = (cwd / args[0]).read_text(encoding="utf-8")
+        if "runParserCategory" in source:
+            return _process("paste_back_parse_ok\n")
+        checking_sources.append(source)
+        expected = "(x : Bool)" if "Bool.not" in source else "(x : Int)"
+        return _process("") if expected in source else _process("Probe.lean:3:3: error: type mismatch\n", 1)
+
+    monkeypatch.setattr(paste, "_run", run)
+    case = {
+        "id": "differently_typed_local", "surface": "lean_goal",
+        "payload": "error: unsolved goals\nx : Int\n⊢ x + 1 > 0\n\n"
+                   "case next\nx : Bool\n⊢ Bool.not x = true\n",
+        "context": {"binders": ["(x : Int)", "(x : Bool)"]},
+        "expected": ["type_passed", "type_passed"],
+    }
+    result = paste.measure([case], lean_bin=TOOL)
+    assert len(checking_sources) == 2
+    assert [row["outcome"] for row in result["results"]] == ["type_passed", "type_passed"]
+    for bad_binders in ["(x : Int)", ["(x : Int)"], ["(x : Int)", None]]:
+        with pytest.raises(ValueError):
+            paste.measure([case | {"context": {"binders": bad_binders}}])
 
 
 def test_rejects_fixture_drift():

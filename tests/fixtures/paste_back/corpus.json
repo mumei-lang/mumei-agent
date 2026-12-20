@@ -43,7 +43,7 @@
     "id": "lean_unsolved_goal",
     "surface": "lean_goal",
     "payload": "Probe.lean:2:45: error: unsolved goals\nx : Int\nh : x > 0\n⊢ x * x > 0\n",
-    "context": {"binders": "(x : Int) (h : x > 0)"},
+    "context": {"binders": ["(x : Int) (h : x > 0)"]},
     "expected": ["type_passed"]
   },
   {
@@ -64,7 +64,7 @@
     "id": "bad_lean_goal",
     "surface": "lean_goal",
     "payload": "Probe.lean:2:45: error: unsolved goals\nx : Int\nh : x > 0\n⊢ x >\n\n⊢ missing > 0\n\n⊢ x\n",
-    "context": {"binders": "(x : Int) (h : x > 0)"},
+    "context": {"binders": ["(x : Int) (h : x > 0)", "(x : Int) (h : x > 0)", "(x : Int) (h : x > 0)"]},
     "expected": ["parse_failed", "type_failed", "type_failed"]
   },
   {

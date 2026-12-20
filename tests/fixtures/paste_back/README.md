@@ -68,7 +68,9 @@ checks side conditions such as nonzero divisors. Loop locals are lifted
 as parameters, so this does not prove an invariant at its original program
 point. Lean probes parse a term with core notation and check that it denotes
 a goal type with the supplied parenthesized binders, not that a tactic closes
-the goal. An unsolved-goals diagnostic without a target is a missing slot,
+the goal. In a case with targets, `context.binders` has one entry per slot
+in display order: a binder string for each target (empty for no binders),
+or `null` for a missing target. An unsolved-goals diagnostic without a target is a missing slot,
 even when the same build log also contains diagnostics with targets.
 The baseline does not reconstruct imports, module-level helpers, or custom
 notations, or test arbitrary compiler types. Unsupported checks are unmeasured.
