@@ -58,4 +58,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: verifier-fault-campaign-report
-          path: artifacts/
+          path: |
+            artifacts/verifier-fault-campaign-report.json
+            artifacts/verifier-fault-campaign-aggregate-report.json
