@@ -90,30 +90,45 @@ def test_agent_unknown_fault_is_incomplete(fixtures):
     assert second["outcome"] == "detected"
 
 
+@pytest.mark.parametrize("value", [None, [], 42, " "])
+def test_agent_rejects_malformed_cache_dependency_controls(fixtures, value):
+    domain = "cache_dependency"
+    positive_control = fixtures["agent"][domain]["controls"][0]
+    positive_control["stored"]["source_revision"] = value
+    positive_control["requested"]["source_revision"] = value
+    report = campaign.run_campaign(fixtures["agent"])
+    assert report["baseline"][domain]["passed"] is False
+    assert {result["outcome"] for result in results_for(report, domain)} == {"incomplete"}
+
+
 @pytest.mark.parametrize("failure_at", [None, "drop_label"], ids=["baseline", "probe"])
-def test_adapter_exception_never_leaks(fixtures, monkeypatch, capsys, failure_at):
+def test_adapter_exception_never_leaks(fixtures, monkeypatch, capsys, failure_at, tmp_path):
     sentinel = "FAKE_SECRET_SENTINEL"
+    exception_type = type(sentinel, (RuntimeError,), {})
     domain = "certificate_io"
     adapter, supported = campaign.ADAPTERS[domain]
 
     def failing_adapter(control, fault):
         if fault == failure_at:
-            raise RuntimeError(sentinel)
+            raise exception_type(sentinel)
         return adapter(control, fault)
 
     monkeypatch.setitem(campaign.ADAPTERS, domain, (failing_adapter, supported))
     report = campaign.run_campaign(fixtures["agent"])
+    output = tmp_path / "report.json"
+    assert campaign.main(["--mode", "agent", "--output", str(output), "--fail-on-incomplete"]) == 1
     captured = capsys.readouterr()
     assert sentinel not in captured.out
     assert sentinel not in captured.err
     assert sentinel not in json.dumps(report)
+    assert sentinel not in output.read_text(encoding="utf-8")
     first, second = results_for(report, domain)
     assert first["outcome"] == "incomplete"
     if failure_at is None:
-        assert report["baseline"][domain]["error"] == "baseline evaluation failed (RuntimeError)"
+        assert report["baseline"][domain]["error"] == "baseline evaluation failed"
         assert second["outcome"] == "incomplete"
     else:
-        assert first["details"]["error"] == "fault evaluation failed (RuntimeError)"
+        assert first["details"]["error"] == "fault evaluation failed"
         assert second["outcome"] == "detected"
     assert all(result["outcome"] == "detected" for result in results_for(report, "result_classification"))
 

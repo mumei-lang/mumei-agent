@@ -38,8 +38,11 @@ def classify_result(control, fault):
 def match_dependencies(control, fault):
     dimensions = ("source_revision", "profile")
     ignored = {"ignore_revision": "source_revision", "ignore_profile": "profile"}
+    stored, requested = control["stored"], control["requested"]
+    if not all(nonblank(dependencies[key]) for dependencies in (stored, requested) for key in dimensions):
+        raise ValueError("invalid synthetic cache dependency")
     return all(
-        control["stored"][key] == control["requested"][key]
+        stored[key] == requested[key]
         for key in dimensions
         if key != ignored.get(fault)
     )
@@ -98,9 +101,8 @@ def check_baseline(adapter, controls):
         if all(value == expected[0] for value in expected):
             return {"passed": False, "error": "baseline requires distinct expected results"}
         differences = mismatches(adapter, controls)
-    except Exception as exc:
-        # Keep adapter exception messages out of the report.
-        return {"passed": False, "error": f"baseline evaluation failed ({type(exc).__name__})"}
+    except Exception:
+        return {"passed": False, "error": "baseline evaluation failed"}
     result = {
         "passed": not differences,
         "control_count": len(controls),
@@ -128,9 +130,9 @@ def probe(domain, case, controls, baseline):
     else:
         try:
             differences = mismatches(adapter, controls, case["fault_id"])
-        except Exception as exc:
+        except Exception:
             outcome, reason_key = "incomplete", "error"
-            reason = f"fault evaluation failed ({type(exc).__name__})"
+            reason = "fault evaluation failed"
         else:
             result["details"]["mismatched_controls"] = differences
             if differences:
