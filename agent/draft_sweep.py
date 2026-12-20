@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 from collections import Counter
@@ -124,7 +125,7 @@ def _cost(trace: dict, atom: str, exit_code: int) -> dict:
     return {"obligations": counts, "unmeasured_reason": reason}
 
 
-def _paste_back(report: dict, target: Target, binary: Path, cost: dict | None) -> list[str]:
+def _paste_back(report: dict, target: Target, binary: Path, cost: dict | None, env: dict[str, str]) -> list[str]:
     if cost and cost["unmeasured_reason"] == "phase_not_reached" and "ensures_outcomes" not in report:
         return []
     clauses = report["ensures_outcomes"]
@@ -138,11 +139,11 @@ def _paste_back(report: dict, target: Target, binary: Path, cost: dict | None) -
         "payload": {"ensures_outcomes": clauses},
         "expected": ["type_passed"] * len(clauses),
         "context": {"bindings": dict.fromkeys(target.bindings, "i64"), "return_type": "i64"},
-    }], mumei_bin=binary)
+    }], mumei_bin=binary, mumei_env=env)
     return [row["outcome"] for row in result["results"]]
 
 
-def _observe(binary: Path, target: Target, source: str) -> dict:
+def _observe(binary: Path, target: Target, source: str, env: dict[str, str]) -> dict:
     with TemporaryDirectory(prefix="draft-sweep-") as work:
         cwd = Path(work)
         try:
@@ -151,7 +152,7 @@ def _observe(binary: Path, target: Target, source: str) -> dict:
                 [str(binary), "verify", "draft.mm", "--json", "--disable-execution-log",
                  "--keep-phase-artifacts", "phases"],
                 cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8",
-                timeout=60, check=False,
+                timeout=60, check=False, env=env,
             )
         except subprocess.TimeoutExpired:
             return _failure("process_timeout")
@@ -192,7 +193,7 @@ def _observe(binary: Path, target: Target, source: str) -> dict:
         except OUTPUT_ERRORS:
             pass
         try:
-            observation["paste_back"] = _paste_back(report, target, binary, observation["cost"])
+            observation["paste_back"] = _paste_back(report, target, binary, observation["cost"], env)
         except OUTPUT_ERRORS:
             pass
         return observation
@@ -233,6 +234,8 @@ def sweep(root: Path, binary: Path, expected: object) -> dict:
     rows = {}
     changes: Counter = Counter()
     verdicts: Counter = Counter()
+    # A fresh directory does not isolate the compiler's shared query cache.
+    env = {**os.environ, "MUMEI_QUERY_CACHE": "off"}
     for target in TARGETS:
         try:
             source = target.source(root)
@@ -241,9 +244,9 @@ def sweep(root: Path, binary: Path, expected: object) -> dict:
             convergence = "not_measured"
         else:
             draft_source, restored_source = _variants(target, source)
-            full = _observe(binary, target, source)
-            draft = _observe(binary, target, draft_source)
-            restored = _observe(binary, target, restored_source)
+            full = _observe(binary, target, source, env)
+            draft = _observe(binary, target, draft_source, env)
+            restored = _observe(binary, target, restored_source, env)
             # One exact-source replay measures convergence without choosing or approving a fix.
             if not all(_complete(item) for item in (full, draft, restored)):
                 convergence = "not_measured"

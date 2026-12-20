@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -47,6 +48,7 @@ class Verifier:
     def __call__(self, args, *, cwd, stdin, **_options):
         assert args[:2] == [str(BIN), "verify"]
         assert stdin == subprocess.DEVNULL
+        assert _options["env"]["MUMEI_QUERY_CACHE"] == "off"
         source = (cwd / args[2]).read_text(encoding="utf-8")
         if args[2] == "probe.mm":
             report = {"atom": "paste_back_probe", "exit_code": 0, "ensures_outcomes": [{"outcome": "proved"}]}
@@ -164,6 +166,13 @@ def test_fixed_omissions_are_read_only_and_converge(source_tree, monkeypatch, ca
     assert all(not cwd.exists() for cwd, _ in observed)
     assert (source_tree / DIVIDE.file).read_text(encoding="utf-8") == STD
     assert (source_tree / POST.file).read_text(encoding="utf-8") == EXAMPLE
+
+
+def test_sweep_overrides_cache_in_every_child_without_mutating_parent(source_tree, monkeypatch, capsys):
+    monkeypatch.setenv("MUMEI_QUERY_CACHE", "on")
+    code, report, _ = _run(source_tree, monkeypatch, capsys)
+    assert code == report["regressions"] == 0
+    assert os.environ["MUMEI_QUERY_CACHE"] == "on"
 
 
 def test_detector_fails_when_a_previously_displayed_clause_disappears(source_tree, monkeypatch, capsys):
