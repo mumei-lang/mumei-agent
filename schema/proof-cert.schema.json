@@ -19,9 +19,29 @@
       "type": "string",
       "description": "Mumei compiler version."
     },
+    "verifier_policy_version": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Verifier policy version (mumei-core `resolver::VERIFIER_POLICY_VERSION`) that produced this certificate. Absent or 0 means the certificate predates policy-version recording (legacy); consumers must treat such certificates as unknown-generation, never as current."
+    },
     "z3_version": {
       "type": "string",
-      "description": "Z3 solver version, or 'unknown' if unavailable."
+      "description": "Version of the libz3 linked into the mumei binary that discharged the obligations, e.g. \"4.12.1\"."
+    },
+    "core_build_identity": {
+      "type": ["object", "null"],
+      "description": "Observed Core build metadata. Absent means unrecorded, not a pin match.",
+      "required": ["build_profile"],
+      "properties": {
+        "git_commit": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?(?![\\s\\S])" },
+        "build_profile": { "type": "string", "minLength": 1 },
+        "target_triple": { "type": ["string", "null"], "minLength": 1 }
+      }
+    },
+    "std_tree_digest": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])",
+      "description": "Observed SHA-256 digest of the selected standard-library tree's .mm files. Absent means unrecorded, not a pin match."
     },
     "file": {
       "type": "string",
@@ -68,9 +88,197 @@
       "enum": ["unsat", "sat", "unknown", "skipped", "lean_verified", "timeout", "resource_limit", "spurious_candidate"]
     },
     "verificationStatus": {
-      "description": "Atom verification status. 'verified' = proven, 'failed' = counter-example, 'skipped' = not checked, 'trusted' = assumed (e.g. FFI), 'escalation_candidate' = pending Lean escalation.",
+      "description": "Atom verification status. 'verified' = proven, 'failed' = counter-example, 'skipped' = not checked, 'trusted' = assumed (e.g. FFI), 'escalation_candidate' = pending Lean escalation, 'unknown' = solver returned unknown and the atom awaits Lean escalation.",
       "type": "string",
-      "enum": ["verified", "failed", "skipped", "trusted", "escalation_candidate"]
+      "enum": ["verified", "failed", "skipped", "trusted", "escalation_candidate", "unknown", "unverifiable"]
+    },
+    "assuranceAttribute": {
+      "type": "object",
+      "required": ["status", "basis"],
+      "additionalProperties": true,
+      "properties": {
+        "status": { "enum": ["proven", "rejected", "trusted", "not_checked", "unknown", "not_claimed", "exists", "impossible", "vacuous", "not_vacuous", "may_satisfy_contract", "ruled_out", "allowed", "outside_model"] },
+        "basis": { "type": "string", "minLength": 1 },
+        "detail": { "type": "string" }
+      }
+    },
+    "partialCorrectnessAttribute": {
+      "allOf": [
+        { "$ref": "#/$defs/assuranceAttribute" },
+        { "properties": { "status": { "enum": ["proven", "rejected", "trusted", "not_checked", "unknown"] } } }
+      ]
+    },
+    "terminationAttribute": {
+      "allOf": [
+        { "$ref": "#/$defs/assuranceAttribute" },
+        { "properties": { "status": { "enum": ["proven", "not_claimed", "unknown"] } } }
+      ]
+    },
+    "successWitnessAttribute": {
+      "allOf": [
+        { "$ref": "#/$defs/assuranceAttribute" },
+        { "properties": { "status": { "enum": ["exists", "not_checked", "impossible", "unknown"] } } }
+      ]
+    },
+    "vacuityAttribute": {
+      "allOf": [
+        { "$ref": "#/$defs/assuranceAttribute" },
+        { "properties": { "status": { "enum": ["vacuous", "not_vacuous", "unknown", "not_checked"] } } }
+      ]
+    },
+    "resourceExhaustionAttribute": {
+      "allOf": [
+        { "$ref": "#/$defs/assuranceAttribute" },
+        { "properties": { "status": { "enum": ["may_satisfy_contract", "ruled_out", "outside_model"] } } }
+      ]
+    },
+    "panicAbortAttribute": {
+      "allOf": [
+        { "$ref": "#/$defs/assuranceAttribute" },
+        { "properties": { "status": { "enum": ["allowed", "ruled_out", "outside_model"] } } }
+      ]
+    },
+    "coverAssurance": {
+      "type": "object",
+      "required": ["clause", "status", "basis"],
+      "additionalProperties": true,
+      "properties": {
+        "clause": { "type": "string" },
+        "label": { "type": ["string", "null"] },
+        "status": { "enum": ["reached", "unreachable", "unknown", "not_checked"] },
+        "basis": { "type": "string", "minLength": 1 },
+        "detail": { "type": "string" }
+      }
+    },
+    "assuranceClassification": {
+      "type": "object",
+      "required": ["schema", "boundary", "atom_identity", "partial_correctness", "termination", "success_witness", "vacuity", "resource_exhaustion", "panic_abort", "covers"],
+      "additionalProperties": true,
+      "properties": {
+        "schema": {
+          "enum": ["mumei.assurance-classification/v1", "mumei.assurance-classification/v2"],
+          "description": "v1 is accepted for backward-compatible non-positive evidence projection; only v2 can represent termination=proven as structural positive evidence."
+        },
+        "boundary": {
+          "enum": [
+            "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior",
+            "evidence classification only; it does not upgrade solver verdicts, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior; termination=proven is limited to schema-versioned structural loop-free non-recursive static-call closure evidence and excludes OS/runtime/time/resource behavior"
+          ]
+        },
+        "atom_identity": {
+          "type": "object",
+          "required": ["name", "content_hash", "proof_hash", "canonical_contract_hash", "canonical_contract_hash_algorithm", "canonical_contract_hash_scope"],
+          "additionalProperties": true,
+          "properties": {
+            "name": { "type": "string" },
+            "content_hash": { "type": "string" },
+            "proof_hash": { "type": "string" },
+            "canonical_contract_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "canonical_contract_hash_algorithm": { "const": "sha256(canonical-contract-json-v1)" },
+            "canonical_contract_hash_scope": { "const": "elaborated_representation_not_semantic_equivalence" }
+          }
+        },
+        "partial_correctness": { "$ref": "#/$defs/partialCorrectnessAttribute" },
+        "termination": { "$ref": "#/$defs/terminationAttribute" },
+        "success_witness": { "$ref": "#/$defs/successWitnessAttribute" },
+        "vacuity": { "$ref": "#/$defs/vacuityAttribute" },
+        "resource_exhaustion": { "$ref": "#/$defs/resourceExhaustionAttribute" },
+        "panic_abort": { "$ref": "#/$defs/panicAbortAttribute" },
+        "covers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/coverAssurance" }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "schema": { "const": "mumei.assurance-classification/v1" } },
+            "required": ["schema"]
+          },
+          "then": {
+            "properties": {
+              "boundary": { "const": "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior" }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "schema": { "const": "mumei.assurance-classification/v2" } },
+            "required": ["schema"]
+          },
+          "then": {
+            "properties": {
+              "boundary": { "const": "evidence classification only; it does not upgrade solver verdicts, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior; termination=proven is limited to schema-versioned structural loop-free non-recursive static-call closure evidence and excludes OS/runtime/time/resource behavior" }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema": { "const": "mumei.assurance-classification/v2" },
+              "termination": { "properties": { "status": { "const": "proven" } } }
+            },
+            "required": ["schema", "termination"]
+          },
+          "then": {
+            "properties": {
+              "termination": {
+                "properties": {
+                  "basis": { "const": "mumei.structural-termination/loop-free-static-dag/v1" }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "evidenceGeneration": {
+      "type": "object",
+      "description": "Structured evidence-generation metadata. It records semantic models, additional safety checks, assurance checks, and an explicitly deferred execution-envelope extension point. It is authoritative for those dimensions; exported proof_hash remains an obligation/cache fingerprint and solver_config_fingerprint is not semantic evidence identity.",
+      "required": ["schema", "semantic_model", "additional_checks", "assurance_checks", "execution_envelope"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "const": "mumei.evidence-generation/v1" },
+        "semantic_model": {
+          "type": "object",
+          "required": ["integer_encoding", "f64_model"],
+          "additionalProperties": false,
+          "properties": {
+            "integer_encoding": { "enum": ["int", "bv64"] },
+            "f64_model": { "enum": ["exact_rational", "ieee754"] }
+          }
+        },
+        "additional_checks": {
+          "type": "object",
+          "required": ["fixed_width_overflow_check"],
+          "additionalProperties": false,
+          "properties": {
+            "fixed_width_overflow_check": { "type": "boolean" }
+          }
+        },
+        "assurance_checks": {
+          "type": "object",
+          "required": ["vacuity_check"],
+          "additionalProperties": false,
+          "properties": {
+            "vacuity_check": { "type": "boolean" }
+          }
+        },
+        "execution_envelope": {
+          "type": "object",
+          "required": ["status", "detail"],
+          "additionalProperties": false,
+          "properties": {
+            "status": { "const": "deferred" },
+            "detail": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S",
+              "description": "Non-normative producer explanation. It is not evidence identity, does not represent solver timeout/resource bounds, and must not be pin-compared."
+            }
+          }
+        }
+      }
     },
     "atomCertificate": {
       "type": "object",
@@ -79,6 +287,10 @@
       "properties": {
         "name": { "type": "string" },
         "z3_check_result": { "$ref": "#/$defs/z3CheckResult" },
+        "cover_solver_unknown": {
+          "type": "boolean",
+          "description": "The undecided query was an executed cover, not the postcondition."
+        },
         "content_hash": {
           "type": "string",
           "description": "SHA-256 over the atom's proof-relevant source. Algorithm is selected by the top-level `version`: 1.0 = name + requires + ensures + body; 1.1 = full signature and spec metadata (content-hash v2). Opaque to consumers other than mumei; compare only for equality."
@@ -88,10 +300,19 @@
           "type": ["object", "null"],
           "additionalProperties": true
         },
+        "assurance_classification": {
+          "description": "Conservative machine-readable classification of partial correctness, schema-versioned structural termination evidence, progress reachability evidence, vacuity evidence, and out-of-model resource/panic claims. It never upgrades the atom verification verdict. v2 is the current producer schema; exact v1 schema/boundary pairs remain schema-compatible legacy inputs but cannot represent positive structural termination evidence.",
+          "$ref": "#/$defs/assuranceClassification"
+        },
         "proof_hash": { "type": "string" },
         "dependencies": {
           "type": "array",
           "items": { "type": "string" }
+        },
+        "dependency_hashes": {
+          "type": ["object", "null"],
+          "description": "Per-atom SHA-256 hashes of resolved transitive atom contracts, referenced effect definitions, and refined-type and struct contracts used during verification. Absent on legacy certificates.",
+          "additionalProperties": { "type": "string" }
         },
         "effects": {
           "type": "array",
@@ -99,11 +320,35 @@
         },
         "requires": { "type": "string" },
         "ensures": { "type": "string" },
+        "forall_constraints": {
+          "type": "array",
+          "description": "Quantifier (forall/exists) constraints extracted from requires at parse time; requires renders each quantified conjunct as true, so the structured form is the only place the hypotheses survive. Lean-side consumers restore them (e.g. elementwise non-negativity a loop step VC needs).",
+          "items": {
+            "type": "object",
+            "required": ["q_type", "var", "start", "end", "condition"],
+            "properties": {
+              "q_type": { "enum": ["forall", "exists"] },
+              "var": { "type": "string" },
+              "start": { "type": "string" },
+              "end": { "type": "string" },
+              "condition": { "type": "string" }
+            },
+            "additionalProperties": true
+          }
+        },
         "body_expr": { "type": "string" },
         "body_summary": { "type": "string" },
         "z3_result_class": {
           "type": "string",
           "description": "Deterministic Z3 outcome class used by Lean escalation routing."
+        },
+        "encoding": {
+          "enum": ["int", "bv64"],
+          "description": "Legacy-compatible integer encoding field. It must agree with evidence_generation.semantic_model.integer_encoding when that structured metadata is present; the structured metadata is authoritative for semantic-evidence pins."
+        },
+        "evidence_generation": {
+          "description": "Optional additive structured evidence-generation metadata. Absent means unknown-generation evidence for semantic/checking-mode-sensitive consumers, never default-mode evidence.",
+          "$ref": "#/$defs/evidenceGeneration"
         },
         "escalation_reason": { "type": ["string", "object", "null"] },
         "logic_fragment_tag": { "type": ["string", "null"] },
@@ -130,6 +375,11 @@
           "type": ["object", "null"],
           "additionalProperties": true
         },
+        "lean_dual_check": {
+          "type": ["object", "null"],
+          "description": "Independent Lean re-proof of an obligation Z3 already discharged. This metadata does not affect certificate proof status.",
+          "additionalProperties": true
+        },
         "counterexample_validation": {
           "type": ["object", "null"],
           "additionalProperties": true
@@ -145,6 +395,17 @@
         "symbol_provenance": {
           "type": "array",
           "items": { "type": "object" }
+        },
+        "verification_reuse": {
+          "enum": ["project_cache", "import"]
+        },
+        "skipped_clause_details": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "reused_from_store": {
+          "type": "boolean",
+          "description": "True when this Z3 proof was reused from the local proof store."
         },
         "unused_hypotheses": {
           "type": ["object", "null"],

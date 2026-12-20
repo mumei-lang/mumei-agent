@@ -184,6 +184,7 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) and the [cross-project roadmap](https:/
 | [`docs/ENV_REFERENCE.md`](docs/ENV_REFERENCE.md) | Generated list of environment variables and defaults |
 | [`docs/CLI_GUIDE.md`](docs/CLI_GUIDE.md) | Examples, generate mode, E2E demos, and P11 extraction |
 | [`docs/CLI_REFERENCE.md`](docs/CLI_REFERENCE.md) | Generated exhaustive command and option reference |
+| [`docs/EVIDENCE_GENERATION_CONSUMPTION.md`](docs/EVIDENCE_GENERATION_CONSUMPTION.md) | Proof-certificate evidence-generation consumer gates and pin semantics |
 | [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md) | MCP tools, configuration, diagnostics, and verification |
 | [`docs/CI_WORKFLOWS.md`](docs/CI_WORKFLOWS.md) | CI verification gate, audit action, and standalone usage |
 | [`docs/NLAE_INTEGRATION.md`](docs/NLAE_INTEGRATION.md) | P9 NLAE integration |

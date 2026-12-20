@@ -5,7 +5,11 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from agent import mcp_server
+from agent.proofcert import EvidenceGenerationError
+from tests.evidence_generation_fixtures import synthesize_exact_v1_evidence_certificate
 from agent.strategies.spec_health_strategy import (
     ContradictionInfo,
     OverConstrainedInfo,
@@ -193,7 +197,7 @@ class TestCheckAll:
             "stderr": "Specification is vacuous: ... for 'weak'.",
             "stdout": "",
         }
-        proof_cert = {
+        proof_cert = synthesize_exact_v1_evidence_certificate({
             "atoms": [
                 {
                     "name": "bad",
@@ -217,7 +221,7 @@ class TestCheckAll:
                     },
                 },
             ],
-        }
+        })
         checker = SpecHealthChecker()
         report = checker.check_all(verify_result, proof_cert)
 
@@ -250,7 +254,7 @@ class TestCheckAll:
             "stderr": "",
             "stdout": "",
         }
-        proof_cert = {
+        proof_cert = synthesize_exact_v1_evidence_certificate({
             "atoms": [
                 {
                     "name": "ok",
@@ -262,7 +266,7 @@ class TestCheckAll:
                     },
                 }
             ],
-        }
+        })
         checker = SpecHealthChecker()
         report = checker.check_all(verify_result, proof_cert)
 
@@ -320,7 +324,7 @@ class TestCLI:
             "stderr": "",
         }
 
-        fake_cert = {
+        fake_cert = synthesize_exact_v1_evidence_certificate({
             "atoms": [
                 {
                     "name": "ok",
@@ -332,7 +336,7 @@ class TestCLI:
                     },
                 }
             ],
-        }
+        })
         cert_written = False
 
         def fake_verify(source_path, report_dir=None, extra_args=None):
@@ -382,7 +386,7 @@ class TestMCPCheckSpecHealth:
             "    body: x;\n"
         )
         # Simulate proof cert with unsatisfiable atom
-        fake_cert = {
+        fake_cert = synthesize_exact_v1_evidence_certificate({
             "atoms": [
                 {
                     "name": "impossible",
@@ -397,7 +401,7 @@ class TestMCPCheckSpecHealth:
                     },
                 }
             ],
-        }
+        })
 
         def fake_verify(source_path, report_dir=None, extra_args=None):
             if extra_args:
@@ -435,7 +439,7 @@ class TestMCPCheckSpecHealth:
             "    ensures: result == a + b;\n"
             "    body: a + b;\n"
         )
-        fake_cert = {
+        fake_cert = synthesize_exact_v1_evidence_certificate({
             "atoms": [
                 {
                     "name": "safe_add",
@@ -447,7 +451,7 @@ class TestMCPCheckSpecHealth:
                     },
                 }
             ],
-        }
+        })
 
         def fake_verify(source_path, report_dir=None, extra_args=None):
             if extra_args:
@@ -474,3 +478,59 @@ class TestMCPCheckSpecHealth:
         assert result["status"] == "ok"
         assert result["contradictions"] == []
         assert result["health_score"] == 1.0
+
+
+class TestEvidenceGenerationGate:
+    def test_legacy_certificate_fails_closed_for_spec_health(self) -> None:
+        checker = SpecHealthChecker()
+        proof_cert = {
+            "atoms": [
+                {
+                    "name": "legacy",
+                    "spec_validation_result": {"is_satisfiable": True},
+                }
+            ]
+        }
+
+        with pytest.raises(EvidenceGenerationError, match="unknown_generation"):
+            checker.check_all({"success": True, "report": {}}, proof_cert)
+
+    def test_unknown_schema_fails_closed_for_spec_health(self) -> None:
+        proof_cert = synthesize_exact_v1_evidence_certificate(
+            {
+                "atoms": [
+                    {
+                        "name": "future",
+                        "spec_validation_result": {"is_satisfiable": True},
+                    }
+                ]
+            }
+        )
+        proof_cert["atoms"][0]["evidence_generation"]["schema"] = (
+            "mumei.evidence-generation/v2"
+        )
+
+        with pytest.raises(EvidenceGenerationError, match="unsupported"):
+            SpecHealthChecker().check_all({"success": True, "report": {}}, proof_cert)
+
+    def test_mcp_reports_structured_error_instead_of_traceback(self) -> None:
+        source = "atom ok() -> i64 requires: true; ensures: true; body: { 0 };"
+        legacy_cert = {"atoms": [{"name": "ok", "z3_check_result": "unsat"}]}
+
+        def fake_verify(source_path, report_dir=None, extra_args=None):
+            if extra_args:
+                for i, arg in enumerate(extra_args):
+                    if arg == "--output" and i + 1 < len(extra_args):
+                        Path(extra_args[i + 1]).write_text(
+                            json.dumps(legacy_cert), encoding="utf-8"
+                        )
+            return {"success": True, "report": {}, "stdout": "", "stderr": ""}
+
+        mumei = MagicMock()
+        mumei.verify.side_effect = fake_verify
+        with patch("agent.mumei_client.create_mumei_client", return_value=mumei):
+            payload = json.loads(mcp_server.check_spec_health(source))
+
+        assert payload["status"] == "error"
+        assert payload["evidence_generation"]["error_code"] == "unknown_generation_evidence"
+        assert "Traceback" not in json.dumps(payload)

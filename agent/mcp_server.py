@@ -1676,7 +1676,16 @@ def check_spec_health(source_code: str, mumei_repo: str = "") -> str:
             except json.JSONDecodeError:
                 pass
 
-    report = checker.check_all(verify_result, proof_cert)
+    from agent.proofcert import EvidenceGenerationError
+
+    try:
+        report = checker.check_all(verify_result, proof_cert)
+    except EvidenceGenerationError as exc:
+        return _err(
+            str(exc),
+            evidence_generation=exc.blocker,
+            hint="regenerate the proof certificate with exact mumei.evidence-generation/v1 metadata",
+        )
     return _ok(report.to_dict())
 
 @mcp.tool()

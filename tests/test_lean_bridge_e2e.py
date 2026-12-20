@@ -26,6 +26,7 @@ import pytest
 
 from agent import lean_bridge
 from agent import proliferate as proliferate_mod
+from tests.evidence_generation_fixtures import synthesize_exact_v1_evidence_certificate
 
 pytestmark = pytest.mark.integration
 
@@ -75,9 +76,8 @@ def mumei_lean_repo() -> Path:
 
 @pytest.fixture()
 def std_abs_unknown_cert() -> dict:
-    return {
+    return synthesize_exact_v1_evidence_certificate({
         "file": "std/math/abs.mm",
-        "mumei_version": "test-fixture",
         "all_verified": False,
         "atoms": [
             {
@@ -97,14 +97,13 @@ def std_abs_unknown_cert() -> dict:
                 ),
             }
         ],
-    }
+    })
 
 
 @pytest.fixture()
 def std_multi_unknown_cert() -> dict:
-    return {
+    return synthesize_exact_v1_evidence_certificate({
         "file": "std/math/abs.mm",
-        "mumei_version": "test-fixture",
         "all_verified": False,
         "atoms": [
             {
@@ -140,7 +139,7 @@ def std_multi_unknown_cert() -> dict:
                 ),
             },
         ],
-    }
+    })
 
 
 def test_lean_fallback_upgrades_unknown_to_lean_verified(
@@ -180,7 +179,7 @@ def test_lean_fallback_upgrades_unknown_to_lean_verified(
     assert upgraded["all_verified"] is True
 
 
-def test_lean_bridge_accepts_escalation_bundle_fixture(
+def test_lean_bridge_rejects_legacy_escalation_bundle_fixture(
     tmp_path: Path,
     mumei_lean_repo: Path,
 ) -> None:
@@ -201,13 +200,9 @@ def test_lean_bridge_accepts_escalation_bundle_fixture(
         escalation_bundle_path=bundle_path,
     )
 
-    assert bridge_result["success"] is True, bridge_result.get("stderr", "")
-    assert lean_cert_out.exists()
-    assert isinstance(bridge_result["lean_cert"], dict)
-    candidate = bridge_result["lean_cert"]["candidates"][0]
-    assert candidate["name"] == LEAN_PROOF_ATOM
-    assert candidate["z3_check_result"] == "lean_verified"
-    assert candidate["lean_metadata"]["known_witness_used"] is False
+    assert bridge_result["success"] is False
+    assert bridge_result["error_code"] == "unknown_generation_evidence"
+    assert not lean_cert_out.exists()
 
 
 def test_lean_fallback_upgrades_multiple_unknown_atoms(
@@ -237,21 +232,40 @@ def test_lean_fallback_upgrades_multiple_unknown_atoms(
     assert upgraded["all_verified"] is True
 
 
-def test_proliferate_lean_fallback_summary_json(
+def test_proliferate_lean_fallback_uses_persisted_exact_certificate(
     tmp_path: Path,
     mumei_lean_repo: Path,
     std_abs_unknown_cert: dict,
 ) -> None:
-    probe_cert = tmp_path / "probe.proof-cert.json"
-    probe_out = tmp_path / "probe.lean-cert.json"
-    probe_cert.write_text(json.dumps(std_abs_unknown_cert), encoding="utf-8")
-    probe = lean_bridge.run_lean_bridge(
-        cert_path=probe_cert,
-        lean_cert_out=probe_out,
-        mumei_lean_repo=mumei_lean_repo,
-    )
-    assert probe["success"] is True, probe.get("stderr", "")
+    cert_path = tmp_path / "input.proof.json"
+    cert_path.write_text(json.dumps(std_abs_unknown_cert), encoding="utf-8")
+    results = [
+        {
+            "success": True,
+            "publish_result": {
+                "success": True,
+                "proof_certificate_file": str(cert_path),
+            },
+        }
+    ]
 
+    proliferate_mod._run_lean_fallback_inner(
+        results,
+        mumei_lean_repo=str(mumei_lean_repo),
+        certificate_root=tmp_path,
+    )
+
+    fallback = results[0]["lean_fallback"]
+    assert fallback["success"] is True, fallback.get("diagnostics")
+    assert fallback["proved"] == 1
+    upgraded = results[0]["upgraded_cert"]["atoms"][0]
+    assert upgraded["z3_check_result"] == "lean_verified"
+
+
+def test_proliferate_lean_fallback_dry_run_does_not_use_report_as_certificate(
+    tmp_path: Path,
+    std_abs_unknown_cert: dict,
+) -> None:
     std = tmp_path / "std"
     std.mkdir()
     summary_path = tmp_path / "summary.json"
@@ -265,9 +279,7 @@ def test_proliferate_lean_fallback_summary_json(
         "agent.proliferate.analyze_gaps"
     ) as gaps_mock, patch(
         "agent.proliferate.generate_specs_from_gaps"
-    ) as specs_mock, patch(
-        "agent.proliferate.publish"
-    ) as publish_mock:
+    ) as specs_mock:
         gaps_mock.return_value = {"proposals": [{"name": "std/core.mm"}]}
         specs_mock.return_value = [
             {"task_id": "lean-fallback-e2e", "target_file": "std/core.mm"}
@@ -278,30 +290,15 @@ def test_proliferate_lean_fallback_summary_json(
         cfg.model = "gpt-test"
         cfg.max_retries = 1
         cfg.lean_ai_proof_max_attempts = 1
-        cfg.mumei_lean_repo = str(mumei_lean_repo)
+        cfg.mumei_lean_repo = str(tmp_path / "missing-lean-repo")
         cfg.create_client.return_value = MagicMock()
         cfg_mock.return_value = cfg
         client = MagicMock()
-        # ``_attach_dry_run_proof_certificate`` stores ``report`` as the
-        # proof certificate that ``_run_lean_fallback`` later inspects
-        # for ``unknown`` atoms. An empty dict would be treated as falsy
-        # by the ``cert.get(...) or ...`` chain in ``_run_lean_fallback``
-        # and the spec would be silently skipped, so the assertions
-        # below (``fallback["attempted"] is True`` /
-        # ``fallback["proved"] > 0``) would never hold. Supply the
-        # fixture cert (with a single ``unknown`` atom) so the bridge
-        # actually has something to discharge.
         client.verify.return_value = {
             "success": True,
-            "report": std_abs_unknown_cert,
+            "report": {"status": "inconclusive", "atoms": std_abs_unknown_cert["atoms"]},
         }
         client_mock.return_value = client
-        publish_mock.return_value = {
-            "success": True,
-            "generated_file": "std/core.mm",
-            "proof_certificate": std_abs_unknown_cert,
-            "artifacts": [],
-        }
 
         results = proliferate_mod.proliferate(
             tmp_path,
@@ -312,50 +309,30 @@ def test_proliferate_lean_fallback_summary_json(
         )
 
     assert results[0]["success"] is True
-    upgraded_atom = results[0]["publish_result"]["proof_certificate"]["atoms"][0]
-    assert upgraded_atom["z3_check_result"] == "lean_verified"
-    assert upgraded_atom["lean_metadata"]["known_witness_used"] is False
+    publish_result = results[0]["publish_result"]
+    assert publish_result["proof_certificate"]["atoms"][0]["z3_check_result"] == "unknown"
+    assert "certificate" not in publish_result
+    fallback = results[0]["lean_fallback"]
+    assert fallback["attempted"] is False
+    assert fallback["error_code"] == "no_certificate"
+    assert "same-run verify report" in fallback["diagnostics"][0]
+
     data = json.loads(summary_path.read_text(encoding="utf-8"))
-    assert data["lean_fallback_enabled"] is True
-    assert "lean_fallback_metrics" in data
-    assert all(
-        detail["lean_fallback"]["proved"] > 0
-        for detail in data["details"]
-    )
-    fallback = data["details"][0]["lean_fallback"]
-    assert fallback["attempted"] is True
-    assert fallback["proved"] > 0
-    cert_summary = data["details"][0]["publish_result"][
-        "proof_certificate_summary"
-    ]
-    assert cert_summary["lean_verified_count"] == 1
-    assert cert_summary["all_verified"] is True
-    assert data["details"][0]["upgraded_cert_summary"][
-        "lean_verified_count"
-    ] == 1
-    assert data["lean_fallback_attempted"] >= 1
-    assert data["lean_fallback_proved"] >= 1
-    assert data["lean_fallback_failed"] == 0
-    assert data["lean_fallback_success_rate"] >= 0.70
-    assert data["lean_fallback_partial_successes"] == 0
-    assert data["lean_fallback_duration_seconds"]["count"] >= 1
+    detail = data["details"][0]
+    assert detail["lean_fallback"]["error_code"] == "no_certificate"
+    assert detail["publish_result"]["proof_certificate_summary"]["atom_count"] == 1
+    assert "upgraded_cert_summary" not in detail
 
 
-def test_lean_fallback_summary_records_no_unknowns() -> None:
+def test_lean_fallback_summary_records_no_unknowns(tmp_path: Path) -> None:
+    cert_path = tmp_path / "proved.proof.json"
+    cert_path.write_text(json.dumps({"atoms": [{"name": "already_proved", "z3_check_result": "unsat", "status": "verified"}]}), encoding="utf-8")
     results = [
         {
             "success": True,
             "publish_result": {
                 "success": True,
-                "proof_certificate": {
-                    "atoms": [
-                        {
-                            "name": "already_proved",
-                            "z3_check_result": "unsat",
-                            "status": "verified",
-                        }
-                    ]
-                },
+                "proof_certificate_file": str(cert_path),
             },
         }
     ]
@@ -371,14 +348,17 @@ def test_lean_fallback_summary_records_no_unknowns() -> None:
 
 
 def test_lean_fallback_gracefully_records_unavailable_repo(
+    tmp_path: Path,
     std_abs_unknown_cert: dict,
 ) -> None:
+    cert_path = tmp_path / "unknown.proof.json"
+    cert_path.write_text(json.dumps(std_abs_unknown_cert), encoding="utf-8")
     results = [
         {
             "success": True,
             "publish_result": {
                 "success": True,
-                "proof_certificate": std_abs_unknown_cert,
+                "proof_certificate_file": str(cert_path),
             },
         }
     ]

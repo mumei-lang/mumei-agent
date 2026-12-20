@@ -17,11 +17,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import logging
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from agent.proofcert import (
+    EvidenceGenerationError,
+    require_semantic_evidence_generation,
+)
 from agent.strategies.spec_health_strategy_helpers import (
     ContradictionInfo,
     OverConstrainedInfo,
@@ -163,6 +168,11 @@ class SpecHealthChecker:
             Optional proof certificate JSON (from ``--proof-cert``).
             When absent, falls back to ``verify_result["report"]``.
         """
+        if proof_cert is not None:
+            require_semantic_evidence_generation(
+                proof_cert,
+                consumer="spec-health certificate analysis",
+            )
         spec_json = proof_cert or _as_dict(verify_result.get("report"))
         atoms = _collect_atoms(spec_json)
 
@@ -259,7 +269,11 @@ def main(args: argparse.Namespace | None = None) -> SpecHealthReport:
                 pass
 
     checker = SpecHealthChecker()
-    report = checker.check_all(verify_result, proof_cert)
+    try:
+        report = checker.check_all(verify_result, proof_cert)
+    except EvidenceGenerationError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(2) from exc
 
     output = json.dumps(report.to_dict(), indent=2, ensure_ascii=False)
     if args.output:

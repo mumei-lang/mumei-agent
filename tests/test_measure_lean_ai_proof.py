@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock
 
+from tests.evidence_generation_fixtures import synthesize_exact_v1_evidence_certificate
 from scripts.measure_lean_ai_proof import (
     demote_atoms_to_unknown,
     measure_one,
@@ -12,14 +13,14 @@ from scripts.measure_lean_ai_proof import (
 
 
 def _cert(atoms: list[dict]) -> dict:
-    return {
+    return synthesize_exact_v1_evidence_certificate({
         "version": "1.1",
         "file": "cat/probe.mm",
         "atoms": atoms,
         "all_verified": all(
             a.get("z3_check_result") == "unsat" for a in atoms
         ),
-    }
+    })
 
 
 def test_demote_atoms_to_unknown_only_named_atoms() -> None:
@@ -89,9 +90,9 @@ def test_measure_one_forces_atom_into_bridge(tmp_path: Path, monkeypatch) -> Non
     def fake_bridge(*, cert_path, lean_cert_out, **kwargs):
         payload = json.loads(Path(cert_path).read_text(encoding="utf-8"))
         seen["atom_status"] = payload["atoms"][0]["z3_check_result"]
-        lean_cert = {
+        lean_cert = synthesize_exact_v1_evidence_certificate({
             "atoms": [{"name": "sum_array", "z3_check_result": "lean_verified"}]
-        }
+        })
         lean_cert_out.write_text(json.dumps(lean_cert), encoding="utf-8")
         return {"success": True, "lean_cert": lean_cert}
 
@@ -261,9 +262,9 @@ def test_measure_one_mixed_natural_unknown_and_forced(
 
     def fake_bridge(*, cert_path, lean_cert_out, **kwargs):
         # Lean proves the forced atom only.
-        lean_cert = {
+        lean_cert = synthesize_exact_v1_evidence_certificate({
             "atoms": [{"name": "forced", "z3_check_result": "lean_verified"}]
-        }
+        })
         lean_cert_out.write_text(json.dumps(lean_cert), encoding="utf-8")
         return {"success": True, "lean_cert": lean_cert}
 

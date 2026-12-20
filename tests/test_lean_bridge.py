@@ -5,7 +5,15 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from agent import lean_bridge
+from agent.proofcert import EvidenceGenerationError
+from tests.evidence_generation_fixtures import synthesize_exact_v1_evidence_certificate
+
+
+def _exact_cert(payload):
+    return synthesize_exact_v1_evidence_certificate(payload)
 
 
 # ---------------------------------------------------------------------------
@@ -136,7 +144,7 @@ class TestRunLeanBridgeSubprocess:
         )
         cert_path = tmp_path / "in.proof-cert.json"
         cert_path.write_text(
-            json.dumps({"atoms": []}), encoding="utf-8"
+            json.dumps(_exact_cert({"atoms": [{"name": "fixture_atom", "z3_check_result": "unknown"}]})), encoding="utf-8"
         )
         lean_cert_out = tmp_path / "out.lean-cert.json"
         # Pre-write the file the subprocess would have produced so the
@@ -144,7 +152,7 @@ class TestRunLeanBridgeSubprocess:
         # JSON-load path inside run_lean_bridge.
         lean_cert_out.write_text(
             json.dumps(
-                {
+                _exact_cert({
                     "atoms": [
                         {
                             "name": "stubbed",
@@ -152,7 +160,7 @@ class TestRunLeanBridgeSubprocess:
                         }
                     ],
                     "lean_version": "4.7.0",
-                }
+                })
             ),
             encoding="utf-8",
         )
@@ -191,20 +199,20 @@ class TestRunLeanBridgeSubprocess:
         )
         bundle_path = tmp_path / "std-abs.escalation-bundle.json"
         bundle_path.write_text(
-            json.dumps({"candidates": [{"name": "abs_saturating"}]}),
+            json.dumps(_exact_cert({"candidates": [{"name": "abs_saturating", "z3_check_result": "unknown"}]})),
             encoding="utf-8",
         )
         lean_cert_out = tmp_path / "std-abs.lean-cert.json"
         lean_cert_out.write_text(
             json.dumps(
-                {
+                _exact_cert({
                     "candidates": [
                         {
                             "name": "abs_saturating",
                             "z3_check_result": "lean_verified",
                         }
                     ]
-                }
+                })
             ),
             encoding="utf-8",
         )
@@ -241,12 +249,12 @@ class TestRunLeanBridgeSubprocess:
         )
         bundle_path = tmp_path / "std-abs.escalation-bundle.json"
         bundle_path.write_text(
-            json.dumps({"candidates": [{"name": "abs_saturating"}]}),
+            json.dumps(_exact_cert({"candidates": [{"name": "abs_saturating", "z3_check_result": "unknown"}]})),
             encoding="utf-8",
         )
         default_out = tmp_path / "std-abs.lean-cert.json"
         default_out.write_text(
-            json.dumps({"candidates": [{"name": "abs_saturating"}]}),
+            json.dumps(_exact_cert({"candidates": [{"name": "abs_saturating", "z3_check_result": "unknown"}]})),
             encoding="utf-8",
         )
 
@@ -273,7 +281,7 @@ class TestRunLeanBridgeSubprocess:
         (repo / "scripts").mkdir(parents=True)
         (repo / "scripts" / "bridge.py").write_text("# stub\n")
         cert_path = tmp_path / "in.json"
-        cert_path.write_text(json.dumps({"atoms": []}))
+        cert_path.write_text(json.dumps(_exact_cert({"atoms": [{"name": "fixture_atom", "z3_check_result": "unknown"}]})))
         lean_cert_out = tmp_path / "missing.json"
         with patch("agent.lean_bridge.subprocess.run") as run_mock:
             run_mock.return_value = MagicMock(
@@ -314,7 +322,7 @@ class TestRunLeanBridgeSubprocess:
         (repo / "scripts").mkdir(parents=True)
         (repo / "scripts" / "bridge.py").write_text("# stub\n")
         cert_path = tmp_path / "in.json"
-        cert_path.write_text(json.dumps({"atoms": []}))
+        cert_path.write_text(json.dumps(_exact_cert({"atoms": [{"name": "fixture_atom", "z3_check_result": "unknown"}]})))
 
         with patch("agent.lean_bridge.subprocess.run") as run_mock:
             run_mock.return_value = MagicMock(
@@ -339,7 +347,7 @@ class TestRunLeanBridgeSubprocess:
         (repo / "scripts").mkdir(parents=True)
         (repo / "scripts" / "bridge.py").write_text("# stub\n")
         cert_path = tmp_path / "in.json"
-        cert_path.write_text(json.dumps({"atoms": []}))
+        cert_path.write_text(json.dumps(_exact_cert({"atoms": [{"name": "fixture_atom", "z3_check_result": "unknown"}]})))
 
         cases = [
             ("error: unknown constant foo_correct", "theorem_not_found", False),
@@ -380,7 +388,7 @@ class TestRunLeanBridgeSubprocess:
         cert_path = tmp_path / "in.json"
         cert_path.write_text(
             json.dumps(
-                {
+                _exact_cert({
                     "all_verified": False,
                     "atoms": [
                         {
@@ -391,7 +399,7 @@ class TestRunLeanBridgeSubprocess:
                         },
                         {"name": "list_length", "z3_check_result": "unknown"},
                     ],
-                }
+                })
             )
         )
 
@@ -496,7 +504,7 @@ class TestRunLeanBridgeSubprocess:
         cert_path = tmp_path / "in.json"
         cert_path.write_text(
             json.dumps(
-                {
+                _exact_cert({
                     "all_verified": False,
                     "atoms": [
                         {
@@ -506,7 +514,7 @@ class TestRunLeanBridgeSubprocess:
                         }
                         for name, module_key, _ in witnesses
                     ],
-                }
+                })
             )
         )
 
@@ -548,7 +556,7 @@ class TestRunLeanBridgeSubprocess:
         cert_path = tmp_path / "in.json"
         cert_path.write_text(
             json.dumps(
-                {
+                _exact_cert({
                     "all_verified": False,
                     "atoms": [
                         {
@@ -557,7 +565,7 @@ class TestRunLeanBridgeSubprocess:
                             "z3_check_result": "unknown",
                         }
                     ],
-                }
+                })
             )
         )
 
@@ -590,19 +598,19 @@ class TestRunLeanBridgeSubprocess:
         cert_path = tmp_path / "in.json"
         cert_path.write_text(
             json.dumps(
-                {
+                _exact_cert({
                     "all_verified": False,
                     "atoms": [
                         {"name": "generated_ok", "z3_check_result": "unknown"},
                         {"name": "abs_saturating", "z3_check_result": "unknown"},
                     ],
-                }
+                })
             )
         )
         lean_cert_out = tmp_path / "out.json"
         lean_cert_out.write_text(
             json.dumps(
-                {
+                _exact_cert({
                     "all_verified": False,
                     "atoms": [
                         {
@@ -611,7 +619,7 @@ class TestRunLeanBridgeSubprocess:
                         },
                         {"name": "abs_saturating", "z3_check_result": "unknown"},
                     ],
-                }
+                })
             )
         )
 
@@ -651,7 +659,7 @@ class TestRunLeanBridgeSubprocess:
         (repo / "scripts").mkdir(parents=True)
         (repo / "scripts" / "bridge.py").write_text("# stub\n")
         cert_path = tmp_path / "in.json"
-        cert_path.write_text(json.dumps({"atoms": []}))
+        cert_path.write_text(json.dumps(_exact_cert({"atoms": [{"name": "fixture_atom", "z3_check_result": "unknown"}]})))
 
         with patch("agent.lean_bridge.subprocess.run") as run_mock:
             run_mock.side_effect = lean_bridge.subprocess.TimeoutExpired(
@@ -679,7 +687,7 @@ class TestRunLeanBridgeSubprocess:
 
 def _merged_all_verified(atoms: list[dict]) -> bool:
     upgraded = lean_bridge.merge_lean_cert_into_proof_cert(
-        {"atoms": atoms, "all_verified": False},
+        _exact_cert({"atoms": atoms, "all_verified": False}),
         {"atoms": []},
     )
     return upgraded["all_verified"]
@@ -705,7 +713,7 @@ class TestMergeLeanCert:
             "lean_version": "4.7.0",
             "lean_cert_schema_version": "1.0-lean",
         }
-        upgraded = lean_bridge.merge_lean_cert_into_proof_cert(original, lean)
+        upgraded = lean_bridge.merge_lean_cert_into_proof_cert(_exact_cert(original), _exact_cert(lean))
 
         # Core invariant: alpha is now lean_verified, beta stays unsat,
         # original is not mutated, and the bundle-level metadata flips
@@ -735,7 +743,7 @@ class TestMergeLeanCert:
                 {"name": "beta", "z3_check_result": "lean_verified"},
             ]
         }
-        upgraded = lean_bridge.merge_lean_cert_into_proof_cert(original, lean)
+        upgraded = lean_bridge.merge_lean_cert_into_proof_cert(_exact_cert(original), _exact_cert(lean))
         alpha = next(a for a in upgraded["atoms"] if a["name"] == "alpha")
         beta = next(a for a in upgraded["atoms"] if a["name"] == "beta")
         assert alpha["z3_check_result"] == "unknown"
@@ -747,7 +755,7 @@ class TestMergeLeanCert:
         original = {
             "atoms": [{"name": "a", "z3_check_result": "unknown"}]
         }
-        upgraded = lean_bridge.merge_lean_cert_into_proof_cert(original, {})
+        upgraded = lean_bridge.merge_lean_cert_into_proof_cert(_exact_cert(original), {})
         assert upgraded["atoms"][0]["z3_check_result"] == "unknown"
 
     def test_bundle_modules_are_upgraded_recursively(self) -> None:
@@ -763,7 +771,7 @@ class TestMergeLeanCert:
         }
         lean = {"atoms": [{"name": "nested", "z3_check_result": "lean_verified"}]}
 
-        upgraded = lean_bridge.merge_lean_cert_into_proof_cert(original, lean)
+        upgraded = lean_bridge.merge_lean_cert_into_proof_cert(_exact_cert(original), _exact_cert(lean))
 
         module = upgraded["modules"]["std/foo.mm"]
         assert module["atoms"][0]["z3_check_result"] == "lean_verified"
@@ -812,7 +820,7 @@ class TestMergeLeanCert:
                 }
             }
         }
-        upgraded = lean_bridge.merge_lean_cert_into_proof_cert(original, {"atoms": []})
+        upgraded = lean_bridge.merge_lean_cert_into_proof_cert(_exact_cert(original), {"atoms": []})
         assert upgraded["modules"]["std/foo.mm"]["all_verified"] is True
 
     def test_escalation_bundle_candidates_are_upgraded(self) -> None:
@@ -827,7 +835,7 @@ class TestMergeLeanCert:
             ],
         }
 
-        upgraded = lean_bridge.merge_lean_cert_into_proof_cert(original, lean)
+        upgraded = lean_bridge.merge_lean_cert_into_proof_cert(_exact_cert(original), _exact_cert(lean))
 
         assert upgraded["candidates"][0]["z3_check_result"] == "lean_verified"
         assert upgraded["candidates"][0]["status"] == "verified"
@@ -858,3 +866,143 @@ class TestLeanFallbackAvailable:
         (repo / "scripts").mkdir(parents=True)
         (repo / "scripts" / "bridge.py").write_text("# stub\n")
         assert lean_bridge.lean_fallback_available(repo) is True
+
+
+# ---------------------------------------------------------------------------
+# evidence-generation semantic consumption gate
+# ---------------------------------------------------------------------------
+
+
+class TestEvidenceGenerationGate:
+    def _repo(self, tmp_path: Path) -> Path:
+        repo = tmp_path / "mumei-lean"
+        (repo / "scripts").mkdir(parents=True)
+        (repo / "scripts" / "bridge.py").write_text("# stub\n")
+        return repo
+
+    @pytest.mark.parametrize(
+        ("mutation", "error_code"),
+        (
+            ("missing", "unknown_generation_evidence"),
+            ("unknown_schema", "unsupported_evidence_generation_schema"),
+            ("extension", "malformed_evidence_generation"),
+        ),
+        ids=("legacy-missing", "unknown-schema", "unknown-extension"),
+    )
+    def test_bridge_rejects_certificate_before_semantic_consumption(
+        self, tmp_path: Path, mutation: str, error_code: str
+    ) -> None:
+        repo = self._repo(tmp_path)
+        cert = _exact_cert({"atoms": [{"name": "a", "z3_check_result": "unknown"}]})
+        atom = cert["atoms"][0]
+        if mutation == "missing":
+            atom.pop("evidence_generation")
+        elif mutation == "unknown_schema":
+            atom["evidence_generation"]["schema"] = "mumei.evidence-generation/v2"
+        else:
+            atom["evidence_generation"]["semantic_mode_extension"] = {}
+        cert_path = tmp_path / "input.proof-cert.json"
+        cert_path.write_text(json.dumps(cert), encoding="utf-8")
+
+        with patch("agent.lean_bridge.subprocess.run") as run_mock:
+            result = lean_bridge.run_lean_bridge(
+                cert_path=cert_path,
+                lean_cert_out=tmp_path / "out.json",
+                mumei_lean_repo=repo,
+            )
+
+        assert result["success"] is False
+        assert result["error_code"] == error_code
+        assert result["retryable"] is False
+        rendered_result = json.dumps(result)
+        assert "mumei.evidence-generation/v2" not in rendered_result
+        assert "semantic_mode_extension" not in rendered_result
+        run_mock.assert_not_called()
+
+    def test_merge_refuses_legacy_original_certificate(self) -> None:
+        original = {"atoms": [{"name": "a", "z3_check_result": "unknown"}]}
+        lean = {"atoms": [{"name": "a", "z3_check_result": "lean_verified"}]}
+
+        with pytest.raises(EvidenceGenerationError, match="unknown_generation"):
+            lean_bridge.merge_lean_cert_into_proof_cert(original, lean)
+
+
+    def test_merge_refuses_legacy_lean_verified_row(self) -> None:
+        original = _exact_cert({"atoms": [{"name": "a", "z3_check_result": "unknown"}]})
+        lean = {"atoms": [{"name": "a", "z3_check_result": "lean_verified"}]}
+
+        with pytest.raises(EvidenceGenerationError, match="unknown_generation"):
+            lean_bridge.merge_lean_cert_into_proof_cert(original, lean)
+
+    def test_bridge_rejects_legacy_positive_lean_certificate_output(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        cert_path = tmp_path / "input.proof-cert.json"
+        out_path = tmp_path / "out.json"
+        cert_path.write_text(
+            json.dumps(
+                _exact_cert({"atoms": [{"name": "a", "z3_check_result": "unknown"}]})
+            ),
+            encoding="utf-8",
+        )
+
+        def write_legacy_lean_cert(*args, **kwargs):
+            out_path.write_text(
+                json.dumps({"atoms": [{"name": "a", "z3_check_result": "lean_verified"}]}),
+                encoding="utf-8",
+            )
+            return MagicMock(returncode=0, stdout="", stderr="")
+
+        with patch("agent.lean_bridge.subprocess.run", side_effect=write_legacy_lean_cert):
+            result = lean_bridge.run_lean_bridge(
+                cert_path=cert_path,
+                lean_cert_out=out_path,
+                mumei_lean_repo=repo,
+                no_build=True,
+            )
+
+        assert result["success"] is False
+        assert result["error_code"] == "unknown_generation_evidence"
+        assert result["lean_cert"] is None
+        assert result["lean_cert_path"] is None
+        assert result["retryable"] is False
+
+    def test_escalation_bundle_legacy_candidates_fail_closed(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        bundle_path = tmp_path / "legacy.escalation-bundle.json"
+        bundle_path.write_text(
+            json.dumps({"candidates": [{"name": "a", "z3_check_result": "unknown"}]}),
+            encoding="utf-8",
+        )
+
+        with patch("agent.lean_bridge.subprocess.run") as run_mock:
+            result = lean_bridge.run_lean_bridge(
+                cert_path=None,
+                lean_cert_out=tmp_path / "out.json",
+                mumei_lean_repo=repo,
+                escalation_bundle_path=bundle_path,
+            )
+
+        assert result["success"] is False
+        assert result["error_code"] == "unknown_generation_evidence"
+        run_mock.assert_not_called()
+
+    def test_exact_v1_certificate_still_reaches_bridge(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        cert_path = tmp_path / "input.proof-cert.json"
+        cert_path.write_text(
+            json.dumps(
+                _exact_cert({"atoms": [{"name": "a", "z3_check_result": "unknown"}]})
+            ),
+            encoding="utf-8",
+        )
+        with patch("agent.lean_bridge.subprocess.run") as run_mock:
+            run_mock.return_value = MagicMock(returncode=0, stdout="", stderr="")
+            result = lean_bridge.run_lean_bridge(
+                cert_path=cert_path,
+                lean_cert_out=tmp_path / "out.json",
+                mumei_lean_repo=repo,
+                no_build=True,
+            )
+
+        run_mock.assert_called_once()
+        assert result["success"] is True

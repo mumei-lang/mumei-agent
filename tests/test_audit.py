@@ -11,6 +11,8 @@ from dataclasses import asdict
 from pathlib import Path
 
 import pytest
+
+from tests.evidence_generation_fixtures import synthesize_exact_v1_evidence_certificate
 from typing import cast
 from unittest.mock import MagicMock, patch
 
@@ -378,7 +380,7 @@ def _healthy_verify(source_path, report_dir=None, extra_args=None, **kwargs):
             if arg == "--output" and index + 1 < len(extra_args):
                 Path(extra_args[index + 1]).write_text(
                     json.dumps(
-                        {
+                        synthesize_exact_v1_evidence_certificate({
                             "atoms": [
                                 {
                                     "name": "withdraw",
@@ -390,7 +392,7 @@ def _healthy_verify(source_path, report_dir=None, extra_args=None, **kwargs):
                                     },
                                 }
                             ]
-                        }
+                        })
                     ),
                     encoding="utf-8",
                 )
@@ -7451,3 +7453,45 @@ def test_audit_pipeline_provider_429_keeps_rate_limit_classification(tmp_path: P
 
     assert result.success is False
     assert result.skipped_rate_limited is True
+
+
+def test_audit_legacy_spec_health_certificate_is_explicitly_unverifiable(tmp_path: Path) -> None:
+    source = tmp_path / "sample.py"
+    source.write_text("def ok(x):\n    return x\n", encoding="utf-8")
+    extractor = MagicMock()
+    extractor.extract_from_file.return_value = CodeToSpecResult(
+        success=True,
+        natural_language_spec="identity",
+        forge_task_spec=_forge_spec(),
+        detected_language="python",
+    )
+    cross_validator = MagicMock()
+    cross_validator.validate_spec_vs_impl.return_value = CrossValidationReport(coverage_ratio=1.0)
+    mumei = MagicMock()
+
+    def legacy_verify(source_path, report_dir=None, extra_args=None, **kwargs):
+        if extra_args:
+            for index, arg in enumerate(extra_args):
+                if arg == "--output" and index + 1 < len(extra_args):
+                    Path(extra_args[index + 1]).write_text(
+                        json.dumps({"atoms": [{"name": "withdraw", "z3_check_result": "unsat"}]}),
+                        encoding="utf-8",
+                    )
+        return {"success": True, "report": {}, "stdout": "", "stderr": ""}
+
+    mumei.verify.side_effect = legacy_verify
+
+    result = AuditPipeline(
+        AgentConfig(api_key="test"),
+        code_to_spec_extractor=extractor,
+        foreign_code_verifier=ForeignCodeVerifier(mumei_client=mumei),
+        cross_validator=cross_validator,
+        mumei_client=mumei,
+    ).audit_file(source, "python")
+
+    assert result.success is False
+    assert result.verification_status == "unverifiable"
+    assert any(
+        issue == "evidence-generation-error: unknown_generation_evidence"
+        for issue in result.spec_health_issues
+    )

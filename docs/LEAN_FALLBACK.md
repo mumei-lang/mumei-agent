@@ -6,7 +6,7 @@ contains `scripts/bridge.py`.
 
 ## Runtime flow
 
-1. Unknown atoms are copied into a temporary `.proof-cert.json`.
+1. The persisted proof-certificate artifact named by `proof_certificate_file` is copied into a temporary `.proof-cert.json`; the same-run `mumei verify --json` report under the legacy `proof_certificate` result key is never substituted for that artifact. Before any semantic use, every atom/candidate must carry exact `mumei.evidence-generation/v1` metadata; legacy unknown-generation, unsupported-version, or malformed evidence fails closed (see [`EVIDENCE_GENERATION_CONSUMPTION.md`](EVIDENCE_GENERATION_CONSUMPTION.md)).
 2. `agent.lean_bridge.run_lean_bridge()` invokes
    `python <mumei-lean>/scripts/bridge.py --cert ... --lean-cert-out ...`.
 3. For `std/math/abs.mm::abs_saturating`, the standard live generated path emits
@@ -49,6 +49,9 @@ contains `scripts/bridge.py`.
 
 | Code | Meaning | Retryable | Typical action |
 | --- | --- | --- | --- |
+| `unknown_generation_evidence` | The input certificate or escalation bundle lacks per-atom `mumei.evidence-generation/v1` metadata. | No | Regenerate the proof evidence with current Mumei Core; do not add guessed metadata by hand. |
+| `unsupported_evidence_generation_schema` | The certificate declares an evidence-generation schema other than v1. | No | Use a consumer/producer pair with a shared supported schema version. |
+| `malformed_evidence_generation` | v1 metadata is malformed or carries an uninterpretable semantic-bearing extension. | No | Regenerate the certificate; unknown extensions fail closed rather than being ignored. |
 | `repo_missing` | `MUMEI_LEAN_REPO` does not exist. | No | Point `MUMEI_LEAN_REPO` at a mumei-lean checkout. |
 | `bridge_missing` | `scripts/bridge.py` is absent. | No | Refresh the mumei-lean checkout. |
 | `lake_missing` | Lake/Lean is not on `PATH`. | Yes | Install elan/Lean or prepend `$HOME/.elan/bin`. |

@@ -43,6 +43,7 @@ from agent.lean_ai_proof import (
     load_escalation_bundle,
     run_ai_proof_repair,
 )
+from agent.proofcert import Z3CheckResult, semantic_evidence_generation_blocker
 from agent.lean_bridge_helpers import (
     _KNOWN_LEAN_WITNESSES,
     _NON_RETRYABLE_ERROR_CODES,
@@ -52,6 +53,7 @@ from agent.lean_bridge_helpers import (
     _coerce_output,
     _default_lean_cert_out,
     _known_witness_atom_records,
+    _lean_atom_rows_with_result,
     _load_json_file,
     _matches_known_witness,
     _lean_atom_records_with_result,
@@ -67,6 +69,45 @@ from agent.lean_bridge_helpers import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _reject_invalid_positive_lean_evidence(
+    result: dict[str, Any],
+    *,
+    consumer: str,
+) -> dict[str, Any]:
+    lean_cert = result.get("lean_cert")
+    if not isinstance(lean_cert, dict):
+        return result
+    positive_rows = _lean_atom_rows_with_result(
+        lean_cert,
+        Z3CheckResult.LEAN_VERIFIED.value,
+    )
+    if not positive_rows:
+        return result
+    blocker = semantic_evidence_generation_blocker(
+        {"atoms": positive_rows},
+        consumer=consumer,
+    )
+    if blocker is None:
+        return result
+    rejected = dict(result)
+    rejected.update(
+        {
+            "success": False,
+            "lean_cert_path": None,
+            "lean_cert": None,
+            "error_code": blocker["error_code"],
+            "diagnostics": [
+                *(result.get("diagnostics") or []),
+                blocker["detail"],
+                blocker["assessment_detail"],
+            ],
+            "retryable": False,
+            "evidence_generation": blocker,
+        }
+    )
+    return rejected
 
 
 def _emit_lean_bridge_telemetry(result: dict[str, Any]) -> None:
@@ -97,6 +138,20 @@ def _verify_known_witnesses(
     cert = _load_json_file(cert_path)
     if cert is None:
         return None
+    blocker = semantic_evidence_generation_blocker(
+        cert,
+        consumer="known-witness Lean verification",
+    )
+    if blocker is not None:
+        return _result(
+            success=False,
+            returncode=-1,
+            stderr=blocker["detail"],
+            error_code=blocker["error_code"],
+            diagnostics=[blocker["detail"], blocker["assessment_detail"]],
+            retryable=False,
+            extra={"evidence_generation": blocker},
+        )
     unknown_atoms = extract_unknown_atoms(cert)
     atom_names = {
         atom["name"]
@@ -493,6 +548,31 @@ def run_lean_bridge(
     generator is supplied, ``cert_path`` is given and the base stages
     left unknown atoms, :func:`_combine_with_ai_proof` is applied.
     """
+    for input_path, consumer in (
+        (cert_path, "lean bridge certificate ingestion"),
+        (escalation_bundle_path, "lean bridge escalation-bundle ingestion"),
+    ):
+        if input_path is None:
+            continue
+        input_cert = _load_json_file(input_path)
+        if isinstance(input_cert, dict):
+            blocker = semantic_evidence_generation_blocker(
+                input_cert,
+                consumer=consumer,
+            )
+            if blocker is not None:
+                rejected = _result(
+                    success=False,
+                    returncode=-1,
+                    stderr=blocker["detail"],
+                    error_code=blocker["error_code"],
+                    diagnostics=[blocker["detail"], blocker["assessment_detail"]],
+                    retryable=False,
+                    extra={"evidence_generation": blocker},
+                )
+                _emit_lean_bridge_telemetry(rejected)
+                return rejected
+
     base = _run_lean_bridge_base(
         cert_path,
         lean_cert_out,
@@ -509,8 +589,11 @@ def run_lean_bridge(
         or base.get("error_code") in {"repo_missing", "bridge_missing", "lake_missing"}
         or not _residual_unknowns(base, cert_path)
     ):
-        return base
-    return _combine_with_ai_proof(
+        return _reject_invalid_positive_lean_evidence(
+            base,
+            consumer="lean bridge output certificate ingestion",
+        )
+    combined = _combine_with_ai_proof(
         primary=base,
         cert_path=cert_path,
         mumei_lean_repo=mumei_lean_repo,
@@ -520,6 +603,10 @@ def run_lean_bridge(
         max_attempts=ai_proof_max_attempts,
         evidence_dir=ai_proof_evidence_dir,
         lean_cert_out=lean_cert_out,
+    )
+    return _reject_invalid_positive_lean_evidence(
+        combined,
+        consumer="lean bridge output certificate ingestion",
     )
 
 

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from agent.native_bundle import FILE_MEMBERS, RECORD_FILE
+from tests.evidence_generation_fixtures import evidence_generation_v1
 from agent.verify_distribution import (
     build_distribution_parser,
     main_distribution,
@@ -59,6 +60,7 @@ def _write_core(tmp_path: Path, *, native_exit=0, artifact_exit=0, runtime_exit=
     core.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = "verify-cert" ]; then\n'
+        '    printf "%s\n" "$*" > "$0.cert-args"\n'
         '    if [ "$2" != "--strict" ]; then exit 2; fi\n'
         '    case "$3" in */proof-cert.json) ;; *) exit 2;; esac\n'
         '    case "$4" in */source.mm) ;; *) exit 2;; esac\n'
@@ -94,7 +96,19 @@ def _write_bundle(tmp_path: Path, record) -> Path:
     bundle.mkdir()
     (bundle / RECORD_FILE).write_text(json.dumps(record))
     for name in FILE_MEMBERS.values():
-        (bundle / name).write_text(f"bytes of {name}")
+        if name == "proof-cert.json":
+            (bundle / name).write_text(json.dumps({
+                "version": "test-certificate",
+                "all_verified": True,
+                "atoms": [{
+                    "name": "main",
+                    "z3_check_result": "unsat",
+                    "status": "verified",
+                    "evidence_generation": evidence_generation_v1(),
+                }],
+            }))
+        else:
+            (bundle / name).write_text(f"bytes of {name}")
     for member in record.get("sources") or {}:
         path = bundle / "sources" / member
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -694,3 +708,125 @@ def test_real_core_incomplete_runtime_pins_are_inconclusive(tmp_path, capsys, re
         role = json.loads(out)["roles"]["runtime_observation"]
         assert role["status"] == "inconclusive"
         assert role["reason"] == "core_inconclusive"
+
+
+def _replace_certificate_atom_metadata(bundle: Path, mutate) -> None:
+    cert_path = bundle / "proof-cert.json"
+    cert = json.loads(cert_path.read_text())
+    mutate(cert["atoms"][0])
+    cert_path.write_text(json.dumps(cert))
+
+
+@pytest.mark.parametrize(
+    ("mutation", "reason", "state"),
+    (
+        (
+            "missing",
+            "unknown_generation_evidence",
+            "unknown_generation",
+        ),
+        (
+            "unknown_schema",
+            "unsupported_evidence_generation_schema",
+            "unsupported_version",
+        ),
+        (
+            "extension",
+            "malformed_evidence_generation",
+            "malformed",
+        ),
+    ),
+    ids=("legacy-missing", "unknown-schema", "unknown-extension"),
+)
+def test_proof_certificate_evidence_generation_fail_closed(
+    tmp_path, capsys, mutation, reason, state
+):
+    core, bundle, source = _fixture(tmp_path)
+
+    def mutate(atom):
+        if mutation == "missing":
+            atom.pop("evidence_generation", None)
+        elif mutation == "unknown_schema":
+            atom["evidence_generation"]["schema"] = "mumei.evidence-generation/v2"
+        else:
+            atom["evidence_generation"]["semantic_mode_extension"] = True
+
+    _replace_certificate_atom_metadata(bundle, mutate)
+    code, out, _ = _run(capsys, _argv(core, bundle, source))
+
+    assert code == 1
+    role = json.loads(out)["roles"]["proof_certificate"]
+    assert role["status"] == "unsupported"
+    assert role["reason"] == reason
+    assert role["evidence_generation_state"] == state
+    assert role["checks_not_performed"] == ["proof_certificate_independent_recheck"]
+    rendered_role = json.dumps(role)
+    assert "mumei.evidence-generation/v2" not in rendered_role
+    assert "semantic_mode_extension" not in rendered_role
+    assert not Path(str(core) + ".cert-args").exists()
+
+
+def test_evidence_pin_is_forwarded_without_replacing_other_checks(tmp_path, capsys):
+    core, bundle, source = _fixture(tmp_path)
+    pin = tmp_path / "evidence-pin.json"
+    pin.write_text(json.dumps({"schema": "mumei.evidence-pin/v1", "defaults": {}}))
+
+    code, out, err = _run(
+        capsys,
+        _argv(core, bundle, source, "--evidence-pin", str(pin)),
+    )
+
+    assert code == 0 and err == ""
+    role = json.loads(out)["roles"]["proof_certificate"]
+    assert role["status"] == "accepted"
+    assert "--evidence-pin" in Path(str(core) + ".cert-args").read_text()
+    assert str(pin) in Path(str(core) + ".cert-args").read_text()
+
+
+def test_evidence_pin_must_be_absolute_regular_file(tmp_path, capsys):
+    core, bundle, source = _fixture(tmp_path)
+
+    code, out, err = _run(
+        capsys,
+        _argv(core, bundle, source, "--evidence-pin", "relative-pin.json"),
+    )
+
+    assert code == 1
+    assert out == ""
+    assert "--evidence-pin must be an absolute path" in err
+
+
+def test_evidence_pin_symlink_is_rejected(tmp_path, capsys):
+    core, bundle, source = _fixture(tmp_path)
+    target = tmp_path / "pin-target.json"
+    target.write_text(json.dumps({"schema": "mumei.evidence-pin/v1", "defaults": {}}))
+    link = tmp_path / "pin-link.json"
+    link.symlink_to(target)
+
+    code, out, err = _run(
+        capsys,
+        _argv(core, bundle, source, "--evidence-pin", str(link)),
+    )
+
+    assert code == 1
+    assert out == ""
+    assert "regular, non-symlink file" in err
+
+
+def test_evidence_pin_parent_symlink_is_rejected(tmp_path, capsys):
+    core, bundle, source = _fixture(tmp_path)
+    real_dir = tmp_path / "real-pin-dir"
+    real_dir.mkdir()
+    pin = real_dir / "pin.json"
+    pin.write_text(json.dumps({"schema": "mumei.evidence-pin/v1", "defaults": {}}))
+    link_dir = tmp_path / "linked-pin-dir"
+    link_dir.symlink_to(real_dir, target_is_directory=True)
+
+    code, out, err = _run(
+        capsys,
+        _argv(core, bundle, source, "--evidence-pin", str(link_dir / "pin.json")),
+    )
+
+    assert code == 1
+    assert out == ""
+    assert "regular, non-symlink file" in err

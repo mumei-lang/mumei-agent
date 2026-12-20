@@ -158,10 +158,10 @@ def publish(
     Returns
     -------
     dict with keys: success, generated_file, artifacts, pr_url,
-    proof_certificate (the parsed ``mumei verify --json`` report when
-    verification succeeded; consumed by
-    :func:`agent.proliferate._run_lean_fallback` to identify
-    ``unknown`` atoms that warrant a Lean 4 discharge attempt).
+    proof_certificate (legacy key containing the parsed same-run
+    ``mumei verify --json`` report when verification succeeded). It is not
+    certificate evidence for the Lean fallback; the fallback reloads the
+    persisted proof-certificate artifact instead.
     """
     result: dict = {
         "success": False,
@@ -324,12 +324,10 @@ def publish(
                 return result
         result["extra_file_verifications"] = extra_verifications
 
-    # Surface the parsed proof certificate (``mumei verify --json``'s
-    # ``report`` payload) so downstream consumers — notably
-    # ``agent.proliferate._run_lean_fallback`` — can inspect per-atom
-    # ``z3_check_result`` values and hand any ``unknown`` atoms to the
-    # mumei-lean bridge.  Falls through as ``None`` when the verifier
-    # did not emit a structured report.
+    # Preserve the parsed same-run verify report under the legacy
+    # ``proof_certificate`` key for report consumers. Despite the key name,
+    # this is not the persisted proof-certificate artifact and must not be
+    # fed to the Lean bridge as certificate evidence.
     report = verify_result.get("report")
     if isinstance(report, dict):
         mapping_result = mapper.build_mapping(spec, code, report)

@@ -63,7 +63,11 @@ from agent.lean_bridge_helpers import (
     _upgrade_atoms_by_name,
     extract_unknown_atoms,
 )
-from agent.proofcert import VerificationStatus, Z3CheckResult
+from agent.proofcert import (
+    VerificationStatus,
+    Z3CheckResult,
+    semantic_evidence_generation_blocker,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -919,6 +923,24 @@ def run_ai_proof_repair(
     dict shaped like :func:`agent.lean_bridge_helpers._result` whose
     ``lean_cert`` upgrades exactly the promoted atoms.
     """
+    blocker = semantic_evidence_generation_blocker(
+        cert,
+        consumer="AI Lean proof repair",
+    )
+    if blocker is not None:
+        return _result(
+            success=False,
+            returncode=-1,
+            stderr=blocker["detail"],
+            error_code=blocker["error_code"],
+            diagnostics=[blocker["detail"], blocker["assessment_detail"]],
+            retryable=False,
+            extra={
+                "fallback_strategy": AI_PROOF_STRATEGY,
+                "ai_proof_used": False,
+                "evidence_generation": blocker,
+            },
+        )
     unknown_atoms = [
         atom
         for atom in extract_unknown_atoms(cert)
@@ -1144,13 +1166,23 @@ def run_ai_proof_repair(
             failures = structured_failures_for(failure_report, item.name)
             bridge_atom = _bridge_atom(lean_cert, item.name)
             metadata = _bridge_promoted_by_ai(bridge_atom)
+            row_generation_blocker = None
+            if metadata is not None and bridge_atom is not None:
+                row_generation_blocker = semantic_evidence_generation_blocker(
+                    {"atoms": [bridge_atom]},
+                    consumer="AI Lean proof repair positive row acceptance",
+                )
+                if row_generation_blocker is not None:
+                    metadata = None
             error_code: str | None
             accepted = False
             audit_log_path = item.evidence_dir / f"attempt_{attempt}.axioms.log"
             if timed_out:
                 error_code = "timeout"
             elif metadata is None or failures:
-                if failures:
+                if row_generation_blocker is not None:
+                    error_code = row_generation_blocker["error_code"]
+                elif failures:
                     error_code = _failure_error_code(failures, "tactic_failed")
                 elif returncode != 0:
                     error_code = bridge_error or "bridge_failed"

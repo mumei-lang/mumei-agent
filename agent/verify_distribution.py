@@ -34,6 +34,7 @@ import sys
 from pathlib import Path
 
 from agent import native_accept, native_observations_accept, native_recheck
+from agent.proofcert import semantic_evidence_generation_blocker
 from agent.native_bundle import (
     FILE_MEMBERS,
     MAX_MEMBER_SEGMENTS,
@@ -54,6 +55,7 @@ MULTIFILE_BUNDLE_SCHEMAS = (
 # Mirror of the Core source-member bound used only to bound exact-layout
 # enumeration; Core remains authoritative for record admission.
 MAX_BUNDLE_SOURCE_FILES = 64
+MAX_EVIDENCE_PIN_BYTES = 64 * 1024
 # A raw bundle can contain at most 1 record + 4 components + bounded source
 # members. In the worst case each source member contributes its own file
 # plus MAX_MEMBER_SEGMENTS - 1 parent directories below the shared
@@ -109,6 +111,14 @@ def build_distribution_parser(
     parser.add_argument(
         "--expected-build-id", required=True, metavar="SHA256",
         help="SHA-256 of native-bundle.json obtained through a separately trusted channel.",
+    )
+    parser.add_argument(
+        "--evidence-pin", default=None, metavar="PATH",
+        help=(
+            "Optional mumei.evidence-pin/v1 file forwarded to Core verify-cert. "
+            "The pin is a strict semantic-schema gate: a match never overrides "
+            "integrity, freshness, verdict, toolchain, or runtime blocking checks."
+        ),
     )
     parser.add_argument(
         "--enable-runtime-observations",
@@ -272,6 +282,30 @@ def _check_common(args: argparse.Namespace) -> dict:
         raise ValueError("--source must be a readable file")
     if not _is_build_id(args.expected_build_id):
         raise ValueError("--expected-build-id must be a 64-character lowercase sha256")
+    evidence_pin = getattr(args, "evidence_pin", None)
+    if evidence_pin is not None:
+        pin_path = Path(evidence_pin)
+        if not os.path.isabs(evidence_pin) or "\x00" in evidence_pin:
+            raise ValueError("--evidence-pin must be an absolute path")
+        lexical_path = Path(os.path.abspath(evidence_pin))
+        try:
+            resolved_path = pin_path.resolve(strict=True)
+        except OSError as exc:
+            raise ValueError("--evidence-pin must be a regular, non-symlink file") from exc
+        if (
+            pin_path.is_symlink()
+            or resolved_path != lexical_path
+            or not pin_path.is_file()
+        ):
+            raise ValueError("--evidence-pin must be a regular, non-symlink file")
+        if pin_path.stat().st_size > MAX_EVIDENCE_PIN_BYTES:
+            raise ValueError("--evidence-pin exceeds the Core input bound")
+        if args.output is not None:
+            try:
+                if Path(args.output).samefile(pin_path):
+                    raise ValueError("--output may not overwrite a declared input")
+            except FileNotFoundError:
+                pass
     if not 1 <= args.attempt_timeout <= 300_000:
         raise ValueError("--attempt-timeout must be 1..300000 ms")
     if args.memory_bound_mb is not None and not 1 <= args.memory_bound_mb <= 1_048_576:
@@ -401,13 +435,20 @@ def _route_call(fn, args: argparse.Namespace, outcome_key: str, positive: str) -
         }
 
 
-def _file_request_sha256(core: Path, cert: Path, source: Path) -> str:
+def _file_request_sha256(
+    core: Path,
+    cert: Path,
+    source: Path,
+    evidence_pin: Path | None = None,
+) -> str:
     request = {
         "schema_version": "mumei.verify-distribution-proof-certificate-request/v1",
         "core": _sha256(core),
         "certificate": {"path": str(cert), "sha256": _sha256(cert)},
         "source": {"path": str(source), "sha256": _sha256(source)},
     }
+    if evidence_pin is not None:
+        request["evidence_pin"] = {"path": str(evidence_pin), "sha256": _sha256(evidence_pin)}
     return hashlib.sha256(
         json.dumps(request, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
@@ -426,8 +467,12 @@ def _run_proof_certificate(args: argparse.Namespace) -> dict:
     core = Path(args.core)
     cert = Path(args.bundle) / PROOF_CERT
     source = Path(args.source)
-    fingerprint = _file_request_sha256(core, cert, source)
-    argv = (args.core, "verify-cert", "--strict", str(cert), args.source)
+    evidence_pin = Path(args.evidence_pin) if getattr(args, "evidence_pin", None) else None
+    fingerprint = _file_request_sha256(core, cert, source, evidence_pin)
+    argv = [args.core, "verify-cert", "--strict", str(cert), args.source]
+    if evidence_pin is not None:
+        argv.extend(["--evidence-pin", str(evidence_pin)])
+    argv = tuple(argv)
     sequence = AttemptSequence(fingerprint, args.attempt_timeout)
     store = AttemptSequenceStore()
     store.publish(sequence)
@@ -436,7 +481,7 @@ def _run_proof_certificate(args: argparse.Namespace) -> dict:
         current.begin_attempt(), argv, memory_bound_mb=args.memory_bound_mb
     )
     try:
-        inputs_changed = _file_request_sha256(core, cert, source) != fingerprint
+        inputs_changed = _file_request_sha256(core, cert, source, evidence_pin) != fingerprint
     except OSError:
         inputs_changed = True
     record = dispatch.run.record
@@ -486,6 +531,27 @@ def _proof_certificate_role(args: argparse.Namespace, record: dict) -> dict:
         return {
             "status": "failed",
             "reason": "missing_proof_certificate",
+            "checks_not_performed": ["proof_certificate_independent_recheck"],
+        }
+    try:
+        payload = json.loads(cert.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return {
+            "status": "failed",
+            "reason": "proof_certificate_input_or_operational_error",
+            "error_type": type(exc).__name__,
+            "checks_not_performed": ["proof_certificate_independent_recheck"],
+        }
+    blocker = semantic_evidence_generation_blocker(
+        payload,
+        consumer="verify-distribution proof-certificate independent recheck",
+    )
+    if blocker is not None:
+        return {
+            "status": "unsupported",
+            "reason": blocker["error_code"],
+            "detail": blocker["detail"],
+            "evidence_generation_state": blocker["evidence_generation_state"],
             "checks_not_performed": ["proof_certificate_independent_recheck"],
         }
     try:
