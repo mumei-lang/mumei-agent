@@ -1,0 +1,44 @@
+{
+  "divide_without_precondition": {
+    "full": {
+      "verdict": "passed",
+      "diagnostics": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "cost": {"obligations": [], "unmeasured_reason": null},
+      "paste_back": []
+    },
+    "draft": {
+      "verdict": "refuted",
+      "diagnostics": "7b08cc0e8a38e816fbd7a109fe020b2123bbc5f535d04f8d3a19d0e9e3913077",
+      "cost": {"obligations": [], "unmeasured_reason": "phase_not_reached"},
+      "paste_back": []
+    }
+  },
+  "clamp_without_postcondition_clause": {
+    "full": {
+      "verdict": "passed",
+      "diagnostics": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "cost": {"obligations": [2, 2, 2, 2, 2], "unmeasured_reason": null},
+      "paste_back": ["type_passed", "type_passed", "type_passed", "type_passed", "type_passed"]
+    },
+    "draft": {
+      "verdict": "passed",
+      "diagnostics": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "cost": {"obligations": [2, 2, 2, 2], "unmeasured_reason": null},
+      "paste_back": ["type_passed", "type_passed", "type_passed", "type_passed"]
+    }
+  },
+  "clamp_without_lower_branch": {
+    "full": {
+      "verdict": "passed",
+      "diagnostics": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "cost": {"obligations": [2, 2, 2, 2, 2], "unmeasured_reason": null},
+      "paste_back": ["type_passed", "type_passed", "type_passed", "type_passed", "type_passed"]
+    },
+    "draft": {
+      "verdict": "refuted",
+      "diagnostics": "dcdb7fed5fbc40b984c06a856ed7d29c3df375863e42afe1ca052f4505809c0a",
+      "cost": {"obligations": [2, 2, 2, 2, 2], "unmeasured_reason": null},
+      "paste_back": ["type_passed", "type_passed", "type_passed"]
+    }
+  }
+}

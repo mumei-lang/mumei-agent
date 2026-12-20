@@ -193,13 +193,19 @@ def _check_mumei(
         ):
             return "failed", "not_run", version
         return "not_run", "not_run", version
-    if process.returncode not in {0, 1, 3} or report.get("atom") != _PASTE_ATOM:
+    # An inconclusive solver run cannot pass the replay. Unsupported fragments
+    # can still carry an explicit checked-parser failure, e.g. malformed syntax.
+    outcome = report.get("outcome_class")
+    if (
+        process.returncode not in {0, 1, 3} or report.get("atom") != _PASTE_ATOM
+        or outcome in ("timeout", "resource_limit")
+    ):
         return "not_run", "not_run", version
 
     # `mumei check` accepts some malformed contract expressions. The verify
     # report distinguishes checked clauses from skipped ones.
     outcomes = report.get("ensures_outcomes")
-    if isinstance(outcomes, list) and len(outcomes) == 1 and all(
+    if process.returncode != 3 and isinstance(outcomes, list) and len(outcomes) == 1 and all(
         isinstance(entry, dict) and isinstance(entry.get("outcome"), str)
         and entry["outcome"] in _CHECKED_CLAUSE_OUTCOMES
         for entry in outcomes
