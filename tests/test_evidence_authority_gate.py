@@ -279,7 +279,7 @@ def test_mechanical_gate_rejects_disallowed_imports_and_constructors(
     _write(tmp_path / "agent" / "evidence_authority.py", "def ok(): pass\n")
     _write(
         tmp_path / "agent" / "evidence_producer.py",
-        "import subprocess\nfrom . import llm\n",
+        "import subprocess\nfrom . import llm_provider\nfrom agent.prompts import base\n",
     )
     _write(
         tmp_path / "agent" / "other.py",

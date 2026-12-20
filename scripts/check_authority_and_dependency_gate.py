@@ -40,11 +40,20 @@ VERIFIER_BOUNDARY_MODULES: frozenset[str] = frozenset(
 
 VERIFIER_BOUNDARY_FORBIDDEN_IMPORTS: frozenset[str] = frozenset(
     {
-        "agent.llm",
-        "agent.llm_client",
+        "agent.llm_provider",
+        "agent.llm_provenance",
+        "agent.prompts",
         "agent.forge",
-        "agent.healer",
+        "agent.forge_discovery",
+        "agent.self_healing",
+        "agent.self_healing_repair",
+        "agent.self_correction",
+        "agent.generate",
+        "agent.proliferate",
+        "agent.proliferate_healing",
         "agent.mcp_server",
+        "agent.mcp_server_helpers",
+        "agent.mcp_client",
         "openai",
         "anthropic",
         "httpx",
