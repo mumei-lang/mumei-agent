@@ -112,7 +112,7 @@ def _entry_json(entry: _Entry) -> dict[str, Any]:
         "category": variable.category,
         "source": entry.source,
         "set": entry.raw is not None,
-        "default": variable.default,
+        "default": "" if variable.sensitive else _sanitize_url_value(variable.default),
         "config_field": variable.config_field,
         "description": variable.description,
         "sensitive": variable.sensitive,
@@ -168,10 +168,7 @@ def main(args: argparse.Namespace) -> int:
                     f"[preset {config.agent_preset}]"
                 )
             else:
-                print(
-                    f"  {entry.variable.name} = "
-                    f"{_display(entry.variable.default)}  [default]"
-                )
+                print(f"  {entry.variable.name} = -  [default]")
             continue
         if entry.raw is not None and not entry.variable.config_field:
             value = _display(_sanitize_url_value(entry.raw))

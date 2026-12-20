@@ -57,6 +57,7 @@ otel = [
     "opentelemetry-instrumentation-openai>=0.1",  # if available
 ]
 test = [
+    "jsonschema>=4.18",
     "pytest>=7.0",
     "pytest-cov>=4.0",
     # MCP suite (tests/test_mcp_*) imports the SDK at module import

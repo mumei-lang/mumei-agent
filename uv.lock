@@ -936,6 +936,7 @@ otel = [
     { name = "opentelemetry-sdk" },
 ]
 test = [
+    { name = "jsonschema" },
     { name = "mcp", extra = ["cli"] },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -949,6 +950,7 @@ viz = [
 requires-dist = [
     { name = "chardet", specifier = ">=5.0" },
     { name = "cryptography", specifier = ">=50.0" },
+    { name = "jsonschema", marker = "extra == 'test'", specifier = ">=4.18" },
     { name = "mcp", extras = ["cli"], marker = "extra == 'mcp'", specifier = ">=2.0,<3" },
     { name = "mcp", extras = ["cli"], marker = "extra == 'test'", specifier = ">=2.0,<3" },
     { name = "numpy", specifier = ">=1.26" },

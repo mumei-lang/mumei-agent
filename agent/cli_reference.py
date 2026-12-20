@@ -369,7 +369,11 @@ def render_cli_reference() -> str:
 
 
 def _toggle_summary() -> tuple[str, str]:
-    toggles = [entry for entry in ENV_VARS if entry.name.startswith("ENABLE_")]
+    toggles = [
+        entry
+        for entry in ENV_VARS
+        if entry.name.startswith("ENABLE_") and not entry.sensitive
+    ]
     enabled = [entry.name for entry in toggles if entry.default.lower() == "true"]
     opt_in = [entry.name for entry in toggles if entry.default.lower() != "true"]
     return (
@@ -382,6 +386,7 @@ def render_env_reference() -> str:
     with _neutralized_environment():
         from agent.config import _AGENT_PRESETS
 
+    sensitive_names = {entry.name for entry in ENV_VARS if entry.sensitive}
     enabled_by_default, opt_in = _toggle_summary()
     lines = [
         "---",
@@ -413,7 +418,9 @@ def render_env_reference() -> str:
         )
         for entry in entries:
             default = entry.default
-            if entry.kind == "toggle":
+            if entry.sensitive:
+                default = "set" if default else "unset"
+            elif entry.kind == "toggle":
                 default = "on" if default.lower() == "true" else "off"
             elif not default:
                 default = "unset"
@@ -442,6 +449,8 @@ def render_env_reference() -> str:
             ]
         )
         for name, value in values.items():
+            if name in sensitive_names:
+                value = "set" if value else "unset"
             lines.append(f"| `{markdown_cell(name)}` | `{markdown_cell(value)}` |")
     return "\n".join(lines).rstrip() + "\n"
 
