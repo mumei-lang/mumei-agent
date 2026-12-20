@@ -1,0 +1,426 @@
+{
+  "agent": {
+    "result_classification": {
+      "controls": [
+        {"observation": "holds", "expected": "passed"},
+        {"observation": "counterexample", "expected": "failed"},
+        {"observation": "no_answer", "expected": "unresolved"}
+      ],
+      "faults": [
+        {"fault_id": "counterexample_label", "description": "Label a synthetic counterexample as unresolved"},
+        {"fault_id": "unresolved_label", "description": "Label a synthetic missing answer as failed"}
+      ]
+    },
+    "cache_dependency": {
+      "controls": [
+        {
+          "stored": {"source_revision": "toy-r1", "profile": "toy-A"},
+          "requested": {"source_revision": "toy-r1", "profile": "toy-A"},
+          "expected": true
+        },
+        {
+          "stored": {"source_revision": "toy-r1", "profile": "toy-A"},
+          "requested": {"source_revision": "toy-r2", "profile": "toy-A"},
+          "expected": false
+        },
+        {
+          "stored": {"source_revision": "toy-r1", "profile": "toy-A"},
+          "requested": {"source_revision": "toy-r1", "profile": "toy-B"},
+          "expected": false
+        }
+      ],
+      "faults": [
+        {"fault_id": "ignore_revision", "description": "Ignore the synthetic revision during lookup"},
+        {"fault_id": "ignore_profile", "description": "Ignore the synthetic profile during lookup"}
+      ]
+    },
+    "certificate_io": {
+      "controls": [
+        {
+          "fixture_id": "toy-agent-1",
+          "label": "one",
+          "expected": {"fixture_id": "toy-agent-1", "label": "one"}
+        },
+        {
+          "fixture_id": "toy-agent-2",
+          "label": "two",
+          "expected": {"fixture_id": "toy-agent-2", "label": "two"}
+        }
+      ],
+      "faults": [
+        {"fault_id": "drop_label", "description": "Drop the label when writing the synthetic record"},
+        {"fault_id": "rewrite_fixture_id", "description": "Replace the identifier when reading the synthetic record"}
+      ]
+    },
+    "escalation_classification": {
+      "controls": [
+        {"observation": "finished", "expected": "not_needed"},
+        {"observation": "pending", "expected": "retry"},
+        {"observation": "outside_fragment", "expected": "unavailable"}
+      ],
+      "faults": [
+        {"fault_id": "pending_label", "description": "Label a synthetic pending route as unavailable"},
+        {"fault_id": "outside_fragment_label", "description": "Label a synthetic unsupported route as unnecessary"}
+      ]
+    }
+  },
+  "sample_reports": [
+    {
+      "baseline": {
+        "cache_dependency": {
+          "control_count": 3,
+          "mismatched_controls": [],
+          "passed": true
+        },
+        "certificate_io": {
+          "control_count": 2,
+          "mismatched_controls": [],
+          "passed": true
+        },
+        "escalation_classification": {
+          "control_count": 3,
+          "mismatched_controls": [],
+          "passed": true
+        },
+        "hir_to_smt": {
+          "control_count": 2,
+          "mismatched_controls": [],
+          "passed": true
+        },
+        "result_classification": {
+          "control_count": 3,
+          "mismatched_controls": [],
+          "passed": true
+        }
+      },
+      "domains": [
+        "hir_to_smt",
+        "result_classification",
+        "cache_dependency",
+        "certificate_io",
+        "escalation_classification"
+      ],
+      "repo": "mumei",
+      "results": [
+        {
+          "description": "Replace the synthetic term operator with addition",
+          "details": {
+            "mismatched_controls": [
+              1
+            ]
+          },
+          "domain": "hir_to_smt",
+          "fault_id": "replace_operator",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        },
+        {
+          "description": "Reverse the synthetic term operands",
+          "details": {
+            "mismatched_controls": [
+              0,
+              1
+            ]
+          },
+          "domain": "hir_to_smt",
+          "fault_id": "reverse_operands",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        },
+        {
+          "description": "Label a synthetic counterexample as unresolved",
+          "details": {
+            "mismatched_controls": [
+              1
+            ]
+          },
+          "domain": "result_classification",
+          "fault_id": "counterexample_label",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        },
+        {
+          "description": "Label a synthetic missing answer as failed",
+          "details": {
+            "mismatched_controls": [
+              2
+            ]
+          },
+          "domain": "result_classification",
+          "fault_id": "unresolved_label",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        },
+        {
+          "description": "Ignore the synthetic source revision during lookup",
+          "details": {
+            "mismatched_controls": [
+              1
+            ]
+          },
+          "domain": "cache_dependency",
+          "fault_id": "ignore_revision",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        },
+        {
+          "description": "Ignore the synthetic profile during lookup",
+          "details": {
+            "mismatched_controls": [
+              2
+            ]
+          },
+          "domain": "cache_dependency",
+          "fault_id": "ignore_profile",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        },
+        {
+          "description": "Drop a field when writing the toy record",
+          "details": {
+            "mismatched_controls": [
+              0,
+              1
+            ]
+          },
+          "domain": "certificate_io",
+          "fault_id": "drop_label",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        },
+        {
+          "description": "Replace an ID when reading the toy record",
+          "details": {
+            "mismatched_controls": [
+              0,
+              1
+            ]
+          },
+          "domain": "certificate_io",
+          "fault_id": "rewrite_fixture_id",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        },
+        {
+          "description": "Label a synthetic pending route as unavailable",
+          "details": {
+            "mismatched_controls": [
+              1
+            ]
+          },
+          "domain": "escalation_classification",
+          "fault_id": "pending_label",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        },
+        {
+          "description": "Label a synthetic unsupported route as unnecessary",
+          "details": {
+            "mismatched_controls": [
+              2
+            ]
+          },
+          "domain": "escalation_classification",
+          "fault_id": "outside_fragment_label",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        }
+      ],
+      "schema_version": "1.0",
+      "summary": {
+        "overall": {
+          "detected": 10,
+          "incomplete": 0,
+          "omitted": 0,
+          "total": 10,
+          "undetected": 0
+        },
+        "per_domain": {
+          "cache_dependency": {
+            "detected": 2,
+            "incomplete": 0,
+            "omitted": 0,
+            "total": 2,
+            "undetected": 0
+          },
+          "certificate_io": {
+            "detected": 2,
+            "incomplete": 0,
+            "omitted": 0,
+            "total": 2,
+            "undetected": 0
+          },
+          "escalation_classification": {
+            "detected": 2,
+            "incomplete": 0,
+            "omitted": 0,
+            "total": 2,
+            "undetected": 0
+          },
+          "hir_to_smt": {
+            "detected": 2,
+            "incomplete": 0,
+            "omitted": 0,
+            "total": 2,
+            "undetected": 0
+          },
+          "result_classification": {
+            "detected": 2,
+            "incomplete": 0,
+            "omitted": 0,
+            "total": 2,
+            "undetected": 0
+          }
+        }
+      }
+    },
+    {
+      "baseline": {
+        "certificate_io": {
+          "control_count": 2,
+          "mismatched_controls": [],
+          "passed": true
+        },
+        "escalation_classification": {
+          "control_count": 4,
+          "mismatched_controls": [],
+          "passed": true
+        },
+        "result_classification": {
+          "control_count": 3,
+          "mismatched_controls": [],
+          "passed": true
+        }
+      },
+      "domains": [
+        "escalation_classification",
+        "certificate_io",
+        "result_classification"
+      ],
+      "repo": "mumei-lean",
+      "results": [
+        {
+          "description": "Drop the Lean route for a synthetic unknown result",
+          "details": {
+            "mismatched_controls": [
+              1,
+              2,
+              3
+            ]
+          },
+          "domain": "escalation_classification",
+          "fault_id": "drop_unknown_route",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        },
+        {
+          "description": "Ignore the synthetic translator version marker",
+          "details": {
+            "mismatched_controls": [
+              2
+            ]
+          },
+          "domain": "escalation_classification",
+          "fault_id": "ignore_translator_version",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        },
+        {
+          "description": "Ignore the synthetic bridge lemma hash marker",
+          "details": {
+            "mismatched_controls": [
+              3
+            ]
+          },
+          "domain": "escalation_classification",
+          "fault_id": "ignore_lemma_hash",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        },
+        {
+          "description": "Change a toy certificate verdict before writing",
+          "details": {
+            "mismatched_controls": [
+              0,
+              1
+            ]
+          },
+          "domain": "certificate_io",
+          "fault_id": "rewrite_verdict",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        },
+        {
+          "description": "Change a toy certificate proof marker after reading",
+          "details": {
+            "mismatched_controls": [
+              0,
+              1
+            ]
+          },
+          "domain": "certificate_io",
+          "fault_id": "rewrite_proof_hash",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        },
+        {
+          "description": "Map a rejected synthetic proof to unresolved",
+          "details": {
+            "mismatched_controls": [
+              1
+            ]
+          },
+          "domain": "result_classification",
+          "fault_id": "rejected_label",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        },
+        {
+          "description": "Map a synthetic timeout to a failed proof",
+          "details": {
+            "mismatched_controls": [
+              2
+            ]
+          },
+          "domain": "result_classification",
+          "fault_id": "timeout_label",
+          "outcome": "detected",
+          "reason": "fault changed a control result"
+        }
+      ],
+      "schema_version": "1.0",
+      "summary": {
+        "overall": {
+          "detected": 7,
+          "incomplete": 0,
+          "omitted": 0,
+          "total": 7,
+          "undetected": 0
+        },
+        "per_domain": {
+          "certificate_io": {
+            "detected": 2,
+            "incomplete": 0,
+            "omitted": 0,
+            "total": 2,
+            "undetected": 0
+          },
+          "escalation_classification": {
+            "detected": 3,
+            "incomplete": 0,
+            "omitted": 0,
+            "total": 3,
+            "undetected": 0
+          },
+          "result_classification": {
+            "detected": 2,
+            "incomplete": 0,
+            "omitted": 0,
+            "total": 2,
+            "undetected": 0
+          }
+        }
+      }
+    }
+  ]
+}
