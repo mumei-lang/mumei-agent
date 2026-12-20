@@ -12,7 +12,15 @@ the corpus. Neither backend is auto-discovered. Omitting a backend or passing
 an unavailable one leaves its expressions in the denominator as `not_run`;
 the corresponding unmeasured rate is `null`. The command exits 1 for an
 expectation mismatch and 2 for an invalid corpus or relative tool path. The
-report emits slot IDs and outcomes, not expressions, model values, or tool logs.
+report identifies cases by their 1-based position in the corpus and slots by
+their 1-based position within a case; it does not copy fixture labels,
+expressions, model values, paths, or tool logs.
+
+With compiler 0.7.5, linked solver 4.14.1.0, and Lean 4.15.0, the checked-in
+corpus has 11 eligible expressions: 8 parse, 3 type-check, and none are
+unmeasured. Three slots are missing and one is free text. All 15 expectations
+match. The counts describe this fixed corpus, including its negative
+controls, not a sample of production output.
 
 ## Captures
 
@@ -57,6 +65,8 @@ Verifier probes check boolean clause lowering with source-visible names and
 types; whether the clause is provable is immaterial. Loop locals are lifted
 as parameters, so this does not prove an invariant at its original program
 point. Lean probes parse a term with core notation and check that it denotes
-a goal type with the supplied binders, not that a tactic closes the goal.
+a goal type with the supplied parenthesized binders, not that a tactic closes
+the goal. An unsolved-goals diagnostic without a target is a missing slot,
+even when the same build log also contains diagnostics with targets.
 The baseline does not reconstruct imports, module-level helpers, or custom
 notations, or test arbitrary compiler types. Unsupported checks are unmeasured.

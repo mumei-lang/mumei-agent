@@ -31,9 +31,12 @@ def _finite_float(value: str) -> float:
 
 
 def load_json(text: str) -> object:
-    return json.loads(
-        text, object_pairs_hook=_unique_object, parse_constant=_nonfinite, parse_float=_finite_float,
-    )
+    try:
+        return json.loads(
+            text, object_pairs_hook=_unique_object, parse_constant=_nonfinite, parse_float=_finite_float,
+        )
+    except RecursionError:
+        raise ValueError("JSON nesting is too deep") from None
 
 
 def _object(value: object) -> dict:
@@ -53,22 +56,28 @@ _LEAN_UNSOLVED = re.compile(rf"^{_LEAN_LOCATION}error: {_LEAN_LOCATION}unsolved 
 _LEAN_DIAGNOSTIC = re.compile(rf"^{_LEAN_LOCATION}(?:error|warning|info):")
 
 
-def _lean_goals(log: str) -> list[str]:
-    in_goals = False
-    goals: list[str] = []
+def _lean_goals(log: str) -> list[str | None]:
+    goals: list[str | None] = []
+    block: list[str] | None = None
     continuation = False
     for line in log.splitlines():
         if _LEAN_UNSOLVED.search(line):
-            in_goals, continuation = True, False
+            if block is not None:
+                goals.extend(block or [None])
+            block, continuation = [], False
         elif _LEAN_DIAGNOSTIC.search(line):
-            in_goals, continuation = False, False
-        elif in_goals and line.lstrip().startswith("⊢"):
-            goals.append(line.lstrip()[1:].lstrip())
+            if block is not None:
+                goals.extend(block or [None])
+            block, continuation = None, False
+        elif block is not None and line.lstrip().startswith("⊢"):
+            block.append(line.lstrip()[1:].lstrip())
             continuation = True
-        elif continuation and line.startswith((" ", "\t")) and line.strip():
-            goals[-1] += "\n" + line
+        elif block is not None and continuation and line.startswith((" ", "\t")) and line.strip():
+            block[-1] += "\n" + line
         else:
             continuation = False
+    if block is not None:
+        goals.extend(block or [None])
     return goals
 
 
@@ -88,8 +97,8 @@ def _expressions(surface: str, payload: object, atom: str | None) -> list[str | 
         records = _object(payload).get("inferred_invariants", [])
         # verify emits an array for an atom report, or an atom-keyed map in its run summary.
         if isinstance(records, dict):
-            if not atom:
-                raise ValueError("atom is required for an invariant map")
+            if not isinstance(atom, str) or not atom.strip():
+                raise ValueError("atom must be a nonblank string for an invariant map")
             records = records.get(atom, [])
         values = [
             value
@@ -107,7 +116,7 @@ def _run(binary: Path, args: list[str], cwd: Path) -> subprocess.CompletedProces
     try:
         return subprocess.run(
             [str(binary), *args], cwd=cwd, capture_output=True, encoding="utf-8",
-            timeout=60, check=False,
+            stdin=subprocess.DEVNULL, timeout=60, check=False,
         )
     except (OSError, subprocess.TimeoutExpired, UnicodeError):
         return None
@@ -171,7 +180,7 @@ def _check_mumei(
     version = report.get("z3_version")
     if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+(?:\.\d+)?", version):
         version = None
-    if report.get("exit_code") != process.returncode:
+    if type(report.get("exit_code")) is not int or report["exit_code"] != process.returncode:
         return "not_run", "not_run", version
     if process.returncode == 4:
         reason = report.get("raw_reason")
@@ -186,7 +195,7 @@ def _check_mumei(
     # `mumei check` accepts some malformed contract expressions. The verify
     # report distinguishes checked clauses from skipped ones.
     outcomes = report.get("ensures_outcomes")
-    if isinstance(outcomes, list) and outcomes and all(
+    if isinstance(outcomes, list) and len(outcomes) == 1 and all(
         isinstance(entry, dict) and isinstance(entry.get("outcome"), str)
         and entry["outcome"] in _CHECKED_CLAUSE_OUTCOMES
         for entry in outcomes
@@ -209,6 +218,23 @@ def _check_mumei(
                 if separator and _SYNTAX_ERROR.search(explanation):
                     return "failed", "not_run", version
     return "not_run", "not_run", version
+
+
+def _lean_binders_supported(binders: str) -> bool:
+    # The baseline replays parenthesized binders, not declarations or commands.
+    if re.search(r'[\r\n\x00;#"]|--|/-', binders):
+        return False
+    depth = 0
+    for char in binders:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+        elif depth == 0 and not char.isspace():
+            return False
+    return depth == 0
 
 
 def _check_lean(binary: Path, expression: str, binders: str, cwd: Path) -> tuple[str, str]:
@@ -289,7 +315,7 @@ def measure(corpus: object, *, mumei_bin: Path | None = None, lean_bin: Path | N
     results: list[dict] = []
     case_ids: set[str] = set()
     versions: set[str] = set()
-    for case in cases:
+    for case_index, case in enumerate(cases, 1):
         case = _object(case)
         case_id, surface = case.get("id"), case.get("surface")
         if not isinstance(case_id, str) or not _IDENTIFIER.fullmatch(case_id) or case_id in case_ids:
@@ -314,7 +340,7 @@ def measure(corpus: object, *, mumei_bin: Path | None = None, lean_bin: Path | N
                     binders = context.get("binders")
                     if not isinstance(binders, str):
                         raise ValueError("expected Lean binders")
-                    if lean_bin is not None:
+                    if lean_bin is not None and _lean_binders_supported(binders):
                         with TemporaryDirectory(prefix="paste-back-") as work:
                             parse, typing = _check_lean(lean_bin, expression, binders, Path(work))
                 else:
@@ -330,7 +356,7 @@ def measure(corpus: object, *, mumei_bin: Path | None = None, lean_bin: Path | N
                     ("passed", "passed"): "type_passed",
                 }.get((parse, typing), "not_run")
             results.append({
-                "case": case_id,
+                "case": case_index,
                 "slot": index,
                 "surface": surface,
                 "intent": _EXPECTED_INTENT[wanted],
