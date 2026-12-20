@@ -16,6 +16,7 @@ from agent.controls_gate import ControlsGate
 from agent.forge import ForgeResult, MumeiForge
 from agent.metrics import Metrics
 from agent.mumei_client import MumeiClient
+from tests.oracle_non_vacuity import OracleNonVacuityReport, OracleRequirements
 
 
 def _atom_entry(
@@ -826,9 +827,28 @@ def test_real_mumei_binary_controls_weak_and_strong_specs(tmp_path) -> None:
     strong = check("strong_contract", "result == x + 1")
 
     assert weak["status"] == "weak"
+    assert weak["tested"] > 0
+    assert weak["survived"] > 0
     assert any(
         mutant["id"].startswith("constant:1->0@")
         for mutant in weak["mutants"]
         if mutant["outcome"] == "survived"
     )
     assert strong["status"] == "discriminating"
+    assert strong["tested"] > 0
+    assert strong["killed"] > 0
+    assert strong["survived"] == 0
+
+    OracleNonVacuityReport(
+        oracle_name="agent_real_binary_controls",
+        comparisons=2,
+        hits=0,
+        invalidations=0,
+        positive_controls_fired=1,
+        negative_controls_rejected=1,
+        not_covered=(
+            "solver_timeout_inconclusive_lane",
+            "generic_template_and_trusted_atoms",
+            "cross_module_mutation",
+        ),
+    ).assert_non_vacuous(OracleRequirements.controls_oracle())
