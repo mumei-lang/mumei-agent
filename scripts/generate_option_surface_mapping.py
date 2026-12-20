@@ -9,6 +9,8 @@ import json
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
+from hashlib import sha256
 from importlib import import_module
 from pathlib import Path
 
@@ -72,8 +74,6 @@ def parser_rows(
     command: str,
     spellings: tuple[str, ...],
     source: str,
-    *,
-    synthetic: bool = False,
 ) -> list[dict]:
     origin = ("argparse_capture", source)
     rows = [
@@ -104,8 +104,6 @@ def parser_rows(
             },
         )
     ]
-    if synthetic:
-        return rows
     options: dict[str, dict] = {}
     for action in parser._actions:
         if action.help == argparse.SUPPRESS:
@@ -179,8 +177,27 @@ def parser_rows(
     return rows
 
 
+def mcp_launcher_parser(
+    main: Callable[[], object], argv: list[str]
+) -> argparse.ArgumentParser:
+    from unittest.mock import patch
+
+    from agent.cli_reference import capture_parser
+    from agent.mcp_server import mcp
+
+    with patch.object(mcp, "run") as transport:
+        parser = capture_parser(main, argv)
+    if parser is not None:
+        return parser
+    if not transport.called:
+        raise ValueError(
+            "MCP launcher reached neither argparse nor the stdio transport"
+        )
+    return argparse.ArgumentParser(add_help=False)
+
+
 def cli_rows() -> list[dict]:
-    from agent.__main__ import _SUBCOMMANDS
+    from agent import __main__ as agent_main
     from agent.cli_reference import (
         _parser_for_command,
         capture_parser,
@@ -188,23 +205,24 @@ def cli_rows() -> list[dict]:
         discover_subcommands,
     )
 
-    if set(discover_subcommands()) != _SUBCOMMANDS:
+    if set(discover_subcommands()) != agent_main._SUBCOMMANDS:
         raise ValueError("argparse dispatch and public subcommand registry differ")
     aliases = discover_aliases()
     rows = []
-    for command in sorted(_SUBCOMMANDS):
+    for command in sorted(agent_main._SUBCOMMANDS):
         spellings = [
             command,
             *(alias for alias, target in aliases.items() if target == command),
         ]
         rows.extend(
             parser_rows(
-                _parser_for_command(command),
+                mcp_launcher_parser(agent_main.main, ["agent", command])
+                if command == "mcp-server"
+                else _parser_for_command(command),
                 f"cli.{command.replace('-', '_')}",
                 command,
                 tuple(spellings),
                 "agent/__main__.py",
-                synthetic=command == "mcp-server",
             )
         )
 
@@ -215,7 +233,7 @@ def cli_rows() -> list[dict]:
         module, entry = target.split(":")
         cli_main = getattr(import_module(module), entry)
         if target == "agent.mcp_server:main":
-            parser = _parser_for_command("mcp-server")
+            parser = mcp_launcher_parser(cli_main, [name])
         else:
             parser = capture_parser(cli_main, [name])
             if parser is None:
@@ -227,7 +245,6 @@ def cli_rows() -> list[dict]:
                 name,
                 (name,),
                 "pyproject.toml",
-                synthetic=target == "agent.mcp_server:main",
             )
         )
     return rows
@@ -358,8 +375,12 @@ def workflow_rows(workflow_path: Path = ROOT / WORKFLOW) -> list[dict]:
 
     workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
     steps = workflow.get("jobs", {}).get("verify", {}).get("steps", [])
-    matches = [step for step in steps if step.get("id") == "verify" and step.get("run")]
-    if len(matches) != 1:
+    matches = [step for step in steps if step.get("id") == "verify"]
+    if (
+        len(matches) != 1
+        or not isinstance(matches[0].get("run"), str)
+        or not matches[0]["run"].strip()
+    ):
         raise ValueError(
             "Verify Examples workflow binding target verify/verify is missing or ambiguous"
         )
@@ -373,6 +394,9 @@ def workflow_rows(workflow_path: Path = ROOT / WORKFLOW) -> list[dict]:
             value_shape={
                 "execution_lane_instance_id": "verify-main",
                 "workflow_condition": matches[0].get("if"),
+                "step_body_sha256": sha256(
+                    matches[0]["run"].encode("utf-8")
+                ).hexdigest(),
             },
         )
     ]
@@ -548,6 +572,20 @@ def render_json(mapping: dict) -> str:
     )
 
 
+def require_canonical_history(previous: dict, current: dict) -> None:
+    previous_ids = {row["canonical_id"] for row in previous["surfaces"]}
+    current_ids = {row["canonical_id"] for row in current["surfaces"]}
+    previous_tombstones = previous["canonical_id_compatibility"]["withdrawn_ids"]
+    current_tombstones = current["canonical_id_compatibility"]["withdrawn_ids"]
+    missing = {row["canonical_id"] for row in previous_tombstones}
+    missing.update(previous_ids - current_ids)
+    missing.difference_update(row["canonical_id"] for row in current_tombstones)
+    if missing:
+        raise ValueError(
+            f"removed canonical IDs require withdrawal tombstones: {', '.join(sorted(missing))}"
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -569,6 +607,8 @@ def main() -> int:
             HUMAN: render_human(mapping),
         }
         if args.write:
+            if (ROOT / MAPPING).exists():
+                require_canonical_history(load_json(ROOT / MAPPING), mapping)
             for path, content in outputs.items():
                 (ROOT / path).write_text(content, encoding="utf-8")
         else:

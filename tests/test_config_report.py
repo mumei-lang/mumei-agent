@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from dataclasses import replace
 
 import pytest
 
@@ -182,6 +183,26 @@ def test_all_lists_every_registry_entry_as_default(monkeypatch, capsys) -> None:
     assert status == 0
     assert sum(f"  {entry.name} =" in output for entry in ENV_VARS) == len(ENV_VARS)
     assert output.count("[default]") == len(ENV_VARS)
+
+
+@pytest.mark.parametrize("json_flags", [(), ("--json",)], ids=["text", "json"])
+def test_registry_sensitive_default_is_never_displayed(monkeypatch, capsys, json_flags):
+    sentinel = "FAKE_" + "SENSITIVE_DEFAULT"
+    registry = tuple(
+        replace(var, default=sentinel) if var.name == "LLM_API_KEY" else var
+        for var in ENV_VARS
+    )
+    monkeypatch.setattr("agent.config_report.ENV_VARS", registry)
+    status, output, error = _run(monkeypatch, capsys, "--all", *json_flags)
+    if sentinel in output or sentinel in error:
+        pytest.fail("Configuration report exposed a sensitive default", pytrace=False)
+    assert status == 0
+    if json_flags:
+        entry = _entry(json.loads(output), "LLM_API_KEY")
+        assert entry["default"] == ""
+        assert "effective" not in entry
+    else:
+        assert "LLM_API_KEY = -  [default]" in output
 
 
 def test_explicit_environment_value_is_reported_as_env(monkeypatch, capsys) -> None:

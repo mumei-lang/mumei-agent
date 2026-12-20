@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://mumei-lang.org/schema/option-surface-mapping.schema.json",
+  "$id": "https://mumei-lang.org/schema/mumei-agent-option-surface-mapping.schema.json",
   "title": "Repo-local static option surface mapping",
   "type": "object",
   "additionalProperties": false,

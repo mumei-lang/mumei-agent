@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import copy
 import json
 import subprocess
@@ -76,6 +77,21 @@ def test_alias_and_opposite_actions_preserve_the_setting_identity(documents):
     ]
     assert row["value_shape"]["const"] is True
     assert row["value_shape"]["alternate_actions"][0]["const"] is False
+
+
+def test_mcp_launcher_argparse_drift_is_captured(monkeypatch, documents):
+    from agent import mcp_server
+
+    def new_launcher():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--new-launcher-option", action="store_true")
+        parser.parse_args()
+
+    monkeypatch.setattr(mcp_server, "main", new_launcher)
+    rows = generator.cli_rows()
+    added = [row for row in rows if row["spelling"] == "--new-launcher-option"]
+    assert {row["command_path"] for row in added} == {"mcp-server", "mumei-agent-mcp"}
+    assert all(row["canonical_id"] not in documents[3]["annotations"] for row in added)
 
 
 @pytest.mark.parametrize("surface", ["cli", "env", "mcp"], ids=["cli", "env", "mcp"])
@@ -376,6 +392,24 @@ def test_validator_rejects_malformed_json_without_echoing_values(tmp_path):
         validator.load_json(path)
 
 
+def test_regeneration_requires_persistent_withdrawal_tombstones(small_mapping):
+    _, _, previous, _ = small_mapping
+    current = copy.deepcopy(previous)
+    generator.require_canonical_history(previous, current)
+    canonical_id = current["surfaces"].pop(0)["canonical_id"]
+    with pytest.raises(ValueError, match="require withdrawal tombstones"):
+        generator.require_canonical_history(previous, current)
+    current["canonical_id_compatibility"]["withdrawn_ids"] = [
+        {"canonical_id": canonical_id, "reason": "Retired fixture"}
+    ]
+    generator.require_canonical_history(previous, current)
+
+    future = copy.deepcopy(current)
+    future["canonical_id_compatibility"]["withdrawn_ids"].clear()
+    with pytest.raises(ValueError, match="require withdrawal tombstones"):
+        generator.require_canonical_history(current, future)
+
+
 def test_workflow_lane_identity_is_not_command_spelling(tmp_path, small_mapping):
     taxonomy, contract, mapping, annotations = small_mapping
     workflow = tmp_path / "workflow.yml"
@@ -383,6 +417,7 @@ def test_workflow_lane_identity_is_not_command_spelling(tmp_path, small_mapping)
         ("jobs:", "  verify:", "    steps:", "      - id: verify", "        run: {}")
     )
     original = row_for(mapping, "workflow.verify_examples.verify")
+    fingerprints = set()
     for invocation in (
         "python scripts/ci_verify.py examples/*.mm",
         "verify_examples --input examples/",
@@ -391,6 +426,9 @@ def test_workflow_lane_identity_is_not_command_spelling(tmp_path, small_mapping)
         lane = generator.workflow_rows(workflow)[0]
         assert lane["canonical_id"] == original["canonical_id"]
         assert lane["value_shape"]["execution_lane_instance_id"] == "verify-main"
+        fingerprints.add(lane["value_shape"]["step_body_sha256"])
+        assert invocation not in json.dumps(lane)
+    assert len(fingerprints) == 2
     assert original["capabilities"] == ["verify_contract"]
     original["value_shape"]["execution_lane_instance_id"] = "verify_examples --input"
     assert "unknown_execution_lane_instance_id" in validator.validate_documents(

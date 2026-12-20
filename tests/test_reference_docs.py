@@ -6,7 +6,10 @@ import os
 import subprocess
 import sys
 import textwrap
+from dataclasses import replace
 from pathlib import Path
+
+import pytest
 
 from agent.cli_reference import (
     CommandReference,
@@ -32,6 +35,25 @@ from agent.env_reference import (
     scan_environment_names,
     scan_environment_source,
 )
+
+
+def test_environment_reference_redacts_sensitive_defaults_and_presets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sentinel = "FAKE_" + "SENSITIVE_REFERENCE"
+    registry = tuple(
+        replace(var, default=sentinel) if var.name == "LLM_API_KEY" else var
+        for var in ENV_VARS
+    )
+    monkeypatch.setattr("agent.cli_reference.ENV_VARS", registry)
+    monkeypatch.setattr(
+        "agent.config._AGENT_PRESETS", {"fixture": {"LLM_API_KEY": sentinel}}
+    )
+    rendered = render_env_reference()
+    if sentinel in rendered:
+        pytest.fail("Environment reference exposed a sensitive value", pytrace=False)
+    assert "| `LLM_API_KEY` | value | set |" in rendered
+    assert "| `LLM_API_KEY` | `set` |" in rendered
 
 
 def test_generated_documents_are_current_and_check_detects_tampering(tmp_path: Path) -> None:
