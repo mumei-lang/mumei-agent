@@ -8,7 +8,7 @@ import json
 import subprocess
 import sys
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
@@ -79,6 +79,78 @@ def test_alias_and_opposite_actions_preserve_the_setting_identity(documents):
     assert row["value_shape"]["alternate_actions"][0]["const"] is False
 
 
+def test_validate_code_group_spellings_resolve_to_the_same_input(documents):
+    mapping = documents[2]
+    command = row_for(mapping, "cli.validate_code")
+    (group,) = command["value_shape"]["mutually_exclusive_groups"]
+    assert group["required"]
+    option = row_for(mapping, "cli.validate_code.input")
+    assert group["members"] == [["--input"], ["--file"]]
+    assert option["surface_spellings"] == ["--input", "--file"]
+    assert option["value_shape"]["alternate_actions"][0]["spellings"] == ["--file"]
+
+
+def test_health_verifier_and_checkout_are_toolchain_settings(documents):
+    for name in ("mumei_bin", "mumei_repo"):
+        row = row_for(documents[2], f"cli.health.{name}")
+        assert row["effect_facets"] == ["environment.toolchain_resolution"]
+        assert row["evidence_identity_roles"] == ["operational_only"]
+
+
+@pytest.mark.parametrize(
+    ("launcher", "command", "suffix"),
+    [
+        ("mumei-heal", "heal", ".source_file"),
+        ("mumei-extract-spec", "extract-spec", ".text"),
+        ("mumei-agent-mcp", "mcp-server", ""),
+    ],
+)
+def test_console_launchers_share_subcommand_surfaces(
+    documents, launcher, command, suffix
+):
+    mapping = documents[2]
+    command_key = f"cli.{command.replace('-', '_')}"
+    assert launcher in row_for(mapping, command_key)["aliases"]
+    old_prefix = f"mumei_agent.cli.entry.{launcher.replace('-', '_')}"
+    assert not any(
+        row["canonical_id"].startswith(old_prefix) for row in mapping["surfaces"]
+    )
+    old_id = old_prefix + suffix
+    assert validator.canonical_row(mapping, old_id) == (None, "withdrawn_canonical_id")
+    tombstone = next(
+        entry
+        for entry in mapping["canonical_id_compatibility"]["withdrawn_ids"]
+        if entry["canonical_id"] == old_id
+    )
+    assert tombstone["replacement_canonical_id"] == row_for(
+        mapping, command_key + suffix
+    )["canonical_id"]
+
+
+def test_console_alias_parser_drift_fails_closed(monkeypatch):
+    from agent import extract_spec
+
+    def different_launcher(args=None):
+        parser = extract_spec.build_parser()
+        parser.add_argument("--console-only")
+        parser.parse_args()
+
+    monkeypatch.setattr(extract_spec, "main", different_launcher)
+    with pytest.raises(ValueError, match="console alias parser drift: mumei-extract-spec"):
+        generator.cli_rows()
+
+
+def test_generated_paths_use_forward_slashes(monkeypatch, documents):
+    taxonomy, contract, mapping, annotations = documents
+    for name in ("WORKFLOW", "ANNOTATIONS", "MAPPING"):
+        monkeypatch.setattr(generator, name, PureWindowsPath(getattr(generator, name)))
+    generated = generator.build_mapping(
+        copy.deepcopy(mapping["surfaces"]), annotations, taxonomy, contract
+    )
+    assert generated["generation_inputs"] == mapping["generation_inputs"]
+    assert f"(../{validator.MAPPING.as_posix()})" in generator.render_human(generated)
+
+
 def test_mcp_launcher_argparse_drift_is_captured(monkeypatch, documents):
     from agent import mcp_server
 
@@ -90,7 +162,8 @@ def test_mcp_launcher_argparse_drift_is_captured(monkeypatch, documents):
     monkeypatch.setattr(mcp_server, "main", new_launcher)
     rows = generator.cli_rows()
     added = [row for row in rows if row["spelling"] == "--new-launcher-option"]
-    assert {row["command_path"] for row in added} == {"mcp-server", "mumei-agent-mcp"}
+    assert [row["command_path"] for row in added] == ["mcp-server"]
+    assert "mumei-agent-mcp" in row_for({"surfaces": rows}, "cli.mcp_server")["aliases"]
     assert all(row["canonical_id"] not in documents[3]["annotations"] for row in added)
 
 
@@ -214,6 +287,7 @@ def small_mapping(documents):
         for alias in small["canonical_id_compatibility"]["aliases"]
         if alias["canonical_id"] in ids
     ]
+    small["canonical_id_compatibility"]["withdrawn_ids"] = []
     notes = {
         **annotations,
         "annotations": {key: annotations["annotations"][key] for key in ids},

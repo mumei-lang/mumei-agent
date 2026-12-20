@@ -31,7 +31,60 @@ from scripts.validate_option_mapping import (
 HUMAN = Path("docs/OPTION_SURFACE_MAPPING.md")
 WORKFLOW = Path(".github/workflows/verify-examples.yml")
 NAMESPACE = "mumei_agent"
-WITHDRAWN_IDS = ()  # Keep tombstones here if a previously released canonical ID is removed.
+CONSOLE_ALIASES = {
+    "mumei-agent-mcp": ("mcp-server", "agent.mcp_server:main"),
+    "mumei-extract-spec": ("extract-spec", "agent.extract_spec:main"),
+    "mumei-heal": ("heal", "agent.self_healing:main"),
+}
+MERGED_CONSOLE_IDS = (
+    "mumei_agent_mcp",
+    "mumei_extract_spec",
+    "mumei_extract_spec.check_contradiction_only",
+    "mumei_extract_spec.code_file",
+    "mumei_extract_spec.code_language",
+    "mumei_extract_spec.domain",
+    "mumei_extract_spec.forge",
+    "mumei_extract_spec.forge_dry_run",
+    "mumei_extract_spec.forge_log_path",
+    "mumei_extract_spec.forge_tasks_dir",
+    "mumei_extract_spec.from_tests",
+    "mumei_extract_spec.from_tests_language",
+    "mumei_extract_spec.generate",
+    "mumei_extract_spec.generate_output",
+    "mumei_extract_spec.help",
+    "mumei_extract_spec.max_generation_retries",
+    "mumei_extract_spec.max_refinements",
+    "mumei_extract_spec.max_retries",
+    "mumei_extract_spec.mumei_repo",
+    "mumei_extract_spec.observations_output",
+    "mumei_extract_spec.output",
+    "mumei_extract_spec.requirements_file",
+    "mumei_extract_spec.text",
+    "mumei_extract_spec.text_file",
+    "mumei_extract_spec.traceability_output",
+    "mumei_heal",
+    "mumei_heal.allow_contract_erosion",
+    "mumei_heal.budget_policy",
+    "mumei_heal.charter_lock",
+    "mumei_heal.controls_gate",
+    "mumei_heal.generate",
+    "mumei_heal.help",
+    "mumei_heal.max_retries",
+    "mumei_heal.output",
+    "mumei_heal.proof_cert_out",
+    "mumei_heal.source_file",
+    "mumei_heal.strategy",
+)
+WITHDRAWN_IDS = tuple(
+    {
+        "canonical_id": f"{NAMESPACE}.cli.entry.{key}",
+        "reason": "Standalone launcher shares the subcommand's canonical surface.",
+        "replacement_canonical_id": f"{NAMESPACE}.cli.{command}{key[len(name):]}",
+    }
+    for key in MERGED_CONSOLE_IDS
+    for name in (key.partition(".")[0],)
+    for command in (CONSOLE_ALIASES[name.replace("_", "-")][0].replace("-", "_"),)
+)
 
 
 def surface(
@@ -105,8 +158,15 @@ def parser_rows(
         )
     ]
     options: dict[str, dict] = {}
+    visible_options = {
+        action.dest
+        for action in parser._actions
+        if action.option_strings and action.help != argparse.SUPPRESS
+    }
     for action in parser._actions:
-        if action.help == argparse.SUPPRESS:
+        if action.help == argparse.SUPPRESS and not (
+            action.option_strings and action.dest in visible_options
+        ):
             continue
         if isinstance(action, argparse._SubParsersAction):
             children: dict[argparse.ArgumentParser, list[str]] = {}
@@ -208,39 +268,55 @@ def cli_rows() -> list[dict]:
     if set(discover_subcommands()) != agent_main._SUBCOMMANDS:
         raise ValueError("argparse dispatch and public subcommand registry differ")
     aliases = discover_aliases()
+    console_scripts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
+        "project"
+    ]["scripts"]
+    for name, (command, target) in CONSOLE_ALIASES.items():
+        if console_scripts.get(name) != target or command not in agent_main._SUBCOMMANDS:
+            raise ValueError(f"console alias target drift: {name}")
+
+    def console_parser(name: str, target: str) -> argparse.ArgumentParser:
+        module, entry = target.split(":")
+        cli_main = getattr(import_module(module), entry)
+        if target == "agent.mcp_server:main":
+            return mcp_launcher_parser(cli_main, [name])
+        parser = capture_parser(cli_main, [name])
+        if parser is None:
+            raise ValueError(f"console entry without argparse capture: {name}")
+        return parser
+
     rows = []
     for command in sorted(agent_main._SUBCOMMANDS):
         spellings = [
             command,
             *(alias for alias, target in aliases.items() if target == command),
+            *(name for name, (route, _) in CONSOLE_ALIASES.items() if route == command),
         ]
-        rows.extend(
-            parser_rows(
-                mcp_launcher_parser(agent_main.main, ["agent", command])
-                if command == "mcp-server"
-                else _parser_for_command(command),
-                f"cli.{command.replace('-', '_')}",
-                command,
-                tuple(spellings),
-                "agent/__main__.py",
-            )
+        parser = (
+            mcp_launcher_parser(agent_main.main, ["agent", command])
+            if command == "mcp-server"
+            else _parser_for_command(command)
         )
+        identity = (
+            f"cli.{command.replace('-', '_')}",
+            command,
+            tuple(spellings),
+            "agent/__main__.py",
+        )
+        command_rows = parser_rows(parser, *identity)
+        for name, (route, target) in CONSOLE_ALIASES.items():
+            if route != command:
+                continue
+            if parser_rows(console_parser(name, target), *identity) != command_rows:
+                raise ValueError(f"console alias parser drift: {name}")
+        rows.extend(command_rows)
 
-    console_scripts = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"][
-        "scripts"
-    ]
     for name, target in sorted(console_scripts.items()):
-        module, entry = target.split(":")
-        cli_main = getattr(import_module(module), entry)
-        if target == "agent.mcp_server:main":
-            parser = mcp_launcher_parser(cli_main, [name])
-        else:
-            parser = capture_parser(cli_main, [name])
-            if parser is None:
-                raise ValueError(f"console entry without argparse capture: {name}")
+        if name in CONSOLE_ALIASES:
+            continue
         rows.extend(
             parser_rows(
-                parser,
+                console_parser(name, target),
                 f"cli.entry.{name.replace('-', '_')}",
                 name,
                 (name,),
@@ -476,7 +552,7 @@ def build_mapping(
         },
         "generated_by": "scripts/generate_option_surface_mapping.py",
         "generation_inputs": [
-            {"kind": kind, "path": str(path)}
+            {"kind": kind, "path": Path(path).as_posix()}
             for kind, path in (
                 ("argparse_capture", "agent/__main__.py"),
                 ("console_entry_points", "pyproject.toml"),
@@ -517,7 +593,7 @@ def render_human(mapping: dict) -> str:
         "",
         "# Mumei Agent option surface mapping",
         "",
-        f"Machine-readable source: [`{MAPPING}`](../{MAPPING}).",
+        f"Machine-readable source: [`{MAPPING.as_posix()}`](../{MAPPING.as_posix()}).",
         "",
         "This is a static inventory, not proof that a setting applied during a run.",
         "Environment rows cover .env settings; config-key rows describe report fields derived",
