@@ -390,6 +390,9 @@ class ForeignCodeExtractor:
                 else ast.unparse(annotation) if annotation is not None else ""
                 for name, annotation in annotations.items()
             }
+            for variadic in (node.args.vararg, node.args.kwarg):
+                if variadic is not None:
+                    raw_types[variadic.arg] = ""
             for divisor in sorted(_python_inferred_divisor_params(node)):
                 if divisor not in params:
                     continue

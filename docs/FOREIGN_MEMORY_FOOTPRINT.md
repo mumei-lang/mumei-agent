@@ -10,8 +10,11 @@ the written length through a separate output parameter can declare:
 @return-borrow none
 ```
 
-Use the names as written in the signature. Access is `read`, `write`,
-`update`, `retain`, or `unknown`. The options after it are optional:
+Names must match the signature exactly, including case. Parameters without
+a name of their own use a zero-based position such as `arg0`. If that name
+is already in use, underscores are added at the end until it is unique.
+Access is `read`, `write`, `update`, `retain`, or `unknown`. The options
+after it are optional:
 
 - `count`: `fixed:<integer>`, `param:<name>`,
   `bounded_by_param:<name>`, `null_terminated`, or `unknown`.

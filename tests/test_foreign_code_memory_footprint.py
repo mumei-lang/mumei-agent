@@ -116,6 +116,46 @@ def test_signature_footprints(schema, monkeypatch, language, source, known, unkn
 
 
 @pytest.mark.parametrize(
+    ("language", "source", "names"),
+    [
+        ("go", "package p\nfunc f(_ []byte, ch chan<- int, arg0 *int, _ *int) {}", ["arg0_", "ch", "arg0", "arg3"]),
+        ("rust", "fn f(_: *const u8, _: *mut u8, arg0: *const u8) {}", ["arg0_", "arg1", "arg0"]),
+        ("rust", "struct F; impl F { fn consume(self) {} }", ["self"]),
+        ("typescript", "function f({buf}: {buf: Uint8Array}, arg0: Uint8Array) {}", ["arg0_", "arg0"]),
+        ("typescript", "class F { constructor(readonly buf: Uint8Array) {} }", ["buf"]),
+        (
+            "python",
+            "def f(p: memoryview, *buffers: bytes, **options: Any):\n    pass",
+            ["p", "buffers", "options"],
+        ),
+    ],
+)
+def test_nonstandard_parameters_still_have_footprints(schema, language, source, names):
+    spec = extract_one(source, language)
+    rows = footprint_by_name(spec)
+    assert list(rows) == names
+    assert all(rows[name] == {"name": name, **UNKNOWN} for name in names)
+    assert summarize_memory_footprint(spec)["unknown"] == dict.fromkeys(names, CONSERVATIVE)
+    if language == "python":
+        assert set(spec.params) == {"p"}
+    schema.validate(export_memory_footprints([spec]))
+
+
+def test_annotations_preserve_case_and_accept_surrounding_whitespace(schema):
+    spec = extract_one('''
+def view(buf: memoryview):
+    """@footprint BUF: write
+    @footprint\tbuf :\t retain
+    @return-borrow : borrows_param source_param=BUF
+    """
+    return buf
+''')
+    assert footprint_by_name(spec) == {"buf": {"name": "buf", **UNKNOWN, "access": "retain"}}
+    assert spec.memory_footprint["return_borrow"] == {"kind": "unknown"}
+    schema.validate(export_memory_footprints([spec]))
+
+
+@pytest.mark.parametrize(
     ("language", "source"),
     [
         ("python", '''

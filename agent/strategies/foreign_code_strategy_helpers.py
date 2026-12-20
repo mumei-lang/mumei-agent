@@ -444,37 +444,48 @@ _MEMORY_OVERLAP = {"disjoint", "may_alias", "same_object", "unknown"}
 
 
 def _raw_memory_parameters(params_text: str, language: str) -> dict[str, str]:
-    parts = _split_signature_params(params_text)
-    params: dict[str, str] = {}
+    entries: list[tuple[str | None, str]] = []
     if language == "go":
         pending: list[str] = []
-        for part in parts:
+        for part in _split_top_level(params_text, ","):
+            part = part.strip()
+            if not part:
+                continue
             match = re.fullmatch(r"([^\W\d]\w*)\s+(.+)", part, flags=re.DOTALL)
-            if match:
-                for name in [*pending, match[1]]:
-                    if name != "_":
-                        params[name] = match[2].strip()
+            if match and match[1] not in {"chan", "func", "interface", "map", "struct"}:
+                entries.extend((name, match[2].strip()) for name in [*pending, match[1]])
                 pending.clear()
             elif part.isidentifier():
                 pending.append(part)
             else:
+                entries.extend((None, name) for name in pending)
                 pending.clear()
-        if params:
-            return params
-        return {f"arg{i}": typ for i, typ in enumerate(parts)}
+                entries.append((None, part))
+        entries.extend((None, name) for name in pending)
+    else:
+        for raw in _split_signature_params(params_text):
+            if language == "typescript":
+                raw = re.sub(r"^(?:(?:public|protected|private|readonly|override)\s+)+(?=[^\W\d]|\$)", "", raw)
+                match = re.match(r"(?:\.\.\.)?((?:[^\W\d]|\$)[\w$]*)\s*\??\s*(?::\s*([^=]*(?:=>[^=]*)*))?", raw)
+                entries.append((match[1], (match[2] or "").strip()) if match else (None, ""))
+            else:
+                name, separator, typ = raw.partition(":")
+                name = name.strip().removeprefix("mut ").strip()
+                if name == "self" or (separator and (name.isidentifier() or name.removeprefix("r#").isidentifier())):
+                    entries.append((name, typ.strip()))
+                elif re.fullmatch(r"&\s*(?:'\w+\s+)?(?:mut\s+)?self", name):
+                    entries.append(("self", name.removesuffix("self") + "Self"))
+                else:
+                    entries.append((None, ""))
 
-    for raw in parts:
-        if language == "typescript":
-            match = re.match(r"(?:\.\.\.)?((?:[^\W\d]|\$)[\w$]*)\s*\??\s*(?::\s*([^=]*(?:=>[^=]*)*))?", raw)
-            if match:
-                params[match[1]] = (match[2] or "").strip()
-        else:
-            name, separator, typ = raw.partition(":")
-            name = name.strip().removeprefix("mut ").strip()
-            if separator and (name.isidentifier() or name.removeprefix("r#").isidentifier()):
-                params[name] = typ.strip()
-            elif re.fullmatch(r"&\s*(?:'\w+\s+)?(?:mut\s+)?self", name):
-                params["self"] = name.removesuffix("self") + "Self"
+    named = {name for name, _ in entries}
+    params: dict[str, str] = {}
+    for i, (name, typ) in enumerate(entries):
+        if name is None or (name == "_" and language != "typescript"):
+            name = f"arg{i}"
+            while name in named:
+                name += "_"
+        params[name] = typ
     return params
 
 
