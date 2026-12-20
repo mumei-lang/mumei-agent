@@ -482,6 +482,58 @@ def test_acceptance_input_drift_suppresses_diagnostic_and_selection(
     _assert_unselected(report)
 
 
+@pytest.mark.parametrize("changed_input", [None, "acceptance", "core"])
+def test_repeated_request_dispatches_instead_of_reusing_selected_candidate(
+    tmp_path: Path, capsys, monkeypatch, changed_input: str | None
+) -> None:
+    acceptance = _write_acceptance(tmp_path)
+    core = _write_core(tmp_path, VALID_BYTES, stdout=_diagnostic_for(VALID_BYTES))
+    dispatch_fingerprints = []
+    original_dispatch = attempt_runner.dispatch_attempt
+
+    def observe_dispatch(sequence, argv, **kwargs):
+        assert sequence.selected_result is None
+        assert argv == (
+            str(core),
+            "evidence",
+            "check-attempt-acceptance",
+            "--stdin",
+            "--json",
+        )
+        assert kwargs["feed_bytes"] == VALID_BYTES
+        dispatch_fingerprints.append(sequence.request_fingerprint)
+        result = original_dispatch(sequence, argv, **kwargs)
+        if len(dispatch_fingerprints) == 2:
+            # Change an input after the diagnostic was produced, so drift is
+            # the only reason the second otherwise valid result is not selected.
+            if changed_input == "acceptance":
+                acceptance.write_bytes(VALID_BYTES + b"\n")
+            elif changed_input == "core":
+                core.write_bytes(core.read_bytes() + b"\n")
+        return result
+
+    monkeypatch.setattr(attempt_runner, "dispatch_attempt", observe_dispatch)
+
+    code, stdout, stderr = _run(capsys, _args(core, acceptance))
+    assert code == 0 and stderr == ""
+    first = json.loads(stdout)
+    _assert_selected(first)
+
+    code, stdout, stderr = _run(capsys, _args(core, acceptance))
+    assert code == 0 and stderr == ""
+    second = json.loads(stdout)
+    assert dispatch_fingerprints == [first["sequence"]["request_fingerprint"]] * 2
+    assert second["sequence"]["request_fingerprint"] == dispatch_fingerprints[1]
+    assert len(second["sequence"]["attempts"]) == 1
+    if changed_input is None:
+        _assert_selected(second)
+        assert second["checks_performed"] == CHECKS_PERFORMED
+        assert second["checks_not_performed"] == CHECKS_NOT_PERFORMED
+    else:
+        assert second["inputs_changed"] is True
+        _assert_unselected(second, exit_code=0)
+
+
 def test_oversize_acceptance_is_rejected_before_dispatch(
     tmp_path: Path, capsys
 ) -> None:
