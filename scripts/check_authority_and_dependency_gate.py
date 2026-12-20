@@ -92,7 +92,9 @@ class GateViolation:
         }
 
 
-def _imported_targets(tree: ast.AST) -> list[tuple[int, str]]:
+def _imported_targets(tree: ast.AST, rel_path: str) -> list[tuple[int, str]]:
+    parts = Path(rel_path).with_suffix("").parts
+    package_parts = parts[:-1]
     targets: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -100,6 +102,9 @@ def _imported_targets(tree: ast.AST) -> list[tuple[int, str]]:
                 targets.append((node.lineno, alias.name))
         elif isinstance(node, ast.ImportFrom):
             mod = node.module or ""
+            if node.level > 0:
+                base = package_parts[: max(0, len(package_parts) - (node.level - 1))]
+                mod = ".".join((*base, *([mod] if mod else [])))
             if mod:
                 targets.append((node.lineno, mod))
                 for alias in node.names:
@@ -153,7 +158,7 @@ def check_agent_directory(repo_root: Path) -> list[GateViolation]:
 
         # 1. Verifier-boundary import allowlist
         if rel in VERIFIER_BOUNDARY_MODULES:
-            for lineno, target in _imported_targets(tree):
+            for lineno, target in _imported_targets(tree, rel):
                 hit = _matches_forbidden(target, VERIFIER_BOUNDARY_FORBIDDEN_IMPORTS)
                 if hit is not None:
                     violations.append(
@@ -167,7 +172,7 @@ def check_agent_directory(repo_root: Path) -> list[GateViolation]:
 
         # 2. Pure provenance comparator rule for evidence_producer.py
         if rel == "agent/evidence_producer.py":
-            for lineno, target in _imported_targets(tree):
+            for lineno, target in _imported_targets(tree, rel):
                 hit = _matches_forbidden(target, PRODUCER_FORBIDDEN_IMPORTS)
                 if hit is not None:
                     violations.append(

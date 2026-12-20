@@ -121,11 +121,25 @@ class EvidenceAcceptancePermit:
 
 
 def _derive_expected_path(atom: dict[str, Any]) -> AcceptancePath:
+    name = atom.get("name", "<unknown>")
     status = atom.get("status")
     z3_result = atom.get("z3_check_result")
-    reused_from_store = bool(atom.get("reused_from_store", False))
+    raw_reused = atom.get("reused_from_store", False)
+    if type(raw_reused) is not bool:
+        raise EvidenceAuthorityError(
+            f"atom '{name}': reused_from_store must be a boolean"
+        )
+    reused_from_store = raw_reused
     verification_reuse = atom.get("verification_reuse")
-    assumed_clauses = atom.get("assumed_clauses") or []
+    raw_assumed = atom.get("assumed_clauses")
+    if raw_assumed is None:
+        assumed_clauses: list[Any] = []
+    elif type(raw_assumed) is list:
+        assumed_clauses = raw_assumed
+    else:
+        raise EvidenceAuthorityError(
+            f"atom '{name}': assumed_clauses must be a list"
+        )
 
     if reused_from_store and verification_reuse is not None:
         raise EvidenceAuthorityError(

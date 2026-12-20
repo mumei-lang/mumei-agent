@@ -223,6 +223,17 @@ def test_evaluates_all_eight_acceptance_paths_and_rejects_tampering() -> None:
             }
         )
 
+    # Non-bool reused_from_store is rejected instead of truthy coercion.
+    with pytest.raises(EvidenceAuthorityError, match="reused_from_store must be a boolean"):
+        authority.permit_from_certificate_atom(
+            {
+                "name": "nonbool",
+                "status": "verified",
+                "z3_check_result": "unsat",
+                "reused_from_store": "false",
+            }
+        )
+
 
 def test_producer_descriptor_never_promotes_to_fresh_credit(tmp_path: Path) -> None:
     evidence_file = tmp_path / "evidence.json"
@@ -268,7 +279,7 @@ def test_mechanical_gate_rejects_disallowed_imports_and_constructors(
     _write(tmp_path / "agent" / "evidence_authority.py", "def ok(): pass\n")
     _write(
         tmp_path / "agent" / "evidence_producer.py",
-        "import subprocess\nimport openai\n",
+        "import subprocess\nfrom . import llm\n",
     )
     _write(
         tmp_path / "agent" / "other.py",
