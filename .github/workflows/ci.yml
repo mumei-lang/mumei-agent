@@ -25,6 +25,8 @@ jobs:
         uses: astral-sh/setup-uv@v7
       - name: Ruff check (baseline rules; see [tool.ruff.lint] in pyproject.toml)
         run: uvx ruff==0.17.6 check
+      - name: Check evidence authority and dependency gate
+        run: python3 scripts/check_authority_and_dependency_gate.py
 
   test:
     runs-on: ubuntu-latest
