@@ -287,7 +287,16 @@ def _check_common(args: argparse.Namespace) -> dict:
         pin_path = Path(evidence_pin)
         if not os.path.isabs(evidence_pin) or "\x00" in evidence_pin:
             raise ValueError("--evidence-pin must be an absolute path")
-        if pin_path.is_symlink() or not pin_path.is_file():
+        lexical_path = Path(os.path.abspath(evidence_pin))
+        try:
+            resolved_path = pin_path.resolve(strict=True)
+        except OSError as exc:
+            raise ValueError("--evidence-pin must be a regular, non-symlink file") from exc
+        if (
+            pin_path.is_symlink()
+            or resolved_path != lexical_path
+            or not pin_path.is_file()
+        ):
             raise ValueError("--evidence-pin must be a regular, non-symlink file")
         if pin_path.stat().st_size > MAX_EVIDENCE_PIN_BYTES:
             raise ValueError("--evidence-pin exceeds the Core input bound")

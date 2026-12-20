@@ -808,3 +808,22 @@ def test_evidence_pin_symlink_is_rejected(tmp_path, capsys):
     assert code == 1
     assert out == ""
     assert "regular, non-symlink file" in err
+
+
+def test_evidence_pin_parent_symlink_is_rejected(tmp_path, capsys):
+    core, bundle, source = _fixture(tmp_path)
+    real_dir = tmp_path / "real-pin-dir"
+    real_dir.mkdir()
+    pin = real_dir / "pin.json"
+    pin.write_text(json.dumps({"schema": "mumei.evidence-pin/v1", "defaults": {}}))
+    link_dir = tmp_path / "linked-pin-dir"
+    link_dir.symlink_to(real_dir, target_is_directory=True)
+
+    code, out, err = _run(
+        capsys,
+        _argv(core, bundle, source, "--evidence-pin", str(link_dir / "pin.json")),
+    )
+
+    assert code == 1
+    assert out == ""
+    assert "regular, non-symlink file" in err
