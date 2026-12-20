@@ -11,6 +11,7 @@ from agent.proofcert import (
     VerificationStatus,
     Z3CheckResult,
     iter_atoms,
+    require_semantic_evidence_generation,
 )
 
 _RETRYABLE_ERROR_CODES = {
@@ -293,14 +294,26 @@ def _atom_names_with_result(cert: dict[str, Any], result: str) -> set[str]:
         if atom.z3_check_result == result and atom.name is not None
     }
 
+def _lean_atom_rows_with_result(
+    cert: dict[str, Any],
+    result: str,
+) -> list[dict[str, Any]]:
+    return [
+        atom.raw
+        for atom in iter_atoms(cert)
+        if atom.z3_check_result == result
+    ]
+
+
 def _lean_atom_records_with_result(
     cert: dict[str, Any],
     result: str,
 ) -> dict[str, dict[str, Any]]:
     records: dict[str, dict[str, Any]] = {}
-    for atom in iter_atoms(cert):
-        if atom.z3_check_result == result and atom.name is not None:
-            records[atom.name] = atom.raw
+    for row in _lean_atom_rows_with_result(cert, result):
+        name = row.get("name")
+        if isinstance(name, str):
+            records[name] = row
     return records
 
 def _upgrade_atoms_by_name(
@@ -538,11 +551,32 @@ def merge_lean_cert_into_proof_cert(
     The function also propagates the top-level ``lean_version`` and
     ``lean_cert_schema_version`` fields (when present in *lean_cert*)
     and recomputes ``all_verified`` over the upgraded atom list.
+
+    This merge consumes the original certificate's semantic conclusions and
+    therefore requires exact ``mumei.evidence-generation/v1`` metadata on the
+    original proof certificate and on every Lean-certificate atom whose
+    ``lean_verified`` verdict is consumed for promotion. It raises
+    :class:`agent.proofcert.EvidenceGenerationError` for legacy, unsupported,
+    or malformed evidence rather than assuming a default mode.
     """
+    require_semantic_evidence_generation(
+        original_cert,
+        consumer="Lean proof-certificate merge input",
+    )
     lean_atom_records = _lean_atom_records_with_result(
         lean_cert,
         Z3CheckResult.LEAN_VERIFIED.value,
     )
+    if lean_atom_records:
+        require_semantic_evidence_generation(
+            {
+                "atoms": _lean_atom_rows_with_result(
+                    lean_cert,
+                    Z3CheckResult.LEAN_VERIFIED.value,
+                )
+            },
+            consumer="Lean certificate merge evidence",
+        )
     proved_names = set(lean_atom_records)
     upgraded = _upgrade_atoms_by_name(
         original_cert,

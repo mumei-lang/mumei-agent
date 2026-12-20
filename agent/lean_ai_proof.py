@@ -63,7 +63,11 @@ from agent.lean_bridge_helpers import (
     _upgrade_atoms_by_name,
     extract_unknown_atoms,
 )
-from agent.proofcert import VerificationStatus, Z3CheckResult
+from agent.proofcert import (
+    VerificationStatus,
+    Z3CheckResult,
+    semantic_evidence_generation_blocker,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -919,6 +923,24 @@ def run_ai_proof_repair(
     dict shaped like :func:`agent.lean_bridge_helpers._result` whose
     ``lean_cert`` upgrades exactly the promoted atoms.
     """
+    blocker = semantic_evidence_generation_blocker(
+        cert,
+        consumer="AI Lean proof repair",
+    )
+    if blocker is not None:
+        return _result(
+            success=False,
+            returncode=-1,
+            stderr=blocker["detail"],
+            error_code=blocker["error_code"],
+            diagnostics=[blocker["detail"], blocker["assessment_detail"]],
+            retryable=False,
+            extra={
+                "fallback_strategy": AI_PROOF_STRATEGY,
+                "ai_proof_used": False,
+                "evidence_generation": blocker,
+            },
+        )
     unknown_atoms = [
         atom
         for atom in extract_unknown_atoms(cert)

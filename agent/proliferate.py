@@ -42,7 +42,7 @@ from agent.gap_rules import (
 from agent.harness_metrics import HarnessMetrics, harness_profile_names
 from agent.metrics import Metrics
 from agent.mumei_client import MumeiClient, create_mumei_client
-from agent.proofcert import Z3CheckResult
+from agent.proofcert import Z3CheckResult, semantic_evidence_generation_blocker
 from agent.propose import build_spec_from_proposal
 from agent.publish import publish
 from agent.strategies.generate_strategy import generate_code
@@ -442,6 +442,15 @@ def _collect_g4_lemmas(
         )
         if not verification.get("success") or not certificate_path.is_file():
             raise RuntimeError("staged module did not produce a proof certificate")
+        certificate_payload = json.loads(certificate_path.read_text(encoding="utf-8"))
+        if not isinstance(certificate_payload, dict):
+            raise RuntimeError("staged module proof certificate is not a JSON object")
+        blocker = semantic_evidence_generation_blocker(
+            certificate_payload,
+            consumer="forge verified-claims extraction",
+        )
+        if blocker is not None:
+            raise RuntimeError(blocker["detail"])
         with tempfile.TemporaryDirectory(prefix="mumei-claims-") as output_dir:
             claims_result = mumei_client.claims(
                 str(source_path),
@@ -1239,6 +1248,7 @@ def _run_lean_fallback(
     ai_proof_generator: Any | None = None,
     ai_proof_max_attempts: int = 3,
     ai_proof_evidence_dir: str | None = None,
+    certificate_root: str | Path | None = None,
 ) -> None:
     """Hand any ``unknown`` atoms in *results* to ``mumei-lean``.
 
@@ -1260,6 +1270,7 @@ def _run_lean_fallback(
             ai_proof_generator=ai_proof_generator,
             ai_proof_max_attempts=ai_proof_max_attempts,
             ai_proof_evidence_dir=ai_proof_evidence_dir,
+            certificate_root=certificate_root,
         )
 
 
@@ -1283,6 +1294,32 @@ def _lean_ai_proof_generator(config: AgentConfig) -> Any | None:
     return LLMAiProofGenerator(config)
 
 
+def _fallback_certificate(
+    publish_result: dict[str, Any],
+    certificate_root: str | Path | None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    path_value = publish_result.get("proof_certificate_file")
+    if not isinstance(path_value, str) or not path_value:
+        return None, None
+    path = Path(path_value)
+    if not path.is_absolute():
+        if certificate_root is None:
+            return None, None
+        root = Path(certificate_root).resolve()
+        path = (root / path).resolve()
+        if not path.is_relative_to(root):
+            return None, "proof certificate path escapes the repository root"
+    if not path.is_file():
+        return None, None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return None, f"proof certificate could not be read as JSON: {type(exc).__name__}"
+    if isinstance(payload, dict):
+        return payload, None
+    return None, "proof certificate JSON is not an object"
+
+
 def _run_lean_fallback_inner(
     results: list[dict[str, Any]],
     *,
@@ -1290,6 +1327,7 @@ def _run_lean_fallback_inner(
     ai_proof_generator: Any | None = None,
     ai_proof_max_attempts: int = 3,
     ai_proof_evidence_dir: str | None = None,
+    certificate_root: str | Path | None = None,
 ) -> None:
     from agent import lean_bridge
 
@@ -1304,14 +1342,23 @@ def _run_lean_fallback_inner(
     for spec_result in results:
         spec_result["lean_fallback"] = _lean_fallback_not_attempted()
         publish_result = spec_result.get("publish_result") or {}
-        cert = (
-            publish_result.get("proof_certificate")
-            or publish_result.get("certificate")
+        cert, certificate_error = _fallback_certificate(
+            publish_result,
+            certificate_root,
         )
+        if certificate_error is not None:
+            spec_result["lean_fallback"] = _lean_fallback_not_attempted(
+                error_code="certificate_input_error",
+                diagnostics=[certificate_error],
+            )
+            continue
         if not isinstance(cert, dict):
             spec_result["lean_fallback"] = _lean_fallback_not_attempted(
                 error_code="no_certificate",
-                diagnostics=["No proof certificate was available to inspect."],
+                diagnostics=[
+                    "No persisted proof certificate was available; a same-run "
+                    "verify report is not certificate evidence for Lean fallback."
+                ],
             )
             continue
         unknown_atoms = lean_bridge.extract_unknown_atoms(cert)
@@ -1320,6 +1367,28 @@ def _run_lean_fallback_inner(
                 success=True,
                 diagnostics=["No Z3 unknown atoms were present."],
             )
+            continue
+        generation_blocker = semantic_evidence_generation_blocker(
+            cert,
+            consumer="forge/proliferate Lean fallback",
+        )
+        if generation_blocker is not None:
+            spec_result["lean_fallback"] = {
+                "attempted": True,
+                "unknown_count": len(unknown_atoms),
+                "proved": 0,
+                "failed": len(unknown_atoms),
+                "success": False,
+                "returncode": -1,
+                "error_code": generation_blocker["error_code"],
+                "diagnostics": [
+                    generation_blocker["detail"],
+                    generation_blocker["assessment_detail"],
+                ],
+                "retryable": False,
+                "duration_seconds": 0.0,
+                "partial_success": False,
+            }
             continue
         if not available:
             spec_result["lean_fallback"] = {
@@ -1413,9 +1482,6 @@ def _run_lean_fallback_inner(
                 len(unknown_atoms),
             )
             spec_result["upgraded_cert"] = upgraded
-            publish_result["proof_certificate"] = upgraded
-            if "certificate" in publish_result:
-                publish_result["certificate"] = upgraded
 
 
 def _proposal_spans(
@@ -2055,10 +2121,13 @@ def _proliferate_inner(
                     ai_proof_generator=ai_proof_generator,
                     ai_proof_max_attempts=config.lean_ai_proof_max_attempts,
                     ai_proof_evidence_dir=config.lean_ai_proof_evidence_dir,
+                    certificate_root=mumei_repo,
                 )
             else:
                 _run_lean_fallback(
-                    results, mumei_lean_repo=config.mumei_lean_repo
+                    results,
+                    mumei_lean_repo=config.mumei_lean_repo,
+                    certificate_root=mumei_repo,
                 )
         except Exception:
             logger.warning(

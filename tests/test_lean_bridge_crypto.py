@@ -6,15 +6,13 @@ from pathlib import Path
 
 from agent.lean_bridge import run_lean_bridge
 from agent.prompts.spec_extraction import build_extraction_prompt
+from tests.evidence_generation_fixtures import synthesize_exact_v1_evidence_certificate
 
 
 def _crypto_cert() -> dict:
-    return {
+    return synthesize_exact_v1_evidence_certificate({
         "version": "1.0",
-        "timestamp": "2026-05-15T00:00:00Z",
-        "mumei_version": "0.6.12",
-        "z3_version": "4.12.2",
-        "file": "std/crypto/rsa.mm",
+        "file": "synthetic/crypto_probe.mm",
         "atoms": [
             {
                 "name": "rsa_identity_signature",
@@ -39,11 +37,11 @@ def _crypto_cert() -> dict:
                 "effects": [],
             },
         ],
-        "package_name": "std-crypto",
+        "package_name": "synthetic-crypto-probe",
         "package_version": "0",
         "certificate_hash": "",
         "all_verified": False,
-    }
+    })
 
 
 def test_crypto_domain_hint_expands_contract_guidance() -> None:

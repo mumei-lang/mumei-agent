@@ -103,6 +103,7 @@ from agent.llm_provider import LLMProvider, openai_client_adapter
 from agent.migration_execution import append_execution_next_step, build_migration_execution, migration_output_function_stem, migration_output_key, migration_output_target, migration_text_has_sensitive_literals
 from agent.migration_readiness import append_next_step_summary, build_migration_readiness
 from agent.mumei_client import create_mumei_client
+from agent.proofcert import EvidenceGenerationError
 from agent.prompts.report_formatter import format_counterexample
 from agent.python_implementation_check import check_python_implementations, python_contract_sources
 from agent.spec_ambiguity import classify_spec_ambiguity
@@ -543,14 +544,21 @@ class AuditPipeline:
             spec_path = Path(tmp) / "audit_spec.mm"
             if spec_source:
                 spec_path.write_text(spec_source, encoding="utf-8")
-                health_report = self._check_spec_health(spec_path, tmp)
-                spec_health_issues = [
-                    *spec_health_issues,
-                    *_reattribute_encoding_gap_issues(
-                        _spec_health_issue_strings(health_report),
-                        extraction_spec,
-                    ),
-                ]
+                try:
+                    health_report = self._check_spec_health(spec_path, tmp)
+                except EvidenceGenerationError as exc:
+                    spec_health_issues.append(
+                        "evidence-generation-error: "
+                        f"{exc.blocker['error_code']}"
+                    )
+                else:
+                    spec_health_issues = [
+                        *spec_health_issues,
+                        *_reattribute_encoding_gap_issues(
+                            _spec_health_issue_strings(health_report),
+                            extraction_spec,
+                        ),
+                    ]
             scheduled_document = (
                 _run_scheduled_verification(scheduled_verification, spec_path)
                 if scheduled_verification is not None and spec_path.is_file()
@@ -768,6 +776,10 @@ class AuditPipeline:
             not errors
             and not verification_violations
             and not malformed_extraction_issues
+            and not any(
+                issue.startswith("evidence-generation-error")
+                for issue in spec_health_issues
+            )
         )
         function_verification = _overlay_refuted_function_evidence(
             _function_verification_from_foreign_result(

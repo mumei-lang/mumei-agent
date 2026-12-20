@@ -327,13 +327,8 @@ def _jsonify_result(
             else:
                 out["thought_process"] = value
         elif key == "publish_result":
-            # ``publish()`` now returns the full ``proof_certificate``
-            # (parsed ``mumei verify --json`` report) so the Lean
-            # fallback can inspect per-atom ``z3_check_result`` values.
-            # That payload can be sizeable (one entry per atom) and we
-            # already store a trimmed view via ``upgraded_cert_summary``
-            # when the Lean fallback runs, so here we keep just the
-            # short fields plus a per-cert atom count.
+            # ``proof_certificate`` is the same-run verify report despite its
+            # legacy key name. Keep only a compact operational-report summary.
             if isinstance(value, dict):
                 short: dict[str, Any] = {
                     k: value.get(k)
@@ -352,23 +347,23 @@ def _jsonify_result(
                     )
                     if k in value
                 }
-                cert = value.get("proof_certificate")
-                if isinstance(cert, dict):
-                    cert_atoms = cert.get("atoms")
-                    cert_atom_list = (
-                        cert_atoms if isinstance(cert_atoms, list) else []
+                report = value.get("proof_certificate")
+                if isinstance(report, dict):
+                    report_atoms = report.get("atoms")
+                    report_atom_list = (
+                        report_atoms if isinstance(report_atoms, list) else []
                     )
                     short["proof_certificate_summary"] = {
-                        "atom_count": len(cert_atom_list),
+                        "atom_count": len(report_atom_list),
                         "lean_verified_count": sum(
                             1
-                            for atom in cert_atom_list
+                            for atom in report_atom_list
                             if isinstance(atom, dict)
                             and atom.get("z3_check_result")
                             == Z3CheckResult.LEAN_VERIFIED.value
                         ),
-                        "all_verified": cert.get("all_verified"),
-                        **_cert_harness_metadata(cert),
+                        "all_verified": report.get("all_verified"),
+                        **_cert_harness_metadata(report),
                     }
                 artifacts = value.get("artifacts")
                 if isinstance(artifacts, list):

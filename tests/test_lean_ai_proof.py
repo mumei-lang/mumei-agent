@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from agent import lean_ai_proof, lean_bridge
+from tests.evidence_generation_fixtures import synthesize_exact_v1_evidence_certificate
 from agent.config import AgentConfig
 from agent.lean_ai_proof import (
     AI_PROOF_STRATEGY,
@@ -113,7 +114,7 @@ def _fake_repo(
 
 
 def _cert() -> dict:
-    return {
+    return synthesize_exact_v1_evidence_certificate({
         "file": "ai_e2e.mm",
         "all_verified": False,
         "atoms": [
@@ -128,7 +129,7 @@ def _cert() -> dict:
                 "body_expr": "x * x",
             },
         ],
-    }
+    })
 
 
 BRIDGE_LEAN_MODULE = "Generated.Ai_e2e"
@@ -533,10 +534,9 @@ def test_ai_proof_promotes_only_after_lake_success(tmp_path: Path) -> None:
     assert (evidence / result["evidence_dir"].split("/")[-1] / "round_1" / "external_proofs.json").is_file()
     assert not list(repo.glob(".ai_proof_axioms_*.lean"))
     # unaffected atoms untouched
-    assert next(a for a in result["lean_cert"]["atoms"] if a["name"] == "ok") == {
-        "name": "ok",
-        "z3_check_result": "unsat",
-    }
+    ok_atom = next(a for a in result["lean_cert"]["atoms"] if a["name"] == "ok")
+    assert ok_atom["z3_check_result"] == "unsat"
+    assert ok_atom["evidence_generation"]["schema"] == "mumei.evidence-generation/v1"
 
 
 def test_ai_proof_repairs_with_lean_feedback(tmp_path: Path) -> None:
@@ -949,7 +949,7 @@ def test_ai_proof_noop_without_unknowns(tmp_path: Path) -> None:
     repo = _fake_repo(tmp_path)
     gen = ScriptedGenerator([])
     result = run_ai_proof_repair(
-        cert={"atoms": [{"name": "ok", "z3_check_result": "unsat"}]},
+        cert=synthesize_exact_v1_evidence_certificate({"atoms": [{"name": "ok", "z3_check_result": "unsat"}]}),
         mumei_lean_repo=repo,
         generator=gen,
     )
@@ -990,7 +990,7 @@ def test_ai_proof_refuses_duplicate_atom_names(tmp_path: Path) -> None:
     repo = _fake_repo(tmp_path)
     cert = _cert()
     cert["atoms"].append(
-        {"name": "square_nonneg", "z3_check_result": "unknown", "ensures": "result > 0"}
+        dict(cert["atoms"][1], name="square_nonneg", ensures="result > 0")
     )
     gen = ScriptedGenerator([_good_module(), _good_module()])
     with _patch_bridge() as bridge:
@@ -1054,7 +1054,7 @@ def test_run_lean_bridge_ai_stage_after_known_witness(tmp_path: Path) -> None:
     )
     cert = _cert()
     cert["atoms"].append(
-        {"name": "abs_saturating", "z3_check_result": "unknown"}
+        dict(cert["atoms"][1], name="abs_saturating", z3_check_result="unknown")
     )
     cert_path = tmp_path / "in.json"
     cert_path.write_text(json.dumps(cert), encoding="utf-8")
@@ -1102,7 +1102,7 @@ def test_run_lean_bridge_ai_partial_success_reported(tmp_path: Path) -> None:
     repo = _fake_repo(tmp_path)
     cert = _cert()
     cert["atoms"].append(
-        {"name": "hard_one", "z3_check_result": "unknown", "ensures": "false"}
+        dict(cert["atoms"][1], name="hard_one", z3_check_result="unknown", ensures="false")
     )
     cert_path = tmp_path / "in.json"
     cert_path.write_text(json.dumps(cert), encoding="utf-8")
@@ -1263,11 +1263,18 @@ def test_proliferate_generator_factory_respects_gating() -> None:
     assert isinstance(gen, lean_ai_proof.LLMAiProofGenerator)
 
 
+def _publish_result_with_persisted_cert(tmp_path: Path, cert: dict) -> dict:
+    cert_path = tmp_path / "input.proof.json"
+    cert_path.write_text(json.dumps(cert), encoding="utf-8")
+    return {"proof_certificate_file": str(cert_path)}
+
+
 def test_run_lean_fallback_inner_records_ai_provenance(tmp_path: Path) -> None:
     from agent.proliferate import _run_lean_fallback_inner
 
     repo = _fake_repo(tmp_path)
-    results = [{"publish_result": {"proof_certificate": _cert()}}]
+    cert = _cert()
+    results = [{"publish_result": _publish_result_with_persisted_cert(tmp_path, cert)}]
     gen = ScriptedGenerator([_good_module()])
 
     with patch("agent.lean_bridge.subprocess.run") as bridge_run, patch(
@@ -1290,7 +1297,7 @@ def test_run_lean_fallback_inner_records_ai_provenance(tmp_path: Path) -> None:
     assert fallback["ai_proof_used"] is True
     assert fallback["ai_proof_residual"] == []
     assert fallback["fallback_strategy"] == AI_PROOF_STRATEGY
-    upgraded = results[0]["publish_result"]["proof_certificate"]
+    upgraded = results[0]["upgraded_cert"]
     assert upgraded["atoms"][1]["z3_check_result"] == "lean_verified"
     assert upgraded["all_verified"] is True
 
@@ -1299,7 +1306,8 @@ def test_run_lean_fallback_inner_without_generator_has_no_ai_keys(tmp_path: Path
     from agent.proliferate import _run_lean_fallback_inner
 
     repo = _fake_repo(tmp_path)
-    results = [{"publish_result": {"proof_certificate": _cert()}}]
+    cert = _cert()
+    results = [{"publish_result": _publish_result_with_persisted_cert(tmp_path, cert)}]
 
     with patch("agent.lean_bridge.subprocess.run") as bridge_run, patch(
         "agent.lean_bridge.shutil.which", return_value="/usr/bin/lake"
@@ -1312,6 +1320,100 @@ def test_run_lean_fallback_inner_without_generator_has_no_ai_keys(tmp_path: Path
     fallback = results[0]["lean_fallback"]
     assert fallback["proved"] == 0
     assert "ai_proof_used" not in fallback
-    assert results[0]["publish_result"]["proof_certificate"]["atoms"][1][
-        "z3_check_result"
-    ] == "unknown"
+    assert results[0]["upgraded_cert"]["atoms"][1]["z3_check_result"] == "unknown"
+
+
+def test_run_lean_fallback_inner_legacy_certificate_is_explicitly_blocked(tmp_path: Path) -> None:
+    from agent.proliferate import _run_lean_fallback_inner
+
+    repo = _fake_repo(tmp_path)
+    legacy = _cert()
+    for atom in legacy["atoms"]:
+        atom.pop("evidence_generation", None)
+    results = [{"publish_result": _publish_result_with_persisted_cert(tmp_path, legacy)}]
+
+    with patch("agent.lean_bridge.run_lean_bridge") as bridge_mock:
+        _run_lean_fallback_inner(results, mumei_lean_repo=str(repo))
+
+    fallback = results[0]["lean_fallback"]
+    assert fallback["attempted"] is True
+    assert fallback["success"] is False
+    assert fallback["error_code"] == "unknown_generation_evidence"
+    assert fallback["retryable"] is False
+    bridge_mock.assert_not_called()
+
+
+def test_run_lean_fallback_inner_legacy_certificate_without_unknown_atoms_is_not_blocked(tmp_path: Path) -> None:
+    from agent.proliferate import _run_lean_fallback_inner
+
+    legacy = _cert()
+    for atom in legacy["atoms"]:
+        atom.pop("evidence_generation", None)
+        atom["z3_check_result"] = "unsat"
+        atom.pop("escalation_reason", None)
+    results = [{"publish_result": _publish_result_with_persisted_cert(tmp_path, legacy)}]
+
+    with patch("agent.lean_bridge.run_lean_bridge") as bridge_mock:
+        _run_lean_fallback_inner(results, mumei_lean_repo=str(tmp_path))
+
+    fallback = results[0]["lean_fallback"]
+    assert fallback["attempted"] is False
+    assert fallback["success"] is True
+    bridge_mock.assert_not_called()
+
+
+def test_run_lean_fallback_inner_does_not_treat_same_run_verify_report_as_certificate(tmp_path: Path) -> None:
+    from agent.proliferate import _run_lean_fallback_inner
+
+    same_run_report = {
+        "status": "inconclusive",
+        "atoms": [{"name": "report_only_unknown", "z3_check_result": "unknown"}],
+    }
+    results = [{"publish_result": {"proof_certificate": same_run_report}}]
+
+    with patch("agent.lean_bridge.run_lean_bridge") as bridge_mock:
+        _run_lean_fallback_inner(results, mumei_lean_repo=str(tmp_path))
+
+    fallback = results[0]["lean_fallback"]
+    assert fallback["attempted"] is False
+    assert fallback["error_code"] == "no_certificate"
+    assert "same-run verify report" in fallback["diagnostics"][0]
+    bridge_mock.assert_not_called()
+
+
+def test_run_lean_fallback_inner_malformed_persisted_certificate_fails_closed(tmp_path: Path) -> None:
+    from agent.proliferate import _run_lean_fallback_inner
+
+    cert_path = tmp_path / "broken.proof.json"
+    cert_path.write_text("not-json", encoding="utf-8")
+    results = [{"publish_result": {"proof_certificate_file": str(cert_path)}}]
+
+    with patch("agent.lean_bridge.run_lean_bridge") as bridge_mock:
+        _run_lean_fallback_inner(results, mumei_lean_repo=str(tmp_path))
+
+    fallback = results[0]["lean_fallback"]
+    assert fallback["attempted"] is False
+    assert fallback["error_code"] == "certificate_input_error"
+    bridge_mock.assert_not_called()
+
+
+def test_run_lean_fallback_inner_rejects_relative_certificate_path_escape(tmp_path: Path) -> None:
+    from agent.proliferate import _run_lean_fallback_inner
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "outside.proof.json"
+    outside.write_text(json.dumps(_cert()), encoding="utf-8")
+    results = [{"publish_result": {"proof_certificate_file": "../outside.proof.json"}}]
+
+    with patch("agent.lean_bridge.run_lean_bridge") as bridge_mock:
+        _run_lean_fallback_inner(
+            results,
+            mumei_lean_repo=str(tmp_path),
+            certificate_root=root,
+        )
+
+    fallback = results[0]["lean_fallback"]
+    assert fallback["error_code"] == "certificate_input_error"
+    assert "escapes" in fallback["diagnostics"][0]
+    bridge_mock.assert_not_called()

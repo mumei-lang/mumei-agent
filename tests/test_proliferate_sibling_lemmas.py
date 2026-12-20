@@ -9,6 +9,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.evidence_generation_fixtures import synthesize_exact_v1_evidence_certificate
+
 from agent.context_files import load_context_files
 from agent.harness_metrics import HarnessMetrics
 from agent.metrics import Metrics
@@ -308,7 +310,10 @@ def test_verified_dependencies_share_only_g4_claims(
 
     class ClaimsClient:
         def verify(self, path: str, extra_args: list[str]):
-            Path(extra_args[-1]).write_text("{}", encoding="utf-8")
+            certificate = synthesize_exact_v1_evidence_certificate({
+                "atoms": [{"name": "probe", "z3_check_result": "unsat"}]
+            })
+            Path(extra_args[-1]).write_text(json.dumps(certificate), encoding="utf-8")
             return {"success": True}
 
         def claims(self, path: str, cert_path: str, out_dir: str):
@@ -344,7 +349,10 @@ def test_claims_failure_shares_no_lemmas(
 
     class FailedClaimsClient:
         def verify(self, path: str, extra_args: list[str]):
-            Path(extra_args[-1]).write_text("{}", encoding="utf-8")
+            certificate = synthesize_exact_v1_evidence_certificate({
+                "atoms": [{"name": "probe", "z3_check_result": "unsat"}]
+            })
+            Path(extra_args[-1]).write_text(json.dumps(certificate), encoding="utf-8")
             return {"success": True}
 
         def claims(self, path: str, cert_path: str, out_dir: str):
@@ -360,6 +368,41 @@ def test_claims_failure_shares_no_lemmas(
         )
     assert lemmas == []
     assert "claims failed" in caplog.text
+
+
+def test_legacy_certificate_is_not_used_for_g4_claim_extraction(
+    tmp_path: Path,
+) -> None:
+    verify_dir = tmp_path / "verify"
+    verify_dir.mkdir()
+    staged_file = verify_dir / "dependency.mm"
+
+    class LegacyClaimsClient:
+        def __init__(self):
+            self.claims_called = False
+
+        def verify(self, path: str, extra_args: list[str]):
+            Path(extra_args[-1]).write_text(
+                json.dumps({"atoms": [{"name": "legacy", "z3_check_result": "unsat"}]}),
+                encoding="utf-8",
+            )
+            return {"success": True}
+
+        def claims(self, path: str, cert_path: str, out_dir: str):
+            self.claims_called = True
+            return {"returncode": 0, "report": {"claims": []}}
+
+    client = LegacyClaimsClient()
+    lemmas = proliferate._collect_g4_lemmas(
+        client,
+        staged_file,
+        "std/dependency.mm",
+        "atom legacy() ensures: true; body: {}",
+        verify_dir,
+    )
+
+    assert lemmas == []
+    assert client.claims_called is False
 
 
 def test_forge_prompt_contains_g4_lemma_section(
@@ -456,7 +499,10 @@ def test_claims_failure_does_not_prevent_dependent_generation(
 
     class FailedClaimsClient:
         def verify(self, path: str, extra_args: list[str]):
-            Path(extra_args[-1]).write_text("{}", encoding="utf-8")
+            certificate = synthesize_exact_v1_evidence_certificate({
+                "atoms": [{"name": "probe", "z3_check_result": "unsat"}]
+            })
+            Path(extra_args[-1]).write_text(json.dumps(certificate), encoding="utf-8")
             return {"success": True}
 
         def claims(self, path: str, cert_path: str, out_dir: str):
@@ -1368,19 +1414,27 @@ def test_group_publish_rejects_unsafe_targets_before_writing(
     assert outside_file.read_text(encoding="utf-8") == "outside sentinel"
 
 
-def test_group_publish_uses_each_dependent_certificate_for_lean_fallback(
+def test_group_publish_does_not_substitute_dependent_reports_for_certificate_files(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     specs, results = _group_inputs(tmp_path)
-    root_certificate = {
-        "file": "std/root.mm",
+    root_report = {
+        "status": "inconclusive",
         "atoms": [{"name": "root_unknown", "z3_check_result": "unknown"}],
     }
-    child_certificate = {
-        "file": "std/child.mm",
+    child_report = {
+        "status": "inconclusive",
         "atoms": [{"name": "child_unknown", "z3_check_result": "unknown"}],
     }
+    root_certificate = synthesize_exact_v1_evidence_certificate({
+        "file": "std/root.mm",
+        "atoms": [{"name": "root_unknown", "z3_check_result": "unknown"}],
+    })
+    child_certificate = synthesize_exact_v1_evidence_certificate({
+        "file": "std/child.mm",
+        "atoms": [{"name": "child_unknown", "z3_check_result": "unknown"}],
+    })
     monkeypatch.setattr(
         proliferate,
         "check_blast_radius",
@@ -1391,9 +1445,11 @@ def test_group_publish_uses_each_dependent_certificate_for_lean_fallback(
         "publish",
         lambda **kwargs: {
             "success": True,
-            "proof_certificate": root_certificate,
+            "generated_file": "std/root.mm",
+            "proof_certificate_file": "std/root.proof.json",
+            "proof_certificate": root_report,
             "extra_file_verifications": [
-                {"file": "std/child.mm", "report": child_certificate}
+                {"file": "std/child.mm", "report": child_report}
             ],
         },
     )
@@ -1413,9 +1469,9 @@ def test_group_publish_uses_each_dependent_certificate_for_lean_fallback(
         enable_lean_fallback=True,
     )
 
-    assert grouped[0]["publish_result"]["proof_certificate"] is root_certificate
+    assert grouped[0]["publish_result"]["proof_certificate"] is root_report
     assert grouped[1]["publish_result"] is not grouped[0]["publish_result"]
-    assert grouped[1]["publish_result"]["proof_certificate"] is child_certificate
+    assert grouped[1]["publish_result"]["proof_certificate"] is child_report
 
     seen_atom_names: list[list[str]] = []
 
@@ -1424,15 +1480,25 @@ def test_group_publish_uses_each_dependent_certificate_for_lean_fallback(
         seen_atom_names.append([atom["name"] for atom in certificate["atoms"]])
         return {"success": True, "returncode": 0, "lean_cert": None}
 
+    for relative, certificate in (
+        ("std/root.proof.json", root_certificate),
+        ("std/child.proof.json", child_certificate),
+    ):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(certificate), encoding="utf-8")
+
     monkeypatch.setattr(lean_bridge, "lean_fallback_available", lambda _repo: True)
     monkeypatch.setattr(lean_bridge, "run_lean_bridge", run_lean_bridge)
     proliferate._run_lean_fallback_inner(
         [grouped[0], grouped[1]],
         mumei_lean_repo="fake-lean-repo",
+        certificate_root=tmp_path,
     )
 
-    assert seen_atom_names == [["root_unknown"], ["child_unknown"]]
-    assert grouped[1]["lean_fallback"]["unknown_count"] == 1
+    assert seen_atom_names == [["root_unknown"]]
+    assert grouped[1]["lean_fallback"]["error_code"] == "no_certificate"
+    assert "same-run verify report" in grouped[1]["lean_fallback"]["diagnostics"][0]
 
 
 def test_dependent_publish_result_drops_root_certificate_when_report_missing(
