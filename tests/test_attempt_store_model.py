@@ -123,13 +123,13 @@ class FileStore:
                 lambda: store.compare_and_set(snapshot(op.stamp), snapshot(op.updated))
             )
         elif op.kind == "race":
-            barrier = Barrier(2)
+            barrier = Barrier(2, timeout=30)
 
             def writer(stamp):
+                barrier.wait()
                 writer_store = self.open()
                 if self.fault == "lost_race_write":
                     writer_store._write = lambda _sequence: None
-                barrier.wait(timeout=5)
                 return observe(
                     lambda: writer_store.compare_and_set(snapshot(op.stamp), snapshot(stamp))
                 )
@@ -174,8 +174,8 @@ def check_sequence(seed, ops, fault=None):
         index = 0
         while index < len(trace) - 1:
             candidate = trace[:index] + trace[index + 1 :]
-            _, reduced = replay(candidate, fault)
-            if reduced is not None and reduced.op == failure.op:
+            reduced_comparisons, reduced = replay(candidate, fault)
+            if reduced is not None and reduced_comparisons == len(candidate):
                 trace, failure, index = candidate, reduced, 0
             else:
                 index += 1
@@ -201,17 +201,20 @@ def seeded_ops(seed):
     rng = random.Random(seed)
     kinds = ("publish", "cas", "race", "foreign_schema", "interrupt", "invalidate", "read")
     stamp = rng.randint(1, 4)
-    # Reach both a live race and a stale CAS in every seed before mixing ops.
+    # Exercise first-wins publication and both CAS guards before mixing ops.
     prefix = (
         Op("read"),
         Op("publish", stamp),
+        Op("publish", stamp),
+        Op("publish", stamp + 1),
         Op("interrupt"),
         Op("race", stamp),
         Op("cas", stamp, stamp + 1),
         Op("foreign_schema", stamp),
         Op("invalidate"),
         Op("publish", stamp),
-        Op("cas", stamp, stamp - 1) if stamp > 1 else Op("cas", stamp, stamp),
+        Op("cas", stamp, stamp + 1),
+        Op("cas", stamp + 1, stamp),
     )
     return prefix + tuple(
         Op(rng.choice(kinds), rng.randint(1, 6), rng.randint(1, 6)) for _ in range(48)
