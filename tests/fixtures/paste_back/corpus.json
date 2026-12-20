@@ -1,0 +1,82 @@
+[
+  {
+    "id": "counterexample_clause",
+    "surface": "verify_clause",
+    "payload": {
+      "atom": "paste_probe",
+      "counterexample": {"flag": "false", "x": "-1"},
+      "ensures_outcomes": [{"clause": "x >= 0", "outcome": "fails_on_some_inputs"}]
+    },
+    "context": {"bindings": {"x": "i64", "flag": "bool"}, "return_type": "i64"},
+    "expected": ["type_passed"]
+  },
+  {
+    "id": "counterexample_prose",
+    "surface": "verify_message",
+    "payload": {
+      "diagnostics": [
+        {
+          "atom": "paste_probe",
+          "code": "failed",
+          "failure_type": "postcondition_violated",
+          "message": "Verification Error: Postcondition (ensures) is not satisfied.",
+          "severity": "error",
+          "tags": ["failed", "z3_sat"]
+        }
+      ]
+    },
+    "expected": ["out_of_scope"]
+  },
+  {
+    "id": "inferred_loop_candidates",
+    "surface": "verify_invariant",
+    "payload": {
+      "atom": "infer_bound",
+      "inferred_invariants": [
+        {"adopted": ["(i <= n)", "(i >= __loop0_init_i)"], "candidates_tried": 2, "column": 14, "line": 1}
+      ]
+    },
+    "context": {"bindings": {"n": "i64", "i": "i64"}, "return_type": "i64", "requires": "n >= 0"},
+    "expected": ["type_passed", "type_failed"]
+  },
+  {
+    "id": "lean_unsolved_goal",
+    "surface": "lean_goal",
+    "payload": "Probe.lean:2:45: error: unsolved goals\nx : Int\nh : x > 0\n⊢ x * x > 0\n",
+    "context": {"binders": ["(x : Int) (h : x > 0)"]},
+    "expected": ["type_passed"]
+  },
+  {
+    "id": "bad_verify_syntax",
+    "surface": "verify_clause",
+    "payload": {"ensures_outcomes": [{"clause": "x x"}, {"clause": "x +"}]},
+    "context": {"bindings": {"x": "i64"}, "return_type": "i64"},
+    "expected": ["parse_failed", "parse_failed"]
+  },
+  {
+    "id": "bad_verify_types",
+    "surface": "verify_clause",
+    "payload": {"ensures_outcomes": [{"clause": "flag + 2 > 0"}, {"clause": "x"}]},
+    "context": {"bindings": {"x": "i64", "flag": "bool"}, "return_type": "i64"},
+    "expected": ["type_failed", "type_failed"]
+  },
+  {
+    "id": "bad_lean_goal",
+    "surface": "lean_goal",
+    "payload": "Probe.lean:2:45: error: unsolved goals\nx : Int\nh : x > 0\n⊢ x >\n\n⊢ missing > 0\n\n⊢ x\n",
+    "context": {"binders": ["(x : Int) (h : x > 0)", "(x : Int) (h : x > 0)", "(x : Int) (h : x > 0)"]},
+    "expected": ["parse_failed", "type_failed", "type_failed"]
+  },
+  {
+    "id": "missing_verify_clause",
+    "surface": "verify_clause",
+    "payload": {"ensures_outcomes": [{}, {"clause": "  "}]},
+    "expected": ["missing", "missing"]
+  },
+  {
+    "id": "missing_lean_goal",
+    "surface": "lean_goal",
+    "payload": "Probe.lean:2:45: error: unsolved goals\nx : Int\n",
+    "expected": ["missing"]
+  }
+]
