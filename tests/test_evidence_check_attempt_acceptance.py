@@ -493,7 +493,13 @@ def test_repeated_request_dispatches_instead_of_reusing_selected_candidate(
 
     def observe_dispatch(sequence, argv, **kwargs):
         assert sequence.selected_result is None
-        assert argv == (str(core), "evidence", "check-attempt-acceptance", "--stdin", "--json")
+        assert argv == (
+            str(core),
+            "evidence",
+            "check-attempt-acceptance",
+            "--stdin",
+            "--json",
+        )
         assert kwargs["feed_bytes"] == VALID_BYTES
         dispatch_fingerprints.append(sequence.request_fingerprint)
         result = original_dispatch(sequence, argv, **kwargs)
@@ -517,6 +523,7 @@ def test_repeated_request_dispatches_instead_of_reusing_selected_candidate(
     assert code == 0 and stderr == ""
     second = json.loads(stdout)
     assert dispatch_fingerprints == [first["sequence"]["request_fingerprint"]] * 2
+    assert second["sequence"]["request_fingerprint"] == dispatch_fingerprints[1]
     assert len(second["sequence"]["attempts"]) == 1
     if changed_input is None:
         _assert_selected(second)
