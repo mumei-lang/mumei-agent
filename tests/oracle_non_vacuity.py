@@ -63,6 +63,15 @@ class OracleNonVacuityReport:
         violations: list[str] = []
         if not self.oracle_name.strip():
             violations.append("oracle_name must not be empty")
+        for field_name, value in (
+            ("comparisons", self.comparisons),
+            ("hits", self.hits),
+            ("invalidations", self.invalidations),
+            ("positive_controls_fired", self.positive_controls_fired),
+            ("negative_controls_rejected", self.negative_controls_rejected),
+        ):
+            if value < 0:
+                violations.append(f"{field_name} must be >= 0 (got {value})")
         if req.require_comparisons and self.comparisons <= 0:
             violations.append("comparisons must be > 0 (vacuous oracle)")
         if req.require_hits and self.hits <= 0:

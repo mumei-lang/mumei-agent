@@ -155,6 +155,18 @@ def test_oracle_non_vacuity_validator_self_test() -> None:
     ok, _ = controls_missing_negative.validate(controls_req)
     assert ok is False
 
+    controls_negative_optional_counter = OracleNonVacuityReport(
+        oracle_name="controls_self_test",
+        comparisons=2,
+        hits=-1,
+        invalidations=0,
+        positive_controls_fired=1,
+        negative_controls_rejected=1,
+        not_covered=("live_binary_lane",),
+    )
+    ok, _ = controls_negative_optional_counter.validate(controls_req)
+    assert ok is False
+
 
 def test_controls_gate_oracle_non_vacuity() -> None:
     gate = ControlsGate("require")
@@ -209,8 +221,11 @@ def test_controls_gate_oracle_non_vacuity() -> None:
         vacuous_outcome = gate.check(vacuous_client, "spec.mm", ["noop_atom"])
         assert vacuous_outcome.atoms["noop_atom"]["status"] == vacuous_status
 
-    empty_outcome = gate.check(MagicMock(), "spec.mm", [])
+    empty_client = MagicMock()
+    empty_outcome = gate.check(empty_client, "spec.mm", [])
     assert empty_outcome.passed is False
+    assert empty_outcome.atoms == {}
+    empty_client.controls_check.assert_not_called()
 
     report = OracleNonVacuityReport(
         oracle_name="agent_controls_gate",
