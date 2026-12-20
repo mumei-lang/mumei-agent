@@ -253,16 +253,44 @@ def test_unavailable_binary_does_not_count_as_a_failure(tmp_path):
     assert report["overall"]["denominator"] == 1
 
 
-def test_unsupported_lean_binders_do_not_reach_subprocess(monkeypatch):
+@pytest.mark.parametrize("binders", [
+    "(x : Int)\n#check Int", '(x : String) (h : x = "unterminated)',
+    '(x : String) (h : x = "ok") #check String',
+], ids=["multiline", "unclosed-string", "command-outside-string"])
+def test_unsupported_lean_binders_do_not_reach_subprocess(monkeypatch, binders):
     monkeypatch.setattr(paste, "_run", lambda *args: pytest.fail("unsafe binder reached subprocess"))
     report = paste.measure([{
         "id": "goal", "surface": "lean_goal",
         "payload": "Probe.lean:2:45: error: unsolved goals\n⊢ x > 0\n",
-        "context": {"binders": ["(x : Int)\n#check Int"]},
+        "context": {"binders": [binders]},
         "expected": ["type_passed"],
     }], lean_bin=TOOL)
     assert report["overall"]["not_run"] == 1
     assert report["overall"]["parse_rate"] is None
+
+
+def test_lean_string_literals_do_not_change_binder_structure(monkeypatch):
+    literal = r'"text ) # ; -- /- \"quoted\""'
+    binders = f"(s : String) (h : s = {literal})"
+    probes = []
+
+    def run(_binary, args, work):
+        source = (work / args[0]).read_text(encoding="utf-8")
+        probes.append(source)
+        if "runParserCategory" in source:
+            return _process("paste_back_parse_ok\n")
+        assert f"example {binders} : Sort _ :=" in source
+        return _process("")
+
+    monkeypatch.setattr(paste, "_run", run)
+    case = {
+        "id": "string_hypothesis", "surface": "lean_goal",
+        "payload": f"error: unsolved goals\ns : String\nh : s = {literal}\n⊢ s = {literal}\n",
+        "context": {"binders": [binders]}, "expected": ["type_passed"],
+    }
+    report = paste.measure([case], lean_bin=TOOL)
+    assert len(probes) == 2
+    assert report["overall"]["parse_rate"] == report["overall"]["type_check_rate"] == 1
 
 
 def test_lean_goals_with_same_name_use_their_own_binding_type(monkeypatch):

@@ -226,10 +226,14 @@ def _check_mumei(
 
 def _lean_binders_supported(binders: str) -> bool:
     # The baseline replays parenthesized binders, not declarations or commands.
-    if re.search(r'[\r\n\x00;#"]|--|/-', binders):
+    if re.search(r"[\r\n\x00]", binders):
+        return False
+    # Delimiters inside a complete string literal are not part of the binder structure.
+    structure = re.sub(r'"(?:\\.|[^"\\])*"', "x", binders)
+    if re.search(r'[;#"]|--|/-', structure):
         return False
     depth = 0
-    for char in binders:
+    for char in structure:
         if char == "(":
             depth += 1
         elif char == ")":
