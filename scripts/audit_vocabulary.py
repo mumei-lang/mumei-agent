@@ -208,6 +208,8 @@ REVIEWED_ALLOWLIST = {
     'verified|verified=list(triage["verified"]),': 'operational_verifier_verdict',
     'verified|verified_count=len(triage["verified"]),': 'operational_verifier_verdict',
     'verified|{"code": code, "verified": verified, "final_spec": final_spec}': 'operational_verifier_verdict',
+    'verified|"verified": frozenset({"unsat", "lean_verified"}),': 'operational_verifier_verdict',
+    'verified|if status == "verified":': 'operational_verifier_verdict',
 }
 
 CLASSIFICATION_REASONS = {
