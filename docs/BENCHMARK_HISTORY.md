@@ -29,6 +29,7 @@ Time-series summary of proliferate LLM benchmark runs. The generation table is k
 | 2026-11-23 | qwen3.5:4b | 0.000 | 367.3 | 1302.767 |
 | 2026-12-07 | qwen3.5:4b | 1.000 | 208.7 | 543.220 |
 | 2026-12-14 | qwen3.5:4b | 1.000 | 196.3 | 365.964 |
+| 2026-12-21 | qwen3.5:4b | 1.000 | 181.7 | 558.632 |
 
 ## SV-COMP Style Benchmarks
 
