@@ -68,4 +68,25 @@ artifact.bin
 
 The manifest schema is `mumei.artifact-capture/v1`. The capture directory must be distinct from the evidence-acceptance export directory, must not overwrite declared inputs or outputs, and is cleared before dispatch under fixed-name/no-symlink ownership rules so a failed run cannot inherit a prior successful bundle. Because `source.mm` contains exact source bytes, treat the directory with the same confidentiality as the source input.
 
-This lane is byte transport evidence only. It is not artifact validation, Evidence acceptance, semantic-correspondence validation, proof-grade authority or adapter adoption. Consumer-side policy validation and offline rechecking remain the separate `external-artifact-recheck` implementation slice.
+This lane is byte transport evidence only. It is not artifact validation, Evidence acceptance, semantic-correspondence validation, proof-grade authority or adapter adoption. Consumer-side policy validation and offline rechecking are the separate `external-artifact-recheck` lane documented below.
+
+## External artifact consumer recheck lane, implemented 2026-12-24
+
+`python -m agent external-artifact-recheck` implements the consumer side of the artifact design for the cvc5 CPC pilot shape:
+
+```text
+python -m agent external-artifact-recheck \
+  --bundle /path/to/capture \
+  --policy /path/to/policy.json \
+  --checker /path/to/ethos \
+  --checker-signature-root /path/to/cpc-signature \
+  --output /path/to/report.json
+```
+
+The consumer-owned policy schema is `mumei.external-artifact-consumer-policy/v1`; the report schema is `mumei.external-artifact-recheck-report/v1`. The lane validates fixed capture members and digest pins, decodes bounded duplicate-free Evidence JSON, binds adapter/source/specification/witness digests, extracts the line-delimited SMT-LIB block, validates the narrow non-incremental input contract and validates the complete-stdout CPC envelope before any checker execution. The checker input file is the strict proof body with only the leading `unsat` line and outer parentheses removed; digest pinning always covers the complete stdout artifact before that extraction. Checker execution is fixed to `--require-proof-of-false`, `--include=<signature-root>/Cpc.eo` and `--reference=<tempdir>/input.smt2`; there is no policy-supplied argv tail.
+
+The checker runs through `AttemptRunner` with the declared timeout and memory ceiling, empty environment, closed stdin, network isolation, filesystem-write isolation, Landlock read isolation extended to the signature root and temporary input directory, and a zero core-file limit. Acceptance requires exit 0, stdout exactly `correct\n`, empty stderr and untruncated collectors. Checker diagnostics never enter the report.
+
+The recursive signature manifest digest is SHA-256 over `<file sha256>  ./<portable relative path>\n` records in byte-wise path order, bounded at 256 regular files, 1 MiB per file and 4 MiB total. Symlinks, hard-linked files, special files, non-portable names and missing `Cpc.eo` fail closed. The executable digest pins that file only; dynamic loader and runtime libraries remain host TCB, as the design states.
+
+The command writes a report whenever the consumer policy and CLI input paths are well formed, including `not_rechecked` outcomes. Digest, terminal-state and exit-code fields are explicit JSON nulls when the corresponding member or checker stage was unavailable; they are never zero-filled synthetic evidence. `--output` must not overwrite declared inputs and must not be placed inside the capture bundle or signature root. Process exit status is 0 only for `outcome: "rechecked"` and 1 otherwise or for static input errors. A successful report means only that the pinned complete cvc5 stdout artifact, strict input bytes, Evidence specification digest and pinned Ethos/CPC check are consistent. It does not validate `.mm` semantic correspondence, producer authenticity, freshness, Evidence acceptance, proof grade, Core acceptance authority, CPC calculus soundness, organizational checker independence or runtime-library pinning; those remain in `checks_not_performed`.
