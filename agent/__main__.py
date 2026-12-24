@@ -93,6 +93,7 @@ _SUBCOMMANDS = {
     "native-accept",
     "native-artifact-recheck",
     "external-artifact-recheck",
+    "semantic-correspondence-recheck",
     "native-exit-status-recheck",
     "native-exit-status-accept",
     "native-stdout-recheck",
@@ -1402,6 +1403,23 @@ def main() -> None:
         external_arc_build_parser(parser)
         args = parser.parse_args(argv[1:])
         raise SystemExit(external_arc_main(args))
+    elif command == "semantic-correspondence-recheck":
+        import argparse
+        from agent.semantic_correspondence_recheck import (
+            build_semantic_correspondence_recheck_parser as scr_build_parser,
+            main_semantic_correspondence_recheck as scr_main,
+        )
+
+        parser = argparse.ArgumentParser(
+            prog="python -m agent semantic-correspondence-recheck",
+            description=(
+                "Independently re-encode a semantic correspondence bundle "
+                "without running a solver and emit a bounded validation report."
+            ),
+        )
+        scr_build_parser(parser)
+        args = parser.parse_args(argv[1:])
+        raise SystemExit(scr_main(args))
     elif command == "native-exit-status-recheck":
         import argparse
         from agent.native_exit_status_recheck import (

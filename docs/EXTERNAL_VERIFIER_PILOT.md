@@ -110,3 +110,17 @@ Complete cvc5 stdout is written to the host artifact fd before any Evidence is e
 The live lane verifies the composite byte binding directly: the exported acceptance triple's `evidence.json` is byte-identical to the capture bundle's `evidence.json`, Core acceptance is `accepted` only because the consumer requirement explicitly allows `assumed` correspondence, and `external-artifact-recheck` returns `rechecked`. A corrupted proof that is consistently rebound in Evidence and the capture manifest returns `not_rechecked` through checker-side failure reasons rather than checker diagnostics. The locally repeated positive artifact digest is `ad5298f76b9f1dfb863eb2388c21333db64f4ce9583b4ce65adbedcc4e2e8665` for the small QF_LIA fixture.
 
 This feasibility result justifies a later narrow composite export gate: such a gate may require both Core Evidence acceptance and artifact recheck before presenting a paired export, while still reporting that Core did not check the foreign proof artifact itself. It does not justify backend adoption, default routing, proof-grade promotion, semantic-correspondence validation, organizational checker independence or runtime-library pinning. Those remain separate adoption-gate questions.
+
+## Independent semantic-correspondence validator
+
+`python -m agent semantic-correspondence-recheck` checks a bundle written by `mumei evidence export-smt-correspondence` ([format](https://github.com/mumei-lang/mumei/blob/develop/docs/SEMANTIC_CORRESPONDENCE_FORMAT.md)):
+
+```bash
+python -m agent semantic-correspondence-recheck \
+  --bundle /path/to/correspondence \
+  --output /path/to/report.json
+```
+
+It re-parses `source.mm` with its own bounded parser for the `mumei.pure-i64-comparison-bitvector/v1` profile, recomputes the specification, implementation and obligation identities, re-encodes the counterexample script and requires the parsed `solver-input.smt2` to equal it. Only comments and whitespace are normalized. It calls neither the Core parser or encoder nor a solver. The report is `mumei.semantic-correspondence-report/v1` ([schema](../schema/semantic-correspondence-report-v1.schema.json)); exit status is 0 only for `outcome: "validated"`.
+
+`validated` says only that this validator's re-encoding matches the bundled solver input. It does not change Evidence `correspondence.status`, and it does not establish claim truth, proof-artifact validity, Evidence acceptance, producer authenticity, freshness, proof grade, Core acceptance authority, correctness of the compiler encoder or of this validator, or organizational independence. The report's `validator.implementation_sha256` covers the validator module file only.
