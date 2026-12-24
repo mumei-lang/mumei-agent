@@ -1,7 +1,8 @@
 """Consumer-side external artifact recheck lane.
 
 `python -m agent external-artifact-recheck` validates a capture bundle
-written by `verify-schedule --export-artifact-capture`, checks its
+(v1 from `verify-schedule --export-artifact-capture`, v2 from the two-stage
+cvc5 pilot fixture), checks its
 Evidence/witness/input digest bindings under a consumer-owned policy and,
 only when those bindings hold, runs the pinned checker once. The report is
 bounded consistency evidence: it is not claim truth, semantic
@@ -37,13 +38,20 @@ from agent.verification_planner import MAX_SOURCE_BYTES
 POLICY_SCHEMA = "mumei.external-artifact-consumer-policy/v1"
 REPORT_SCHEMA = "mumei.external-artifact-recheck-report/v1"
 CAPTURE_SCHEMA = "mumei.artifact-capture/v1"
+POLICY_SCHEMA_V2 = "mumei.external-artifact-consumer-policy/v2"
+REPORT_SCHEMA_V2 = "mumei.external-artifact-recheck-report/v2"
+CAPTURE_SCHEMA_V2 = "mumei.artifact-capture/v2"
 EVIDENCE_SCHEMA = "mumei.verification-evidence/v1"
 INPUT_EXTRACTION_KIND = "line-delimited-smtlib2-block/v1"
+INPUT_EXTRACTION_KIND_V2 = "solver-input-capture-member/v1"
 CHECKER_KIND = "ethos-cpc-reference/v1"
+SOLVER_INPUT_MEMBER = "solver-input.smt2"
+CORRESPONDENCE_WITNESS_TYPE = "mumei.semantic-correspondence-report/v1"
 
 MAX_POLICY_BYTES = 65_536
 MAX_CAPTURE_MANIFEST_BYTES = 65_536
 MAX_EVIDENCE_BYTES = 65_536
+MAX_SOLVER_INPUT_BYTES = 65_536
 MAX_SIGNATURE_FILES = 256
 MAX_SIGNATURE_FILE_BYTES = 1_048_576
 MAX_SIGNATURE_TOTAL_BYTES = 4 * 1_048_576
@@ -57,6 +65,8 @@ MEMBER_BOUNDS = {
     "evidence.json": MAX_EVIDENCE_BYTES,
     "artifact.bin": MAX_ARTIFACT_CAPTURE_BYTES,
 }
+CAPTURE_FILENAMES_V2 = CAPTURE_FILENAMES | {SOLVER_INPUT_MEMBER}
+MEMBER_BOUNDS_V2 = {**MEMBER_BOUNDS, SOLVER_INPUT_MEMBER: MAX_SOLVER_INPUT_BYTES}
 
 FAILURE_REASONS = (
     "missing_artifact_stream",
@@ -175,7 +185,7 @@ def _load_policy(path: str) -> dict:
         "checker",
     }:
         raise ValueError("invalid external artifact consumer policy")
-    if policy["schema_version"] != POLICY_SCHEMA:
+    if policy["schema_version"] not in (POLICY_SCHEMA, POLICY_SCHEMA_V2):
         raise ValueError("invalid external artifact consumer policy schema")
     witness_type = policy["witness_type"]
     if (
@@ -184,16 +194,18 @@ def _load_policy(path: str) -> dict:
         or _WITNESS_TYPE_RE.fullmatch(witness_type) is None
     ):
         raise ValueError("invalid policy witness type")
+    version_two = policy["schema_version"] == POLICY_SCHEMA_V2
+    if version_two and witness_type == CORRESPONDENCE_WITNESS_TYPE:
+        raise ValueError("invalid policy witness type")
     extraction = policy["input_extraction"]
-    if type(extraction) is not dict or set(extraction) != {
-        "kind",
-        "begin_marker",
-        "end_marker",
-    }:
+    markers = () if version_two else ("begin_marker", "end_marker")
+    if type(extraction) is not dict or set(extraction) != {"kind", *markers}:
         raise ValueError("invalid policy input extraction")
-    if extraction["kind"] != INPUT_EXTRACTION_KIND:
+    if extraction["kind"] != (
+        INPUT_EXTRACTION_KIND_V2 if version_two else INPUT_EXTRACTION_KIND
+    ):
         raise ValueError("invalid policy input extraction kind")
-    for key in ("begin_marker", "end_marker"):
+    for key in markers:
         marker = extraction[key]
         if type(marker) is not str:
             raise ValueError("invalid policy extraction marker")
@@ -257,7 +269,10 @@ def _read_member(path: Path, bound: int) -> tuple[bytes | None, bool]:
         return None, False
 
 
-def _load_capture_members(bundle: Path) -> tuple[dict[str, bytes | None], bool, set[str]]:
+def _load_capture_members(
+    bundle: Path, bounds: dict[str, int] = MEMBER_BOUNDS
+) -> tuple[dict[str, bytes | None], bool, set[str]]:
+    filenames = frozenset(bounds)
     invalid = False
     oversized: set[str] = set()
     try:
@@ -265,18 +280,18 @@ def _load_capture_members(bundle: Path) -> tuple[dict[str, bytes | None], bool, 
         with os.scandir(bundle) as children:
             for entry in children:
                 entries.append(entry)
-                if len(entries) > len(CAPTURE_FILENAMES):
+                if len(entries) > len(filenames):
                     invalid = True
                     break
     except OSError:
-        return {name: None for name in CAPTURE_FILENAMES}, True, oversized
+        return {name: None for name in filenames}, True, oversized
     names = {entry.name for entry in entries}
-    if names != CAPTURE_FILENAMES:
+    if names != filenames:
         invalid = True
     members: dict[str, bytes | None] = {}
-    for name in CAPTURE_FILENAMES:
+    for name in filenames:
         path = bundle / name
-        data, member_oversized = _read_member(path, MEMBER_BOUNDS[name])
+        data, member_oversized = _read_member(path, bounds[name])
         if data is None:
             invalid = True
         if member_oversized:
@@ -284,7 +299,7 @@ def _load_capture_members(bundle: Path) -> tuple[dict[str, bytes | None], bool, 
         members[name] = data
     try:
         for entry in entries:
-            if entry.name in CAPTURE_FILENAMES and (
+            if entry.name in filenames and (
                 entry.is_symlink() or not entry.is_file(follow_symlinks=False)
             ):
                 invalid = True
@@ -303,14 +318,17 @@ def _manifest_member_shape(value, fields: set[str], maximum: int, booleans=()) -
     return all(type(value[name]) is bool for name in booleans)
 
 
-def _parse_capture_manifest(raw: bytes | None) -> dict | None:
+def _parse_capture_manifest(
+    raw: bytes | None, schema: str = CAPTURE_SCHEMA
+) -> dict | None:
     if raw is None:
         return None
     try:
         manifest = _json_loads_bounded(raw, MAX_CAPTURE_MANIFEST_BYTES)
     except (UnicodeDecodeError, ValueError, RecursionError):
         return None
-    if type(manifest) is not dict or set(manifest) != {
+    extra = {"solver_input"} if schema == CAPTURE_SCHEMA_V2 else set()
+    if type(manifest) is not dict or set(manifest) != extra | {
         "schema_version",
         "adapter_id",
         "request_fingerprint",
@@ -323,7 +341,7 @@ def _parse_capture_manifest(raw: bytes | None) -> dict | None:
     }:
         return None
     if (
-        manifest["schema_version"] != CAPTURE_SCHEMA
+        manifest["schema_version"] != schema
         or type(manifest["adapter_id"]) is not str
         or not manifest["adapter_id"]
         or len(manifest["adapter_id"]) > 128
@@ -347,6 +365,10 @@ def _parse_capture_manifest(raw: bytes | None) -> dict | None:
             MAX_ARTIFACT_CAPTURE_BYTES,
             ("complete", "oversized"),
         )
+    ):
+        return None
+    if extra and not _manifest_member_shape(
+        manifest["solver_input"], {"sha256", "size_bytes"}, MAX_SOLVER_INPUT_BYTES
     ):
         return None
     artifact = manifest["artifact"]
@@ -648,8 +670,14 @@ def _capture_declared_transport(raw: bytes | None) -> tuple[bool, str | None]:
 
 
 def evaluate_capture_and_policy(bundle: Path, policy: dict) -> tuple[dict, set[str], bytes | None, bytes | None]:
-    members, structural_invalid, oversized_members = _load_capture_members(bundle)
-    manifest = _parse_capture_manifest(members["capture-manifest.json"])
+    version_two = policy["schema_version"] == POLICY_SCHEMA_V2
+    members, structural_invalid, oversized_members = _load_capture_members(
+        bundle, MEMBER_BOUNDS_V2 if version_two else MEMBER_BOUNDS
+    )
+    manifest = _parse_capture_manifest(
+        members["capture-manifest.json"],
+        CAPTURE_SCHEMA_V2 if version_two else CAPTURE_SCHEMA,
+    )
     failures: set[str] = set()
     if structural_invalid or manifest is None:
         failures.add("invalid_capture_member")
@@ -670,6 +698,7 @@ def evaluate_capture_and_policy(bundle: Path, policy: dict) -> tuple[dict, set[s
             ("source", "source.mm"),
             ("stdout", "evidence.json"),
             ("artifact", "artifact.bin"),
+            *((("solver_input", SOLVER_INPUT_MEMBER),) if version_two else ()),
         ):
             data = members[filename]
             if (
@@ -716,7 +745,12 @@ def evaluate_capture_and_policy(bundle: Path, policy: dict) -> tuple[dict, set[s
     extracted = None
     extraction_valid = False
     source = members["source.mm"]
-    if source is not None:
+    if version_two:
+        extracted = members[SOLVER_INPUT_MEMBER]
+        extraction_valid = bool(extracted)
+        if not extraction_valid:
+            failures.add("input_extraction_failed")
+    elif source is not None:
         try:
             extracted = _extract_marked_input(
                 source,
@@ -740,16 +774,34 @@ def evaluate_capture_and_policy(bundle: Path, policy: dict) -> tuple[dict, set[s
             source_binding_valid = subject_sha == _sha256(source)
             if not source_binding_valid:
                 failures.add("source_binding_mismatch")
-        if extraction_valid:
+        if extraction_valid and version_two:
+            input_binding_valid = manifest["solver_input"] == {
+                "sha256": _sha256(extracted),
+                "size_bytes": len(extracted),
+            }
+        elif extraction_valid:
             input_binding_valid = specification_sha == _sha256(extracted)
             if not input_binding_valid:
                 failures.add("specification_binding_mismatch")
         if artifact_paths:
             failures.add("artifact_paths_not_empty")
-        if len(witnesses) != 1 or type(witnesses[0]) is not dict:
+        proof_witnesses = witnesses
+        if version_two:
+            reports, proof_witnesses = [], []
+            for item in witnesses:
+                is_report = (
+                    type(item) is dict
+                    and item.get("witness_type") == CORRESPONDENCE_WITNESS_TYPE
+                )
+                (reports if is_report else proof_witnesses).append(item)
+            if len(reports) != 1 or not _sha256_hex(
+                reports[0].get("statement_digest")
+            ):
+                proof_witnesses = []
+        if len(proof_witnesses) != 1 or type(proof_witnesses[0]) is not dict:
             failures.add("witness_shape_invalid")
         else:
-            witness = witnesses[0]
+            witness = proof_witnesses[0]
             if (
                 witness.get("witness_type") != policy["witness_type"]
                 or not _sha256_hex(witness.get("statement_digest"))
@@ -780,6 +832,10 @@ def evaluate_capture_and_policy(bundle: Path, policy: dict) -> tuple[dict, set[s
         "proof_envelope_valid": proof_envelope_valid,
     }
     capture = _report_capture(members)
+    if version_two:
+        capture["solver_input_sha256"] = (
+            None if extracted is None else _sha256(extracted)
+        )
     if manifest is not None:
         capture["adapter_id"] = manifest["adapter_id"]
     return {
@@ -956,7 +1012,7 @@ def _validate_cli_paths(args: argparse.Namespace) -> None:
         declared = [
             args.policy,
             args.checker,
-            *(str(Path(args.bundle) / name) for name in CAPTURE_FILENAMES),
+            *(str(Path(args.bundle) / name) for name in CAPTURE_FILENAMES_V2),
         ]
         for path in declared:
             if os.path.realpath(path) == os.path.realpath(args.output) or (
@@ -990,7 +1046,11 @@ def run_external_artifact_recheck(args: argparse.Namespace) -> tuple[dict, bool]
         )
         failures.update(checker_failures)
     report = {
-        "schema_version": REPORT_SCHEMA,
+        "schema_version": (
+            REPORT_SCHEMA_V2
+            if policy["schema_version"] == POLICY_SCHEMA_V2
+            else REPORT_SCHEMA
+        ),
         "outcome": "not_rechecked",
         "capture": evaluation["capture"],
         "consistency": evaluation["consistency"],

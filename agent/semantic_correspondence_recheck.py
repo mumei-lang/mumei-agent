@@ -151,7 +151,7 @@ def _read_member(directory_fd: int, name: str) -> bytes | None:
     return data if len(data) <= MEMBER_BOUNDS[name] else None
 
 
-def _load_members(bundle: Path) -> tuple[dict[str, bytes | None], bool]:
+def load_bundle_members(bundle: Path) -> tuple[dict[str, bytes | None], bool]:
     members: dict[str, bytes | None] = dict.fromkeys(MEMBER_BOUNDS)
     flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
     try:
@@ -974,6 +974,13 @@ def _check_contract_binding(contract, manifest, source, members) -> bool:
 
 def evaluate_bundle(bundle: Path) -> dict:
     """Return the deterministic validation report for one bundle directory."""
+    return evaluate_members(*load_bundle_members(bundle))
+
+
+def evaluate_members(
+    members: dict[str, bytes | None], members_valid: bool
+) -> dict:
+    """Validate bundle bytes the caller already holds and will go on to use."""
     checks = dict.fromkeys(CHECKS, False)
     failures: set[str] = set()
     report = {
@@ -1001,7 +1008,7 @@ def evaluate_bundle(bundle: Path) -> dict:
             failures.add("validator_resource_failure")
         return None
 
-    members, checks["bundle_members_valid"] = _load_members(bundle)
+    checks["bundle_members_valid"] = members_valid
     if not checks["bundle_members_valid"]:
         failures.add("invalid_bundle_member")
     for name, field in (

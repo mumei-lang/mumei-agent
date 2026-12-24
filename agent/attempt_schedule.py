@@ -475,6 +475,8 @@ _CAPTURE_EXPORT_FILENAMES = frozenset(
     {"capture-manifest.json", "source.mm", "evidence.json", "artifact.bin"}
 )
 _CAPTURE_MANIFEST_SCHEMA = "mumei.artifact-capture/v1"
+_CAPTURE_MANIFEST_SCHEMA_V2 = "mumei.artifact-capture/v2"
+_MAX_CAPTURE_SOLVER_INPUT_BYTES = 65_536
 _MAX_CAPTURE_MANIFEST_BYTES = 65_536
 _MAX_CAPTURE_EVIDENCE_BYTES = 65_536
 
@@ -699,6 +701,7 @@ def _export_artifact_capture(
     stdout_complete: bool,
     artifact_complete: bool,
     artifact_oversized: bool,
+    solver_input: bytes | None = None,
 ) -> None:
     """Write the selected attempt's byte-bound capture bundle.
 
@@ -728,6 +731,11 @@ def _export_artifact_capture(
         raise ValueError("invalid capture oversize declaration")
     if artifact_oversized and artifact_complete:
         raise ValueError("an oversized artifact cannot be complete")
+    if solver_input is not None and (
+        type(solver_input) is not bytes
+        or not 0 < len(solver_input) <= _MAX_CAPTURE_SOLVER_INPUT_BYTES
+    ):
+        raise ValueError("captured solver input exceeds the member bound")
     manifest = {
         "schema_version": _CAPTURE_MANIFEST_SCHEMA,
         "adapter_id": adapter_id,
@@ -751,6 +759,14 @@ def _export_artifact_capture(
             "oversized": artifact_oversized,
         },
     }
+    solver_members = ()
+    if solver_input is not None:
+        manifest["schema_version"] = _CAPTURE_MANIFEST_SCHEMA_V2
+        manifest["solver_input"] = {
+            "sha256": hashlib.sha256(solver_input).hexdigest(),
+            "size_bytes": len(solver_input),
+        }
+        solver_members = (("solver-input.smt2", solver_input),)
     manifest_bytes = (
         json.dumps(manifest, indent=2, sort_keys=True) + "\n"
     ).encode("utf-8")
@@ -762,6 +778,7 @@ def _export_artifact_capture(
         ("source.mm", source),
         ("evidence.json", stdout),
         ("artifact.bin", artifact),
+        *solver_members,
     ):
         _write_capture_member(capture_dir, name, payload)
 
