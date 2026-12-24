@@ -264,6 +264,8 @@ def _descriptor_accepts(descriptor: dict, evidence: bytes) -> bool:
         descriptor.get("schema_version") == ACCEPTANCE_SCHEMA
         and descriptor.get("acceptance") == "evaluated"
         and descriptor.get("verdict") == "accepted"
+        and _DIGEST_RE.fullmatch(str(descriptor.get("requirement_fingerprint")))
+        is not None
         and descriptor.get("evidence_fingerprint") == _sha256(evidence)
     )
 
@@ -390,6 +392,19 @@ def _validate_paths(args: argparse.Namespace) -> None:
             or not predicate(path)
         ):
             raise ValueError(f"{flag} requires an absolute existing input path")
+    package = os.path.realpath(args.package)
+    for flag, path in (
+        ("--policy", args.policy),
+        ("--artifact-policy", args.artifact_policy),
+        ("--requirement", args.requirement),
+        ("--core", args.core),
+        ("--checker", args.checker),
+        ("--checker-signature-root", args.checker_signature_root),
+    ):
+        if "\x00" not in path and os.path.commonpath(
+            (os.path.realpath(path), package)
+        ) == package:
+            raise ValueError(f"{flag} must not come from the producer package")
     if args.output is None:
         return
     if not os.path.isabs(args.output) or "\x00" in args.output:

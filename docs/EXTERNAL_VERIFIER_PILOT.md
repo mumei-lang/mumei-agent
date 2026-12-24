@@ -144,7 +144,7 @@ It re-parses `source.mm` with its own bounded parser for the `mumei.pure-i64-com
 
 ## Composite consumer gate
 
-`python -m agent external-evidence-composite-gate` takes the consumer package the two-stage pilot writes and the consumer's own `--policy`, `--artifact-policy` (v2), `--requirement`, `--core`, `--checker` and `--checker-signature-root`. It reports `established` only when all of these hold over one set of bytes, each member read once:
+`python -m agent external-evidence-composite-gate` takes the consumer package the two-stage pilot writes and the consumer's own `--policy`, `--artifact-policy` (v2), `--requirement`, `--core`, `--checker` and `--checker-signature-root`. Those six inputs must lie outside the package. It reports `established` only when all of these hold over one set of bytes, each member read once:
 
 - the package layout is exact, with no missing, extra or symlinked member;
 - the pinned validator, rerun by the consumer, returns `validated` and reproduces `validation-report.json` byte for byte;

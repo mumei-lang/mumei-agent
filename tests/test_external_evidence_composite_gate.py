@@ -2,6 +2,8 @@
 
 import json
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import jsonschema
@@ -14,6 +16,7 @@ from tests.test_cvc5cpc_adapter import fake_cvc5
 from tests.test_cvc5cpc_two_stage import (
     FIXTURE,
     PROOF_WITNESS,
+    REPO_ROOT,
     REPORT_WITNESS,
     _rewrite_evidence,
     _rewrite_manifest,
@@ -318,6 +321,21 @@ NEGATIVES = {
         lambda c: _append(c.package / "acceptance" / "evidence.json"),
         ("acceptance_record_mismatch",),
     ),
+    "acceptance-requirement-pin": (
+        lambda c: _edit_json(
+            c.package / "acceptance" / "acceptance.json",
+            lambda d: d.pop("requirement_fingerprint"),
+        ),
+        ("acceptance_record_mismatch",),
+    ),
+    "capture-evidence-digest": (
+        lambda c: _append(c.capture / "evidence.json"),
+        ("artifact_not_rechecked",),
+    ),
+    "manifest-adapter": (
+        lambda c: _rewrite_manifest(c.capture, lambda m: m.update(adapter_id="other")),
+        ("provenance_mismatch",),
+    ),
     "acceptance-verdict": (
         lambda c: _edit_json(
             c.package / "acceptance" / "acceptance.json",
@@ -386,13 +404,19 @@ def test_consumer_requirement_must_opt_into_validated_only(consumer, statuses):
 
 @pytest.mark.parametrize(
     "core",
-    [{"verdict": "rejected", "exit_code": 1}, {"evidence_fingerprint": "0" * 64}],
-    ids=["rejected", "other-bytes"],
+    [
+        {"verdict": "rejected", "exit_code": 1},
+        {"evidence_fingerprint": "0" * 64},
+        {"requirement_fingerprint": None},
+    ],
+    ids=["rejected", "other-bytes", "no-requirement-pin"],
 )
 def test_consumer_core_verdict_overrides_recorded_acceptance(consumer, core):
     other = consumer.root / "consumer-core"
     other.mkdir()
-    script = fake_core(other, requirement_fingerprint=REQUIREMENT_FINGERPRINT, **core)
+    script = fake_core(
+        other, **{"requirement_fingerprint": REQUIREMENT_FINGERPRINT, **core}
+    )
 
     report = consumer.run(core=script)
 
@@ -434,6 +458,99 @@ def test_composite_policy_is_closed(consumer, change):
 
     with pytest.raises(ValueError):
         consumer.run()
+
+
+@requires_checker_boundary
+def test_valid_proof_over_a_weakened_input_is_not_established(consumer):
+    _weakened_input(consumer)
+    problem = (consumer.correspondence / "solver-input.smt2").read_bytes()
+    (consumer.capture / "solver-input.smt2").write_bytes(problem)
+    _rewrite_manifest(
+        consumer.capture,
+        lambda m: m["solver_input"].update(
+            sha256=sha(problem), size_bytes=len(problem)
+        ),
+    )
+    forged = correspondence.evaluate_bundle(consumer.correspondence)
+    forged.update(outcome="validated", failure_reasons=[])
+    report_bytes = (json.dumps(forged, indent=2, sort_keys=True) + "\n").encode()
+    (consumer.package / "validation-report.json").write_bytes(report_bytes)
+    _evidence(
+        lambda e: e["external_witnesses"][1].update(statement_digest=sha(report_bytes))
+    )(consumer)
+
+    report = consumer.run()
+
+    assert_rejected(report, "correspondence_not_validated")
+    assert report["checks"]["artifact_rechecked"]
+    assert report["checks"]["core_accepted"]
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        "policy",
+        "artifact-policy",
+        "requirement",
+        "core",
+        "checker",
+        "checker-signature-root",
+    ],
+)
+def test_consumer_inputs_cannot_come_from_the_package(consumer, flag):
+    inside = consumer.capture if flag == "checker-signature-root" else None
+    inside = inside or consumer.package / "acceptance" / "requirement.json"
+
+    with pytest.raises(ValueError, match="producer package"):
+        consumer.run(**{flag: inside})
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda r: r["checks_not_performed"].append("semantic_correspondence"),
+        lambda r: r["checks_not_performed"].remove("proof_grade"),
+        lambda r: r["checks_not_performed"].append("free text"),
+        lambda r: r.update(artifact_recheck_failure_reasons=["free_text"]),
+        lambda r: r["checks"].update(core_accepted=False),
+    ],
+    ids=["contradiction", "dropped-limit", "open-limit", "open-reason", "false-check"],
+)
+def test_report_schema_is_closed(consumer, change):
+    report = consumer.run()
+    report.update(outcome="established", failure_reasons=[])
+    report["checks"] = dict.fromkeys(report["checks"], True)
+    report["artifact_recheck_failure_reasons"] = []
+    report["semantic_correspondence"]["status"] = "validated_by_validation_method"
+    report["checks_not_performed"] = list(gate.CHECKS_NOT_PERFORMED)
+    jsonschema.validate(report, SCHEMA)
+
+    change(report)
+
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(report, SCHEMA)
+
+
+def test_agent_command_dispatches_the_gate(consumer):
+    _append(consumer.package / "validation-report.json")
+
+    process = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "agent",
+            "external-evidence-composite-gate",
+            *consumer.argv(),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+        env={"PYTHONPATH": str(REPO_ROOT), "PATH": "/usr/bin:/bin"},
+        timeout=60,
+    )
+
+    assert process.returncode == 1, process.stderr
+    assert json.loads(process.stdout)["outcome"] == "not_established"
 
 
 def test_v1_artifact_policy_is_refused(consumer, tmp_path):

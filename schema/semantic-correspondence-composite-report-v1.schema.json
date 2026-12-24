@@ -83,8 +83,35 @@
     },
     "artifact_recheck_failure_reasons": {
       "type": "array",
-      "maxItems": 32,
-      "items": { "type": "string", "pattern": "^[a-z_]{1,64}$" }
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "missing_artifact_stream",
+          "empty_artifact",
+          "incomplete_artifact",
+          "oversized_artifact",
+          "invalid_capture_member",
+          "capture_digest_mismatch",
+          "invalid_evidence_json",
+          "adapter_binding_mismatch",
+          "source_binding_mismatch",
+          "input_extraction_failed",
+          "input_contract_violation",
+          "specification_binding_mismatch",
+          "witness_shape_invalid",
+          "witness_digest_mismatch",
+          "artifact_paths_not_empty",
+          "proof_envelope_invalid",
+          "checker_pin_mismatch",
+          "signature_pin_mismatch",
+          "checker_timeout",
+          "checker_nonzero_exit",
+          "checker_output_mismatch",
+          "checker_stderr_nonempty",
+          "checker_cancelled",
+          "checker_resource_failure"
+        ]
+      }
     },
     "digests": {
       "type": "object",
@@ -113,7 +140,47 @@
       }
     },
     "core_role": { "const": "evidence_representation_acceptance_only" },
-    "checks_not_performed": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
+    "checks_not_performed": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "semantic_correspondence",
+          "claim_truth",
+          "producer_authenticity",
+          "freshness",
+          "proof_grade",
+          "core_foreign_proof_check",
+          "core_acceptance_authority",
+          "cpc_calculus_soundness",
+          "compiler_encoder_correctness_proof",
+          "validator_implementation_correctness",
+          "validator_runtime_library_pinning",
+          "organizational_validator_independence",
+          "organizational_checker_independence",
+          "checker_runtime_library_pinning",
+          "full_mumei_language_semantics",
+          "llvm_ir_object_machine_semantics"
+        ]
+      },
+      "allOf": [
+        { "contains": { "const": "claim_truth" } },
+        { "contains": { "const": "producer_authenticity" } },
+        { "contains": { "const": "freshness" } },
+        { "contains": { "const": "proof_grade" } },
+        { "contains": { "const": "core_foreign_proof_check" } },
+        { "contains": { "const": "core_acceptance_authority" } },
+        { "contains": { "const": "cpc_calculus_soundness" } },
+        { "contains": { "const": "compiler_encoder_correctness_proof" } },
+        { "contains": { "const": "validator_implementation_correctness" } },
+        { "contains": { "const": "validator_runtime_library_pinning" } },
+        { "contains": { "const": "organizational_validator_independence" } },
+        { "contains": { "const": "organizational_checker_independence" } },
+        { "contains": { "const": "checker_runtime_library_pinning" } },
+        { "contains": { "const": "full_mumei_language_semantics" } },
+        { "contains": { "const": "llvm_ir_object_machine_semantics" } }
+      ]
+    }
   },
   "if": { "properties": { "outcome": { "const": "established" } } },
   "then": {
@@ -140,6 +207,7 @@
         }
       },
       "failure_reasons": { "maxItems": 0 },
+      "checks_not_performed": { "not": { "contains": { "const": "semantic_correspondence" } } },
       "artifact_recheck_failure_reasons": { "maxItems": 0 },
       "digests": {
         "properties": {
