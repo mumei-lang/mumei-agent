@@ -553,6 +553,25 @@ def test_oversize_source_stdin_adapter_fails_closed_and_falls_back(
         {"argv": [ATTEMPT_PY, "-c", "pass"], "stdin": {"kind": "source"}},
         {"argv": [ATTEMPT_PY, "-c", "pass"], "unknown": "source"},
         {"stdin": "source"},
+        {
+            "argv": [ATTEMPT_PY, "-c", "pass"],
+            "artifact_stream": "fd-append-argv/v1",
+        },
+        {
+            "argv": [ATTEMPT_PY, "-c", "pass"],
+            "stdin": "literal",
+            "artifact_stream": "fd-append-argv/v1",
+        },
+        {
+            "argv": [ATTEMPT_PY, "-c", "pass"],
+            "stdin": "source",
+            "artifact_stream": "stdout",
+        },
+        {
+            "argv": [ATTEMPT_PY, "-c", "pass"],
+            "stdin": "source",
+            "artifact_stream": True,
+        },
     ],
 )
 def test_host_argv_map_rejects_unknown_or_unsupported_stdin_declarations(
@@ -1640,3 +1659,172 @@ def test_export_evidence_acceptance_flag_contract(inputs, tmp_path):
             core_requirement_list=str(req),
             export_evidence_acceptance="relative/export",
         ))
+
+
+def _artifact_argv_map(path):
+    code = (
+        "import os,sys;"
+        "data=sys.stdin.buffer.read();"
+        "fd=int(sys.argv[-1]);"
+        "os.write(fd,b'proof-bytes');"
+        "print('evidence');"
+        f"sys.exit(0 if data == {SOURCE!r} else 3)"
+    )
+    path.write_text(json.dumps({
+        "alpha": {
+            "argv": [ATTEMPT_PY, "-c", code],
+            "stdin": "source",
+            "artifact_stream": "fd-append-argv/v1",
+        },
+        "beta": [ATTEMPT_PY, "-c", "import sys; sys.exit(0)"],
+    }), encoding="utf-8")
+    return str(path)
+
+
+def test_export_artifact_capture_writes_selected_capture_bundle(
+    inputs, capsys, tmp_path
+):
+    argv_map = _artifact_argv_map(tmp_path / "argv_artifact.json")
+    capture = tmp_path / "capture"
+    args = args_for(
+        {**inputs, "argv_map": argv_map},
+        export_artifact_capture=str(capture),
+    )
+
+    assert main_schedule(args) == 0
+    out = capsys.readouterr().out
+    doc = json.loads(out)
+    assert doc["outcome"] == "selected"
+    assert doc["selected_adapter_id"] == "alpha"
+    assert doc["attempts"][0]["exit_code"] == 0
+    assert "artifact_capture" not in doc["attempts"][0]
+    assert "proof-bytes" not in out
+    assert SOURCE.decode("utf-8") not in out
+
+    assert sorted(os.listdir(capture)) == [
+        "artifact.bin",
+        "capture-manifest.json",
+        "evidence.json",
+        "source.mm",
+    ]
+    assert (capture / "artifact.bin").read_bytes() == b"proof-bytes"
+    assert (capture / "evidence.json").read_bytes() == b"evidence\n"
+    assert (capture / "source.mm").read_bytes() == SOURCE
+    manifest = json.loads((capture / "capture-manifest.json").read_text())
+    assert manifest["schema_version"] == "mumei.artifact-capture/v1"
+    assert manifest["transport"] == "fd-append-argv/v1"
+    assert manifest["artifact"]["sha256"] == hashlib.sha256(
+        b"proof-bytes"
+    ).hexdigest()
+    assert manifest["artifact"]["complete"] is True
+    assert manifest["artifact"]["oversized"] is False
+    assert manifest["stdout"]["complete"] is True
+    assert manifest["source"]["sha256"] == hashlib.sha256(SOURCE).hexdigest()
+
+
+def test_export_artifact_capture_requires_artifact_adapter(
+    inputs, capsys, tmp_path
+):
+    capture = tmp_path / "capture"
+    args = args_for(inputs, export_artifact_capture=str(capture))
+
+    with pytest.raises(SystemExit):
+        main_schedule(args)
+    err = capsys.readouterr().err
+    assert err.startswith("verify-schedule:")
+    assert "argv-map artifact_stream declaration" in err
+    assert "FAKE_PRIVATE" not in err
+
+
+def test_export_artifact_capture_flag_contract(inputs, tmp_path):
+    capture = tmp_path / "capture"
+    with pytest.raises(ValueError, match="--export-artifact-capture"):
+        run_schedule(args_for(
+            inputs,
+            export_artifact_capture="relative/capture",
+        ))
+    with pytest.raises(ValueError, match="requires a distinct directory"):
+        core = _accept_list_core(tmp_path, "accepted")
+        req = _requirement_list(tmp_path)
+        run_schedule(args_for(
+            {
+                **inputs,
+                "argv_map": _artifact_argv_map(tmp_path / "argv_distinct.json"),
+            },
+            core=str(core),
+            core_requirement_list=str(req),
+            export_evidence_acceptance=str(capture),
+            export_artifact_capture=str(capture),
+        ))
+
+
+def test_export_artifact_capture_refuses_declared_collisions(inputs, tmp_path):
+    capture = tmp_path / "capture"
+    with pytest.raises(ValueError, match="--output must not overwrite"):
+        run_schedule(args_for(
+            {
+                **inputs,
+                "argv_map": _artifact_argv_map(tmp_path / "argv_output.json"),
+            },
+            export_artifact_capture=str(capture),
+            output=str(capture / "artifact.bin"),
+        ))
+
+    capture.mkdir()
+    os.link(inputs["source"], capture / "source.mm")
+    with pytest.raises(ValueError, match="must not overwrite a declared input"):
+        run_schedule(args_for(
+            {
+                **inputs,
+                "argv_map": _artifact_argv_map(tmp_path / "argv_input.json"),
+            },
+            export_artifact_capture=str(capture),
+        ))
+    assert os.path.exists(capture / "source.mm")
+
+
+def test_export_artifact_capture_refuses_history_log_collision(inputs, tmp_path):
+    capture = tmp_path / "capture"
+    history = capture / "capture-manifest.json"
+    args = args_for(
+        {
+            **inputs,
+            "argv_map": _artifact_argv_map(tmp_path / "argv_history.json"),
+        },
+        export_artifact_capture=str(capture),
+        history_log=str(history),
+    )
+
+    with pytest.raises(SystemExit):
+        main_schedule(args)
+
+
+def test_export_artifact_capture_fails_when_fallback_without_stream_is_selected(
+    inputs, capsys, tmp_path
+):
+    alpha_code = (
+        "import os,sys;"
+        "sys.stdin.buffer.read();"
+        "os.write(int(sys.argv[-1]),b'proof-bytes');"
+        "sys.exit(3)"
+    )
+    argv_map = tmp_path / "argv_fallback_artifact.json"
+    argv_map.write_text(json.dumps({
+        "alpha": {
+            "argv": [ATTEMPT_PY, "-c", alpha_code],
+            "stdin": "source",
+            "artifact_stream": "fd-append-argv/v1",
+        },
+        "beta": [ATTEMPT_PY, "-c", "import sys; sys.exit(0)"],
+    }), encoding="utf-8")
+    capture = tmp_path / "capture"
+    args = args_for(
+        {**inputs, "argv_map": str(argv_map)},
+        export_artifact_capture=str(capture),
+    )
+
+    with pytest.raises(SystemExit):
+        main_schedule(args)
+    err = capsys.readouterr().err
+    assert "selected artifact stream" in err
+    assert not (capture / "artifact.bin").exists()

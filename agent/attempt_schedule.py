@@ -25,6 +25,8 @@ import threading
 from dataclasses import dataclass, field
 
 from agent.attempt_runner import (
+    ARTIFACT_TRANSPORT_FD_APPEND_ARGV,
+    MAX_ARTIFACT_CAPTURE_BYTES,
     AttemptRunner,
     dispatch_attempt,
     filesystem_read_isolation_enforceable,
@@ -468,6 +470,12 @@ class AttemptScheduleResult:
 
 _MAX_REQUIREMENT_LIST_BYTES = 65_536
 _EXPORT_FILENAMES = ("requirement-list.json", "evidence.json", "acceptance.json")
+_CAPTURE_EXPORT_FILENAMES = frozenset(
+    {"capture-manifest.json", "source.mm", "evidence.json", "artifact.bin"}
+)
+_CAPTURE_MANIFEST_SCHEMA = "mumei.artifact-capture/v1"
+_MAX_CAPTURE_MANIFEST_BYTES = 65_536
+_MAX_CAPTURE_EVIDENCE_BYTES = 65_536
 
 
 _ACCEPTANCE_DESCRIPTOR_SCHEMAS = frozenset(
@@ -529,6 +537,135 @@ def _clear_export_dir(export_dir: str) -> None:
         )
     for name in _EXPORT_FILENAMES:
         os.unlink(os.path.join(export_dir, name))
+
+
+def _is_prior_capture_export(capture_dir: str) -> bool:
+    """The fixed capture names hold a complete bundle this feature wrote."""
+    try:
+        manifest_path = os.path.join(capture_dir, "capture-manifest.json")
+        if not os.path.isfile(manifest_path):
+            return False
+        if os.path.getsize(manifest_path) > _MAX_CAPTURE_MANIFEST_BYTES:
+            return False
+        with open(manifest_path, "rb") as handle:
+            manifest = json.loads(handle.read().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return (
+        type(manifest) is dict
+        and manifest.get("schema_version") == _CAPTURE_MANIFEST_SCHEMA
+        and manifest.get("transport") == ARTIFACT_TRANSPORT_FD_APPEND_ARGV
+    )
+
+
+def _clear_capture_export_dir(capture_dir: str) -> None:
+    """Drop one recognizable prior capture bundle before dispatching.
+
+    The directory shape is exact: fixed regular-file names only, no links,
+    no foreign entries. Anything else is a declaration error rather than
+    something capture export may delete. This keeps a failed run from
+    silently inheriting a stale successful bundle.
+    """
+    try:
+        entries = list(os.scandir(capture_dir))
+    except FileNotFoundError:
+        return
+    if not entries:
+        return
+    names = {entry.name for entry in entries}
+    if names != _CAPTURE_EXPORT_FILENAMES:
+        raise ValueError(
+            "--export-artifact-capture directory holds files this command did not write"
+        )
+    for entry in entries:
+        if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+            raise ValueError(
+                "--export-artifact-capture directory holds a non-regular member"
+            )
+    if not _is_prior_capture_export(capture_dir):
+        raise ValueError(
+            "--export-artifact-capture directory holds files this command did not write"
+        )
+    for name in _CAPTURE_EXPORT_FILENAMES:
+        os.unlink(os.path.join(capture_dir, name))
+
+
+def _write_capture_member(capture_dir: str, name: str, payload: bytes) -> None:
+    path = os.path.join(capture_dir, name)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            descriptor = None
+            handle.write(payload)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def _export_artifact_capture(
+    capture_dir: str,
+    adapter_id: str,
+    request_fingerprint: str,
+    exit_code: int,
+    source: bytes,
+    stdout: bytes,
+    artifact: bytes,
+    stdout_complete: bool,
+    artifact_complete: bool,
+    artifact_oversized: bool,
+) -> None:
+    """Write the selected attempt's byte-bound capture bundle.
+
+    Export records exact bytes and digests only. It is not validation,
+    Evidence acceptance, artifact correctness or proof authority.
+    """
+    if (
+        type(capture_dir) is not str
+        or not os.path.isabs(capture_dir)
+        or "\x00" in capture_dir
+    ):
+        raise ValueError("artifact capture export requires an absolute directory")
+    if len(stdout) > _MAX_CAPTURE_EVIDENCE_BYTES:
+        raise ValueError("captured stdout exceeds the evidence member bound")
+    if len(artifact) > MAX_ARTIFACT_CAPTURE_BYTES:
+        raise ValueError("captured artifact exceeds the transport bound")
+    manifest = {
+        "schema_version": _CAPTURE_MANIFEST_SCHEMA,
+        "adapter_id": adapter_id,
+        "request_fingerprint": request_fingerprint,
+        "terminal_state": "exited",
+        "exit_code": exit_code,
+        "transport": ARTIFACT_TRANSPORT_FD_APPEND_ARGV,
+        "source": {
+            "sha256": hashlib.sha256(source).hexdigest(),
+            "size_bytes": len(source),
+        },
+        "stdout": {
+            "sha256": hashlib.sha256(stdout).hexdigest(),
+            "size_bytes": len(stdout),
+            "complete": stdout_complete,
+        },
+        "artifact": {
+            "sha256": hashlib.sha256(artifact).hexdigest(),
+            "size_bytes": len(artifact),
+            "complete": artifact_complete,
+            "oversized": artifact_oversized,
+        },
+    }
+    manifest_bytes = (
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+    ).encode("utf-8")
+    if len(manifest_bytes) > _MAX_CAPTURE_MANIFEST_BYTES:
+        raise ValueError("capture manifest exceeds the member bound")
+    os.makedirs(capture_dir, exist_ok=True)
+    for name, payload in (
+        ("capture-manifest.json", manifest_bytes),
+        ("source.mm", source),
+        ("evidence.json", stdout),
+        ("artifact.bin", artifact),
+    ):
+        _write_capture_member(capture_dir, name, payload)
 
 
 def _export_promotable(
@@ -607,12 +744,19 @@ def run_attempt_schedule(
     export_dir: str | None = None,
     memory_bound_mb: int | None = None,
     stdin_for=None,
+    artifact_stream_for=None,
+    artifact_capture_dir: str | None = None,
 ) -> AttemptScheduleResult:
     """Plan → dispatch → observe → fall back, bounded by `max_attempts`.
 
     `argv_for(adapter_id)` is the host's declared argv lookup for the
     selected adapter; `None` means nothing declared — the round is recorded
     `not_dispatched` and the schedule falls back like a failed run.
+    `artifact_stream_for` may declare `fd-append-argv/v1` for an adapter.
+    That transport is byte-bound to exact source stdin in v1; otherwise the
+    round fails closed as `not_dispatched`. `artifact_capture_dir` exports
+    the selected attempt's fixed capture bundle and records bytes/digests
+    only — never validation, Evidence acceptance or proof authority.
     `success_exit_codes` is the host's declared exit mapping (default
     `{0}`): `exited` with any other code is a scheduling failure, not a
     verdict; a declared `failed` or `inconclusive` self-report also blocks
@@ -644,6 +788,14 @@ def run_attempt_schedule(
         raise ValueError("attempt scheduling requires an argv provider")
     if stdin_for is not None and not callable(stdin_for):
         raise ValueError("attempt scheduling stdin requires a provider")
+    if artifact_stream_for is not None and not callable(artifact_stream_for):
+        raise ValueError("attempt scheduling artifact stream requires a provider")
+    if artifact_capture_dir is not None and (
+        type(artifact_capture_dir) is not str
+        or not os.path.isabs(artifact_capture_dir)
+        or "\x00" in artifact_capture_dir
+    ):
+        raise ValueError("artifact capture export requires an absolute directory")
     if runner is not None and type(runner) is not AttemptRunner:
         raise ValueError("attempt scheduling requires an attempt runner")
     if not isinstance(observations, tuple):
@@ -687,8 +839,16 @@ def run_attempt_schedule(
         raise ValueError(
             "attempt schedule promotable export requires a requirement list"
         )
+    if (
+        export_dir is not None
+        and artifact_capture_dir is not None
+        and os.path.realpath(export_dir) == os.path.realpath(artifact_capture_dir)
+    ):
+        raise ValueError("artifact capture export requires a distinct directory")
     if export_dir is not None:
         _clear_export_dir(export_dir)
+    if artifact_capture_dir is not None:
+        _clear_capture_export_dir(artifact_capture_dir)
     active_runner = runner or AttemptRunner()
 
     entries: list[ScheduledAttemptEntry] = []
@@ -732,20 +892,31 @@ def run_attempt_schedule(
             )
         ):
             argv = None
+        artifact_transport = None
+        if argv is not None and artifact_stream_for is not None:
+            artifact_transport = artifact_stream_for(adapter_id)
+            if artifact_transport not in (None, ARTIFACT_TRANSPORT_FD_APPEND_ARGV):
+                raise ValueError("invalid artifact stream declaration")
+        artifact_stream = artifact_transport == ARTIFACT_TRANSPORT_FD_APPEND_ARGV
         dispatch_configuration = None
         feed = None
         descriptor = None
         environment_arg = None
         if argv is not None and policy.require_enforced_isolation:
-            feed = stdin_for(adapter_id) if stdin_for is not None else None
-            if feed is not None and type(feed) is not bytes:
-                raise ValueError("attempt stdin must be bytes or absent")
             descriptor = registry.descriptor(adapter_id)
             environment_arg = _adapter_environment(plan)
             dispatch_configuration = _dispatch_configuration(
                 plan, memory_bound_mb, environment_arg
             )
             if not dispatch_configuration.fully_enforced:
+                argv = None
+        if argv is not None:
+            feed = stdin_for(adapter_id) if stdin_for is not None else None
+            if feed is not None and type(feed) is not bytes:
+                raise ValueError("attempt stdin must be bytes or absent")
+            if artifact_stream and feed != source:
+                # fd-append-argv/v1 is byte-bound to host source stdin in v1;
+                # any other input preparation cannot carry the artifact stream.
                 argv = None
         if argv is None:
             entries.append(
@@ -762,9 +933,6 @@ def run_attempt_schedule(
         else:
             sequence = AttemptSequence.from_prepared(prepared).begin_attempt()
             if dispatch_configuration is None:
-                feed = stdin_for(adapter_id) if stdin_for is not None else None
-                if feed is not None and type(feed) is not bytes:
-                    raise ValueError("attempt stdin must be bytes or absent")
                 descriptor = registry.descriptor(adapter_id)
                 environment_arg = _adapter_environment(plan)
                 dispatch_configuration = _dispatch_configuration(
@@ -798,6 +966,7 @@ def run_attempt_schedule(
                 # must never inherit the parent's stdin and block on it.
                 feed_bytes=feed if feed is not None else b"",
                 environment=environment_arg,
+                artifact_stream=artifact_stream,
             )
             sequences.append(dispatch.sequence)
             record = dispatch.run.record
@@ -842,6 +1011,23 @@ def run_attempt_schedule(
             ):
                 outcome = "selected"
                 selected_adapter_id = adapter_id
+                if artifact_capture_dir is not None:
+                    if not artifact_stream:
+                        raise ValueError(
+                            "artifact capture export requires a selected artifact stream"
+                        )
+                    _export_artifact_capture(
+                        artifact_capture_dir,
+                        adapter_id,
+                        prepared.to_dict()["request_fingerprint"],
+                        exit_code,
+                        source,
+                        dispatch.run.stdout,
+                        dispatch.run.artifact,
+                        dispatch.run.complete,
+                        dispatch.run.artifact_complete,
+                        dispatch.run.artifact_oversized,
+                    )
                 if core_executable is not None:
                     # Same produce+consume pair as verify-attempt: select
                     # the captured bytes and run the declared Core check

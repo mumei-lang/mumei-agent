@@ -23,7 +23,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent.attempt_runner import MAX_FEED_BYTES
+from agent.attempt_runner import (
+    ARTIFACT_TRANSPORT_FD_APPEND_ARGV,
+    MAX_FEED_BYTES,
+)
 from agent.attempt_schedule import (
     MAX_SCHEDULE_ATTEMPTS,
     AttemptScheduleResult,
@@ -221,10 +224,14 @@ class HostAttemptInvocation:
     `feed_source_stdin` is the only supported host stdin declaration in this
     slice: the declared source bytes are piped to the child. The bytes
     are never copied into diagnostics or schedule output.
+    `artifact_stream_fd_append_argv` opts into `fd-append-argv/v1`; it is
+    valid only with source stdin and records bounded artifact bytes for the
+    host capture lane, never artifact validity.
     """
 
     argv: tuple[str, ...]
     feed_source_stdin: bool = False
+    artifact_stream_fd_append_argv: bool = False
 
 
 def _load_argv_map(path: str) -> dict[str, HostAttemptInvocation]:
@@ -234,15 +241,20 @@ def _load_argv_map(path: str) -> dict[str, HostAttemptInvocation]:
     invocations: dict[str, HostAttemptInvocation] = {}
     for adapter_id, declaration in document.items():
         feed_source_stdin = False
+        artifact_stream = False
         argv = declaration
         if type(declaration) is dict:
-            if set(declaration) - {"argv", "stdin"} or "argv" not in declaration:
+            if set(declaration) - {"argv", "stdin", "artifact_stream"} or "argv" not in declaration:
                 raise ValueError("invalid adapter argv declaration")
             argv = declaration["argv"]
             if "stdin" in declaration:
                 if declaration["stdin"] != "source":
                     raise ValueError("invalid adapter stdin declaration")
                 feed_source_stdin = True
+            if "artifact_stream" in declaration:
+                if declaration["artifact_stream"] != "fd-append-argv/v1":
+                    raise ValueError("invalid adapter artifact stream declaration")
+                artifact_stream = True
         if (
             type(adapter_id) is not str
             or type(argv) is not list
@@ -250,8 +262,10 @@ def _load_argv_map(path: str) -> dict[str, HostAttemptInvocation]:
             or any(type(arg) is not str or not arg for arg in argv)
         ):
             raise ValueError("invalid adapter argv declaration")
+        if artifact_stream and not feed_source_stdin:
+            raise ValueError("artifact fd transport requires source stdin")
         invocations[adapter_id] = HostAttemptInvocation(
-            tuple(argv), feed_source_stdin
+            tuple(argv), feed_source_stdin, artifact_stream
         )
     return invocations
 
@@ -395,6 +409,15 @@ def build_schedule_parser(
         ),
     )
     parser.add_argument(
+        "--export-artifact-capture", metavar="DIR", default=None,
+        help=(
+            "Optional artifact capture export directory. Writes only the "
+            "selected attempt's byte/digest capture bundle. Requires an "
+            "argv-map entry declaring artifact_stream fd-append-argv/v1. Capture is "
+            "byte transport evidence, not artifact validation or acceptance."
+        ),
+    )
+    parser.add_argument(
         "--output", metavar="PATH",
         help="Write the schedule document here instead of stdout.",
     )
@@ -470,11 +493,29 @@ def _run_schedule_result(args: argparse.Namespace) -> AttemptScheduleResult:
             "--export-evidence-acceptance requires --core-requirement-list "
             "and an absolute directory path"
         )
-    if export_dir is not None:
-        # The export must not clobber a declared input or the schedule
-        # document itself: an export target that resolves to an
-        # existing declared path, or --output pointing into the export
-        # directory's triple, is a declaration error.
+    artifact_capture_dir = getattr(args, "export_artifact_capture", None)
+    if artifact_capture_dir is not None and (
+        not os.path.isabs(artifact_capture_dir)
+        or "\x00" in artifact_capture_dir
+    ):
+        raise ValueError("--export-artifact-capture requires an absolute directory path")
+    if artifact_capture_dir is not None and not any(
+        declaration.artifact_stream_fd_append_argv
+        for declaration in argv_map.values()
+    ):
+        raise ValueError(
+            "--export-artifact-capture requires an argv-map artifact_stream declaration"
+        )
+    if (
+        export_dir is not None
+        and artifact_capture_dir is not None
+        and os.path.realpath(export_dir) == os.path.realpath(artifact_capture_dir)
+    ):
+        raise ValueError("--export-artifact-capture requires a distinct directory")
+    if export_dir is not None or artifact_capture_dir is not None:
+        # Neither export may clobber a declared input or the schedule
+        # document itself. Fixed member names stay disjoint even though both
+        # export kinds contain an `evidence.json` member.
         declared_inputs = [
             args.request,
             args.adapters,
@@ -488,25 +529,39 @@ def _run_schedule_result(args: argparse.Namespace) -> AttemptScheduleResult:
         declared_inputs.extend(getattr(args, "adapter_overlay", None) or ())
         if args.observations is not None:
             declared_inputs.append(args.observations)
-        for name in (
-            "requirement-list.json",
-            "evidence.json",
-            "acceptance.json",
-        ):
-            target = os.path.join(export_dir, name)
+        export_targets = []
+        if export_dir is not None:
+            export_targets.extend(
+                (export_dir, name, "--export-evidence-acceptance")
+                for name in (
+                    "requirement-list.json",
+                    "evidence.json",
+                    "acceptance.json",
+                )
+            )
+        if artifact_capture_dir is not None:
+            export_targets.extend(
+                (artifact_capture_dir, name, "--export-artifact-capture")
+                for name in (
+                    "capture-manifest.json",
+                    "source.mm",
+                    "evidence.json",
+                    "artifact.bin",
+                )
+            )
+        for directory, name, flag in export_targets:
+            target = os.path.join(directory, name)
             if args.output is not None and os.path.realpath(
                 target
             ) == os.path.realpath(args.output):
                 raise ValueError(
-                    "--output must not overwrite an exported acceptance artifact"
+                    "--output must not overwrite an exported artifact"
                 )
             if os.path.exists(target) and any(
-                os.path.exists(p) and os.path.samefile(target, p)
+                p and os.path.exists(p) and os.path.samefile(target, p)
                 for p in declared_inputs
             ):
-                raise ValueError(
-                    "--export-evidence-acceptance must not overwrite a declared input"
-                )
+                raise ValueError(f"{flag} must not overwrite a declared input")
     source = declared.read_bytes()
     success = (
         frozenset({0})
@@ -545,6 +600,12 @@ def _run_schedule_result(args: argparse.Namespace) -> AttemptScheduleResult:
             return None
         return descriptor.attempt_stdin.encode("utf-8")
 
+    def artifact_stream_for(adapter_id: str) -> str | None:
+        declared = argv_map.get(adapter_id)
+        if declared is not None and declared.artifact_stream_fd_append_argv:
+            return ARTIFACT_TRANSPORT_FD_APPEND_ARGV
+        return None
+
     result = run_attempt_schedule(
         registry,
         request,
@@ -557,6 +618,8 @@ def _run_schedule_result(args: argparse.Namespace) -> AttemptScheduleResult:
         success_exit_codes=success,
         memory_bound_mb=args.memory_bound_mb,
         stdin_for=stdin_for,
+        artifact_stream_for=artifact_stream_for,
+        artifact_capture_dir=artifact_capture_dir,
         core_executable=core,
         core_requirement=requirement,
         core_requirement_list=requirement_list,
@@ -581,6 +644,8 @@ def _declared_paths(args: argparse.Namespace) -> list[str]:
         paths.append(args.core_requirement_list)
     if getattr(args, "export_evidence_acceptance", None) is not None:
         paths.append(args.export_evidence_acceptance)
+    if getattr(args, "export_artifact_capture", None) is not None:
+        paths.append(args.export_artifact_capture)
     if args.observations is not None:
         paths.append(args.observations)
     if args.output is not None:
@@ -780,6 +845,22 @@ def main_schedule(args: argparse.Namespace | None = None) -> int:
                 raise ValueError(
                     "--history-log must not overwrite a declared input or output"
                 )
+            capture_dir = getattr(args, "export_artifact_capture", None)
+            if capture_dir is not None and any(
+                _same_file(
+                    history_log,
+                    os.path.join(capture_dir, filename),
+                )
+                for filename in (
+                    "capture-manifest.json",
+                    "source.mm",
+                    "evidence.json",
+                    "artifact.bin",
+                )
+            ):
+                raise ValueError(
+                    "--history-log must not overwrite a declared input or output"
+                )
         if args.output is not None:
             target = os.path.realpath(args.output)
             inputs = [args.request, args.adapters, args.argv_map,
@@ -795,6 +876,8 @@ def main_schedule(args: argparse.Namespace | None = None) -> int:
                 inputs.append(args.core_requirement_list)
             if getattr(args, "export_evidence_acceptance", None) is not None:
                 inputs.append(args.export_evidence_acceptance)
+            if getattr(args, "export_artifact_capture", None) is not None:
+                inputs.append(args.export_artifact_capture)
             if any(
                 os.path.realpath(p) == target
                 or os.path.exists(args.output)
