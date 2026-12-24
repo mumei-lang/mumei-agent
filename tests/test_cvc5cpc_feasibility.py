@@ -16,6 +16,7 @@ implicitly install or trust either solver/checker.
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -60,7 +61,24 @@ def _write(path: Path, document) -> str:
     return str(path)
 
 
-def _live_tool_paths(pytestconfig) -> tuple[Path, Path, Path]:
+_VERSION_OUTPUT = re.compile(r"^cvc5 ([A-Za-z0-9][A-Za-z0-9.+_-]{0,63})(?:\s|$)")
+
+
+def _probe_cvc5_version(cvc5: Path) -> str:
+    try:
+        completed = subprocess.run(
+            [str(cvc5), "--version"], capture_output=True, text=True, timeout=10
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        pytest.skip("cvc5 --version could not execute")
+    first_line = completed.stdout.splitlines()[0] if completed.stdout else ""
+    match = _VERSION_OUTPUT.match(first_line)
+    if completed.returncode != 0 or completed.stderr or match is None:
+        pytest.skip("cvc5 --version did not use the pinned output shape")
+    return match.group(1)
+
+
+def _live_tool_paths(pytestconfig) -> tuple[Path, Path, Path, str]:
     values = (
         pytestconfig.getoption("cvc5_bin"),
         pytestconfig.getoption("ethos_bin"),
@@ -76,10 +94,12 @@ def _live_tool_paths(pytestconfig) -> tuple[Path, Path, Path]:
         pytest.skip("CPC signature root must contain Cpc.eo")
     if not CHECKER_BOUNDARY_AVAILABLE:
         pytest.skip("checker process isolation boundaries unavailable")
-    return cvc5, ethos, signature
+    return cvc5, ethos, signature, _probe_cvc5_version(cvc5)
 
 
-def _schedule_documents(tmp_path: Path, cvc5: Path) -> dict[str, str]:
+def _schedule_documents(
+    tmp_path: Path, cvc5: Path, cvc5_version: str
+) -> dict[str, str]:
     contract = {
         "profile": PROFILE,
         "method": "deductive_proof",
@@ -126,7 +146,7 @@ def _schedule_documents(tmp_path: Path, cvc5: Path) -> dict[str, str]:
         {
             "adapter_id": ADAPTER_ID,
             "availability": "available",
-            "tool_version": "unknown",
+            "tool_version": cvc5_version,
             "stamp": 1,
         }
     ]
@@ -278,8 +298,8 @@ def _rebind_corrupted_proof(bundle: Path) -> None:
 def test_live_cvc5_cpc_capture_rechecks_and_corrupted_proof_fails(
     pytestconfig, tmp_path, mumei_executable
 ):
-    cvc5, ethos, signature = _live_tool_paths(pytestconfig)
-    paths = _schedule_documents(tmp_path, cvc5)
+    cvc5, ethos, signature, cvc5_version = _live_tool_paths(pytestconfig)
+    paths = _schedule_documents(tmp_path, cvc5, cvc5_version)
     export = tmp_path / "evidence-acceptance"
     capture = tmp_path / "artifact-capture"
 
