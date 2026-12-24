@@ -93,7 +93,15 @@ The command writes a report whenever the consumer policy and CLI input paths are
 
 ## cvc5 CPC pilot adapter and live feasibility lane, implemented 2026-12-24
 
-`tests/fixtures/cvc5cpc_adapter.py` is the first cvc5 CPC artifact-producing adapter fixture. It is test/pilot infrastructure, not an adopted production backend. The adapter accepts the declared source on stdin, strictly extracts the `// external-smtlib2-begin` / `// external-smtlib2-end` block, validates the same narrow non-incremental SMT-LIB input contract used by the consumer lane, and feeds exactly those bytes to cvc5 on stdin with fixed arguments:
+The pilot is two-stage: semantic correspondence is validated first, and `established` Evidence is assembled only afterwards. Both fixtures are test/pilot infrastructure, not an adopted production backend. The marker-block carrier that the first version of this adapter used is retired; the `mumei.external-artifact-consumer-policy/v1` recheck of v1 captures is unchanged.
+
+`tests/fixtures/cvc5cpc_two_stage.py` is the producer wrapper:
+
+```text
+cvc5cpc_two_stage.py --bundle DIR --cvc5 PATH --core PATH --requirement PATH --output DIR
+```
+
+It reads the Core-exported correspondence bundle once and runs the independent validator on those bytes. Unless the outcome is `validated`, it writes only `validation-report.json`, runs no solver and emits no Evidence. Otherwise the same solver input bytes go to cvc5's stdin and into the capture. `tests/fixtures/cvc5cpc_adapter.py` runs cvc5 with fixed arguments and emits no Evidence itself:
 
 ```text
 --produce-proofs
@@ -103,13 +111,22 @@ The command writes a report whenever the consumer policy and CLI input paths are
 --proof-print-reference
 ```
 
-Complete cvc5 stdout is written to the host artifact fd before any Evidence is emitted. The adapter emits a full `mumei.verification-evidence/v1` record on stdout only when cvc5 exits zero and the complete stdout has the strict CPC envelope. That record binds the source digest, extracted-input digest and artifact digest through one `cvc5.cpc-proof/v1` external witness; it leaves `correspondence.status` as `assumed`, keeps `artifact_paths` empty and records a bounded cvc5 version probe in provenance, but does not claim producer authenticity, freshness or proof-grade authority. Missing or duplicate markers, input-contract violations, missing/invalid version output, solver nonzero exits and malformed proof envelopes fail closed without attesting the artifact.
+A solver nonzero exit, `sat`/`unknown` output or a malformed proof envelope leaves no Evidence and no capture. The output directory, which must be absent or empty and outside the bundle, is the consumer package:
 
-`tests/test_cvc5cpc_adapter.py` pins the fixture contract with a fake cvc5 executable: exact fixed argv, exact extracted input bytes, digest bindings, no bytes outside the markers reaching the solver, no spawn on input-contract failure, and no Evidence for invalid solver output. `tests/test_cvc5cpc_feasibility.py` is the opt-in live lane. It composes real cvc5, real Core Evidence acceptance, artifact capture export and real Ethos recheck in one schedule-driven flow when explicitly given `--cvc5-bin`, `--ethos-bin` and `--cpc-signature-root`; CI does not implicitly install or trust those binaries.
+```text
+correspondence/          the four validated bundle members
+validation-report.json
+capture/                 mumei.artifact-capture/v2
+acceptance/              requirement.json, evidence.json, acceptance.json
+```
 
-The live lane verifies the composite byte binding directly: the exported acceptance triple's `evidence.json` is byte-identical to the capture bundle's `evidence.json`, Core acceptance is `accepted` only because the consumer requirement explicitly allows `assumed` correspondence, and `external-artifact-recheck` returns `rechecked`. A corrupted proof that is consistently rebound in Evidence and the capture manifest returns `not_rechecked` through checker-side failure reasons rather than checker diagnostics. The locally repeated positive artifact digest is `ad5298f76b9f1dfb863eb2388c21333db64f4ce9583b4ce65adbedcc4e2e8665` for the small QF_LIA fixture.
+The Evidence identifies the `.mm` source as subject and the semantic contract's `specification_sha256` as specification, uses `integer_model: wrapping_i64`, declares `correspondence.status: validated` with edge value `validated_by_independent_structural_reencoding`, and carries two external witnesses: `cvc5.cpc-proof/v1` (artifact digest) and `mumei.semantic-correspondence-report/v1` (report digest). The exit status is 0 only when Core `evidence accept` returns `accepted`; on any other verdict the package stays for inspection.
 
-This feasibility result justifies a later narrow composite export gate: such a gate may require both Core Evidence acceptance and artifact recheck before presenting a paired export, while still reporting that Core did not check the foreign proof artifact itself. It does not justify backend adoption, default routing, proof-grade promotion, semantic-correspondence validation, organizational checker independence or runtime-library pinning. Those remain separate adoption-gate questions.
+`mumei.artifact-capture/v2` adds a `solver-input.smt2` member and its `solver_input` manifest digest. Recheck it with a `mumei.external-artifact-consumer-policy/v2` policy, which has `"input_extraction": {"kind": "solver-input-capture-member/v1"}` and no markers and is otherwise the v1 shape. The report is `mumei.external-artifact-recheck-report/v2`, which adds `capture.solver_input_sha256`. The v2 recheck binds the solver input to the capture manifest instead of the Evidence specification digest, and requires exactly one proof witness and one correspondence-report witness. It checks only the shape of the report witness: `semantic_correspondence` stays in `checks_not_performed`, so a consumer must still rerun the validator and compare digests. That composite gate is not implemented.
+
+`tests/test_cvc5cpc_adapter.py` and `tests/test_cvc5cpc_two_stage.py` pin the contract with fake cvc5, Core and checker executables. `tests/test_cvc5cpc_feasibility.py` is the opt-in live lane: real cvc5, real Core acceptance and real Ethos, with corrupted-proof and mismatched-source controls. It needs `--cvc5-bin`, `--ethos-bin` and `--cpc-signature-root`; CI does not implicitly install or trust those binaries. It was last run with cvc5 1.5.0 and Ethos `74756fb0c4a8be42e0867c4fb718c012172d5507`.
+
+This result does not justify backend adoption, default routing, proof-grade promotion, organizational checker independence or runtime-library pinning. Those remain separate adoption-gate questions.
 
 ## Independent semantic-correspondence validator
 
@@ -123,4 +140,4 @@ python -m agent semantic-correspondence-recheck \
 
 It re-parses `source.mm` with its own bounded parser for the `mumei.pure-i64-comparison-bitvector/v1` profile, recomputes the specification, implementation and obligation identities, re-encodes the counterexample script and requires the parsed `solver-input.smt2` to equal it. Only comments and whitespace are normalized. It calls neither the Core parser or encoder nor a solver. The report is `mumei.semantic-correspondence-report/v1` ([schema](../schema/semantic-correspondence-report-v1.schema.json)); exit status is 0 only for `outcome: "validated"`.
 
-`validated` says only that this validator's re-encoding matches the bundled solver input. It does not change Evidence `correspondence.status`, and it does not establish claim truth, proof-artifact validity, Evidence acceptance, producer authenticity, freshness, proof grade, Core acceptance authority, correctness of the compiler encoder or of this validator, or organizational independence. The report's `validator.implementation_sha256` covers the validator module file only.
+`validated` says only that this validator's re-encoding matches the bundled solver input. The command does not change Evidence `correspondence.status`, and it does not establish claim truth, proof-artifact validity, Evidence acceptance, producer authenticity, freshness, proof grade, Core acceptance authority, correctness of the compiler encoder or of this validator, or organizational independence. The report's `validator.implementation_sha256` covers the validator module file only.
