@@ -122,7 +122,7 @@ acceptance/              requirement.json, evidence.json, acceptance.json
 
 The Evidence identifies the `.mm` source as subject and the semantic contract's `specification_sha256` as specification, uses `integer_model: wrapping_i64`, declares `correspondence.status: validated` with edge value `validated_by_independent_structural_reencoding`, and carries two external witnesses: `cvc5.cpc-proof/v1` (artifact digest) and `mumei.semantic-correspondence-report/v1` (report digest). The wrapper feeds Core `evidence accept --stdin` the exact Evidence bytes, with an empty environment. The exit status is 0 only when Core exits 0 with an evaluated `mumei.evidence-acceptance/v1` descriptor whose verdict is `accepted` and whose `evidence_fingerprint` is the digest of those bytes; otherwise the package stays for inspection.
 
-`mumei.artifact-capture/v2` adds a `solver-input.smt2` member and its `solver_input` manifest digest. Recheck it with a `mumei.external-artifact-consumer-policy/v2` policy, which has `"input_extraction": {"kind": "solver-input-capture-member/v1"}` and no markers and is otherwise the v1 shape. The report is `mumei.external-artifact-recheck-report/v2`, which adds `capture.solver_input_sha256`. The v2 recheck binds the solver input to the capture manifest instead of the Evidence specification digest, and requires exactly one proof witness and one correspondence-report witness. It checks only the shape of the report witness: `semantic_correspondence` stays in `checks_not_performed`, so a consumer must still rerun the validator and compare digests. That composite gate is not implemented.
+`mumei.artifact-capture/v2` adds a `solver-input.smt2` member and its `solver_input` manifest digest. Recheck it with a `mumei.external-artifact-consumer-policy/v2` policy, which has `"input_extraction": {"kind": "solver-input-capture-member/v1"}` and no markers and is otherwise the v1 shape. The report is `mumei.external-artifact-recheck-report/v2`, which adds `capture.solver_input_sha256`. The v2 recheck binds the solver input to the capture manifest instead of the Evidence specification digest, and requires exactly one proof witness and one correspondence-report witness. It checks only the shape of the report witness: `semantic_correspondence` stays in `checks_not_performed`, so a consumer must still rerun the validator and compare digests. The composite gate below does that.
 
 `tests/test_cvc5cpc_adapter.py` and `tests/test_cvc5cpc_two_stage.py` pin the contract with fake cvc5, Core and checker executables. `tests/test_cvc5cpc_feasibility.py` is the opt-in live lane: real cvc5, real Core acceptance and real Ethos, with corrupted-proof and mismatched-source controls. It needs `--cvc5-bin`, `--ethos-bin` and `--cpc-signature-root`; CI does not implicitly install or trust those binaries. It was last run with cvc5 1.5.0 and Ethos `74756fb0c4a8be42e0867c4fb718c012172d5507`.
 
@@ -141,3 +141,32 @@ python -m agent semantic-correspondence-recheck \
 It re-parses `source.mm` with its own bounded parser for the `mumei.pure-i64-comparison-bitvector/v1` profile, recomputes the specification, implementation and obligation identities, re-encodes the counterexample script and requires the parsed `solver-input.smt2` to equal it. Only comments and whitespace are normalized. It calls neither the Core parser or encoder nor a solver. The report is `mumei.semantic-correspondence-report/v1` ([schema](../schema/semantic-correspondence-report-v1.schema.json)); exit status is 0 only for `outcome: "validated"`.
 
 `validated` says only that this validator's re-encoding matches the bundled solver input. The command does not change Evidence `correspondence.status`, and it does not establish claim truth, proof-artifact validity, Evidence acceptance, producer authenticity, freshness, proof grade, Core acceptance authority, correctness of the compiler encoder or of this validator, or organizational independence. The report's `validator.implementation_sha256` covers the validator module file only.
+
+## Composite consumer gate
+
+`python -m agent external-evidence-composite-gate` takes the consumer package the two-stage pilot writes and the consumer's own `--policy`, `--artifact-policy` (v2), `--requirement`, `--core`, `--checker` and `--checker-signature-root`. It reports `established` only when all of these hold over one set of bytes, each member read once:
+
+- the package layout is exact, with no missing, extra or symlinked member;
+- the pinned validator, rerun by the consumer, returns `validated` and reproduces `validation-report.json` byte for byte;
+- the capture's `source.mm` and `solver-input.smt2` are the validated bytes, and the v2 artifact recheck returns `rechecked`;
+- the Evidence subject, specification, obligation, semantics, correspondence status, assumptions, exclusions, adapter and tool match the semantic contract and the consumer policy;
+- the Evidence witnesses are exactly the proof artifact and the rerun report;
+- the recorded acceptance answers these Evidence bytes, the consumer requirement lists only `validated` in `correspondence_status`, and the consumer's Core accepts the Evidence.
+
+The composite policy has schema `mumei.semantic-correspondence-composite-policy/v1`:
+
+```json
+{
+  "schema_version": "mumei.semantic-correspondence-composite-policy/v1",
+  "source_profile": "mumei.pure-i64-comparison-bitvector/v1",
+  "validation_method": "independent-structural-reencoding/v1",
+  "validation_report_schema": "mumei.semantic-correspondence-report/v1",
+  "edge_correspondence": "validated_by_independent_structural_reencoding",
+  "validator": {"id": "mumei-agent.semantic-correspondence-recheck", "version": "<version>", "implementation_sha256": "<64 hex>"},
+  "witness_types": {"proof_artifact": "cvc5.cpc-proof/v1", "correspondence_report": "mumei.semantic-correspondence-report/v1"},
+  "adapter": {"id": "cvc5cpc", "version": "<version>", "protocol_version": "1"},
+  "tool": {"name": "cvc5", "version": "<version>"}
+}
+```
+
+The report is `mumei.semantic-correspondence-composite-report/v1` (`schema/semantic-correspondence-composite-report-v1.schema.json`). The exit status is 0 only for `established`. `semantic_correspondence` leaves `checks_not_performed` because the validation method succeeded, not because the solver answered `unsat` or the proof checked. `core_role` is `evidence_representation_acceptance_only`: Core does not check the foreign proof, and the result grants no proof grade or acceptance authority.

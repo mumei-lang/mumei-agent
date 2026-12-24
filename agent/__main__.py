@@ -94,6 +94,7 @@ _SUBCOMMANDS = {
     "native-artifact-recheck",
     "external-artifact-recheck",
     "semantic-correspondence-recheck",
+    "external-evidence-composite-gate",
     "native-exit-status-recheck",
     "native-exit-status-accept",
     "native-stdout-recheck",
@@ -1403,6 +1404,23 @@ def main() -> None:
         external_arc_build_parser(parser)
         args = parser.parse_args(argv[1:])
         raise SystemExit(external_arc_main(args))
+    elif command == "external-evidence-composite-gate":
+        import argparse
+        from agent.external_evidence_composite_gate import (
+            build_external_evidence_composite_gate_parser as eecg_build_parser,
+            main_external_evidence_composite_gate as eecg_main,
+        )
+
+        parser = argparse.ArgumentParser(
+            prog="python -m agent external-evidence-composite-gate",
+            description=(
+                "Require semantic correspondence, artifact recheck and Core "
+                "Evidence acceptance to hold together over one consumer package."
+            ),
+        )
+        eecg_build_parser(parser)
+        args = parser.parse_args(argv[1:])
+        raise SystemExit(eecg_main(args))
     elif command == "semantic-correspondence-recheck":
         import argparse
         from agent.semantic_correspondence_recheck import (

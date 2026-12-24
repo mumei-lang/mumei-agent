@@ -5,7 +5,8 @@ The positive lane composes the real pieces once: the independent validator
 checks the checked-in Core correspondence bundle, the two-stage fixture feeds
 its solver input to cvc5, assembles Evidence, asks real Core to accept it and
 writes capture v2, then external-artifact-recheck runs the pinned Ethos
-checker. The corrupted-proof and mismatched-input controls fail independently.
+checker and external-evidence-composite-gate conjoins the lanes. The
+corrupted-proof and mismatched-input controls fail independently.
 The positive result does not promote the route to proof grade.
 
 Run locally with `--run-integration` plus `--cvc5-bin`, `--ethos-bin` and
@@ -24,6 +25,7 @@ from pathlib import Path
 import pytest
 
 import agent.external_artifact_recheck as recheck
+from tests.fixtures.cvc5cpc_adapter import _cvc5_version
 
 pytestmark = pytest.mark.integration
 
@@ -189,6 +191,70 @@ def _rebind_corrupted_proof(bundle: Path) -> None:
     manifest_path.write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
 
 
+def _run_gate(
+    package: Path,
+    artifact_policy: Path,
+    tmp_path: Path,
+    core: str,
+    ethos: Path,
+    signature: Path,
+    cvc5: Path,
+) -> tuple[subprocess.CompletedProcess, dict]:
+    report = json.loads((package / "validation-report.json").read_bytes())
+    evidence = json.loads((package / "capture" / "evidence.json").read_bytes())
+    policy = tmp_path / "composite-policy.json"
+    policy.write_text(
+        json.dumps(
+            {
+                "schema_version": "mumei.semantic-correspondence-composite-policy/v1",
+                "source_profile": report["source_profile"],
+                "validation_method": report["validation_method"],
+                "validation_report_schema": report["schema_version"],
+                "edge_correspondence": "validated_by_independent_structural_reencoding",
+                "validator": {
+                    key: report["validator"][key]
+                    for key in ("id", "version", "implementation_sha256")
+                },
+                "witness_types": {
+                    "proof_artifact": WITNESS_TYPE,
+                    "correspondence_report": "mumei.semantic-correspondence-report/v1",
+                },
+                "adapter": evidence["provenance"]["adapter"],
+                "tool": {"name": "cvc5", "version": _cvc5_version(str(cvc5))},
+            }
+        )
+    )
+    process = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "agent",
+            "external-evidence-composite-gate",
+            "--package",
+            str(package),
+            "--policy",
+            str(policy),
+            "--artifact-policy",
+            str(artifact_policy),
+            "--requirement",
+            str(_requirement(tmp_path)),
+            "--core",
+            core,
+            "--checker",
+            str(ethos),
+            "--checker-signature-root",
+            str(signature),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+        env={"PYTHONPATH": str(REPO_ROOT), "PATH": "/usr/bin:/bin"},
+        timeout=120,
+    )
+    assert process.stdout, process.stderr
+    return process, json.loads(process.stdout)
+
+
 def test_live_two_stage_pilot_and_independent_negative_controls(
     pytestconfig, tmp_path, mumei_executable
 ):
@@ -216,6 +282,29 @@ def test_live_two_stage_pilot_and_independent_negative_controls(
         positive_report["capture"]["solver_input_sha256"]
         == report["solver_input_sha256"]
     )
+
+    gated, gate_report = _run_gate(
+        package, policy, tmp_path, mumei_executable, ethos, signature, cvc5
+    )
+    assert gated.returncode == 0, gate_report["failure_reasons"]
+    assert gate_report["outcome"] == "established"
+
+    corrupted_package = tmp_path / "corrupted-package"
+    shutil.copytree(package, corrupted_package)
+    _rebind_corrupted_proof(corrupted_package / "capture")
+    gated, gate_report = _run_gate(
+        corrupted_package,
+        policy,
+        tmp_path,
+        mumei_executable,
+        ethos,
+        signature,
+        cvc5,
+    )
+    assert gated.returncode == 1
+    assert gate_report["outcome"] == "not_established"
+    assert "artifact_not_rechecked" in gate_report["failure_reasons"]
+    assert gate_report["checks"]["correspondence_revalidated"]
 
     corrupted_bundle = tmp_path / "corrupted-capture"
     shutil.copytree(capture, corrupted_bundle)
