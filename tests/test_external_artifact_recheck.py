@@ -26,6 +26,17 @@ SOURCE = (
 )
 ARTIFACT = b"unsat\n(\n(proof true)\n)\n"
 
+CHECKER_BOUNDARY_AVAILABLE = (
+    recheck.memory_bound_enforceable()
+    and recheck.network_isolation_enforceable()
+    and recheck.filesystem_write_isolation_enforceable()
+    and recheck.filesystem_read_isolation_enforceable()
+)
+requires_checker_boundary = pytest.mark.skipif(
+    not CHECKER_BOUNDARY_AVAILABLE,
+    reason="checker process isolation boundaries unavailable",
+)
+
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -275,6 +286,7 @@ def test_evaluate_capture_positive_bindings(tmp_path):
     assert evaluation["capture"]["adapter_id"] == "cvc5cli-pilot"
 
 
+@requires_checker_boundary
 def test_recheck_positive_fake_checker(tmp_path):
     bundle = tmp_path / "bundle"
     write_bundle(bundle)
@@ -456,6 +468,7 @@ def test_recheck_checker_pin_and_signature_drift(tmp_path):
     assert report["checker"]["terminal_state"] is None
 
 
+@requires_checker_boundary
 def test_recheck_checker_wrong_output_stderr_and_nonzero(tmp_path):
     cases = [
         ('print("wrong")', {"checker_output_mismatch"}),
@@ -474,6 +487,7 @@ def test_recheck_checker_wrong_output_stderr_and_nonzero(tmp_path):
         assert expected <= set(report["failure_reasons"]), report
 
 
+@requires_checker_boundary
 def test_recheck_checker_timeout(tmp_path):
     root = tmp_path
     bundle = root / "bundle"
@@ -514,6 +528,7 @@ def test_main_static_invalid_policy_exits_one(tmp_path, capsys):
     assert "invalid external artifact consumer policy" in capsys.readouterr().err
 
 
+@requires_checker_boundary
 def test_runner_disable_core_files_and_extra_read_root(tmp_path):
     script = tmp_path / "probe.py"
     script.write_text(
@@ -532,6 +547,7 @@ def test_runner_disable_core_files_and_extra_read_root(tmp_path):
     assert result.stdout.startswith(b"(0, 0")
 
 
+@requires_checker_boundary
 def test_runner_extra_read_root_is_required_outside_base_roots(tmp_path):
     script = tmp_path / "probe.py"
     script.write_text("print('read')\n")
@@ -614,7 +630,7 @@ def test_recheck_wrong_transport_duplicate_witnesses_and_nonregular_member(tmp_p
     assert "missing_artifact_stream" in report["failure_reasons"]
 
 
-def test_recheck_policy_artifact_bound_and_checker_crash(tmp_path):
+def test_recheck_policy_artifact_bound(tmp_path):
     root = tmp_path / "bound"
     bundle = root / "bundle"
     write_bundle(bundle)
@@ -626,6 +642,9 @@ def test_recheck_policy_artifact_bound_and_checker_crash(tmp_path):
     )
     assert report["failure_reasons"] == ["oversized_artifact"]
 
+
+@requires_checker_boundary
+def test_recheck_checker_crash_is_not_rechecked(tmp_path):
     root = tmp_path / "crash"
     bundle = root / "bundle"
     write_bundle(bundle)
