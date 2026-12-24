@@ -1,10 +1,11 @@
 """Opt-in live cvc5 CPC/Ethos feasibility lane.
 
 This is feasibility evidence for the artifact-transport pilot, not backend
-adoption. The lane composes the real pieces exactly once: verify-schedule
+adoption. The positive lane composes the real pieces once: verify-schedule
 runs the checked-in cvc5 adapter fixture, exports the Evidence acceptance
 triple and artifact capture bundle, then external-artifact-recheck validates
-the capture and runs the pinned Ethos checker. Semantic correspondence stays
+the capture and runs the pinned Ethos checker. A second consumer-only recheck
+is the corrupted-proof negative control. Semantic correspondence stays
 `assumed`; the positive result does not promote the route to proof grade.
 
 Run locally with `--run-integration` plus `--cvc5-bin`, `--ethos-bin` and
@@ -125,7 +126,7 @@ def _schedule_documents(tmp_path: Path, cvc5: Path) -> dict[str, str]:
         {
             "adapter_id": ADAPTER_ID,
             "availability": "available",
-            "tool_version": "1.5.0",
+            "tool_version": "unknown",
             "stamp": 1,
         }
     ]

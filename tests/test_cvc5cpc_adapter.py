@@ -40,12 +40,15 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def fake_cvc5(tmp_path: Path, artifact=ARTIFACT, exit_code=0, stderr=b"") -> tuple[Path, Path]:
+def fake_cvc5(tmp_path: Path, artifact=ARTIFACT, exit_code=0, stderr=b"", version_line="cvc5 9.9-test [git fake]") -> tuple[Path, Path]:
     record = tmp_path / "cvc5-invocation.json"
     script = tmp_path / "fake-cvc5"
     script.write_text(
         "#!/usr/bin/python3\n"
         "import base64, json, sys\n"
+        "if sys.argv[1:] == ['--version']:\n"
+        f"    sys.stdout.write({version_line + chr(10)!r})\n"
+        "    sys.exit(0)\n"
         "data = sys.stdin.buffer.read()\n"
         f"open({str(record)!r}, 'w').write(json.dumps({{'argv': sys.argv[1:], 'input': base64.b64encode(data).decode()}}))\n"
         f"sys.stdout.buffer.write(base64.b64decode({base64.b64encode(artifact).decode()!r}))\n"
@@ -105,6 +108,7 @@ def test_adapter_feeds_strict_input_and_binds_evidence_to_artifact(tmp_path):
         {"witness_type": "cvc5.cpc-proof/v1", "statement_digest": sha(ARTIFACT)}
     ]
     assert evidence["provenance"]["adapter"]["id"] == "cvc5cpc"
+    assert evidence["provenance"]["tool"] == {"name": "cvc5", "version": "9.9-test"}
     assert evidence["provenance"]["configuration_fingerprint"] != "0" * 64
 
 
@@ -155,3 +159,14 @@ def test_solver_nonzero_is_forwarded_but_never_attested(tmp_path):
     assert artifact == b"sat\n"
     assert result.stdout == b""
     assert result.stderr == b"solver diagnostic\n"
+
+
+def test_unversioned_solver_exits_before_proof_execution(tmp_path):
+    cvc5, record_path = fake_cvc5(tmp_path, version_line="not a cvc5 version")
+
+    result, artifact = run_adapter(cvc5, SOURCE)
+
+    assert result.returncode == 69
+    assert result.stdout == b""
+    assert artifact == b""
+    assert not record_path.exists()

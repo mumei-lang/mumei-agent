@@ -18,6 +18,7 @@ The artifact fd is appended by the `fd-append-argv/v1` host transport.
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -69,7 +70,26 @@ def _write_all(fd: int, data: bytes) -> bool:
     return True
 
 
-def _evidence(source: bytes, problem: bytes, artifact: bytes) -> bytes:
+_VERSION_OUTPUT = re.compile(rb"^cvc5 ([A-Za-z0-9][A-Za-z0-9.+_-]{0,63})(?:\s|$)")
+
+
+def _cvc5_version(cvc5: str) -> str | None:
+    try:
+        completed = subprocess.run(
+            [cvc5, "--version"], capture_output=True, timeout=5
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0 or completed.stderr:
+        return None
+    first_line = completed.stdout.splitlines()[0] if completed.stdout else b""
+    match = _VERSION_OUTPUT.match(first_line)
+    if match is None:
+        return None
+    return match.group(1).decode("ascii")
+
+
+def _evidence(source: bytes, problem: bytes, artifact: bytes, tool_version: str) -> bytes:
     record = {
         "schema_version": "mumei.verification-evidence/v1",
         "subject": {
@@ -104,7 +124,7 @@ def _evidence(source: bytes, problem: bytes, artifact: bytes) -> bytes:
                 "version": "0.1.0",
                 "protocol_version": "1",
             },
-            "tool": {"name": "cvc5", "version": "unknown"},
+            "tool": {"name": "cvc5", "version": tool_version},
             "configuration_fingerprint": _CONFIGURATION_FINGERPRINT,
         },
         "artifact_paths": [],
@@ -137,6 +157,9 @@ def main(argv: list[str]) -> int:
         return 65
     if not validate_input_contract(problem):
         return 65
+    tool_version = _cvc5_version(cvc5)
+    if tool_version is None:
+        return 69
     try:
         completed = subprocess.run(
             [cvc5, *FIXED_CVC5_ARGS],
@@ -153,7 +176,7 @@ def main(argv: list[str]) -> int:
         return 70
     if completed.returncode != 0 or _proof_envelope(artifact) is None:
         return 65
-    sys.stdout.buffer.write(_evidence(source, problem, artifact))
+    sys.stdout.buffer.write(_evidence(source, problem, artifact, tool_version))
     sys.stdout.buffer.flush()
     return 0
 
