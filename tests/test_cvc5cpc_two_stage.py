@@ -33,9 +33,25 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def fake_core(tmp_path: Path, output='{"verdict":"accepted"}') -> Path:
+def fake_core(tmp_path: Path, exit_code=0, raw=None, **overrides) -> Path:
+    descriptor = {
+        "schema_version": "mumei.evidence-acceptance/v1",
+        "acceptance": "evaluated",
+        "verdict": "accepted",
+        **overrides,
+    }
     script = tmp_path / "fake-mumei"
-    script.write_text(f"#!/usr/bin/python3\nprint({output!r})\n")
+    script.write_text(
+        "#!/usr/bin/python3\n"
+        "import hashlib, json, os, sys\n"
+        "data = sys.stdin.buffer.read()\n"
+        "assert '--stdin' in sys.argv and 'FAKE_SENTINEL' not in os.environ\n"
+        f"document = {descriptor!r}\n"
+        "document.setdefault('evidence_fingerprint', hashlib.sha256(data).hexdigest())\n"
+        f"raw = {raw!r}\n"
+        "print(json.dumps(document) if raw is None else raw)\n"
+        f"sys.exit({exit_code})\n"
+    )
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
     return script
 
@@ -61,7 +77,11 @@ def run_wrapper(tmp_path, cvc5, core=None, bundle=FIXTURE, output=None):
         ],
         capture_output=True,
         text=True,
-        env={"PYTHONPATH": str(REPO_ROOT), "PATH": "/usr/bin:/bin"},
+        env={
+            "PYTHONPATH": str(REPO_ROOT),
+            "PATH": "/usr/bin:/bin",
+            "FAKE_SENTINEL": "fake-sentinel-value",
+        },
         timeout=60,
     )
     return process, output
@@ -231,16 +251,38 @@ def test_solver_failure_yields_no_established_evidence(tmp_path, artifact, exit_
 
 
 @pytest.mark.parametrize(
-    "verdict",
-    ['{"verdict":"rejected"}', '{"verdict":"inconclusive"}', "not json"],
+    "core",
+    [
+        {"verdict": "rejected", "exit_code": 1},
+        {"verdict": "inconclusive", "exit_code": 3},
+        {"exit_code": 1},
+        {"evidence_fingerprint": "0" * 64},
+        {"schema_version": "mumei.evidence-acceptance/v0"},
+        {"acceptance": "skipped"},
+        {"raw": "not json"},
+        {"raw": "[]"},
+        {"raw": ""},
+    ],
+    ids=[
+        "rejected",
+        "inconclusive",
+        "nonzero-exit",
+        "other-bytes",
+        "schema",
+        "not-evaluated",
+        "not-json",
+        "not-object",
+        "silent",
+    ],
 )
-def test_exit_is_zero_only_when_core_accepts(tmp_path, verdict):
+def test_exit_is_zero_only_when_core_accepts_these_bytes(tmp_path, core):
     cvc5, _record = fake_cvc5(tmp_path)
 
-    process, _output = run_wrapper(tmp_path, cvc5, core=fake_core(tmp_path, verdict))
+    process, _output = run_wrapper(tmp_path, cvc5, core=fake_core(tmp_path, **core))
 
     assert process.returncode == 1
     assert "Core did not accept" in process.stderr
+    assert "fake-sentinel-value" not in process.stdout + process.stderr
 
 
 def test_output_must_be_fresh_and_outside_the_bundle(tmp_path):
@@ -394,6 +436,31 @@ def test_capture_v2_tampering_fails_closed(tmp_path, package, mutate, reason):
 
     assert reason in failures
     assert not all(result["consistency"].values())
+
+
+def test_v2_policy_rejects_a_v1_shaped_capture(tmp_path, package):
+    bundle = package / "capture"
+    (bundle / "solver-input.smt2").unlink()
+
+    def downgrade(manifest):
+        manifest.pop("solver_input")
+        manifest["schema_version"] = "mumei.artifact-capture/v1"
+
+    _rewrite_manifest(bundle, downgrade)
+
+    _result, failures = evaluate(tmp_path, bundle)
+
+    assert "invalid_capture_member" in failures
+
+
+def test_capture_v2_rejects_symlinked_solver_input(tmp_path, package):
+    member = package / "capture" / "solver-input.smt2"
+    member.unlink()
+    member.symlink_to(FIXTURE / "solver-input.smt2")
+
+    _result, failures = evaluate(tmp_path, package / "capture")
+
+    assert {"invalid_capture_member", "input_extraction_failed"} <= failures
 
 
 def test_policy_version_must_match_capture_version(tmp_path, package):

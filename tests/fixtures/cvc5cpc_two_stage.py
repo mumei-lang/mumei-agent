@@ -159,32 +159,41 @@ def _run_solver(cvc5: str, problem: bytes, fingerprint: str):
     return run.artifact, tool_version
 
 
-def _accept(core: str, requirement: Path, evidence: Path) -> bytes | None:
+def _accept(core: str, requirement: Path, evidence: bytes):
+    """Return (exit_code, descriptor) from feeding Core these exact bytes."""
     try:
         completed = subprocess.run(
             [
                 core,
                 "evidence",
                 "accept",
+                "--stdin",
+                "--json",
                 "--requirement",
                 str(requirement),
-                "--json",
-                str(evidence),
             ],
+            input=evidence,
             capture_output=True,
+            env={},
             timeout=60,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return None
-    return completed.stdout or None
+        return None, None
+    return completed.returncode, completed.stdout or None
 
 
-def _verdict(descriptor: bytes | None) -> str | None:
+def _accepted(code: int | None, descriptor: bytes | None, evidence: bytes) -> bool:
     try:
         document = json.loads(descriptor)
-        return document["verdict"]
-    except (TypeError, ValueError, KeyError):
-        return None
+        return (
+            code == 0
+            and document["schema_version"] == "mumei.evidence-acceptance/v1"
+            and document["acceptance"] == "evaluated"
+            and document["verdict"] == "accepted"
+            and document["evidence_fingerprint"] == _sha256(evidence)
+        )
+    except (TypeError, ValueError, KeyError, RecursionError):
+        return False
 
 
 def _fail(message: str) -> int:
@@ -266,12 +275,10 @@ def main(argv: list[str] | None = None) -> int:
     acceptance.mkdir()
     _write_new(acceptance / "requirement.json", requirement)
     _write_new(acceptance / "evidence.json", evidence)
-    descriptor = _accept(
-        args.core, acceptance / "requirement.json", acceptance / "evidence.json"
-    )
+    code, descriptor = _accept(args.core, acceptance / "requirement.json", evidence)
     if descriptor is not None:
         _write_new(acceptance / "acceptance.json", descriptor)
-    if _verdict(descriptor) != "accepted":
+    if not _accepted(code, descriptor, evidence):
         return _fail("Core did not accept the Evidence")
     return 0
 

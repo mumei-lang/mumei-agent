@@ -1,7 +1,8 @@
 """Consumer-side external artifact recheck lane.
 
 `python -m agent external-artifact-recheck` validates a capture bundle
-written by `verify-schedule --export-artifact-capture`, checks its
+(v1 from `verify-schedule --export-artifact-capture`, v2 from the two-stage
+cvc5 pilot fixture), checks its
 Evidence/witness/input digest bindings under a consumer-owned policy and,
 only when those bindings hold, runs the pinned checker once. The report is
 bounded consistency evidence: it is not claim truth, semantic
