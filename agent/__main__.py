@@ -92,6 +92,7 @@ _SUBCOMMANDS = {
     "native-recheck",
     "native-accept",
     "native-artifact-recheck",
+    "external-artifact-recheck",
     "native-exit-status-recheck",
     "native-exit-status-accept",
     "native-stdout-recheck",
@@ -1383,6 +1384,24 @@ def main() -> None:
         native_arc_build_parser(parser)
         args = parser.parse_args(argv[1:])
         raise SystemExit(native_arc_main(args))
+    elif command == "external-artifact-recheck":
+        import argparse
+        from agent.external_artifact_recheck import (
+            build_external_artifact_recheck_parser as external_arc_build_parser,
+            main_external_artifact_recheck as external_arc_main,
+        )
+
+        parser = argparse.ArgumentParser(
+            prog="python -m agent external-artifact-recheck",
+            description=(
+                "Validate an external artifact capture bundle under a "
+                "consumer-owned policy, run its pinned checker when the "
+                "bindings hold, and emit a bounded recheck report."
+            ),
+        )
+        external_arc_build_parser(parser)
+        args = parser.parse_args(argv[1:])
+        raise SystemExit(external_arc_main(args))
     elif command == "native-exit-status-recheck":
         import argparse
         from agent.native_exit_status_recheck import (

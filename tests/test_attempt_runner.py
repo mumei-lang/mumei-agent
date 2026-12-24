@@ -1555,7 +1555,7 @@ def test_detect_ulimit_sh_requires_a_ulimit_v_shell(monkeypatch):
     )
 
     def fake_run(argv, **kwargs):
-        assert argv == ["/bin/sh", "-c", "ulimit -v >/dev/null 2>&1"]
+        assert argv == ["/bin/sh", "-c", "ulimit -v >/dev/null 2>&1 && ulimit -c >/dev/null 2>&1"]
         return subprocess.CompletedProcess(argv, 1)
 
     monkeypatch.setattr(attempt_runner.subprocess, "run", fake_run)

@@ -198,6 +198,17 @@ def _memory_bound_preexec(bound_mb: int):
     return _apply
 
 
+def _process_limit_preexec(bound_mb: int | None, disable_core_files: bool):
+    def _apply() -> None:
+        if disable_core_files:
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        if bound_mb is not None:
+            limit = bound_mb * 1_048_576
+            resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
+    return _apply
+
+
 # `prlimit` applies the same RLIMIT_AS as `preexec_fn` but through a
 # plain exec, so a bounded spawn avoids `preexec_fn` entirely — the
 # mechanism CPython docs warn can deadlock in a multithreaded
@@ -210,7 +221,7 @@ _PRLIMIT = shutil.which("prlimit")
 
 
 def _detect_ulimit_sh() -> "str | None":
-    """A POSIX `sh` supporting `ulimit -v` (RLIMIT_AS), or None.
+    """A POSIX `sh` supporting `ulimit -v` and `ulimit -c`, or None.
 
     The fallback bound depends on the shell actually applying the
     limit, so it is probed once at import: `ulimit -v` with no operand
@@ -227,7 +238,7 @@ def _detect_ulimit_sh() -> "str | None":
         return None
     try:
         supported = subprocess.run(
-            [sh, "-c", "ulimit -v >/dev/null 2>&1"],
+            [sh, "-c", "ulimit -v >/dev/null 2>&1 && ulimit -c >/dev/null 2>&1"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=10,
@@ -1027,6 +1038,8 @@ class AttemptRunner:
         isolate_process_spawn: bool = False,
         isolate_filesystem_read: bool = False,
         artifact_stream: bool = False,
+        filesystem_read_extra_roots: tuple[str, ...] = (),
+        disable_core_files: bool = False,
     ) -> AttemptRunResult:
         """Spawn `argv`, observe one attempt and return a terminal record.
 
@@ -1062,6 +1075,11 @@ class AttemptRunner:
         `isolate_filesystem_read=True` uses Landlock to limit file and
         directory reads to system roots and the target executable's
         directories where the host supports it; it does not restrict exec.
+        `filesystem_read_extra_roots` adds exact host-declared absolute
+        file or directory roots to that boundary. `disable_core_files=True`
+        applies a zero core-file limit through the same exec-wrapper chain
+        as the memory bound where possible, falling back to preexec only
+        when no wrapper exists.
         `artifact_stream=True` implements `fd-append-argv/v1`: the host
         creates one pipe, appends its decimal write descriptor as the final
         target argv element, passes only that descriptor and collects the
@@ -1115,6 +1133,22 @@ class AttemptRunner:
             raise ValueError("invalid artifact stream declaration")
         if artifact_stream and os.name != "posix":
             raise ValueError("artifact fd transport requires a POSIX host")
+        if type(disable_core_files) is not bool:
+            raise ValueError("invalid core-file disable declaration")
+        if disable_core_files and os.name != "posix":
+            raise ValueError("core-file disabling requires a POSIX host")
+        if disable_core_files and resource is None and _PRLIMIT is None and _SH is None:
+            raise ValueError("core-file disabling requires a POSIX resource boundary")
+        if type(filesystem_read_extra_roots) is not tuple or any(
+            type(root) is not str
+            or not os.path.isabs(root)
+            or "\x00" in root
+            or not os.path.exists(root)
+            for root in filesystem_read_extra_roots
+        ):
+            raise ValueError("invalid filesystem read isolation root")
+        if filesystem_read_extra_roots and not isolate_filesystem_read:
+            raise ValueError("filesystem read roots require filesystem read isolation")
         if memory_bound_mb is not None and (
             type(memory_bound_mb) is not int
             or not 1 <= memory_bound_mb <= MAX_MEMORY_BOUND_MB
@@ -1169,8 +1203,13 @@ class AttemptRunner:
         if isolate_filesystem_read:
             if resolved_target is None:
                 return _spawn_failure_result(record)
-            filesystem_read_roots = _filesystem_read_allowed_roots(
-                resolved_target
+            filesystem_read_roots = tuple(
+                dict.fromkeys(
+                    (
+                        *_filesystem_read_allowed_roots(resolved_target),
+                        *(os.path.realpath(root) for root in filesystem_read_extra_roots),
+                    )
+                )
             )
         else:
             filesystem_read_roots = ()
@@ -1199,12 +1238,17 @@ class AttemptRunner:
             # element and pass_fds preserves exactly this descriptor.
             spawn_argv.append(str(artifact_write_fd))
         preexec = None
-        if memory_bound_mb is not None:
+        if memory_bound_mb is not None or disable_core_files:
             if _PRLIMIT is not None:
                 if _spawn_target_resolvable(spawn_argv[0], child_environment):
+                    limits = []
+                    if disable_core_files:
+                        limits.append("--core=0")
+                    if memory_bound_mb is not None:
+                        limits.append(f"--as={memory_bound_mb * 1_048_576}")
                     spawn_argv = [
                         _PRLIMIT,
-                        f"--as={memory_bound_mb * 1_048_576}",
+                        *limits,
                         "--",
                         *spawn_argv,
                     ]
@@ -1214,22 +1258,24 @@ class AttemptRunner:
                 # reports a spawn failure.
             elif _SH is not None:
                 if _spawn_target_resolvable(spawn_argv[0], child_environment):
-                    # `ulimit -v` is RLIMIT_AS in KiB; `exec` carries
-                    # the limit into the target. The `&&` keeps a
-                    # rejected bound from running the target
-                    # unbounded; a target the shell cannot exec
-                    # exits 127 — the same masquerade prlimit would
-                    # make — so the wrapper is applied only when the
-                    # target resolves.
+                    # `ulimit -v` is RLIMIT_AS in KiB and `ulimit -c 0`
+                    # disables core files; `exec` carries both into the
+                    # target. The `&&` chain keeps a rejected limit from
+                    # running the target unbounded.
+                    commands = []
+                    if disable_core_files:
+                        commands.append("ulimit -c 0")
+                    if memory_bound_mb is not None:
+                        commands.append(f"ulimit -v {memory_bound_mb * 1024}")
                     spawn_argv = [
                         _SH,
                         "-c",
-                        f"ulimit -v {memory_bound_mb * 1024} && exec \"$@\"",
+                        " && ".join(commands) + " && exec \"$@\"",
                         "mumei-attempt-bound",
                         *spawn_argv,
                     ]
             else:
-                preexec = _memory_bound_preexec(memory_bound_mb)
+                preexec = _process_limit_preexec(memory_bound_mb, disable_core_files)
         if namespaced:
             # The close-on-exec marker distinguishes target exits from setup failures.
             target_environment = (
