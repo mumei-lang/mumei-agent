@@ -307,6 +307,41 @@ def test_recheck_positive_fake_checker(tmp_path):
     assert report["checker"]["stdout_exactly_correct"] is True
     assert report["checker"]["stderr_empty"] is True
     assert report["checks_not_performed"] == list(recheck.CHECKS_NOT_PERFORMED)
+    assert set(report) == {
+        "schema_version",
+        "outcome",
+        "capture",
+        "consistency",
+        "checker",
+        "failure_reasons",
+        "checks_not_performed",
+    }
+    assert set(report["capture"]) == {
+        "adapter_id",
+        "source_sha256",
+        "stdout_sha256",
+        "artifact_sha256",
+        "artifact_size_bytes",
+    }
+    assert set(report["consistency"]) == {
+        "capture_members_valid",
+        "evidence_json_decode_valid",
+        "adapter_binding_valid",
+        "source_binding_valid",
+        "input_binding_valid",
+        "witness_binding_valid",
+        "input_contract_valid",
+        "proof_envelope_valid",
+    }
+    assert set(report["checker"]) == {
+        "kind",
+        "executable_sha256",
+        "signature_manifest_sha256",
+        "terminal_state",
+        "exit_code",
+        "stdout_exactly_correct",
+        "stderr_empty",
+    }
 
 
 def test_recheck_wrong_source_specification_and_witness_digests(tmp_path):
