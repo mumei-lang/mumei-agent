@@ -180,7 +180,7 @@ Negative controls must cover self-report-only success, missing artifact, truncat
 
 ## Decision
 
-Select **cvc5 CPC + Ethos** for the offline-recheckable artifact feasibility pilot. Defer Alethe/Carcara, LFSC, Dafny, Verus, Kani and Why3-based lanes for the reasons above. The next design task is artifact transport and consumer checker policy in mumei-agent; semantic-correspondence validation remains the following roadmap item and must not be silently coupled to artifact validity. Before any proof-authority adoption review, the trusted-base question also needs an explicit answer: Ethos plus the CPC signature is enough for a feasibility pilot, while Logos or another kernel-checked lane is the stronger candidate for high-assurance consumer verification.
+Select **cvc5 CPC + Ethos** for the offline-recheckable artifact feasibility pilot. Defer Alethe/Carcara, LFSC, Dafny, Verus, Kani and Why3-based lanes for the reasons above. The next design task is artifact transport and consumer checker policy in mumei-agent, now specified in [artifact transport and consumer checker design](2026-12-24-artifact-transport-consumer-checker-design.md); semantic-correspondence validation remains the following roadmap item and must not be silently coupled to artifact validity. Before any proof-authority adoption review, the trusted-base question also needs an explicit answer: Ethos plus the CPC signature is enough for a feasibility pilot, while Logos or another kernel-checked lane is the stronger candidate for high-assurance consumer verification.
 
 References:
 
