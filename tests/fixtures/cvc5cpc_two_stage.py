@@ -219,7 +219,10 @@ def main(argv: list[str] | None = None) -> int:
     report_bytes = (json.dumps(report, indent=2, sort_keys=True) + "\n").encode("utf-8")
     output.mkdir(parents=True, exist_ok=True)
     _write_new(output / "validation-report.json", report_bytes)
-    if report["outcome"] != "validated":
+    if (
+        report["outcome"] != "validated"
+        or report["validator"]["implementation_sha256"] is None
+    ):
         return _fail("semantic correspondence was not validated")
 
     source = members[correspondence.SOURCE_MEMBER]

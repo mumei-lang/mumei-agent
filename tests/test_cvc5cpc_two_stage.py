@@ -1,6 +1,7 @@
 """Two-stage cvc5 pilot and capture/recheck v2, with fake solver, Core and checker."""
 
 import hashlib
+import importlib.util
 import json
 import shutil
 import stat
@@ -185,6 +186,34 @@ def test_unvalidated_correspondence_never_reaches_solver_or_evidence(tmp_path, m
     assert files(output) == ["validation-report.json"]
     report = json.loads((output / "validation-report.json").read_bytes())
     assert report["outcome"] == "not_validated"
+
+
+def test_unidentified_validator_never_reaches_solver_or_evidence(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("cvc5cpc_two_stage", WRAPPER)
+    wrapper = importlib.util.module_from_spec(spec)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    spec.loader.exec_module(wrapper)
+    evaluate = wrapper.correspondence.evaluate_members
+
+    def without_identity(*args):
+        report = evaluate(*args)
+        report["validator"]["implementation_sha256"] = None
+        return report
+
+    monkeypatch.setattr(wrapper.correspondence, "evaluate_members", without_identity)
+    cvc5, record = fake_cvc5(tmp_path)
+    requirement = tmp_path / "requirement.json"
+    requirement.write_text("{}")
+    output = tmp_path / "package"
+    argv = [
+        *("--bundle", str(FIXTURE), "--cvc5", str(cvc5)),
+        *("--core", str(fake_core(tmp_path)), "--requirement", str(requirement)),
+        *("--output", str(output)),
+    ]
+
+    assert wrapper.main(argv) == 1
+    assert not record.exists()
+    assert files(output) == ["validation-report.json"]
 
 
 @pytest.mark.parametrize(
