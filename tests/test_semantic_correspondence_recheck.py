@@ -500,6 +500,9 @@ def test_contract_binding_mutations(tmp_path, edit):
         lambda c: c.pop("assumptions"),
         lambda c: c["specification"].update(requires="x > 0"),
         lambda c: c["transformation"].update(validation="validated"),
+        lambda c: c.update(assumptions=["none"]),
+        lambda c: c["assumptions"].pop(),
+        lambda c: c.update(exclusions=["none"]),
     ],
     ids=[
         "legacy-profile",
@@ -509,6 +512,9 @@ def test_contract_binding_mutations(tmp_path, edit):
         "missing-key",
         "requires",
         "producer-verdict",
+        "replaced-assumptions",
+        "dropped-tcb-assumption",
+        "replaced-exclusions",
     ],
 )
 def test_contract_shape_is_closed(tmp_path, edit):
@@ -527,8 +533,16 @@ def test_contract_shape_is_closed(tmp_path, edit):
         lambda m: m.update(solver_logic="QF_LIA"),
         lambda m: m.update(extra=True),
         lambda m: m["source"].update(size_bytes=True),
+        lambda m: m["exporter"].update(configuration_fingerprint="0" * 64),
     ],
-    ids=["version", "integer-model", "logic", "extra-key", "boolean-size"],
+    ids=[
+        "version",
+        "integer-model",
+        "logic",
+        "extra-key",
+        "boolean-size",
+        "foreign-fingerprint",
+    ],
 )
 def test_manifest_shape_is_closed(tmp_path, edit):
     bundle = _bundle(tmp_path)
@@ -639,3 +653,43 @@ def test_cli_refuses_to_write_over_the_bundle(tmp_path):
         assert _run(bundle, output) == 1
     assert (bundle / "source.mm").read_text() == SOURCE
     assert not (bundle / "report.json").exists()
+
+
+def test_deep_conditions_are_rejected_independently_of_the_stack(tmp_path):
+    bundle = _bundle(tmp_path)
+    (bundle / "source.mm").write_text(_atom("true", "if " * 400 + "x"))
+    _rebind(bundle)
+
+    def nested(frames):
+        return nested(frames - 1) if frames else _evaluate(bundle)
+
+    for report in (nested(0), nested(300)):
+        assert report["failure_reasons"] == ["source_profile_violation"]
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="needs procfs")
+def test_rejected_members_do_not_leak_descriptors(tmp_path):
+    bundle = _bundle(tmp_path)
+    _directory(bundle)
+    before = len(os.listdir("/proc/self/fd"))
+    for _ in range(5):
+        _evaluate(bundle)
+
+    assert len(os.listdir("/proc/self/fd")) == before
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "source_sha256",
+        "semantic_contract_sha256",
+        "solver_input_sha256",
+        "canonical_solver_input_sha256",
+        "obligation_id",
+    ],
+)
+def test_schema_requires_identities_on_a_validated_report(field):
+    report = recheck.evaluate_bundle(FIXTURE)
+    report[field] = None
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(report, REPORT_SCHEMA)

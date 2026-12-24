@@ -107,6 +107,10 @@
   "then": {
     "properties": {
       "failure_reasons": { "maxItems": 0 },
+      "source_sha256": { "type": "string" },
+      "semantic_contract_sha256": { "type": "string" },
+      "solver_input_sha256": { "type": "string" },
+      "canonical_solver_input_sha256": { "type": "string" },
       "obligation_id": { "type": "string" },
       "checks": {
         "properties": {

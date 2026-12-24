@@ -40,10 +40,36 @@ MEMBER_BOUNDS = {
     SOLVER_INPUT_MEMBER: 65_536,
 }
 
+EXPORTER_FINGERPRINT = hashlib.sha256(
+    json.dumps(
+        {
+            "canonicalization": CANONICALIZATION,
+            "profile": PROFILE,
+            "solver_logic": "QF_BV",
+            "validation_method": VALIDATION_METHOD,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+).hexdigest()
+CONTRACT_ASSUMPTIONS = [
+    "inputs_range_over_all_signed_bitvector_64_values",
+    "validator_implementation_and_runtime_remain_host_trusted_computing_base",
+]
+CONTRACT_EXCLUSIONS = [
+    "exporter_does_not_validate_semantic_correspondence",
+    "no_solver_or_proof_artifact_executed_by_exporter",
+    "no_evidence_acceptance_or_proof_authority",
+    "no_full_mumei_language_semantics",
+    "no_llvm_ir_object_machine_or_abi_correspondence",
+    "no_producer_authenticity_or_freshness",
+]
+
 MAX_SOURCE_TOKENS = 512
 MAX_LEXICAL_NESTING = 48
 MAX_PREFIX_RUN = 48
 MAX_ENCODE_DEPTH = 48
+MAX_PARSE_DEPTH = 150
 MAX_EMITTED_NODES = 4_096
 MAX_PARAMETERS = 16
 MAX_SMT_TOKENS = 32_768
@@ -111,12 +137,17 @@ def _read_member(directory_fd: int, name: str) -> bytes | None:
     flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
     try:
         descriptor = os.open(name, flags, dir_fd=directory_fd)
-        with os.fdopen(descriptor, "rb") as handle:
-            if not stat_module.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                return None
+    except OSError:
+        return None
+    try:
+        if not stat_module.S_ISREG(os.fstat(descriptor).st_mode):
+            return None
+        with os.fdopen(descriptor, "rb", closefd=False) as handle:
             data = handle.read(MEMBER_BOUNDS[name] + 1)
     except OSError:
         return None
+    finally:
+        os.close(descriptor)
     return data if len(data) <= MEMBER_BOUNDS[name] else None
 
 
@@ -225,7 +256,7 @@ _MANIFEST_SHAPE = _closed(
             {
                 "tool": _const("mumei"),
                 "version": _is_text,
-                "configuration_fingerprint": _is_digest,
+                "configuration_fingerprint": _const(EXPORTER_FINGERPRINT),
             }
         ),
     }
@@ -286,8 +317,8 @@ _CONTRACT_SHAPE = _closed(
                 ),
             }
         ),
-        "assumptions": _list_of(_is_text, 1, 64),
-        "exclusions": _list_of(_is_text, 1, 64),
+        "assumptions": _const(CONTRACT_ASSUMPTIONS),
+        "exclusions": _const(CONTRACT_EXCLUSIONS),
     }
 )
 
@@ -476,6 +507,7 @@ class _Parser:
         self.tokens = tokens
         self.keep_groups = keep_groups
         self.index = 0
+        self.depth = 0
 
     def peek(self) -> str | None:
         return self.tokens[self.index][1] if self.index < len(self.tokens) else None
@@ -500,6 +532,14 @@ class _Parser:
             left = ("bin", operator, left, self.expression(power[1]))
 
     def prefix(self):
+        self.depth += 1
+        if self.depth > MAX_PARSE_DEPTH:
+            raise _Rejected("source_profile_violation")
+        node = self._prefix()
+        self.depth -= 1
+        return node
+
+    def _prefix(self):
         kind, text, _position = self.take()
         if kind == "int":
             return ("num", int(text))
