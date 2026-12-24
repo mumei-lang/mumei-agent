@@ -74,6 +74,11 @@ COLLECTOR_JOIN_SECONDS = 5.0
 MAX_MEMORY_BOUND_MB = 1_048_576
 # Upper bound on bytes a host may feed into a spawned attempt's stdin.
 MAX_FEED_BYTES = 65_536
+# Host-owned hard ceiling for one artifact byte stream. Captured bytes are
+# untrusted and never enter schedule output; this bound is independent of
+# any adapter or producer declaration.
+MAX_ARTIFACT_CAPTURE_BYTES = 16 * 1024 * 1024
+ARTIFACT_TRANSPORT_FD_APPEND_ARGV = "fd-append-argv/v1"
 
 
 def minimal_environment() -> dict[str, str]:
@@ -841,15 +846,19 @@ def _spawn_target_resolvable(
 class _BoundedCollector:
     """Drains one stream so writers past the pipe buffer never deadlock.
 
-    Keeps only the first `MAX_STDOUT_BYTES`; `truncated` records whether
-    more bytes were observed than kept, which is all `complete` declares.
+    Keeps only the first `limit` bytes; `truncated` records whether more
+    bytes were observed than kept or the drain failed to finish, which is
+    all `complete` declares. `exceeded_bound` separately names byte-cap
+    overflow so artifact capture can distinguish oversize from a stuck EOF.
     """
 
-    def __init__(self, stream) -> None:
+    def __init__(self, stream, limit: int = MAX_STDOUT_BYTES) -> None:
         self._stream = stream
+        self._limit = limit
         self._chunks: list[bytes] = []
         self._kept = 0
         self.truncated = False
+        self.exceeded_bound = False
         self._thread = threading.Thread(target=self._drain, daemon=True)
 
     def start(self) -> None:
@@ -867,16 +876,24 @@ class _BoundedCollector:
             self.truncated = True
 
     def _drain(self) -> None:
-        while True:
-            chunk = self._stream.read(READ_CHUNK)
-            if not chunk:
-                return
-            room = MAX_STDOUT_BYTES - self._kept
-            if room > 0:
-                self._chunks.append(chunk[:room])
-                self._kept += len(chunk[:room])
-            if len(chunk) > room:
-                self.truncated = True
+        read = getattr(self._stream, "read1", None)
+        if read is None:
+            read = self._stream.read
+        try:
+            while True:
+                chunk = read(READ_CHUNK)
+                if not chunk:
+                    return
+                room = self._limit - self._kept
+                if room > 0:
+                    self._chunks.append(chunk[:room])
+                    self._kept += len(chunk[:room])
+                if len(chunk) > room:
+                    self.truncated = True
+                    self.exceeded_bound = True
+        except Exception:
+            # Any runtime stream error is missing bytes, never a complete stream.
+            self.truncated = True
 
     @property
     def data(self) -> bytes:
@@ -891,7 +908,9 @@ class AttemptRunResult:
     observations, not success or Evidence claims; a dispatched run binds its
     snapshots through `AttemptDispatch.captured_output()` and
     `AttemptDispatch.captured_stderr()`, and hosts still own canonical
-    publication. The record is terminal by construction.
+    publication. Artifact bytes are host-orchestration input only and are
+    deliberately absent from `normalized()`. The record is terminal by
+    construction.
     """
 
     record: AttemptRecord
@@ -899,6 +918,10 @@ class AttemptRunResult:
     complete: bool
     stderr: bytes = field(repr=False)
     stderr_complete: bool
+    artifact: bytes = field(default=b"", repr=False)
+    artifact_complete: bool = True
+    artifact_oversized: bool = False
+    artifact_transport: str | None = None
 
     def __post_init__(self) -> None:
         if type(self.record) is not AttemptRecord or not self.record.is_terminal:
@@ -911,6 +934,23 @@ class AttemptRunResult:
             raise ValueError("attempt run result requires bounded bytes")
         if type(self.stderr_complete) is not bool:
             raise ValueError("invalid attempt run completeness declaration")
+        if (
+            type(self.artifact) is not bytes
+            or len(self.artifact) > MAX_ARTIFACT_CAPTURE_BYTES
+        ):
+            raise ValueError("attempt run result requires bounded artifact bytes")
+        if type(self.artifact_complete) is not bool:
+            raise ValueError("invalid artifact completeness declaration")
+        if type(self.artifact_oversized) is not bool:
+            raise ValueError("invalid artifact oversize declaration")
+        if self.artifact_transport not in (None, ARTIFACT_TRANSPORT_FD_APPEND_ARGV):
+            raise ValueError("invalid artifact transport declaration")
+        if self.artifact_transport is None and (
+            self.artifact or not self.artifact_complete or self.artifact_oversized
+        ):
+            raise ValueError("undeclared artifact transport cannot carry bytes")
+        if self.artifact_oversized and self.artifact_complete:
+            raise ValueError("an oversized artifact cannot be complete")
 
     def normalized(self) -> AttemptNormalizedResult:
         """Normalize this observation into detached metadata; never a verdict.
@@ -986,6 +1026,7 @@ class AttemptRunner:
         isolate_filesystem_write: bool = False,
         isolate_process_spawn: bool = False,
         isolate_filesystem_read: bool = False,
+        artifact_stream: bool = False,
     ) -> AttemptRunResult:
         """Spawn `argv`, observe one attempt and return a terminal record.
 
@@ -1021,6 +1062,11 @@ class AttemptRunner:
         `isolate_filesystem_read=True` uses Landlock to limit file and
         directory reads to system roots and the target executable's
         directories where the host supports it; it does not restrict exec.
+        `artifact_stream=True` implements `fd-append-argv/v1`: the host
+        creates one pipe, appends its decimal write descriptor as the final
+        target argv element, passes only that descriptor and collects the
+        stream concurrently. Capture records bounded bytes, completeness and
+        oversize only; it is byte transport, not validation.
         """
         if type(request) is not AttemptExecutionRequest:
             raise ValueError("attempt run requires an execution request")
@@ -1065,6 +1111,10 @@ class AttemptRunner:
             raise ValueError(
                 "attempt run filesystem read isolation requires a Landlock boundary"
             )
+        if type(artifact_stream) is not bool:
+            raise ValueError("invalid artifact stream declaration")
+        if artifact_stream and os.name != "posix":
+            raise ValueError("artifact fd transport requires a POSIX host")
         if memory_bound_mb is not None and (
             type(memory_bound_mb) is not int
             or not 1 <= memory_bound_mb <= MAX_MEMORY_BOUND_MB
@@ -1126,12 +1176,28 @@ class AttemptRunner:
             filesystem_read_roots = ()
         marker_read_fd = None
         marker_write_fd = None
+        artifact_read_fd = None
+        artifact_write_fd = None
         if namespaced:
             try:
                 marker_read_fd, marker_write_fd = os.pipe()
             except OSError:
                 return _spawn_failure_result(record)
+        if artifact_stream:
+            try:
+                artifact_read_fd, artifact_write_fd = os.pipe()
+            except OSError:
+                if marker_read_fd is not None:
+                    os.close(marker_read_fd)
+                if marker_write_fd is not None:
+                    os.close(marker_write_fd)
+                return _spawn_failure_result(record)
         spawn_argv: list[str] = list(argv)
+        if artifact_write_fd is not None:
+            # The decimal descriptor belongs to the target invocation, so
+            # prlimit/sh/namespace wrappers still exec argv with this final
+            # element and pass_fds preserves exactly this descriptor.
+            spawn_argv.append(str(artifact_write_fd))
         preexec = None
         if memory_bound_mb is not None:
             if _PRLIMIT is not None:
@@ -1197,8 +1263,13 @@ class AttemptRunner:
                 ]
             else:
                 spawn_argv = namespace_argv
+        inherited_fds = tuple(
+            fd
+            for fd in (marker_write_fd, artifact_write_fd)
+            if fd is not None
+        )
         popen_options = (
-            {} if marker_write_fd is None else {"pass_fds": (marker_write_fd,)}
+            {} if not inherited_fds else {"pass_fds": inherited_fds}
         )
         try:
             popen_environment = (
@@ -1215,12 +1286,19 @@ class AttemptRunner:
                 **popen_options,
             )
         except (OSError, subprocess.SubprocessError):
-            for fd in (marker_read_fd, marker_write_fd):
+            for fd in (
+                marker_read_fd,
+                marker_write_fd,
+                artifact_read_fd,
+                artifact_write_fd,
+            ):
                 if fd is not None:
                     os.close(fd)
             return _spawn_failure_result(record)
         if marker_write_fd is not None:
             os.close(marker_write_fd)
+        if artifact_write_fd is not None:
+            os.close(artifact_write_fd)
         feed_stop = threading.Event()
         feeder = None
         if feed_bytes is not None:
@@ -1235,6 +1313,21 @@ class AttemptRunner:
         collector.start()
         stderr_collector = _BoundedCollector(process.stderr)
         stderr_collector.start()
+        artifact_collector = None
+        artifact_capture_error = False
+        if artifact_read_fd is not None:
+            try:
+                artifact_collector = _BoundedCollector(
+                    os.fdopen(artifact_read_fd, "rb", closefd=True),
+                    limit=MAX_ARTIFACT_CAPTURE_BYTES,
+                )
+                artifact_collector.start()
+            except OSError:
+                artifact_capture_error = True
+                try:
+                    os.close(artifact_read_fd)
+                except OSError:
+                    pass
         events = [AttemptEvent("started", 0)]
         cancel_at: int | None = None
         while True:
@@ -1280,6 +1373,8 @@ class AttemptRunner:
                 pass
         collector.join(COLLECTOR_JOIN_SECONDS)
         stderr_collector.join(COLLECTOR_JOIN_SECONDS)
+        if artifact_collector is not None:
+            artifact_collector.join(COLLECTOR_JOIN_SECONDS)
         if feeder is not None:
             feed_stop.set()
             feeder.join(COLLECTOR_JOIN_SECONDS)
@@ -1296,12 +1391,27 @@ class AttemptRunner:
             events[-1] = AttemptEvent("failed", events[-1].elapsed_ms)
         for event in events:
             record = record.record(event)
+        artifact_bytes = b""
+        artifact_complete = True
+        artifact_oversized = False
+        artifact_transport = None
+        if artifact_stream:
+            artifact_transport = ARTIFACT_TRANSPORT_FD_APPEND_ARGV
+            artifact_complete = False
+            if artifact_collector is not None and not artifact_capture_error:
+                artifact_bytes = artifact_collector.data
+                artifact_complete = not artifact_collector.truncated
+                artifact_oversized = artifact_collector.exceeded_bound
         return AttemptRunResult(
             record,
             collector.data,
             not collector.truncated,
             stderr_collector.data,
             not stderr_collector.truncated,
+            artifact_bytes,
+            artifact_complete,
+            artifact_oversized,
+            artifact_transport,
         )
 
 
@@ -1392,6 +1502,7 @@ def dispatch_attempt(
     isolate_filesystem_write: bool = False,
     isolate_process_spawn: bool = False,
     isolate_filesystem_read: bool = False,
+    artifact_stream: bool = False,
 ) -> AttemptDispatch:
     """Run the sequence's outstanding dispatch and reconcile the observation.
 
@@ -1418,21 +1529,26 @@ def dispatch_attempt(
         report_stamp is None or report_stamp <= sequence.report_stamp
     ):
         raise ValueError("attempt dispatch requires a fresh report stamp")
+    if type(artifact_stream) is not bool:
+        raise ValueError("invalid artifact stream declaration")
     request = sequence.next_dispatch()
     if request is None:
         raise ValueError("attempt dispatch requires a ready attempt")
-    run = (runner or AttemptRunner()).run(
-        request,
-        argv,
-        cancel_event=cancel_event,
-        memory_bound_mb=memory_bound_mb,
-        feed_bytes=feed_bytes,
-        environment=environment,
-        isolate_network=isolate_network,
-        isolate_filesystem_write=isolate_filesystem_write,
-        isolate_process_spawn=isolate_process_spawn,
-        isolate_filesystem_read=isolate_filesystem_read,
-    )
+    run_kwargs = {
+        "cancel_event": cancel_event,
+        "memory_bound_mb": memory_bound_mb,
+        "feed_bytes": feed_bytes,
+        "environment": environment,
+        "isolate_network": isolate_network,
+        "isolate_filesystem_write": isolate_filesystem_write,
+        "isolate_process_spawn": isolate_process_spawn,
+        "isolate_filesystem_read": isolate_filesystem_read,
+    }
+    if artifact_stream:
+        # Keep the default dispatch call shape unchanged for existing runner
+        # wrappers; only an explicit artifact opt-in adds the new keyword.
+        run_kwargs["artifact_stream"] = True
+    run = (runner or AttemptRunner()).run(request, argv, **run_kwargs)
     return AttemptDispatch(
         sequence.reconcile_report(run.record, report_stamp), run
     )

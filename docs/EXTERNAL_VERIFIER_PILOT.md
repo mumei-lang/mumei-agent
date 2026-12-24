@@ -40,3 +40,32 @@ Adoption recommendation: keep Z3 CLI as a non-promotable pilot only. A future ca
 Two representation-level discoveries the format itself enforces: `unsupported` correspondence must be declared in both relation and status (one-sided declarations are representation errors), and it requires a degraded `result` — a record cannot claim both "cannot map" and "established". The schema makes inconsistent self-reports unrepresentable, which is exactly the load-bearing property for non-independent producers.
 
 This closes the issue's acceptance path: z3cli evidence flows through the documented trust path and lands exactly where the independence analysis says it must — consumer-opt-in acceptance at best, never implicit proof-grade. The follow-up candidate question is assessed separately in [offline-recheckable verifier candidates](analysis/2026-12-24-offline-recheckable-verifier-candidates.md); the lanes closed here (execution boundary + evidence acceptance) are the reusable substrate.
+
+## Artifact capture transport lane, implemented 2026-12-24
+
+The schedule lane now implements the first transport slice of the [artifact transport and consumer checker design](analysis/2026-12-24-artifact-transport-consumer-checker-design.md). A host-owned argv-map entry may declare exactly one artifact stream:
+
+```json
+{
+  "cvc5cli-pilot": {
+    "argv": ["/absolute/cvc5cli_adapter.py", "/absolute/cvc5"],
+    "stdin": "source",
+    "artifact_stream": "fd-append-argv/v1"
+  }
+}
+```
+
+`fd-append-argv/v1` is valid only with `"stdin": "source"`. At dispatch the host creates a pipe, appends the decimal write descriptor as the final target argv element, passes only that descriptor to the child and drains it concurrently with stdout/stderr. Capture is host-bounded at 16 MiB and records retained bytes, SHA-256, completeness and oversize only. Artifact bytes never enter the `mumei.attempt-schedule/v1` document, diagnostics or logs.
+
+`verify-schedule --export-artifact-capture DIR` exports only the selected attempt as the fixed bundle:
+
+```text
+capture-manifest.json
+source.mm
+evidence.json
+artifact.bin
+```
+
+The manifest schema is `mumei.artifact-capture/v1`. The capture directory must be distinct from the evidence-acceptance export directory, must not overwrite declared inputs or outputs, and is cleared before dispatch under fixed-name/no-symlink ownership rules so a failed run cannot inherit a prior successful bundle. Because `source.mm` contains exact source bytes, treat the directory with the same confidentiality as the source input.
+
+This lane is byte transport evidence only. It is not artifact validation, Evidence acceptance, semantic-correspondence validation, proof-grade authority or adapter adoption. Consumer-side policy validation and offline rechecking remain the separate `external-artifact-recheck` implementation slice.

@@ -2694,3 +2694,173 @@ def test_dispatch_attempt_forwards_filesystem_read_isolation(monkeypatch):
     assert calls == [True]
     assert dispatch.run.record.state == "exited"
     assert dispatch.run.record.events[-1].exit_code == 0
+
+
+def _artifact_writer(payload=b"proof-bytes"):
+    return argv(
+        "import os,sys\n"
+        "fd = int(sys.argv[-1])\n"
+        f"payload = {payload!r}\n"
+        "while payload:\n"
+        "    written = os.write(fd, payload)\n"
+        "    payload = payload[written:]\n"
+        "print('evidence')"
+    )
+
+
+def test_run_captures_fd_append_argv_artifact_without_mixing_stdout():
+    result = AttemptRunner().run(
+        request(), _artifact_writer(), artifact_stream=True
+    )
+
+    assert result.record.state == "exited"
+    assert result.record.events[-1].exit_code == 0
+    assert result.stdout == b"evidence\n"
+    assert result.artifact == b"proof-bytes"
+    assert result.artifact_complete is True
+    assert result.artifact_oversized is False
+    assert result.artifact_transport == attempt_runner.ARTIFACT_TRANSPORT_FD_APPEND_ARGV
+
+
+def test_run_without_artifact_stream_has_no_artifact_transport():
+    result = AttemptRunner().run(request(), argv("print('evidence')"))
+
+    assert result.artifact == b""
+    assert result.artifact_complete is True
+    assert result.artifact_oversized is False
+    assert result.artifact_transport is None
+
+
+def test_run_oversize_artifact_is_bounded_incomplete_and_marked_oversized():
+    total = attempt_runner.MAX_ARTIFACT_CAPTURE_BYTES + 1
+    result = AttemptRunner().run(
+        request(timeout_ms=30_000),
+        argv(
+            "import os,sys\n"
+            "fd = int(sys.argv[-1])\n"
+            f"remaining = {total}\n"
+            "while remaining:\n"
+            "    chunk = b'x' * min(65536, remaining)\n"
+            "    while chunk:\n"
+            "        written = os.write(fd, chunk)\n"
+            "        chunk = chunk[written:]\n"
+            "    remaining -= min(65536, remaining)"
+        ),
+        artifact_stream=True,
+    )
+
+    assert result.record.state == "exited"
+    assert len(result.artifact) == attempt_runner.MAX_ARTIFACT_CAPTURE_BYTES
+    assert result.artifact_complete is False
+    assert result.artifact_oversized is True
+
+
+def test_run_artifact_descriptor_held_by_grandchild_is_incomplete(monkeypatch):
+    monkeypatch.setattr(attempt_runner, "COLLECTOR_JOIN_SECONDS", 0.2)
+    result = AttemptRunner().run(
+        request(timeout_ms=30_000),
+        argv(
+            "import os,time\n"
+            "fd = int(os.sys.argv[-1])\n"
+            "os.write(fd, b'partial')\n"
+            "if os.fork() == 0:\n"
+            "    time.sleep(2)\n"
+            "    os._exit(0)\n"
+            "os._exit(0)"
+        ),
+        artifact_stream=True,
+    )
+
+    assert result.record.state == "exited"
+    assert result.artifact == b"partial"
+    assert result.artifact_complete is False
+    assert result.artifact_oversized is False
+
+
+@pytest.mark.skipif(
+    SYSTEM_PY is None
+    or not attempt_runner.filesystem_write_isolation_enforceable(),
+    reason="namespace fd transport requires system Python and mount namespaces",
+)
+def test_run_artifact_fd_survives_namespace_wrapper():
+    result = AttemptRunner().run(
+        request(),
+        (
+            SYSTEM_PY,
+            "-c",
+            "import os,sys; os.write(int(sys.argv[-1]), b'ns-proof')",
+        ),
+        artifact_stream=True,
+        isolate_filesystem_write=True,
+    )
+
+    assert result.record.state == "exited"
+    assert result.record.events[-1].exit_code == 0
+    assert result.artifact == b"ns-proof"
+    assert result.artifact_complete is True
+
+
+@pytest.mark.parametrize("bad", [1, "true", None])
+def test_run_rejects_non_boolean_artifact_stream(bad):
+    with pytest.raises(ValueError, match="^invalid artifact stream declaration$"):
+        AttemptRunner().run(request(), argv("pass"), artifact_stream=bad)
+
+
+def test_run_result_rejects_invalid_artifact_metadata():
+    exited = AttemptRecord(
+        FINGERPRINT,
+        1,
+        10,
+        (AttemptEvent("started", 0), AttemptEvent("exited", 1, 0)),
+    )
+    valid = dict(
+        artifact=b"proof",
+        artifact_complete=True,
+        artifact_oversized=False,
+        artifact_transport=attempt_runner.ARTIFACT_TRANSPORT_FD_APPEND_ARGV,
+    )
+    invalid_values = (
+        {"artifact": "proof"},
+        {"artifact": b"x" * (attempt_runner.MAX_ARTIFACT_CAPTURE_BYTES + 1)},
+        {"artifact_complete": 1},
+        {"artifact_oversized": 1},
+        {"artifact_transport": "stdout"},
+        {"artifact_oversized": True, "artifact_complete": True},
+    )
+    for override in invalid_values:
+        with pytest.raises(ValueError):
+            AttemptRunResult(
+                exited, b"", True, b"", True, **{**valid, **override}
+            )
+
+    with pytest.raises(ValueError, match="undeclared artifact transport"):
+        AttemptRunResult(exited, b"", True, b"", True, artifact=b"proof")
+    with pytest.raises(ValueError, match="undeclared artifact transport"):
+        AttemptRunResult(
+            exited, b"", True, b"", True, artifact_complete=False
+        )
+    with pytest.raises(ValueError, match="undeclared artifact transport"):
+        AttemptRunResult(
+            exited, b"", True, b"", True, artifact_oversized=True
+        )
+
+
+def test_bounded_collector_read_error_is_incomplete_not_complete():
+    class FailingStream:
+        def read1(self, size):
+            raise OSError("injected stream failure")
+
+    collector = attempt_runner._BoundedCollector(FailingStream())
+    collector.start()
+    collector.join(1.0)
+
+    assert collector.data == b""
+    assert collector.truncated is True
+    assert collector.exceeded_bound is False
+
+
+def test_dispatch_attempt_rejects_non_boolean_artifact_stream():
+    with pytest.raises(ValueError, match="^invalid artifact stream declaration$"):
+        dispatch_attempt(
+            ready_sequence(), argv("pass"), artifact_stream="yes"
+        )

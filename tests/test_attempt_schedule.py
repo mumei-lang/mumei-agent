@@ -2139,3 +2139,310 @@ def test_unselected_attempt_runs_no_check(tmp_path):
     assert result.outcome != "selected"
     assert result.evidence_check is None
     assert result.evidence_acceptance is None
+
+
+def _artifact_probe(payload=b"proof-bytes", exit_code=0):
+    return (
+        PY,
+        "-c",
+        "import os,sys;"
+        "sys.stdin.buffer.read();"
+        f"os.write(int(sys.argv[-1]),{payload!r});"
+        "print('evidence');"
+        f"sys.exit({exit_code})",
+    )
+
+
+def _artifact_schedule_kwargs(capture):
+    return {
+        "stdin_for": lambda adapter_id: SOURCE,
+        "artifact_stream_for": (
+            lambda adapter_id: attempt_schedule.ARTIFACT_TRANSPORT_FD_APPEND_ARGV
+        ),
+        "artifact_capture_dir": str(capture),
+    }
+
+
+def test_artifact_capture_exports_selected_attempt_bundle(tmp_path):
+    capture = tmp_path / "capture"
+    result = schedule(
+        registry_with("alpha"),
+        ("alpha",),
+        {"alpha": _artifact_probe()},
+        **_artifact_schedule_kwargs(capture),
+    )
+
+    assert result.outcome == "selected"
+    assert sorted(os.listdir(capture)) == [
+        "artifact.bin",
+        "capture-manifest.json",
+        "evidence.json",
+        "source.mm",
+    ]
+    artifact = (capture / "artifact.bin").read_bytes()
+    stdout = (capture / "evidence.json").read_bytes()
+    source = (capture / "source.mm").read_bytes()
+    assert artifact == b"proof-bytes"
+    assert stdout == b"evidence\n"
+    assert source == SOURCE
+    manifest = json.loads((capture / "capture-manifest.json").read_text())
+    assert set(manifest) == {
+        "schema_version",
+        "adapter_id",
+        "request_fingerprint",
+        "terminal_state",
+        "exit_code",
+        "transport",
+        "source",
+        "stdout",
+        "artifact",
+    }
+    assert manifest["schema_version"] == "mumei.artifact-capture/v1"
+    assert manifest["adapter_id"] == "alpha"
+    assert manifest["request_fingerprint"] == (
+        result.entries[0].request_fingerprint
+    )
+    assert manifest["terminal_state"] == "exited"
+    assert manifest["exit_code"] == 0
+    assert manifest["transport"] == "fd-append-argv/v1"
+    assert manifest["source"] == {
+        "sha256": hashlib.sha256(SOURCE).hexdigest(),
+        "size_bytes": len(SOURCE),
+    }
+    assert manifest["stdout"] == {
+        "sha256": hashlib.sha256(stdout).hexdigest(),
+        "size_bytes": len(stdout),
+        "complete": True,
+    }
+    assert manifest["artifact"] == {
+        "sha256": hashlib.sha256(artifact).hexdigest(),
+        "size_bytes": len(artifact),
+        "complete": True,
+        "oversized": False,
+    }
+    for name in os.listdir(capture):
+        assert os.stat(capture / name).st_mode & 0o777 == 0o600
+
+    # The v1 schedule representation stays byte- and artifact-free: capture
+    # metadata lives in the bundle manifest, not as a schema-breaking field.
+    assert "artifact_capture" not in result.entries[0].to_dict()
+    encoded = json.dumps(result.to_dict())
+    assert "proof-bytes" not in encoded
+    assert SOURCE.decode("utf-8") not in encoded
+
+
+def test_artifact_stream_requires_exact_source_stdin(tmp_path):
+    capture = tmp_path / "capture"
+    kwargs = _artifact_schedule_kwargs(capture)
+    kwargs["stdin_for"] = lambda adapter_id: b"prepared:" + SOURCE
+    result = schedule(
+        registry_with("alpha"),
+        ("alpha",),
+        {"alpha": _artifact_probe()},
+        **kwargs,
+    )
+
+    assert result.outcome == "exhausted"
+    assert result.entries[0].terminal_state == NOT_DISPATCHED
+    assert not capture.exists()
+
+
+def test_artifact_stream_requires_source_stdin_feed(tmp_path):
+    capture = tmp_path / "capture"
+    kwargs = _artifact_schedule_kwargs(capture)
+    kwargs["stdin_for"] = lambda adapter_id: None
+    result = schedule(
+        registry_with("alpha"),
+        ("alpha",),
+        {"alpha": _artifact_probe()},
+        **kwargs,
+    )
+
+    assert result.outcome == "exhausted"
+    assert result.entries[0].terminal_state == NOT_DISPATCHED
+    assert not capture.exists()
+
+
+def test_failed_run_clears_prior_capture_bundle(tmp_path):
+    capture = tmp_path / "capture"
+    successful = schedule(
+        registry_with("alpha"),
+        ("alpha",),
+        {"alpha": _artifact_probe()},
+        **_artifact_schedule_kwargs(capture),
+    )
+    assert successful.outcome == "selected"
+    assert (capture / "artifact.bin").exists()
+
+    failed = schedule(
+        registry_with("alpha"),
+        ("alpha",),
+        {"alpha": _artifact_probe(exit_code=1)},
+        **_artifact_schedule_kwargs(capture),
+    )
+
+    assert failed.outcome == "exhausted"
+    assert os.listdir(capture) == []
+
+
+def test_capture_export_refuses_foreign_files_before_dispatch(tmp_path):
+    capture = tmp_path / "capture"
+    capture.mkdir()
+    foreign = capture / "capture-manifest.json"
+    foreign.write_text("foreign", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="did not write"):
+        schedule(
+            registry_with("alpha"),
+            ("alpha",),
+            {"alpha": _artifact_probe()},
+            **_artifact_schedule_kwargs(capture),
+        )
+    assert foreign.read_text(encoding="utf-8") == "foreign"
+
+
+def test_capture_export_refuses_symlink_members(tmp_path):
+    capture = tmp_path / "capture"
+    capture.mkdir()
+    for name in (
+        "capture-manifest.json",
+        "source.mm",
+        "evidence.json",
+        "artifact.bin",
+    ):
+        (capture / name).write_text("x", encoding="utf-8")
+    (capture / "artifact.bin").unlink()
+    os.symlink("/tmp/outside", capture / "artifact.bin")
+
+    with pytest.raises(ValueError, match="non-regular member"):
+        schedule(
+            registry_with("alpha"),
+            ("alpha",),
+            {"alpha": _artifact_probe()},
+            **_artifact_schedule_kwargs(capture),
+        )
+
+
+def test_artifact_capture_static_rejections(tmp_path):
+    registry = registry_with("alpha")
+    sha = hashlib.sha256(SOURCE).hexdigest()
+    capture = tmp_path / "capture"
+    for kwargs in (
+        {"artifact_stream_for": "x"},
+        {"artifact_capture_dir": "relative-capture"},
+        {"artifact_capture_dir": str(capture)},
+        {
+            "artifact_capture_dir": str(capture),
+            "artifact_stream_for": lambda adapter_id: None,
+            "export_dir": str(capture),
+            "core_requirement_list": "requirement-list.json",
+        },
+    ):
+        with pytest.raises(ValueError):
+            run_attempt_schedule(
+                registry,
+                request(),
+                policy(),
+                SOURCE,
+                sha,
+                lambda adapter_id: _artifact_probe(),
+                observations=observations("alpha"),
+                **kwargs,
+            )
+
+    with pytest.raises(ValueError, match="invalid artifact stream declaration"):
+        schedule(
+            registry_with("alpha"),
+            ("alpha",),
+            {"alpha": _artifact_probe()},
+            stdin_for=lambda adapter_id: SOURCE,
+            artifact_stream_for=lambda adapter_id: "stdout",
+        )
+
+
+def test_export_artifact_capture_validates_member_boundaries(tmp_path):
+    from agent.attempt_schedule import _export_artifact_capture
+
+    valid = {
+        "capture_dir": str(tmp_path / "capture"),
+        "adapter_id": "alpha",
+        "request_fingerprint": "a" * 64,
+        "exit_code": 0,
+        "source": SOURCE,
+        "stdout": b"evidence",
+        "artifact": b"proof",
+        "stdout_complete": True,
+        "artifact_complete": True,
+        "artifact_oversized": False,
+    }
+    invalid_updates = (
+        {"capture_dir": "relative"},
+        {"adapter_id": ""},
+        {"request_fingerprint": "A" * 64},
+        {"exit_code": "0"},
+        {"source": b""},
+        {"source": b"x" * (1_048_576 + 1)},
+        {"stdout": "evidence"},
+        {"artifact": "proof"},
+        {"stdout_complete": 1},
+        {"artifact_complete": 1},
+        {"artifact_oversized": 1},
+        {"artifact_oversized": True},
+    )
+    for update in invalid_updates:
+        with pytest.raises(ValueError):
+            _export_artifact_capture(**{**valid, **update})
+
+
+def test_clear_capture_export_rejects_forged_minimal_manifest(tmp_path):
+    from agent.attempt_schedule import _clear_capture_export_dir
+
+    capture = tmp_path / "capture"
+    capture.mkdir()
+    forged = {
+        "schema_version": "mumei.artifact-capture/v1",
+        "transport": "fd-append-argv/v1",
+    }
+    members = {
+        "capture-manifest.json": json.dumps(forged).encode(),
+        "source.mm": b"foreign-source",
+        "evidence.json": b"foreign-evidence",
+        "artifact.bin": b"foreign-artifact",
+    }
+    for name, payload in members.items():
+        (capture / name).write_bytes(payload)
+    with pytest.raises(ValueError, match="did not write"):
+        _clear_capture_export_dir(str(capture))
+    for name, payload in members.items():
+        assert (capture / name).read_bytes() == payload
+
+
+def test_clear_capture_export_rejects_duplicate_manifest_keys(tmp_path):
+    from agent.attempt_schedule import _clear_capture_export_dir
+
+    capture = tmp_path / "capture"
+    capture.mkdir()
+    zero = "0" * 64
+    complete = (
+        '{"schema_version":"mumei.artifact-capture/v1",'
+        '"schema_version":"mumei.artifact-capture/v1",'
+        '"adapter_id":"alpha","request_fingerprint":"' + zero + '",'
+        '"terminal_state":"exited","exit_code":0,'
+        '"transport":"fd-append-argv/v1",'
+        '"source":{"sha256":"' + zero + '","size_bytes":1},'
+        '"stdout":{"sha256":"' + zero + '","size_bytes":0,"complete":true},'
+        '"artifact":{"sha256":"' + zero + '","size_bytes":0,'
+        '"complete":true,"oversized":false}}'
+    )
+    members = {
+        "capture-manifest.json": complete.encode(),
+        "source.mm": b"x",
+        "evidence.json": b"",
+        "artifact.bin": b"",
+    }
+    for name, payload in members.items():
+        (capture / name).write_bytes(payload)
+    with pytest.raises(ValueError, match="did not write"):
+        _clear_capture_export_dir(str(capture))
+    for name, payload in members.items():
+        assert (capture / name).read_bytes() == payload
