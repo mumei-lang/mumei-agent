@@ -690,3 +690,16 @@ def test_proof_envelope_preserves_multiline_body_bytes():
 def test_json_loader_rejects_unpaired_surrogates():
     with pytest.raises(ValueError):
         recheck._json_loads_bounded(b'{"x": "\\ud800"}', 1024)
+
+
+def test_recheck_fails_closed_when_checker_boundary_unavailable(tmp_path, monkeypatch):
+    bundle = tmp_path / "bundle"
+    write_bundle(bundle)
+    _policy, policy_path, checker, signature = policy_for(tmp_path)
+    monkeypatch.setattr(recheck, "network_isolation_enforceable", lambda: False)
+    report, ok = recheck.run_external_artifact_recheck(
+        args_for(bundle, policy_path, checker, signature)
+    )
+    assert not ok
+    assert report["failure_reasons"] == ["checker_resource_failure"]
+    assert report["checker"]["terminal_state"] is None
