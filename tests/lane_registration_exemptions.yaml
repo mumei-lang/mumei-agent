@@ -26,3 +26,17 @@
     becomes stale and the gate fails until it is removed.
   owner: mumei-agent maintainers
   review_date: "2026-03-01"
+
+- nodeid: tests/test_cvc5cpc_feasibility.py
+  reason: >-
+    requires locally pinned cvc5, Ethos and CPC signature tree paths supplied by
+    pytest options — no CI lane carries those binaries or the checker runtime
+    trust decision, and an environmentally-skipped item inside a lane would hide
+    the absence of real coverage. Local-only execution:
+    pytest tests/test_cvc5cpc_feasibility.py --run-integration --cvc5-bin
+    /absolute/cvc5 --ethos-bin /absolute/ethos --cpc-signature-root
+    /absolute/cpc-signature with a trusted MUMEI_BIN. If a pinned tool lane ever
+    covers these items, this exemption becomes stale and the gate fails until it
+    is removed.
+  owner: mumei-agent maintainers
+  review_date: "2027-03-01"
