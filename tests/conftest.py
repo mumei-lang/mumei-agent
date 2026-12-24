@@ -20,6 +20,27 @@ def pytest_addoption(parser) -> None:
         default=False,
         help="run tests marked integration",
     )
+    parser.addoption(
+        "--cvc5-bin",
+        action="store",
+        default=None,
+        dest="cvc5_bin",
+        help="absolute cvc5 executable for the opt-in CPC feasibility lane",
+    )
+    parser.addoption(
+        "--ethos-bin",
+        action="store",
+        default=None,
+        dest="ethos_bin",
+        help="absolute Ethos executable for the opt-in CPC feasibility lane",
+    )
+    parser.addoption(
+        "--cpc-signature-root",
+        action="store",
+        default=None,
+        dest="cpc_signature_root",
+        help="CPC signature directory containing Cpc.eo",
+    )
 
 
 # ---------------------------------------------------------------------------

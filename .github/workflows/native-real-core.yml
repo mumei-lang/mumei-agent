@@ -200,6 +200,7 @@ jobs:
               tests/test_evidence_check_attempt_acceptance.py \
               tests/test_evidence_check_schedule.py \
               tests/test_z3cli_evidence_acceptance_probe.py \
+              tests/test_cvc5cpc_feasibility.py \
               tests/test_verify_accept.py \
               tests/test_verify_attempt.py \
               tests/test_binary_integration.py \

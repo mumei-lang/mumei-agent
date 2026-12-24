@@ -90,3 +90,23 @@ The checker runs through `AttemptRunner` with the declared timeout and memory ce
 The recursive signature manifest digest is SHA-256 over `<file sha256>  ./<portable relative path>\n` records in byte-wise path order, bounded at 256 regular files, 1 MiB per file and 4 MiB total. Symlinks, hard-linked files, special files, non-portable names and missing `Cpc.eo` fail closed. The executable digest pins that file only; dynamic loader and runtime libraries remain host TCB, as the design states.
 
 The command writes a report whenever the consumer policy and CLI input paths are well formed, including `not_rechecked` outcomes. Digest, terminal-state and exit-code fields are explicit JSON nulls when the corresponding member or checker stage was unavailable; they are never zero-filled synthetic evidence. `--output` must not overwrite declared inputs and must not be placed inside the capture bundle or signature root. Process exit status is 0 only for `outcome: "rechecked"` and 1 otherwise or for static input errors. A successful report means only that the pinned complete cvc5 stdout artifact, strict input bytes, Evidence specification digest and pinned Ethos/CPC check are consistent. It does not validate `.mm` semantic correspondence, producer authenticity, freshness, Evidence acceptance, proof grade, Core acceptance authority, CPC calculus soundness, organizational checker independence or runtime-library pinning; those remain in `checks_not_performed`.
+
+## cvc5 CPC pilot adapter and live feasibility lane, implemented 2026-12-24
+
+`tests/fixtures/cvc5cpc_adapter.py` is the first cvc5 CPC artifact-producing adapter fixture. It is test/pilot infrastructure, not an adopted production backend. The adapter accepts the declared source on stdin, strictly extracts the `// external-smtlib2-begin` / `// external-smtlib2-end` block, validates the same narrow non-incremental SMT-LIB input contract used by the consumer lane, and feeds exactly those bytes to cvc5 on stdin with fixed arguments:
+
+```text
+--produce-proofs
+--no-proof-allow-trust
+--dump-proofs
+--proof-format-mode=cpc
+--proof-print-reference
+```
+
+Complete cvc5 stdout is written to the host artifact fd before any Evidence is emitted. The adapter emits a full `mumei.verification-evidence/v1` record on stdout only when cvc5 exits zero and the complete stdout has the strict CPC envelope. That record binds the source digest, extracted-input digest and artifact digest through one `cvc5.cpc-proof/v1` external witness; it leaves `correspondence.status` as `assumed`, keeps `artifact_paths` empty and does not claim producer authenticity, freshness or proof-grade authority. Missing or duplicate markers, input-contract violations, solver nonzero exits and malformed proof envelopes fail closed without attesting the artifact.
+
+`tests/test_cvc5cpc_adapter.py` pins the fixture contract with a fake cvc5 executable: exact fixed argv, exact extracted input bytes, digest bindings, no bytes outside the markers reaching the solver, no spawn on input-contract failure, and no Evidence for invalid solver output. `tests/test_cvc5cpc_feasibility.py` is the opt-in live lane. It composes real cvc5, real Core Evidence acceptance, artifact capture export and real Ethos recheck in one schedule-driven flow when explicitly given `--cvc5-bin`, `--ethos-bin` and `--cpc-signature-root`; CI does not implicitly install or trust those binaries.
+
+The live lane verifies the composite byte binding directly: the exported acceptance triple's `evidence.json` is byte-identical to the capture bundle's `evidence.json`, Core acceptance is `accepted` only because the consumer requirement explicitly allows `assumed` correspondence, and `external-artifact-recheck` returns `rechecked`. A corrupted proof that is consistently rebound in Evidence and the capture manifest returns `not_rechecked` through checker-side failure reasons rather than checker diagnostics. The locally repeated positive artifact digest is `ad5298f76b9f1dfb863eb2388c21333db64f4ce9583b4ce65adbedcc4e2e8665` for the small QF_LIA fixture.
+
+This feasibility result justifies a later narrow composite export gate: such a gate may require both Core Evidence acceptance and artifact recheck before presenting a paired export, while still reporting that Core did not check the foreign proof artifact itself. It does not justify backend adoption, default routing, proof-grade promotion, semantic-correspondence validation, organizational checker independence or runtime-library pinning. Those remain separate adoption-gate questions.
