@@ -2220,6 +2220,8 @@ def test_artifact_capture_exports_selected_attempt_bundle(tmp_path):
         "complete": True,
         "oversized": False,
     }
+    for name in os.listdir(capture):
+        assert os.stat(capture / name).st_mode & 0o777 == 0o600
 
     # The v1 schedule representation stays byte- and artifact-free: capture
     # metadata lives in the bundle manifest, not as a schema-breaking field.
@@ -2328,8 +2330,10 @@ def test_artifact_capture_static_rejections(tmp_path):
     for kwargs in (
         {"artifact_stream_for": "x"},
         {"artifact_capture_dir": "relative-capture"},
+        {"artifact_capture_dir": str(capture)},
         {
             "artifact_capture_dir": str(capture),
+            "artifact_stream_for": lambda adapter_id: None,
             "export_dir": str(capture),
             "core_requirement_list": "requirement-list.json",
         },
@@ -2354,3 +2358,91 @@ def test_artifact_capture_static_rejections(tmp_path):
             stdin_for=lambda adapter_id: SOURCE,
             artifact_stream_for=lambda adapter_id: "stdout",
         )
+
+
+def test_export_artifact_capture_validates_member_boundaries(tmp_path):
+    from agent.attempt_schedule import _export_artifact_capture
+
+    valid = {
+        "capture_dir": str(tmp_path / "capture"),
+        "adapter_id": "alpha",
+        "request_fingerprint": "a" * 64,
+        "exit_code": 0,
+        "source": SOURCE,
+        "stdout": b"evidence",
+        "artifact": b"proof",
+        "stdout_complete": True,
+        "artifact_complete": True,
+        "artifact_oversized": False,
+    }
+    invalid_updates = (
+        {"capture_dir": "relative"},
+        {"adapter_id": ""},
+        {"request_fingerprint": "A" * 64},
+        {"exit_code": "0"},
+        {"source": b""},
+        {"source": b"x" * (1_048_576 + 1)},
+        {"stdout": "evidence"},
+        {"artifact": "proof"},
+        {"stdout_complete": 1},
+        {"artifact_complete": 1},
+        {"artifact_oversized": 1},
+        {"artifact_oversized": True},
+    )
+    for update in invalid_updates:
+        with pytest.raises(ValueError):
+            _export_artifact_capture(**{**valid, **update})
+
+
+def test_clear_capture_export_rejects_forged_minimal_manifest(tmp_path):
+    from agent.attempt_schedule import _clear_capture_export_dir
+
+    capture = tmp_path / "capture"
+    capture.mkdir()
+    forged = {
+        "schema_version": "mumei.artifact-capture/v1",
+        "transport": "fd-append-argv/v1",
+    }
+    members = {
+        "capture-manifest.json": json.dumps(forged).encode(),
+        "source.mm": b"foreign-source",
+        "evidence.json": b"foreign-evidence",
+        "artifact.bin": b"foreign-artifact",
+    }
+    for name, payload in members.items():
+        (capture / name).write_bytes(payload)
+    with pytest.raises(ValueError, match="did not write"):
+        _clear_capture_export_dir(str(capture))
+    for name, payload in members.items():
+        assert (capture / name).read_bytes() == payload
+
+
+def test_clear_capture_export_rejects_duplicate_manifest_keys(tmp_path):
+    from agent.attempt_schedule import _clear_capture_export_dir
+
+    capture = tmp_path / "capture"
+    capture.mkdir()
+    zero = "0" * 64
+    complete = (
+        '{"schema_version":"mumei.artifact-capture/v1",'
+        '"schema_version":"mumei.artifact-capture/v1",'
+        '"adapter_id":"alpha","request_fingerprint":"' + zero + '",'
+        '"terminal_state":"exited","exit_code":0,'
+        '"transport":"fd-append-argv/v1",'
+        '"source":{"sha256":"' + zero + '","size_bytes":1},'
+        '"stdout":{"sha256":"' + zero + '","size_bytes":0,"complete":true},'
+        '"artifact":{"sha256":"' + zero + '","size_bytes":0,'
+        '"complete":true,"oversized":false}}'
+    )
+    members = {
+        "capture-manifest.json": complete.encode(),
+        "source.mm": b"x",
+        "evidence.json": b"",
+        "artifact.bin": b"",
+    }
+    for name, payload in members.items():
+        (capture / name).write_bytes(payload)
+    with pytest.raises(ValueError, match="did not write"):
+        _clear_capture_export_dir(str(capture))
+    for name, payload in members.items():
+        assert (capture / name).read_bytes() == payload

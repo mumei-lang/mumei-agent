@@ -48,6 +48,7 @@ from agent.verification_attempt import (
     AttemptSequence,
 )
 from agent.verification_planner import (
+    MAX_SOURCE_BYTES,
     VERDICT_OUTCOMES,
     AdapterRegistry,
     PlannerPolicy,
@@ -539,6 +540,22 @@ def _clear_export_dir(export_dir: str) -> None:
         os.unlink(os.path.join(export_dir, name))
 
 
+def _sha256_hex(value) -> bool:
+    return (
+        type(value) is str
+        and len(value) == 64
+        and value == value.lower()
+        and all(c in "0123456789abcdef" for c in value)
+    )
+
+
+def _duplicate_free_object(pairs):
+    keys = [key for key, _value in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError("duplicate object key")
+    return dict(pairs)
+
+
 def _is_prior_capture_export(capture_dir: str) -> bool:
     """The fixed capture names hold a complete bundle this feature wrote."""
     try:
@@ -548,14 +565,70 @@ def _is_prior_capture_export(capture_dir: str) -> bool:
         if os.path.getsize(manifest_path) > _MAX_CAPTURE_MANIFEST_BYTES:
             return False
         with open(manifest_path, "rb") as handle:
-            manifest = json.loads(handle.read().decode("utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            manifest = json.loads(
+                handle.read().decode("utf-8"),
+                object_pairs_hook=_duplicate_free_object,
+            )
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return False
-    return (
-        type(manifest) is dict
-        and manifest.get("schema_version") == _CAPTURE_MANIFEST_SCHEMA
-        and manifest.get("transport") == ARTIFACT_TRANSPORT_FD_APPEND_ARGV
-    )
+    if type(manifest) is not dict or set(manifest) != {
+        "schema_version",
+        "adapter_id",
+        "request_fingerprint",
+        "terminal_state",
+        "exit_code",
+        "transport",
+        "source",
+        "stdout",
+        "artifact",
+    }:
+        return False
+    if (
+        manifest["schema_version"] != _CAPTURE_MANIFEST_SCHEMA
+        or manifest["transport"] != ARTIFACT_TRANSPORT_FD_APPEND_ARGV
+        or manifest["terminal_state"] != "exited"
+        or type(manifest["exit_code"]) is not int
+    ):
+        return False
+    try:
+        _label(manifest["adapter_id"])
+    except ValueError:
+        return False
+    if not _sha256_hex(manifest["request_fingerprint"]):
+        return False
+    member_shapes = {
+        "source": (
+            {"sha256", "size_bytes"},
+            MAX_SOURCE_BYTES,
+            frozenset(),
+        ),
+        "stdout": (
+            {"sha256", "size_bytes", "complete"},
+            _MAX_CAPTURE_EVIDENCE_BYTES,
+            frozenset({"complete"}),
+        ),
+        "artifact": (
+            {"sha256", "size_bytes", "complete", "oversized"},
+            MAX_ARTIFACT_CAPTURE_BYTES,
+            frozenset({"complete", "oversized"}),
+        ),
+    }
+    for key, (fields, maximum, boolean_fields) in member_shapes.items():
+        member = manifest[key]
+        if type(member) is not dict or set(member) != fields:
+            return False
+        if not _sha256_hex(member["sha256"]):
+            return False
+        minimum = 1 if key == "source" else 0
+        if (
+            type(member["size_bytes"]) is not int
+            or not minimum <= member["size_bytes"] <= maximum
+        ):
+            return False
+        if any(type(member[name]) is not bool for name in boolean_fields):
+            return False
+    artifact = manifest["artifact"]
+    return not (artifact["oversized"] and artifact["complete"])
 
 
 def _clear_capture_export_dir(capture_dir: str) -> None:
@@ -577,10 +650,22 @@ def _clear_capture_export_dir(capture_dir: str) -> None:
         raise ValueError(
             "--export-artifact-capture directory holds files this command did not write"
         )
+    member_size_bounds = {
+        "capture-manifest.json": (0, _MAX_CAPTURE_MANIFEST_BYTES),
+        "source.mm": (1, MAX_SOURCE_BYTES),
+        "evidence.json": (0, _MAX_CAPTURE_EVIDENCE_BYTES),
+        "artifact.bin": (0, MAX_ARTIFACT_CAPTURE_BYTES),
+    }
     for entry in entries:
         if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
             raise ValueError(
                 "--export-artifact-capture directory holds a non-regular member"
+            )
+        minimum, maximum = member_size_bounds[entry.name]
+        size = entry.stat(follow_symlinks=False).st_size
+        if not minimum <= size <= maximum:
+            raise ValueError(
+                "--export-artifact-capture directory holds files this command did not write"
             )
     if not _is_prior_capture_export(capture_dir):
         raise ValueError(
@@ -626,10 +711,23 @@ def _export_artifact_capture(
         or "\x00" in capture_dir
     ):
         raise ValueError("artifact capture export requires an absolute directory")
-    if len(stdout) > _MAX_CAPTURE_EVIDENCE_BYTES:
+    _label(adapter_id)
+    if not _sha256_hex(request_fingerprint):
+        raise ValueError("invalid capture request fingerprint")
+    if type(exit_code) is not int:
+        raise ValueError("invalid capture exit code")
+    if type(source) is not bytes or not 0 < len(source) <= MAX_SOURCE_BYTES:
+        raise ValueError("captured source exceeds the member bound")
+    if type(stdout) is not bytes or len(stdout) > _MAX_CAPTURE_EVIDENCE_BYTES:
         raise ValueError("captured stdout exceeds the evidence member bound")
-    if len(artifact) > MAX_ARTIFACT_CAPTURE_BYTES:
+    if type(artifact) is not bytes or len(artifact) > MAX_ARTIFACT_CAPTURE_BYTES:
         raise ValueError("captured artifact exceeds the transport bound")
+    if type(stdout_complete) is not bool or type(artifact_complete) is not bool:
+        raise ValueError("invalid capture completeness declaration")
+    if type(artifact_oversized) is not bool:
+        raise ValueError("invalid capture oversize declaration")
+    if artifact_oversized and artifact_complete:
+        raise ValueError("an oversized artifact cannot be complete")
     manifest = {
         "schema_version": _CAPTURE_MANIFEST_SCHEMA,
         "adapter_id": adapter_id,
@@ -796,6 +894,10 @@ def run_attempt_schedule(
         or "\x00" in artifact_capture_dir
     ):
         raise ValueError("artifact capture export requires an absolute directory")
+    if artifact_capture_dir is not None and artifact_stream_for is None:
+        raise ValueError(
+            "artifact capture export requires an artifact stream provider"
+        )
     if runner is not None and type(runner) is not AttemptRunner:
         raise ValueError("attempt scheduling requires an attempt runner")
     if not isinstance(observations, tuple):

@@ -1783,7 +1783,7 @@ def test_export_artifact_capture_refuses_declared_collisions(inputs, tmp_path):
     assert os.path.exists(capture / "source.mm")
 
 
-def test_export_artifact_capture_refuses_history_log_collision(inputs, tmp_path):
+def test_export_artifact_capture_refuses_history_log_collision(inputs, capsys, tmp_path):
     capture = tmp_path / "capture"
     history = capture / "capture-manifest.json"
     args = args_for(
@@ -1797,6 +1797,8 @@ def test_export_artifact_capture_refuses_history_log_collision(inputs, tmp_path)
 
     with pytest.raises(SystemExit):
         main_schedule(args)
+    err = capsys.readouterr().err
+    assert "--history-log must not overwrite" in err
 
 
 def test_export_artifact_capture_fails_when_fallback_without_stream_is_selected(
