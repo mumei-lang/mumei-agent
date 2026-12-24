@@ -1,0 +1,641 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import jsonschema
+import pytest
+
+from agent import semantic_correspondence_recheck as recheck
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "tests/fixtures/semantic_correspondence/clamp_nonnegative"
+REPORT_SCHEMA = json.loads(
+    (ROOT / "schema/semantic-correspondence-report-v1.schema.json").read_text()
+)
+SOURCE = (FIXTURE / "source.mm").read_text()
+SOLVER = (FIXTURE / "solver-input.smt2").read_text()
+ENSURES = "(x < 0 => result == 0) && (x >= 0 => result == x)"
+BODY = "{ if x < 0 { 0 } else { x } }"
+ZERO = "#x0000000000000000"
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _dump(document: dict) -> bytes:
+    return (json.dumps(document, separators=(",", ":")) + "\n").encode()
+
+
+def _load(path: Path) -> dict:
+    return json.loads(path.read_text())
+
+
+def _evaluate(bundle: Path) -> dict:
+    report = recheck.evaluate_bundle(bundle)
+    jsonschema.validate(report, REPORT_SCHEMA)
+    return report
+
+
+def _bundle(tmp_path: Path) -> Path:
+    bundle = tmp_path / "bundle"
+    shutil.copytree(FIXTURE, bundle)
+    return bundle
+
+
+def _rebind(bundle: Path, contract_edit=None, manifest_edit=None) -> None:
+    """Refresh every digest so only the intended semantic defect remains."""
+    contract = _load(bundle / "semantic-contract.json")
+    source = (bundle / "source.mm").read_bytes()
+    solver = (bundle / "solver-input.smt2").read_bytes()
+    contract["source_sha256"] = _sha(source)
+    contract["transformation"]["output_identity"] = _sha(solver)
+    if contract_edit:
+        contract_edit(contract)
+    (bundle / "semantic-contract.json").write_bytes(_dump(contract))
+    manifest = _load(bundle / "correspondence-manifest.json")
+    manifest["atom"] = contract["atom"]
+    manifest["obligation_id"] = contract["obligation_id"]
+    for key, name in (
+        ("source", "source.mm"),
+        ("semantic_contract", "semantic-contract.json"),
+        ("solver_input", "solver-input.smt2"),
+    ):
+        data = (bundle / name).read_bytes()
+        manifest[key] = {"sha256": _sha(data), "size_bytes": len(data)}
+    if manifest_edit:
+        manifest_edit(manifest)
+    (bundle / "correspondence-manifest.json").write_bytes(_dump(manifest))
+
+
+def _identity_edit(atom, params, ensures_text, body_text):
+    def edit(contract):
+        identity = json.dumps(
+            {
+                "ensures": ensures_text,
+                "params": [{"name": name, "type": "i64"} for name in params],
+                "profile": "mumei.pure-i64-comparison/v1",
+                "requires": "true",
+                "return_type": "i64",
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode()
+        contract["atom"] = atom
+        contract["specification_sha256"] = _sha(identity)
+        contract["obligation_id"] = f"{atom}:postcondition:{_sha(identity)}"
+        contract["implementation_sha256"] = _sha(body_text.encode())
+        contract["specification"]["binders"] = [
+            {"name": name, "type": "i64"} for name in params
+        ]
+        contract["specification"]["ensures"] = ensures_text
+
+    return edit
+
+
+def _script(params: int, ensures: str) -> str:
+    declarations = "".join(
+        f"(declare-fun input_{index} () (_ BitVec 64))\n" for index in range(params)
+    )
+    return (
+        f"(set-logic QF_BV)\n{declarations}"
+        f"(assert (and true (not {ensures})))\n(check-sat)\n"
+    )
+
+
+def _custom(tmp_path, source, solver, params, ensures_text, body_text) -> dict:
+    bundle = _bundle(tmp_path)
+    (bundle / "source.mm").write_text(source)
+    (bundle / "solver-input.smt2").write_text(solver)
+    _rebind(bundle, _identity_edit("f", params, ensures_text, body_text))
+    return _evaluate(bundle)
+
+
+def _atom(ensures: str, body: str, params: str = "x: i64") -> str:
+    return (
+        f"atom f({params}) -> i64\nrequires: true;\n"
+        f"ensures: {ensures};\nbody: {body};\n"
+    )
+
+
+def test_exporter_fixture_validates_deterministically(tmp_path):
+    bundle = _bundle(tmp_path)
+    report = _evaluate(bundle)
+
+    assert report["outcome"] == "validated"
+    assert report["failure_reasons"] == []
+    assert all(report["checks"].values())
+    contract = _load(bundle / "semantic-contract.json")
+    assert report["obligation_id"] == contract["obligation_id"]
+    assert report["solver_input_sha256"] == _sha(SOLVER.encode())
+    assert report["canonical_solver_input_sha256"] == _sha(SOLVER.encode())
+    assert report["validator"]["implementation_sha256"] == _sha(
+        Path(recheck.__file__).read_bytes()
+    )
+    assert report == _evaluate(FIXTURE)
+    assert str(tmp_path) not in json.dumps(report)
+
+
+def test_comments_and_whitespace_are_the_only_normalization(tmp_path):
+    bundle = _bundle(tmp_path)
+    noisy = "; handwritten ( comment\n" + SOLVER.replace(" ", " \t\r\n ")
+    (bundle / "solver-input.smt2").write_text(noisy)
+    _rebind(bundle)
+    report = _evaluate(bundle)
+
+    assert report["outcome"] == "validated"
+    assert report["solver_input_sha256"] == _sha(noisy.encode())
+    assert report["canonical_solver_input_sha256"] == _sha(SOLVER.encode())
+
+
+ACCEPTED = {
+    "chain": (
+        _atom("0 <= result < 10", "{ x }"),
+        f"(and (bvsle {ZERO} input_0) (bvslt input_0 #x000000000000000a))",
+        "0 <= result < 10",
+        "{ x }",
+    ),
+    "precedence": (
+        _atom("x < 1 => x < 2 => x < 3 || x < 4 && x < 5", "x"),
+        "(=> (=> (bvslt input_0 #x0000000000000001) "
+        "(bvslt input_0 #x0000000000000002)) "
+        "(or (bvslt input_0 #x0000000000000003) "
+        "(and (bvslt input_0 #x0000000000000004) "
+        "(bvslt input_0 #x0000000000000005))))",
+        "x < 1 => x < 2 => x < 3 || x < 4 && x < 5",
+        "x",
+    ),
+    "not_and_negative_literal": (
+        _atom("!(x != -1) || (result) > x", "{ if !(x < 0) { -1; } else { x; } }"),
+        "(or (not (not (= input_0 #xffffffffffffffff))) "
+        "(bvsgt (ite (not (bvslt input_0 #x0000000000000000)) "
+        "#xffffffffffffffff input_0) input_0))",
+        "!(x != - 1) ||(result) > x",
+        "{ if !(x < 0) { - 1; } else { x; } }",
+    ),
+    "unused_result": (
+        _atom("true", "x"),
+        "true",
+        "true",
+        "x",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ACCEPTED.values(), ids=ACCEPTED.keys())
+def test_independent_reencoding_accepts_canonical_forms(tmp_path, case):
+    source, ensures, ensures_text, body_text = case
+    report = _custom(
+        tmp_path, source, _script(1, ensures), ["x"], ensures_text, body_text
+    )
+
+    assert report["failure_reasons"] == []
+    assert report["outcome"] == "validated"
+
+
+def test_zero_parameter_atom(tmp_path):
+    report = _custom(
+        tmp_path,
+        _atom("result == 007", "7", params=""),
+        _script(0, "(= #x0000000000000007 #x0000000000000007)"),
+        [],
+        "result == 7",
+        "7",
+    )
+
+    assert report["outcome"] == "validated"
+
+
+UNSUPPORTED_BODIES = {
+    "call": "g(x)",
+    "array": "x[0]",
+    "loop": "{ while x < 0 invariant: true { x } }",
+    "effect": "perform Log.write(x)",
+    "addition": "x + 1",
+    "multiplication": "x * 2",
+    "division": "x / 2",
+    "shift": "x << 1",
+    "bitand": "x & 1",
+    "negated_variable": "-x",
+    "spaced_negation": "- 1",
+    "float": "1.5",
+    "exponent": "1e3",
+    "out_of_range": "9223372036854775808",
+    "let": "{ let y = x; y }",
+    "two_statements": "{ x; x }",
+    "nested_block": "{ { x } }",
+    "else_if": "if x < 0 { 0 } else if x < 1 { 1 } else { x }",
+    "unbraced_branch": "if x < 0 0 else { x }",
+    "missing_else": "{ if x < 0 { 0 } }",
+    "struct": "X { a: x }",
+    "boolean_body": "true",
+    "result_in_body": "result",
+    "unbound": "y",
+    "chain_in_condition": "{ if 0 < x < 1 { 0 } else { x } }",
+    "generic_call": "{ if x < x > (x) { 0 } else { x } }",
+    "condition_call": "{ if x (false) else true { 0 } else { x } }",
+    "cast": "x as i64",
+    "string": '"x"',
+    "control_space": "x\x1c",
+}
+
+UNSUPPORTED_ENSURES = {
+    "forall": "forall(i, 0, 1, true)",
+    "exists": "exists(i, 0, 1, true)",
+    "call": "g(result) == x",
+    "arithmetic": "result == x + 0",
+    "bare_result": "result",
+    "bare_param": "x",
+    "conditional": "if true { true } else { false }",
+    "nested_comparison": "0 < (x < 1) < 2",
+    "boolean_operand": "(x && x) == 0",
+    "trailing_tokens": "x == 0 x",
+    "generic_call": "result < result > (x)",
+    "tuple_type_argument": "result < (0) > (x) >= x",
+}
+
+
+@pytest.mark.parametrize(
+    ("ensures", "body"),
+    [("true", body) for body in UNSUPPORTED_BODIES.values()]
+    + [(ensures, "x") for ensures in UNSUPPORTED_ENSURES.values()],
+    ids=[f"body-{name}" for name in UNSUPPORTED_BODIES]
+    + [f"ensures-{name}" for name in UNSUPPORTED_ENSURES],
+)
+def test_unsupported_source_constructs(tmp_path, ensures, body):
+    bundle = _bundle(tmp_path)
+    (bundle / "source.mm").write_text(_atom(ensures, body))
+    _rebind(bundle)
+    report = _evaluate(bundle)
+
+    assert report["outcome"] == "not_validated"
+    assert report["failure_reasons"] == ["unsupported_source_construct"]
+    assert report["checks"]["source_profile_valid"] is False
+
+
+@pytest.mark.parametrize(
+    ("source", "reason"),
+    [
+        (SOURCE.replace("requires: true", "requires: x > 0"), "vacuity"),
+        (SOURCE.replace("requires: true", "requires: (true)"), "vacuity"),
+        (SOURCE.replace("requires: true;\n", ""), "profile"),
+        (SOURCE + "atom g() -> i64 requires: true; ensures: true; body: 0;", "profile"),
+        (SOURCE.replace("x: i64", "x: u64"), "profile"),
+        (SOURCE.replace("-> i64", "-> i32"), "profile"),
+        (SOURCE.replace("x: i64", "result: i64"), "profile"),
+        (SOURCE.replace("x: i64", "x: i64, x: i64"), "profile"),
+        (
+            _atom(
+                "true", "x", ", ".join(["x: i64"] + [f"p{i}: i64" for i in range(16)])
+            ),
+            "profile",
+        ),
+        (_atom("true", "(" * 49 + "x" + ")" * 49), "profile"),
+        (_atom("!" * 49 + "true", "x"), "profile"),
+        (_atom(" && ".join(["true"] * 250), "x"), "profile"),
+        ("trusted " + SOURCE, "unsupported"),
+        ("fn " + SOURCE, "unsupported"),
+    ],
+    ids=[
+        "requires-comparison",
+        "requires-parenthesized",
+        "requires-missing",
+        "second-atom",
+        "unsigned-param",
+        "narrow-return",
+        "result-param",
+        "duplicate-param",
+        "too-many-params",
+        "nesting",
+        "prefix-run",
+        "tokens",
+        "trusted-marker",
+        "leading-keyword",
+    ],
+)
+def test_source_profile_failures(tmp_path, source, reason):
+    bundle = _bundle(tmp_path)
+    (bundle / "source.mm").write_text(source)
+    _rebind(bundle)
+    report = _evaluate(bundle)
+
+    assert report["outcome"] == "not_validated"
+    assert report["failure_reasons"] == [
+        {
+            "vacuity": "vacuity_control_unsupported",
+            "profile": "source_profile_violation",
+            "unsupported": "unsupported_source_construct",
+        }[reason]
+    ]
+
+
+MISMATCH = "solver_input_reencoding_mismatch"
+DECLARATION = "solver_input_declaration_mismatch"
+UNBOUND = "solver_input_unbound_symbol"
+LOGIC = "solver_input_logic_mismatch"
+CONTRACT = "solver_input_contract_violation"
+DECLARE = "(declare-fun input_0 () (_ BitVec 64))\n"
+
+
+@pytest.mark.parametrize(
+    ("solver", "reasons"),
+    [
+        (SOLVER.replace("bvslt", "bvsgt"), [MISMATCH]),
+        (SOLVER.replace("bvslt", "bvult"), [MISMATCH]),
+        (SOLVER.replace("bvsge", "bvuge"), [MISMATCH]),
+        (SOLVER.replace("(not (and", "(and (and"), [MISMATCH]),
+        (SOLVER.replace("(and true (not", "(and true (and"), [MISMATCH]),
+        (SOLVER.replace(f"{ZERO} input_0)", f"input_0 {ZERO})"), [MISMATCH]),
+        (
+            SOLVER.replace(
+                f"(ite (bvslt input_0 {ZERO}) {ZERO} input_0)",
+                f"(ite (bvslt input_0 {ZERO}) input_0 {ZERO})",
+            ),
+            [MISMATCH],
+        ),
+        (
+            SOLVER.replace(
+                f"(= (ite (bvslt input_0 {ZERO}) {ZERO} input_0) input_0)",
+                "(= input_0 input_0)",
+            ),
+            [MISMATCH],
+        ),
+        (SOLVER.replace("BitVec 64", "BitVec 32"), [DECLARATION]),
+        (SOLVER.replace("(_ BitVec 64)", "Int"), [DECLARATION]),
+        (SOLVER.replace(DECLARE, DECLARE * 2), [DECLARATION]),
+        (
+            SOLVER.replace(DECLARE, DECLARE + DECLARE.replace("_0", "_1")),
+            [DECLARATION],
+        ),
+        (SOLVER.replace(DECLARE, ""), [DECLARATION, UNBOUND]),
+        (SOLVER.replace("input_0) input_0", "input_0) y"), [UNBOUND, MISMATCH]),
+        (SOLVER.replace("QF_BV", "QF_LIA"), [LOGIC]),
+        (SOLVER.replace("(set-logic QF_BV)\n", ""), [LOGIC]),
+        ("; VALIDATED_CORRESPONDENCE\n", [LOGIC]),
+        ("sat\n", [LOGIC]),
+        (SOLVER + "(check-sat)\n", [CONTRACT]),
+        (SOLVER + "(get-proof)\n", [CONTRACT]),
+        (SOLVER.replace("(check-sat)\n", ""), [CONTRACT]),
+        (SOLVER.replace("(assert", "(assert true)\n(assert"), [CONTRACT]),
+        (SOLVER.replace("input_0", "|input_0|"), [CONTRACT]),
+        (SOLVER + '(echo "x")\n', [CONTRACT]),
+        (SOLVER + ")", [CONTRACT]),
+        (SOLVER + "(", [CONTRACT]),
+        (SOLVER.replace(" ", "\x0c", 1), [CONTRACT]),
+        ("(" * 300, ["validator_resource_failure"]),
+        ("()" * 16_385, ["validator_resource_failure"]),
+    ],
+    ids=[
+        "less-to-greater",
+        "signed-to-unsigned-lt",
+        "signed-to-unsigned-ge",
+        "polarity",
+        "lost-negation",
+        "operand-order",
+        "branch-swap",
+        "result-substitution",
+        "narrow-sort",
+        "integer-sort",
+        "duplicate-declaration",
+        "extra-declaration",
+        "missing-declaration",
+        "unbound-symbol",
+        "wrong-logic",
+        "missing-logic",
+        "marker-only",
+        "handwritten-result",
+        "second-check-sat",
+        "extra-command",
+        "missing-check-sat",
+        "second-assert",
+        "quoted-symbol",
+        "string-literal",
+        "stray-close",
+        "stray-open",
+        "form-feed",
+        "depth-bound",
+        "token-bound",
+    ],
+)
+def test_solver_input_mutations(tmp_path, solver, reasons):
+    assert solver != SOLVER
+    bundle = _bundle(tmp_path)
+    (bundle / "solver-input.smt2").write_text(solver)
+    _rebind(bundle)
+    report = _evaluate(bundle)
+
+    assert report["outcome"] == "not_validated"
+    assert report["failure_reasons"] == reasons
+    assert report["checks"]["reencoding_exact_match_valid"] is False
+
+
+@pytest.mark.parametrize("name", ["source.mm", "solver-input.smt2"])
+def test_mutation_without_rebinding_is_a_digest_mismatch(tmp_path, name):
+    bundle = _bundle(tmp_path)
+    (bundle / name).write_bytes((bundle / name).read_bytes() + b"\n")
+    report = _evaluate(bundle)
+
+    assert report["outcome"] == "not_validated"
+    assert "bundle_digest_mismatch" in report["failure_reasons"]
+
+
+def test_source_mutation_with_rebound_digests_breaks_the_binding(tmp_path):
+    bundle = _bundle(tmp_path)
+    (bundle / "source.mm").write_text(SOURCE.replace("x < 0 =>", "x <= 0 =>"))
+    _rebind(bundle)
+    report = _evaluate(bundle)
+
+    assert report["failure_reasons"] == [
+        "semantic_contract_binding_mismatch",
+        "solver_input_reencoding_mismatch",
+    ]
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda c: c.update(atom="other"),
+        lambda c: c.update(obligation_id="clamp_nonnegative:postcondition:0"),
+        lambda c: c.update(specification_sha256="0" * 64),
+        lambda c: c.update(implementation_sha256="0" * 64),
+        lambda c: c.update(source_sha256="0" * 64),
+        lambda c: c["transformation"].update(output_identity="0" * 64),
+        lambda c: c["specification"].update(ensures="true"),
+        lambda c: c["specification"].update(binders=[]),
+    ],
+    ids=[
+        "atom",
+        "obligation",
+        "specification",
+        "implementation",
+        "source",
+        "output",
+        "ensures",
+        "binders",
+    ],
+)
+def test_contract_binding_mutations(tmp_path, edit):
+    bundle = _bundle(tmp_path)
+    _rebind(bundle, edit)
+    report = _evaluate(bundle)
+
+    assert report["failure_reasons"] == ["semantic_contract_binding_mismatch"]
+    assert report["obligation_id"] is None
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda c: c.update(profile="mumei.pure-i64-comparison/v1"),
+        lambda c: c["numeric_semantics"].update(source_integer="mathematical"),
+        lambda c: c["numeric_semantics"].update(solver_integer="Int"),
+        lambda c: c.update(solver="z3"),
+        lambda c: c.pop("assumptions"),
+        lambda c: c["specification"].update(requires="x > 0"),
+        lambda c: c["transformation"].update(validation="validated"),
+    ],
+    ids=[
+        "legacy-profile",
+        "math-integer",
+        "solver-integer",
+        "extra-key",
+        "missing-key",
+        "requires",
+        "producer-verdict",
+    ],
+)
+def test_contract_shape_is_closed(tmp_path, edit):
+    bundle = _bundle(tmp_path)
+    _rebind(bundle, edit)
+    report = _evaluate(bundle)
+
+    assert report["failure_reasons"] == ["invalid_semantic_contract_json"]
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda m: m.update(schema_version="mumei.semantic-correspondence-manifest/v2"),
+        lambda m: m.update(integer_model="math"),
+        lambda m: m.update(solver_logic="QF_LIA"),
+        lambda m: m.update(extra=True),
+        lambda m: m["source"].update(size_bytes=True),
+    ],
+    ids=["version", "integer-model", "logic", "extra-key", "boolean-size"],
+)
+def test_manifest_shape_is_closed(tmp_path, edit):
+    bundle = _bundle(tmp_path)
+    _rebind(bundle, manifest_edit=edit)
+    report = _evaluate(bundle)
+
+    assert report["failure_reasons"] == ["invalid_manifest_json"]
+    assert report["outcome"] == "not_validated"
+
+
+@pytest.mark.parametrize(
+    ("name", "reason"),
+    [
+        ("correspondence-manifest.json", "invalid_manifest_json"),
+        ("semantic-contract.json", "invalid_semantic_contract_json"),
+    ],
+    ids=["manifest", "contract"],
+)
+@pytest.mark.parametrize(
+    "raw",
+    [b"{", b'{"a":1,"a":1}', b'{"x":{"a":1,"a":2}}', b"NaN", b"\xff", b"[" * 60_000],
+    ids=["truncated", "duplicate", "nested-duplicate", "nan", "not-utf8", "deep"],
+)
+def test_invalid_json_members(tmp_path, name, reason, raw):
+    bundle = _bundle(tmp_path)
+    (bundle / name).write_bytes(raw)
+    report = _evaluate(bundle)
+
+    assert report["outcome"] == "not_validated"
+    assert reason in report["failure_reasons"]
+
+
+def _missing(bundle):
+    (bundle / "source.mm").unlink()
+
+
+def _extra(bundle):
+    (bundle / "proof.cpc").write_text("unsat")
+
+
+def _symlink(bundle):
+    target = bundle.parent / "outside.mm"
+    (bundle / "source.mm").rename(target)
+    (bundle / "source.mm").symlink_to(target)
+
+
+def _directory(bundle):
+    (bundle / "source.mm").unlink()
+    (bundle / "source.mm").mkdir()
+
+
+def _fifo(bundle):
+    (bundle / "source.mm").unlink()
+    os.mkfifo(bundle / "source.mm")
+
+
+def _oversized(bundle):
+    (bundle / "source.mm").write_bytes(b" " * 65_537)
+
+
+@pytest.mark.parametrize(
+    "damage", [_missing, _extra, _symlink, _directory, _fifo, _oversized]
+)
+def test_invalid_bundle_members(tmp_path, damage):
+    bundle = _bundle(tmp_path)
+    damage(bundle)
+    report = _evaluate(bundle)
+
+    assert report["outcome"] == "not_validated"
+    assert report["failure_reasons"][0] == "invalid_bundle_member"
+    assert report["checks"]["bundle_members_valid"] is False
+
+
+def test_symlinked_or_absent_bundle_directory(tmp_path):
+    link = tmp_path / "link"
+    link.symlink_to(_bundle(tmp_path), target_is_directory=True)
+    for bundle in (link, tmp_path / "absent"):
+        report = _evaluate(bundle)
+        assert report["failure_reasons"] == ["invalid_bundle_member"]
+
+
+def _run(bundle: Path, output: Path) -> int:
+    command = [sys.executable, "-m", "agent", "semantic-correspondence-recheck"]
+    command += ["--bundle", str(bundle), "--output", str(output)]
+    completed = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    assert str(bundle.parent) not in completed.stdout + completed.stderr
+    return completed.returncode
+
+
+def test_cli_writes_identical_reports_and_exit_status(tmp_path):
+    bundle = _bundle(tmp_path)
+    first, second = tmp_path / "a.json", tmp_path / "b.json"
+    assert _run(bundle, first) == 0
+    assert _run(bundle, second) == 0
+    assert first.read_bytes() == second.read_bytes()
+    assert str(tmp_path) not in first.read_text()
+
+    (bundle / "solver-input.smt2").write_text(SOLVER.replace("bvslt", "bvsgt"))
+    assert _run(bundle, first) == 1
+    assert _load(first)["outcome"] == "not_validated"
+
+
+def test_cli_refuses_to_write_over_the_bundle(tmp_path):
+    bundle = _bundle(tmp_path)
+    alias = tmp_path / "alias.json"
+    os.link(bundle / "source.mm", alias)
+    for output in (bundle / "report.json", bundle / "source.mm", alias):
+        assert _run(bundle, output) == 1
+    assert (bundle / "source.mm").read_text() == SOURCE
+    assert not (bundle / "report.json").exists()

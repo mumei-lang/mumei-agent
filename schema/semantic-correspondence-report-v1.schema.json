@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mumei-lang/mumei-agent/schema/semantic-correspondence-report-v1.schema.json",
+  "title": "mumei.semantic-correspondence-report/v1",
+  "description": "Bounded self-report of the independent structural semantic-correspondence validator. `validated` is not claim truth, proof-artifact validity, Evidence acceptance, producer authenticity, freshness, proof grade or Core acceptance authority.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "outcome",
+    "source_profile",
+    "validation_method",
+    "source_sha256",
+    "semantic_contract_sha256",
+    "solver_input_sha256",
+    "canonical_solver_input_sha256",
+    "obligation_id",
+    "checks",
+    "failure_reasons",
+    "validator",
+    "checks_not_performed"
+  ],
+  "properties": {
+    "schema_version": { "const": "mumei.semantic-correspondence-report/v1" },
+    "outcome": { "enum": ["validated", "not_validated"] },
+    "source_profile": { "const": "mumei.pure-i64-comparison-bitvector/v1" },
+    "validation_method": { "const": "independent-structural-reencoding/v1" },
+    "source_sha256": { "$ref": "#/$defs/optionalDigest" },
+    "semantic_contract_sha256": { "$ref": "#/$defs/optionalDigest" },
+    "solver_input_sha256": { "$ref": "#/$defs/optionalDigest" },
+    "canonical_solver_input_sha256": { "$ref": "#/$defs/optionalDigest" },
+    "obligation_id": { "type": ["string", "null"], "maxLength": 65600 },
+    "checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundle_members_valid",
+        "bundle_digests_valid",
+        "semantic_contract_binding_valid",
+        "source_profile_valid",
+        "solver_input_contract_valid",
+        "solver_input_structural_normalization_valid",
+        "reencoding_exact_match_valid"
+      ],
+      "properties": {
+        "bundle_members_valid": { "type": "boolean" },
+        "bundle_digests_valid": { "type": "boolean" },
+        "semantic_contract_binding_valid": { "type": "boolean" },
+        "source_profile_valid": { "type": "boolean" },
+        "solver_input_contract_valid": { "type": "boolean" },
+        "solver_input_structural_normalization_valid": { "type": "boolean" },
+        "reencoding_exact_match_valid": { "type": "boolean" }
+      }
+    },
+    "failure_reasons": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "invalid_bundle_member",
+          "bundle_digest_mismatch",
+          "invalid_manifest_json",
+          "invalid_semantic_contract_json",
+          "semantic_contract_binding_mismatch",
+          "unsupported_source_construct",
+          "source_profile_violation",
+          "solver_input_contract_violation",
+          "solver_input_logic_mismatch",
+          "solver_input_declaration_mismatch",
+          "solver_input_unbound_symbol",
+          "solver_input_reencoding_mismatch",
+          "vacuity_control_unsupported",
+          "validator_resource_failure"
+        ]
+      }
+    },
+    "validator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version", "implementation_sha256", "runtime_pinning"],
+      "properties": {
+        "id": { "const": "mumei-agent.semantic-correspondence-recheck" },
+        "version": { "const": "1" },
+        "implementation_sha256": { "$ref": "#/$defs/optionalDigest" },
+        "runtime_pinning": { "const": "not_established" }
+      }
+    },
+    "checks_not_performed": {
+      "const": [
+        "claim_truth",
+        "proof_artifact_validity",
+        "evidence_acceptance",
+        "producer_authenticity",
+        "freshness",
+        "proof_grade",
+        "core_acceptance_authority",
+        "compiler_encoder_correctness_proof",
+        "validator_implementation_correctness",
+        "validator_runtime_library_pinning",
+        "organizational_validator_independence",
+        "full_mumei_language_semantics",
+        "llvm_ir_object_machine_semantics"
+      ]
+    }
+  },
+  "if": { "properties": { "outcome": { "const": "validated" } } },
+  "then": {
+    "properties": {
+      "failure_reasons": { "maxItems": 0 },
+      "obligation_id": { "type": "string" },
+      "checks": {
+        "properties": {
+          "bundle_members_valid": { "const": true },
+          "bundle_digests_valid": { "const": true },
+          "semantic_contract_binding_valid": { "const": true },
+          "source_profile_valid": { "const": true },
+          "solver_input_contract_valid": { "const": true },
+          "solver_input_structural_normalization_valid": { "const": true },
+          "reencoding_exact_match_valid": { "const": true }
+        }
+      }
+    }
+  },
+  "else": { "properties": { "failure_reasons": { "minItems": 1 } } },
+  "$defs": {
+    "optionalDigest": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}
