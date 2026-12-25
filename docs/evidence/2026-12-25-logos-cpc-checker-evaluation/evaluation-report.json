@@ -1186,7 +1186,7 @@
     ],
     "reduced": [
       "CPC proof-rule checker engine: Logos's checker (Cpc/Logos.lean) is proven sound in Lean (correct___logos_check_proof in Cpc/ApiCorrect.lean) with zero sorrys and only standard Lean axioms (propext, Classical.choice, Quot.sound), replacing Ethos's unverified C++ proof-rule evaluator and unverified runtime 55-file .eo CPC signature.",
-      "Fragment side-condition checking: Logos decides TranslatableAssumptionList and CmdListTranslationOk at runtime using the exact predicates proved in Cpc/ApiChecks.lean, reporting 'incomplete' (exit 2) instead of 'correct' when a proof steps outside the modeled SMT-LIB fragment."
+      "Fragment side-condition checking: Logos decides TranslatableAssumptionList and CmdListTranslationOk at runtime using the exact predicates proved in Cpc/ApiChecks.lean, reporting 'incomplete' (exit 2) instead of exit 0 when a proof steps outside the modeled SMT-LIB fragment."
     ],
     "unchanged": [
       "Organizational independence: Logos (github.com/cvc5/logos) is maintained by the cvc5 organization and its Cpc/ package is generated from CPC by ethos-eoc; using Logos does not establish organizational independence.",

@@ -1246,7 +1246,7 @@ def trusted_base_comparison() -> dict[str, list[str]]:
             (
                 "Fragment side-condition checking: Logos decides TranslatableAssumptionList "
                 "and CmdListTranslationOk at runtime using the exact predicates proved in "
-                "Cpc/ApiChecks.lean, reporting 'incomplete' (exit 2) instead of 'correct' "
+                "Cpc/ApiChecks.lean, reporting 'incomplete' (exit 2) instead of exit 0 "
                 "when a proof steps outside the modeled SMT-LIB fragment."
             ),
         ],
