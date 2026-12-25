@@ -23,6 +23,7 @@ import stat as stat_module
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from agent import external_artifact_recheck as artifact_recheck
@@ -39,6 +40,9 @@ REQUIREMENT_SCHEMA = "mumei.evidence-requirement/v1"
 EDGE_CORRESPONDENCE = "validated_by_independent_structural_reencoding"
 CORE_ROLE = "evidence_representation_acceptance_only"
 CORE_TIMEOUT_MS = 30_000
+DEFAULT_TIMEOUT_MS = 60_000
+MAX_TIMEOUT_MS = 600_000
+GATE_TIMEOUT_FAILURE = "gate_timeout"
 MAX_DOCUMENT_BYTES = 65_536
 
 REQUIRED_ASSUMPTIONS = frozenset(
@@ -218,8 +222,32 @@ def _load_package(package: Path) -> dict | None:
 # Lanes
 
 
+def _validate_timeout_ms(timeout_ms: int) -> int:
+    if (
+        isinstance(timeout_ms, bool)
+        or not isinstance(timeout_ms, int)
+        or not 1 <= timeout_ms <= MAX_TIMEOUT_MS
+    ):
+        raise ValueError(
+            f"--timeout-ms must be an integer between 1 and {MAX_TIMEOUT_MS}"
+        )
+    return timeout_ms
+
+
+def _remaining_ms(deadline: float) -> int:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return 0
+    return max(1, int(remaining * 1000))
+
+
 def _recheck_artifact(
-    workspace: Path, members: dict, policy: Path, args: argparse.Namespace
+    workspace: Path,
+    members: dict,
+    policy: Path,
+    args: argparse.Namespace,
+    *,
+    deadline: float | None = None,
 ) -> tuple[dict, bool]:
     """Run the v2 artifact recheck over a private copy of the bytes held."""
     capture = workspace / "capture"
@@ -233,16 +261,23 @@ def _recheck_artifact(
             checker=args.checker,
             checker_signature_root=args.checker_signature_root,
             output=None,
-        )
+        ),
+        deadline=deadline,
     )
 
 
-def _core_accepts(core: str, requirement: Path, evidence: bytes) -> bool:
+def _core_accepts(
+    core: str,
+    requirement: Path,
+    evidence: bytes,
+    *,
+    timeout_ms: int = CORE_TIMEOUT_MS,
+) -> bool:
     try:
         stdout, code = _run_check(
             evidence,
             core,
-            CORE_TIMEOUT_MS,
+            timeout_ms,
             None,
             argv_tail=(
                 "accept",
@@ -426,6 +461,8 @@ def run_composite_gate(args: argparse.Namespace) -> tuple[dict, bool]:
 
 
 def _evaluate(args: argparse.Namespace, workspace: Path) -> tuple[dict, bool]:
+    timeout_ms = _validate_timeout_ms(getattr(args, "timeout_ms", DEFAULT_TIMEOUT_MS))
+    deadline = time.monotonic() + timeout_ms / 1000.0
     policy_bytes = _read_input("--policy", args.policy)
     artifact_policy_bytes = _read_input("--artifact-policy", args.artifact_policy)
     requirement_bytes = _read_input("--requirement", args.requirement)
@@ -450,6 +487,7 @@ def _evaluate(args: argparse.Namespace, workspace: Path) -> tuple[dict, bool]:
     digests["artifact_policy"] = _sha256(artifact_policy_bytes)
     digests["requirement"] = _sha256(requirement_bytes)
     artifact_failures: list[str] = []
+    timed_out = False
 
     members = _load_package(Path(args.package))
     checks["package_members_valid"] = members is not None
@@ -463,38 +501,61 @@ def _evaluate(args: argparse.Namespace, workspace: Path) -> tuple[dict, bool]:
             ("artifact", "capture/artifact.bin"),
         ):
             digests[key] = _sha256(members[name])
-        report = correspondence.evaluate_members(
-            {
-                name: members[f"correspondence/{name}"]
-                for name in correspondence.MEMBER_BOUNDS
-            },
-            True,
-        )
-        checks["correspondence_revalidated"] = report["outcome"] == "validated"
-        checks.update(
-            _cross_check(members, policy, artifact_policy["witness_type"], report)
-        )
+        rem = _remaining_ms(deadline)
+        if rem <= 0:
+            timed_out = True
+        else:
+            report = correspondence.evaluate_members(
+                {
+                    name: members[f"correspondence/{name}"]
+                    for name in correspondence.MEMBER_BOUNDS
+                },
+                True,
+                timeout_ms=min(correspondence.DEFAULT_TIMEOUT_MS, rem),
+            )
+            checks["correspondence_revalidated"] = report["outcome"] == "validated"
+            checks.update(
+                _cross_check(members, policy, artifact_policy["witness_type"], report)
+            )
         requirement = _document(requirement_bytes)
         checks["requirement_opts_into_validated"] = requirement.get(
             "schema_version"
         ) == REQUIREMENT_SCHEMA and requirement.get("correspondence_status") == [
             "validated"
         ]
-        recheck, rechecked = _recheck_artifact(
-            workspace, members, held_artifact_policy, args
-        )
-        checks["artifact_rechecked"] = rechecked
-        artifact_failures = recheck["failure_reasons"]
+        rem = _remaining_ms(deadline)
+        if rem <= 0:
+            timed_out = True
+        else:
+            recheck, rechecked = _recheck_artifact(
+                workspace, members, held_artifact_policy, args, deadline=deadline
+            )
+            checks["artifact_rechecked"] = rechecked
+            artifact_failures = recheck["failure_reasons"]
         consumer_requirement = workspace / "requirement.json"
         consumer_requirement.write_bytes(requirement_bytes)
-        checks["core_accepted"] = _core_accepts(
-            args.core, consumer_requirement, members["capture/evidence.json"]
-        )
+        rem = _remaining_ms(deadline)
+        if rem <= 0:
+            timed_out = True
+        else:
+            checks["core_accepted"] = _core_accepts(
+                args.core,
+                consumer_requirement,
+                members["capture/evidence.json"],
+                timeout_ms=min(CORE_TIMEOUT_MS, rem),
+            )
+        if _remaining_ms(deadline) <= 0:
+            timed_out = True
         failures = [CHECK_FAILURES[name] for name, ok in checks.items() if not ok]
+        if timed_out:
+            failures.append(GATE_TIMEOUT_FAILURE)
     else:
         failures = [CHECK_FAILURES["package_members_valid"]]
+        if _remaining_ms(deadline) <= 0:
+            timed_out = True
+            failures.append(GATE_TIMEOUT_FAILURE)
 
-    established = all(checks.values())
+    established = not timed_out and all(checks.values())
     not_performed = list(CHECKS_NOT_PERFORMED)
     if not established:
         not_performed.insert(0, "semantic_correspondence")
@@ -535,6 +596,15 @@ def build_external_evidence_composite_gate_parser(
         "--output",
         metavar="PATH",
         help="Write the report to this new file instead of stdout.",
+    )
+    parser.add_argument(
+        "--timeout-ms",
+        type=int,
+        default=DEFAULT_TIMEOUT_MS,
+        help=(
+            "Overall wall-clock time budget in milliseconds across all lanes "
+            f"(1..{MAX_TIMEOUT_MS}, default {DEFAULT_TIMEOUT_MS})."
+        ),
     )
     return parser
 

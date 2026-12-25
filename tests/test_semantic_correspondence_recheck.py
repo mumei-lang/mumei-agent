@@ -693,3 +693,126 @@ def test_schema_requires_identities_on_a_validated_report(field):
     report[field] = None
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(report, REPORT_SCHEMA)
+
+
+@pytest.mark.parametrize(
+    ("kwargs"),
+    [
+        {"timeout_ms": 0},
+        {"timeout_ms": -1},
+        {"timeout_ms": True},
+        {"timeout_ms": recheck.MAX_TIMEOUT_MS + 1},
+        {"memory_mb": 0},
+        {"memory_mb": -5},
+        {"memory_mb": False},
+        {"memory_mb": recheck.MAX_MEMORY_MB + 1},
+    ],
+    ids=[
+        "timeout-zero",
+        "timeout-negative",
+        "timeout-bool",
+        "timeout-too-large",
+        "memory-zero",
+        "memory-negative",
+        "memory-bool",
+        "memory-too-large",
+    ],
+)
+def test_invalid_resource_limits_are_refused(kwargs):
+    with pytest.raises(ValueError):
+        recheck.evaluate_bundle(FIXTURE, **kwargs)
+
+
+def test_validator_timeout_fails_closed_with_resource_failure(monkeypatch):
+    ticks = iter([100.0, 101.0])
+    monkeypatch.setattr(recheck.time, "monotonic", lambda: next(ticks, 102.0))
+
+    report = recheck.evaluate_bundle(FIXTURE, timeout_ms=500)
+    jsonschema.validate(report, REPORT_SCHEMA)
+
+    assert report["outcome"] == "not_validated"
+    assert "validator_resource_failure" in report["failure_reasons"]
+
+
+def test_validator_memory_limit_fails_closed_with_resource_failure(monkeypatch):
+    rss_values = iter([10 * 1024 * 1024, 30 * 1024 * 1024])
+    monkeypatch.setattr(
+        recheck, "_current_rss_bytes", lambda: next(rss_values, 30 * 1024 * 1024)
+    )
+
+    report = recheck.evaluate_bundle(FIXTURE, memory_mb=16)
+    jsonschema.validate(report, REPORT_SCHEMA)
+
+    assert report["outcome"] == "not_validated"
+    assert "validator_resource_failure" in report["failure_reasons"]
+
+
+def test_validator_peak_memory_limit_catches_transient_spike(monkeypatch):
+    # Current memory stays low (1 MiB), but peak traced allocation exceeds 16 MiB.
+    monkeypatch.setattr(
+        recheck.tracemalloc,
+        "get_traced_memory",
+        lambda: (1 * 1024 * 1024, 20 * 1024 * 1024),
+    )
+
+    report = recheck.evaluate_bundle(FIXTURE, memory_mb=16)
+    jsonschema.validate(report, REPORT_SCHEMA)
+
+    assert report["outcome"] == "not_validated"
+    assert "validator_resource_failure" in report["failure_reasons"]
+
+
+def test_validator_timeout_aborts_during_contract_json_decode(monkeypatch):
+    # First few monotonic() calls stay before deadline (init + manifest);
+    # subsequent call inside JSON object_pairs_hook jumps past deadline.
+    calls = {"n": 0}
+
+    def fake_monotonic() -> float:
+        calls["n"] += 1
+        return 100.0 if calls["n"] <= 4 else 200.0
+
+    monkeypatch.setattr(recheck.time, "monotonic", fake_monotonic)
+
+    report = recheck.evaluate_bundle(FIXTURE, timeout_ms=500)
+    jsonschema.validate(report, REPORT_SCHEMA)
+
+    assert report["outcome"] == "not_validated"
+    assert "validator_resource_failure" in report["failure_reasons"]
+
+
+def test_cli_accepts_and_validates_resource_limit_flags(tmp_path):
+    output = tmp_path / "report.json"
+    parser = recheck.build_semantic_correspondence_recheck_parser()
+
+    code = recheck.main_semantic_correspondence_recheck(
+        parser.parse_args(
+            [
+                "--bundle",
+                str(FIXTURE),
+                "--output",
+                str(output),
+                "--timeout-ms",
+                "5000",
+                "--memory-mb",
+                "256",
+            ]
+        )
+    )
+    assert code == 0
+    assert json.loads(output.read_text())["outcome"] == "validated"
+
+    bad_output = tmp_path / "bad.json"
+    bad_code = recheck.main_semantic_correspondence_recheck(
+        parser.parse_args(
+            [
+                "--bundle",
+                str(FIXTURE),
+                "--output",
+                str(bad_output),
+                "--timeout-ms",
+                "0",
+            ]
+        )
+    )
+    assert bad_code == 1
+    assert not bad_output.exists()

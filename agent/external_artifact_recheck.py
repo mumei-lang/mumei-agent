@@ -20,6 +20,7 @@ import re
 import stat as stat_module
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from agent.attempt_runner import (
@@ -864,6 +865,9 @@ def _run_checker(
     signature_root: str,
     extracted: bytes,
     proof: bytes,
+    *,
+    timeout_cap_ms: int | None = None,
+    deadline: float | None = None,
 ) -> tuple[dict, set[str]]:
     checker = _checker_report_skeleton(policy["checker"]["kind"])
     failures: set[str] = set()
@@ -882,6 +886,10 @@ def _run_checker(
     if signature_digest != policy["checker"]["signature_manifest_sha256"]:
         failures.add("signature_pin_mismatch")
     if failures:
+        return checker, failures
+    if deadline is not None and deadline - time.monotonic() <= 0:
+        checker["terminal_state"] = "timeout"
+        failures.add("checker_timeout")
         return checker, failures
     if not (
         memory_bound_enforceable()
@@ -922,10 +930,24 @@ def _run_checker(
                 "checker_sha256": checker["executable_sha256"],
                 "signature_sha256": checker["signature_manifest_sha256"],
             }
+            effective_timeout_ms = policy["checker"]["timeout_ms"]
+            if timeout_cap_ms is not None:
+                if timeout_cap_ms <= 0:
+                    failures.add("checker_timeout")
+                    return checker, failures
+                effective_timeout_ms = min(effective_timeout_ms, timeout_cap_ms)
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    failures.add("checker_timeout")
+                    return checker, failures
+                effective_timeout_ms = min(
+                    effective_timeout_ms, max(1, int(remaining * 1000))
+                )
             request = AttemptExecutionRequest(
                 _sha256(json.dumps(request_material, sort_keys=True).encode("utf-8")),
                 1,
-                policy["checker"]["timeout_ms"],
+                effective_timeout_ms,
             )
             argv = (
                 checker_path,
@@ -1032,7 +1054,12 @@ def _validate_cli_paths(args: argparse.Namespace) -> None:
                 raise ValueError("--output must not overwrite a declared input")
 
 
-def run_external_artifact_recheck(args: argparse.Namespace) -> tuple[dict, bool]:
+def run_external_artifact_recheck(
+    args: argparse.Namespace,
+    *,
+    timeout_cap_ms: int | None = None,
+    deadline: float | None = None,
+) -> tuple[dict, bool]:
     _validate_cli_paths(args)
     policy = _load_policy(args.policy)
     evaluation, failures, extracted, proof = evaluate_capture_and_policy(
@@ -1042,7 +1069,13 @@ def run_external_artifact_recheck(args: argparse.Namespace) -> tuple[dict, bool]
     consistency_valid = all(evaluation["consistency"].values())
     if consistency_valid and not failures:
         checker, checker_failures = _run_checker(
-            policy, args.checker, args.checker_signature_root, extracted, proof
+            policy,
+            args.checker,
+            args.checker_signature_root,
+            extracted,
+            proof,
+            timeout_cap_ms=timeout_cap_ms,
+            deadline=deadline,
         )
         failures.update(checker_failures)
     report = {

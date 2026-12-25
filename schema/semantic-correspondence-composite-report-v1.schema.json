@@ -77,7 +77,8 @@
           "provenance_mismatch",
           "acceptance_record_mismatch",
           "requirement_not_opted_in",
-          "core_not_accepted"
+          "core_not_accepted",
+          "gate_timeout"
         ]
       }
     },

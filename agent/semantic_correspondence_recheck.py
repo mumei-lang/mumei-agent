@@ -15,8 +15,11 @@ import argparse
 import hashlib
 import json
 import os
+import resource
 import stat as stat_module
 import sys
+import time
+import tracemalloc
 from pathlib import Path
 
 PROFILE = "mumei.pure-i64-comparison-bitvector/v1"
@@ -74,6 +77,10 @@ MAX_EMITTED_NODES = 4_096
 MAX_PARAMETERS = 16
 MAX_SMT_TOKENS = 32_768
 MAX_SMT_DEPTH = 256
+DEFAULT_TIMEOUT_MS = 5_000
+MAX_TIMEOUT_MS = 300_000
+DEFAULT_MEMORY_MB = 256
+MAX_MEMORY_MB = 4_096
 I64_MAX = 2**63 - 1
 
 CHECKS = (
@@ -124,6 +131,80 @@ class _Rejected(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+class _ResourceLimitExceeded(Exception):
+    pass
+
+
+def _validate_resource_limits(timeout_ms: int, memory_mb: int) -> None:
+    if (
+        isinstance(timeout_ms, bool)
+        or not isinstance(timeout_ms, int)
+        or not 1 <= timeout_ms <= MAX_TIMEOUT_MS
+    ):
+        raise ValueError(
+            f"timeout_ms must be an integer between 1 and {MAX_TIMEOUT_MS}"
+        )
+    if (
+        isinstance(memory_mb, bool)
+        or not isinstance(memory_mb, int)
+        or not 1 <= memory_mb <= MAX_MEMORY_MB
+    ):
+        raise ValueError(
+            f"memory_mb must be an integer between 1 and {MAX_MEMORY_MB}"
+        )
+
+
+def _current_rss_bytes() -> int:
+    try:
+        statm = Path("/proc/self/statm").read_text(encoding="ascii").split()
+        if len(statm) >= 2:
+            return int(statm[1]) * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError):
+        pass
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return rss if sys.platform == "darwin" else rss * 1024
+
+
+class _ResourceGuard:
+    """Explicit wall-clock time and peak/RSS memory budget for validation."""
+
+    def __init__(self, timeout_ms: int, memory_mb: int) -> None:
+        self.deadline = time.monotonic() + timeout_ms / 1000.0
+        self.memory_limit_bytes = memory_mb * 1024 * 1024
+        self.baseline_rss = _current_rss_bytes()
+        self._started_tracemalloc = False
+        self._baseline_traced = 0
+        self._ticks = 0
+
+    def __enter__(self) -> _ResourceGuard:
+        if not tracemalloc.is_tracing():
+            tracemalloc.start()
+            self._started_tracemalloc = True
+        else:
+            self._baseline_traced = tracemalloc.get_traced_memory()[0]
+        return self
+
+    def __exit__(self, _exc_type, _exc, _tb) -> None:
+        if self._started_tracemalloc:
+            tracemalloc.stop()
+            self._started_tracemalloc = False
+
+    def check(self, *, force: bool = False) -> None:
+        self._ticks += 1
+        if not force and (self._ticks & 0x3F) != 0:
+            return
+        if time.monotonic() >= self.deadline:
+            raise _ResourceLimitExceeded("validator_timeout")
+        rss = _current_rss_bytes()
+        if rss - self.baseline_rss > self.memory_limit_bytes:
+            raise _ResourceLimitExceeded("validator_memory_limit")
+        if tracemalloc.is_tracing():
+            current, peak = tracemalloc.get_traced_memory()
+            used = peak if self._started_tracemalloc else current - self._baseline_traced
+            if used > self.memory_limit_bytes:
+                raise _ResourceLimitExceeded("validator_memory_limit")
 
 
 def _sha256(data: bytes) -> str:
@@ -323,13 +404,36 @@ _CONTRACT_SHAPE = _closed(
 )
 
 
-def _load_document(raw: bytes, shape, reason: str) -> dict:
+def _load_document(
+    raw: bytes, shape, reason: str, *, guard: _ResourceGuard | None = None
+) -> dict:
+    if guard is not None:
+        def _object_hook(pairs):
+            guard.check(force=True)
+            return _duplicate_free_object(pairs)
+
+        def _parse_int(text: str) -> int:
+            guard.check()
+            return int(text)
+
+        def _parse_float(text: str) -> float:
+            guard.check()
+            return float(text)
+    else:
+        _object_hook = _duplicate_free_object
+        _parse_int = int
+        _parse_float = float
+
     try:
         document = json.loads(
             raw.decode("utf-8"),
-            object_pairs_hook=_duplicate_free_object,
+            object_pairs_hook=_object_hook,
+            parse_int=_parse_int,
+            parse_float=_parse_float,
             parse_constant=_reject_json_constant,
         )
+        if guard is not None:
+            guard.check(force=True)
         if not shape(document):
             raise ValueError("unexpected JSON shape")
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
@@ -378,12 +482,16 @@ _KEYWORDS = frozenset(
 _FRAGMENT_KEYWORDS = frozenset("atom requires ensures body if else true false".split())
 
 
-def _tokenize_source(text: str) -> list[tuple[str, str, int]]:
+def _tokenize_source(
+    text: str, *, guard: _ResourceGuard | None = None
+) -> list[tuple[str, str, int]]:
     """Return `(kind, text, position)` tokens; kind is punct, int, word or ident."""
     tokens: list[tuple[str, str, int]] = []
     index = 0
     length = len(text)
     while index < length:
+        if guard is not None:
+            guard.check()
         char = text[index]
         if char in _MM_SPACE:
             index += 1
@@ -671,12 +779,12 @@ def _split_clause(tokens, index: int) -> tuple[list, int]:
     raise _Rejected("source_profile_violation")
 
 
-def _parse_source(data: bytes) -> dict:
+def _parse_source(data: bytes, *, guard: _ResourceGuard | None = None) -> dict:
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise _Rejected("unsupported_source_construct") from exc
-    tokens = _tokenize_source(text)
+    tokens = _tokenize_source(text, guard=guard)
     _check_lexical_bounds(tokens)
     header = _Parser(tokens, keep_groups=False)
 
@@ -841,7 +949,9 @@ def _expected_obligation(source: dict) -> list:
 # SMT-LIB parser
 
 
-def _parse_solver_input(data: bytes) -> list:
+def _parse_solver_input(
+    data: bytes, *, guard: _ResourceGuard | None = None
+) -> list:
     # Printable ASCII and SMT-LIB whitespace only, so no solver can see a line
     # break or token boundary that this parser does not.
     if any(not (32 <= byte <= 126 or byte in b"\t\r\n") for byte in data):
@@ -851,6 +961,8 @@ def _parse_solver_input(data: bytes) -> list:
     stack: list[list] = []
     index = count = 0
     while index < len(text):
+        if guard is not None:
+            guard.check()
         char = text[index]
         if char in " \t\r\n":
             index += 1
@@ -911,9 +1023,13 @@ def _check_solver_envelope(forms: list) -> tuple[list, list]:
     return forms[1:-2], forms[-2][1]
 
 
-def _unbound_symbol(assertion, declared: set[str]) -> bool:
+def _unbound_symbol(
+    assertion, declared: set[str], *, guard: _ResourceGuard | None = None
+) -> bool:
     pending = [assertion]
     while pending:
+        if guard is not None:
+            guard.check()
         node = pending.pop()
         if type(node) is list:
             # `_` introduces an indexed identifier; its arguments are not symbols.
@@ -972,15 +1088,40 @@ def _check_contract_binding(contract, manifest, source, members) -> bool:
     )
 
 
-def evaluate_bundle(bundle: Path) -> dict:
+def evaluate_bundle(
+    bundle: Path,
+    *,
+    timeout_ms: int = DEFAULT_TIMEOUT_MS,
+    memory_mb: int = DEFAULT_MEMORY_MB,
+) -> dict:
     """Return the deterministic validation report for one bundle directory."""
-    return evaluate_members(*load_bundle_members(bundle))
+    _validate_resource_limits(timeout_ms, memory_mb)
+    return evaluate_members(
+        *load_bundle_members(bundle),
+        timeout_ms=timeout_ms,
+        memory_mb=memory_mb,
+    )
 
 
 def evaluate_members(
-    members: dict[str, bytes | None], members_valid: bool
+    members: dict[str, bytes | None],
+    members_valid: bool,
+    *,
+    timeout_ms: int = DEFAULT_TIMEOUT_MS,
+    memory_mb: int = DEFAULT_MEMORY_MB,
 ) -> dict:
     """Validate bundle bytes the caller already holds and will go on to use."""
+    _validate_resource_limits(timeout_ms, memory_mb)
+    with _ResourceGuard(timeout_ms=timeout_ms, memory_mb=memory_mb) as guard:
+        return _evaluate_members_guarded(members, members_valid, guard)
+
+
+def _evaluate_members_guarded(
+    members: dict[str, bytes | None],
+    members_valid: bool,
+    guard: _ResourceGuard,
+) -> dict:
+    resource_exhausted = False
     checks = dict.fromkeys(CHECKS, False)
     failures: set[str] = set()
     report = {
@@ -999,12 +1140,19 @@ def evaluate_members(
         "checks_not_performed": list(CHECKS_NOT_PERFORMED),
     }
 
-    def attempt(step, *args):
+    def attempt(step, *args, **kwargs):
+        nonlocal resource_exhausted
+        if resource_exhausted:
+            return None
         try:
-            return step(*args)
+            guard.check(force=True)
+            result = step(*args, **kwargs)
+            guard.check(force=True)
+            return result
         except _Rejected as exc:
             failures.add(exc.reason)
-        except (MemoryError, RecursionError):
+        except (_ResourceLimitExceeded, MemoryError, RecursionError):
+            resource_exhausted = True
             failures.add("validator_resource_failure")
         return None
 
@@ -1026,6 +1174,7 @@ def evaluate_members(
             members[MANIFEST_MEMBER],
             _MANIFEST_SHAPE,
             "invalid_manifest_json",
+            guard=guard,
         )
     if members[CONTRACT_MEMBER] is not None:
         contract = attempt(
@@ -1033,6 +1182,7 @@ def evaluate_members(
             members[CONTRACT_MEMBER],
             _CONTRACT_SHAPE,
             "invalid_semantic_contract_json",
+            guard=guard,
         )
 
     if manifest is not None:
@@ -1053,7 +1203,7 @@ def evaluate_members(
             failures.add("bundle_digest_mismatch")
 
     if members[SOURCE_MEMBER] is not None:
-        source = attempt(_parse_source, members[SOURCE_MEMBER])
+        source = attempt(_parse_source, members[SOURCE_MEMBER], guard=guard)
         if source is not None:
             expected = attempt(_expected_obligation, source)
             checks["source_profile_valid"] = expected is not None
@@ -1072,7 +1222,7 @@ def evaluate_members(
 
     forms = None
     if members[SOLVER_INPUT_MEMBER] is not None:
-        forms = attempt(_parse_solver_input, members[SOLVER_INPUT_MEMBER])
+        forms = attempt(_parse_solver_input, members[SOLVER_INPUT_MEMBER], guard=guard)
     if forms is not None:
         checks["solver_input_structural_normalization_valid"] = True
         canonical = "".join(f"{_render(form)}\n" for form in forms)
@@ -1089,11 +1239,19 @@ def evaluate_members(
                 for form in declarations
                 if len(form) > 1 and type(form[1]) is str
             }
-            if _unbound_symbol(assertion, declared):
+            unbound = attempt(_unbound_symbol, assertion, declared, guard=guard)
+            if unbound:
                 failures.add("solver_input_unbound_symbol")
-            if assertion != expected[-2][1]:
-                failures.add("solver_input_reencoding_mismatch")
-            checks["reencoding_exact_match_valid"] = forms == expected
+            if not resource_exhausted:
+                if assertion != expected[-2][1]:
+                    failures.add("solver_input_reencoding_mismatch")
+                checks["reencoding_exact_match_valid"] = forms == expected
+
+    if not resource_exhausted:
+        try:
+            guard.check(force=True)
+        except _ResourceLimitExceeded:
+            failures.add("validator_resource_failure")
 
     report["failure_reasons"] = [name for name in FAILURE_REASONS if name in failures]
     if not failures and all(checks.values()):
@@ -1118,6 +1276,24 @@ def build_semantic_correspondence_recheck_parser(
         "--output",
         required=True,
         help="Report file to write, outside the bundle.",
+    )
+    parser.add_argument(
+        "--timeout-ms",
+        type=int,
+        default=DEFAULT_TIMEOUT_MS,
+        help=(
+            "Wall-clock time limit in milliseconds for validation "
+            f"(1..{MAX_TIMEOUT_MS}, default {DEFAULT_TIMEOUT_MS})."
+        ),
+    )
+    parser.add_argument(
+        "--memory-mb",
+        type=int,
+        default=DEFAULT_MEMORY_MB,
+        help=(
+            "RSS memory-growth limit in MiB for validation "
+            f"(1..{MAX_MEMORY_MB}, default {DEFAULT_MEMORY_MB})."
+        ),
     )
     return parser
 
@@ -1148,7 +1324,12 @@ def main_semantic_correspondence_recheck(
                 file=sys.stderr,
             )
             return 1
-        report = evaluate_bundle(Path(args.bundle))
+        timeout_ms = getattr(args, "timeout_ms", DEFAULT_TIMEOUT_MS)
+        memory_mb = getattr(args, "memory_mb", DEFAULT_MEMORY_MB)
+        _validate_resource_limits(timeout_ms, memory_mb)
+        report = evaluate_bundle(
+            Path(args.bundle), timeout_ms=timeout_ms, memory_mb=memory_mb
+        )
         document = json.dumps(report, indent=2, sort_keys=True) + "\n"
         Path(args.output).write_text(document, encoding="utf-8")
     except (OSError, ValueError):
