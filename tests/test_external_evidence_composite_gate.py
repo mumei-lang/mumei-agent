@@ -1179,10 +1179,13 @@ def test_rolled_back_and_expired_v2_revocation_list_fail_closed(consumer):
 
 
 @requires_checker_boundary
-def test_stale_producer_signature_fails_closed(consumer):
-    ctx = _setup_signed_consumer(
-        consumer, produced_at="2026-12-25T08:00:00Z"
-    )
+@pytest.mark.parametrize(
+    "produced_at",
+    ["2026-12-25T08:00:00Z", None],
+    ids=["too-old", "missing-produced-at"],
+)
+def test_stale_producer_signature_fails_closed(consumer, produced_at):
+    ctx = _setup_signed_consumer(consumer, produced_at=produced_at)
 
     report = consumer.run(
         **{
@@ -1196,6 +1199,24 @@ def test_stale_producer_signature_fails_closed(consumer):
     assert_rejected(report, "producer_signature_stale")
     assert report["checks"]["producer_signature_fresh"] is False
     assert "freshness" in report["checks_not_performed"]
+
+
+def test_invalid_package_with_opt_in_signature_still_validates_schema(consumer):
+    ctx = _setup_signed_consumer(consumer)
+    (consumer.package / "extra-file.txt").write_text("unexpected")
+
+    report = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": ctx["prod_pub"],
+            "revocation-list": ctx["rev_path"],
+        }
+    )
+
+    assert_rejected(report, "invalid_package_member")
+    assert report["checks"]["package_members_valid"] is False
+    assert report["checks"]["producer_signature_valid"] is False
+    assert report["checks"]["producer_key_not_revoked"] is False
 
 
 @pytest.mark.parametrize(

@@ -819,10 +819,13 @@ def _evaluate(args: argparse.Namespace, workspace: Path) -> tuple[dict, bool]:
             digests[key] = _sha256(members[name])
         sig_failures: list[str] = []
         if sig_config is not None:
-            sig_checks, sig_failures = _evaluate_producer_signature(
-                sig_config, members["capture/evidence.json"]
-            )
-            checks.update(sig_checks)
+            if _remaining_ms(deadline) <= 0:
+                timed_out = True
+            else:
+                sig_checks, sig_failures = _evaluate_producer_signature(
+                    sig_config, members["capture/evidence.json"]
+                )
+                checks.update(sig_checks)
         rem = _remaining_ms(deadline)
         if rem <= 0:
             timed_out = True
