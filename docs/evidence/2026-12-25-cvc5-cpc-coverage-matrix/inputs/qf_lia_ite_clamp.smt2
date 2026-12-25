@@ -1,0 +1,6 @@
+(set-logic QF_LIA)
+(declare-fun x () Int)
+(declare-fun r () Int)
+(assert (= r (ite (< x 0) 0 x)))
+(assert (not (>= r 0)))
+(check-sat)

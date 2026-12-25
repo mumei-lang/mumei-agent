@@ -8,7 +8,7 @@ repos:
         # rewriting 1k+ report files on --all-files churns the tree.
         # docs/approval/live-backend-measurement-approval.json is vendored exact
         # digest-bound bytes — newline normalization would corrupt the pin.
-        exclude: '^(reports/|forge_log\.json$|docs/approval/live-backend-measurement-approval\.json$)'
+        exclude: '^(reports/|forge_log\.json$|docs/approval/live-backend-measurement-approval\.json$|docs/evidence/2026-12-25-cvc5-cpc-coverage-matrix/)'
       - id: trailing-whitespace
         exclude: '^reports/'
 

@@ -1,0 +1,5 @@
+(set-logic LIA)
+(declare-fun y () Int)
+(assert (forall ((x Int)) (or (< x 0) (>= (+ x y) 10))))
+(assert (<= y 5))
+(check-sat)
