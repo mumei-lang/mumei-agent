@@ -1519,24 +1519,55 @@ def run_logos_evaluation(
             f"Lean 4 runtime requires RLIMIT_AS >= {logos_memory_mb} MiB (aborts at "
             f"Ethos's {ethos_memory_mb} MiB pilot ceiling)."
         )
-    blockers.append(
-        "Reference checker rather than scale checker (12.4 MiB BV division proof "
-        "times out at 30 s) and same cvc5 organization (no organizational independence)."
+    stress_timeouts = [
+        r
+        for r in rows
+        if r["fragment"] == "QF_BV_DIV_STRESS"
+        and r["logos_bound"]["checker_result"] == "timeout"
+    ]
+    if stress_timeouts:
+        st = stress_timeouts[0]
+        size_mib = round((st["artifact_size_bytes"] or 0) / (1024 * 1024), 1)
+        timeout_s = round(checker_timeout_ms / 1000.0, 1)
+        blockers.append(
+            f"Reference checker rather than scale checker ({size_mib} MiB BV division "
+            f"proof timed out at {timeout_s:g} s) and same cvc5 organization "
+            "(no organizational independence)."
+        )
+    else:
+        blockers.append(
+            "Reference checker rather than scale checker (per Logos README) and same "
+            "cvc5 organization (no organizational independence)."
+        )
+
+    smoke_rechecked_frags = sorted(
+        {
+            r["fragment"]
+            for r in rows
+            if r["tier"] == "smoke"
+            and r["logos_bound"]["checker_result"] == "rechecked"
+            and r["logos_bound"]["input_binding_ok"] is True
+        }
+    )
+    smoke_clause = (
+        f" (plus {', '.join(smoke_rechecked_frags)} smoke rows)"
+        if smoke_rechecked_frags
+        else ""
     )
 
     if base_ethos_ok and base_logos_bound_ok and controls_ok:
         outcome = "keep_as_research_lane"
         rationale = (
-            "Consumer-bound Logos rechecked all base QF_LIA and QF_BV unsat artifacts "
-            "(plus QF_NIA, LIA quantifier, and QF_AUFLIA smoke rows) faster than Ethos "
-            "with a Lean-verified proof-rule core and clear diagnostics, and all negative "
-            "controls passed. However, Logos intentionally omits native --reference "
-            "checking, cannot directly parse --proof-print-reference artifacts without "
-            "consumer declaration injection, requires a 4 GiB RLIMIT_AS floor for Lean 4, "
-            "and is maintained by the cvc5 organization. Keep Logos as a research / "
+            "Consumer-bound Logos rechecked all base QF_LIA and QF_BV unsat artifacts"
+            f"{smoke_clause} at comparable latency to Ethos with a Lean-verified "
+            "proof-rule core and clear diagnostics, and all negative controls passed. "
+            "However, Logos intentionally omits native --reference checking, cannot "
+            "directly parse --proof-print-reference artifacts without consumer "
+            "declaration injection, requires a 4 GiB RLIMIT_AS floor for Lean 4, and "
+            "is maintained by the cvc5 organization. Keep Logos as a research / "
             "reference-checker lane rather than proceeding to adoption-review evidence; "
-            "track Kairos and Pathos (which inherit Logos's soundness theorem while adding "
-            "native reference checking and scale performance)."
+            "track Kairos and Pathos (which inherit Logos's soundness theorem while "
+            "adding native reference checking and scale performance)."
         )
     else:
         outcome = "defer"
