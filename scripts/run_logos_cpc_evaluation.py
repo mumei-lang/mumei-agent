@@ -194,9 +194,19 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(encoded)
 
     summary = report["summary"]
+    base_sat_rows = [
+        r for r in report["rows"] if r["tier"] == "base" and r["expected_kind"] == "sat"
+    ]
+    base_sat_ok = all(
+        r["solver_result"] == "sat"
+        and r["ethos"]["checker_result"] == "not_run"
+        and r["logos_bound"]["checker_result"] == "not_run"
+        for r in base_sat_rows
+    )
     ok = (
         summary["base_ethos_rechecked"] == summary["base_unsat_rows"]
         and summary["base_logos_bound_rechecked"] == summary["base_unsat_rows"]
+        and base_sat_ok
         and summary["all_negative_controls_passed"]
     )
     return 0 if ok else 1
