@@ -6,7 +6,7 @@ that the pinned Ethos checker validates offline with `--require-proof-of-false`
 and `--reference`.
 
 Machine-readable report and exact pinned inputs:
-[`docs/evidence/2026-12-25-cvc5-cpc-coverage-matrix/report.json`](../evidence/2026-12-25-cvc5-cpc-coverage-matrix/report.json)
+[`docs/evidence/2026-12-25-cvc5-cpc-coverage-matrix/matrix-report.json`](../evidence/2026-12-25-cvc5-cpc-coverage-matrix/matrix-report.json)
 (corpus manifest SHA-256 `1b18f709df196a9f708b20a7b8e8d1bb35903fa690f0c99e924f86acc87e6061`).
 
 ## Verdict and next-checker recommendation
@@ -54,23 +54,23 @@ or a claim that the CPC calculus or Ethos implementation is sound.
 
 | Fixture | Fragment | Tier | Input SHA-256 | Artifact SHA-256 | Bytes | Solver ms | Checker | Failure class | Unsupported shapes |
 | --- | --- | --- | --- | --- | ---: | ---: | --- | --- | --- |
-| `qf_lia_contradiction` | `QF_LIA` | `base` | `c25083cd314aa837d2776816d3b398632044a984ff1779224aa3d9242816ca0e` | `ad5298f76b9f1dfb863eb2388c21333db64f4ce9583b4ce65adbedcc4e2e8665` | 1,976 | 15.8 | `correct` | `ok` | — |
-| `qf_lia_linear_combination` | `QF_LIA` | `base` | `42c23f74b631bad9df1a72764540ba14c4843743001a630f24cd1644441ea7b7` | `f6c02b080d581ff9b4d77d17d7768575c4bd644ff39e39fa966c91fa425e5b58` | 3,911 | 14.5 | `correct` | `ok` | — |
-| `qf_lia_ite_clamp` | `QF_LIA` | `base` | `c8d467d9a037b217b39248bbf1603e97d1adcc96e9b1a446302e404269553593` | `d63b21ea7692001141f83f28342724c262dafe003235b91cf9738c180319c044` | 1,653 | 17.5 | `correct` | `ok` | — |
-| `qf_lia_div_mod` | `QF_LIA` | `base` | `bf0b684fa55faba0bc196b782d1b7b8bfad468060ce4d3d47189b787682ba03f` | `b3f8feecdb6cb218d7cd95aa2fb3ba4fada6d66e34bfd8ee15f2d63d95c66f32` | 4,383 | 20.4 | `correct` | `ok` | — |
+| `qf_lia_contradiction` | `QF_LIA` | `base` | `c25083cd314aa837d2776816d3b398632044a984ff1779224aa3d9242816ca0e` | `ad5298f76b9f1dfb863eb2388c21333db64f4ce9583b4ce65adbedcc4e2e8665` | 1,976 | 15.8 | `rechecked` | `ok` | — |
+| `qf_lia_linear_combination` | `QF_LIA` | `base` | `42c23f74b631bad9df1a72764540ba14c4843743001a630f24cd1644441ea7b7` | `f6c02b080d581ff9b4d77d17d7768575c4bd644ff39e39fa966c91fa425e5b58` | 3,911 | 14.5 | `rechecked` | `ok` | — |
+| `qf_lia_ite_clamp` | `QF_LIA` | `base` | `c8d467d9a037b217b39248bbf1603e97d1adcc96e9b1a446302e404269553593` | `d63b21ea7692001141f83f28342724c262dafe003235b91cf9738c180319c044` | 1,653 | 17.5 | `rechecked` | `ok` | — |
+| `qf_lia_div_mod` | `QF_LIA` | `base` | `bf0b684fa55faba0bc196b782d1b7b8bfad468060ce4d3d47189b787682ba03f` | `b3f8feecdb6cb218d7cd95aa2fb3ba4fada6d66e34bfd8ee15f2d63d95c66f32` | 4,383 | 20.4 | `rechecked` | `ok` | — |
 | `qf_lia_negative_sat` | `QF_LIA` | `base` | `8512755f22a616002c4266b9bc8f86839bee97d84153fb89f46cc6cc005d309e` | `d9dbf94b05b8314af9ca7f2034e92685c33447917605a7243b1099c693a12e5e` | 4 | 22.5 | `not_run` | `sat` | — |
-| `qf_bv_add_identity` | `QF_BV` | `base` | `ac76c9c7e8a499c27e6896844035990b83d1a03f7fe4546ec4af14e1dc6428f7` | `c48a33959dba5cdfd811be991324e5c0536ea99c5e09d340f13b7abb20ebf189` | 54,367 | 26.2 | `correct` | `ok` | — |
-| `qf_bv_clamp_nonnegative` | `QF_BV` | `base` | `56068775f635fbdcc020b5ec7541a927fd7ce28bcdeb4d52db175545eee509b2` | `e7669c00f1fb7716cb535f0ad74d9a9ce18a57e4966e6839d09a603cf9cd078b` | 86,306 | 35.9 | `correct` | `ok` | — |
-| `qf_bv_shift_mask` | `QF_BV` | `base` | `e5c21706e80d501fa4da814ebfc4c5ee61dfc0422dcd41521794403a560334e4` | `0d82ea6abb7bedecfc1f268dd6536a22445d4d1c7fbf5df848ef737950bcabb9` | 1,288 | 12.6 | `correct` | `ok` | — |
-| `qf_bv_mul_commutativity_16` | `QF_BV` | `base` | `c4752d8bf5a3087b0eb4827be06ccd4d612d542cf267e2ab5ca96fa4d9d175ac` | `47345f249706adc4941f58409b97b1312527f1c480dcfda66a45c8156ef58b97` | 509 | 11.7 | `correct` | `ok` | — |
+| `qf_bv_add_identity` | `QF_BV` | `base` | `ac76c9c7e8a499c27e6896844035990b83d1a03f7fe4546ec4af14e1dc6428f7` | `c48a33959dba5cdfd811be991324e5c0536ea99c5e09d340f13b7abb20ebf189` | 54,367 | 26.2 | `rechecked` | `ok` | — |
+| `qf_bv_clamp_nonnegative` | `QF_BV` | `base` | `56068775f635fbdcc020b5ec7541a927fd7ce28bcdeb4d52db175545eee509b2` | `e7669c00f1fb7716cb535f0ad74d9a9ce18a57e4966e6839d09a603cf9cd078b` | 86,306 | 35.9 | `rechecked` | `ok` | — |
+| `qf_bv_shift_mask` | `QF_BV` | `base` | `e5c21706e80d501fa4da814ebfc4c5ee61dfc0422dcd41521794403a560334e4` | `0d82ea6abb7bedecfc1f268dd6536a22445d4d1c7fbf5df848ef737950bcabb9` | 1,288 | 12.6 | `rechecked` | `ok` | — |
+| `qf_bv_mul_commutativity_16` | `QF_BV` | `base` | `c4752d8bf5a3087b0eb4827be06ccd4d612d542cf267e2ab5ca96fa4d9d175ac` | `47345f249706adc4941f58409b97b1312527f1c480dcfda66a45c8156ef58b97` | 509 | 11.7 | `rechecked` | `ok` | — |
 | `qf_bv_negative_sat` | `QF_BV` | `base` | `d14c3f54ba491af8d6a24f44eec090db4b94e9dce20584e3ef222691416c00e7` | `d9dbf94b05b8314af9ca7f2034e92685c33447917605a7243b1099c693a12e5e` | 4 | 17.0 | `not_run` | `sat` | — |
 | `smoke_qf_bv_udiv_rem_8` | `QF_BV_DIV_STRESS` | `smoke` | `0ab1e481e359569800c76ef09252af3007fd5f4acb4d196bda8536c54175812d` | `093908733cf3aa284e9104f5a36a189638d85ef1398b2cbe63b65c1073b652e7` | 12,425,325 | 2,192.7 | `crash` | `crash` | — |
-| `smoke_qf_nia_square_nonneg` | `QF_NIA` | `smoke` | `5e9a7a790ed7142830e9dc19ca1de3705ae12824e72521bbb576839dd10450a2` | `04a82ac60e33a4f72f2be54dd48fb72fbc9d01b83d4d95bb9f163e18bd2379b4` | 6,766 | 14.6 | `correct` | `ok` | — |
-| `smoke_qf_nia_product_bounds` | `QF_NIA` | `smoke` | `3966c547c92086675d3682c756579ce0fda01589862a854229885b19a69cdce5` | `f392c6eaaa8c62f11e28f3659c3b86bded11af285c8073b39e6970ce79666b03` | 10,335 | 20.5 | `correct` | `ok` | — |
-| `smoke_lia_quantifier_dual` | `LIA` | `smoke` | `adb80cf85fe413331aadf10561bb18d851b1e929fe832fcc0c9b4364db3b90b9` | `3547695d3debff385fae5075f27ed7a0d0d929a9f08a8cd2412b87b56dc7e1e1` | 2,313 | 13.1 | `correct` | `ok` | — |
-| `smoke_lia_quantifier_instantiation` | `LIA` | `smoke` | `ce4e65cdc08ba93dc0c2b4e2fd9b8535722de11deaae1aa74afd0cf0ec5c47c7` | `b8dc4d85992f877325fe52653d83967b68601c588160108ad984e6eb44ea5b07` | 1,029 | 12.8 | `correct` | `ok` | — |
-| `smoke_qf_auflia_store_select` | `QF_AUFLIA` | `smoke` | `7f5410361d5d1fa3c934b1d3891f9b8fd1dad5fa2a169cfe39c661d074877d44` | `a4337e901b309ac880b5daaec8a1ba9f0b421055561b554c6991fedeb9a456d2` | 867 | 12.6 | `correct` | `ok` | — |
-| `smoke_qf_auflia_read_over_write_diff` | `QF_AUFLIA` | `smoke` | `cd53c6da6c9971d13d5a9ff5ccc93df878ab5208643bbabff649630fb2b3c8d0` | `d43e6bbb8e42666c4f1e02c88b43820ad2ad22d2a6ce1d8c5df5a44ba62b8f99` | 308 | 12.8 | `correct` | `ok` | — |
+| `smoke_qf_nia_square_nonneg` | `QF_NIA` | `smoke` | `5e9a7a790ed7142830e9dc19ca1de3705ae12824e72521bbb576839dd10450a2` | `04a82ac60e33a4f72f2be54dd48fb72fbc9d01b83d4d95bb9f163e18bd2379b4` | 6,766 | 14.6 | `rechecked` | `ok` | — |
+| `smoke_qf_nia_product_bounds` | `QF_NIA` | `smoke` | `3966c547c92086675d3682c756579ce0fda01589862a854229885b19a69cdce5` | `f392c6eaaa8c62f11e28f3659c3b86bded11af285c8073b39e6970ce79666b03` | 10,335 | 20.5 | `rechecked` | `ok` | — |
+| `smoke_lia_quantifier_dual` | `LIA` | `smoke` | `adb80cf85fe413331aadf10561bb18d851b1e929fe832fcc0c9b4364db3b90b9` | `3547695d3debff385fae5075f27ed7a0d0d929a9f08a8cd2412b87b56dc7e1e1` | 2,313 | 13.1 | `rechecked` | `ok` | — |
+| `smoke_lia_quantifier_instantiation` | `LIA` | `smoke` | `ce4e65cdc08ba93dc0c2b4e2fd9b8535722de11deaae1aa74afd0cf0ec5c47c7` | `b8dc4d85992f877325fe52653d83967b68601c588160108ad984e6eb44ea5b07` | 1,029 | 12.8 | `rechecked` | `ok` | — |
+| `smoke_qf_auflia_store_select` | `QF_AUFLIA` | `smoke` | `7f5410361d5d1fa3c934b1d3891f9b8fd1dad5fa2a169cfe39c661d074877d44` | `a4337e901b309ac880b5daaec8a1ba9f0b421055561b554c6991fedeb9a456d2` | 867 | 12.6 | `rechecked` | `ok` | — |
+| `smoke_qf_auflia_read_over_write_diff` | `QF_AUFLIA` | `smoke` | `cd53c6da6c9971d13d5a9ff5ccc93df878ab5208643bbabff649630fb2b3c8d0` | `d43e6bbb8e42666c4f1e02c88b43820ad2ad22d2a6ce1d8c5df5a44ba62b8f99` | 308 | 12.8 | `rechecked` | `ok` | — |
 | `unsupported_incremental_push_pop` | `UNSUPPORTED_SHAPE` | `unsupported_boundary` | `ecc4ff9760765e1195a0e186aa9ac25e67b1cd41c28e496eed03db460d6b09fe` | `null` | — | — | `not_run` | `unsupported` | `incremental_push_pop` |
 | `unsupported_define_fun_rec` | `UNSUPPORTED_SHAPE` | `unsupported_boundary` | `245483362c111775e400970f59bb52e52dde8e7f7ca6fa0f0d3e0c80d5f58920` | `null` | — | — | `not_run` | `unsupported` | `recursive_define_fun` |
 | `unsupported_multiple_check_sat` | `UNSUPPORTED_SHAPE` | `unsupported_boundary` | `faf2eac8300d18013530b5a554891d7334086e7835ffbfc6b1e05ddadd14af83` | `null` | — | — | `not_run` | `unsupported` | `multiple_check_sat` |

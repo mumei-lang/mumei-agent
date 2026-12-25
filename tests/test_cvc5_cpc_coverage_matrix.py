@@ -546,7 +546,7 @@ def test_cli_runner_exports_inputs_and_validates_output_containment(
 
 
 def test_checked_in_evidence_report_matches_schema_and_sha256sums() -> None:
-    report_path = EVIDENCE_DIR / "report.json"
+    report_path = EVIDENCE_DIR / "matrix-report.json"
     sums_path = EVIDENCE_DIR / "SHA256SUMS"
     assert report_path.is_file()
     assert sums_path.is_file()

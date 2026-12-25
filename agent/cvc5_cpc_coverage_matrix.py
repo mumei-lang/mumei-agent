@@ -652,7 +652,7 @@ def _run_pinned_checker(
         checker_result = "resource_failure"
         failure_class = "checker_resource_failure"
     elif exit_code == 0 and stdout_correct and stderr_empty:
-        checker_result = "correct"
+        checker_result = "rechecked"
         failure_class = "ok"
     elif exit_code is not None and exit_code < 0:
         # Ethos aborts with SIGABRT on proof errors after printing a diagnostic

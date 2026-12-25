@@ -162,7 +162,7 @@
           "checker_result": {
             "enum": [
               "not_run",
-              "correct",
+              "rechecked",
               "rejected",
               "timeout",
               "crash",
@@ -232,7 +232,7 @@
           "checker_result": {
             "enum": [
               "not_run",
-              "correct",
+              "rechecked",
               "rejected",
               "timeout",
               "crash",
