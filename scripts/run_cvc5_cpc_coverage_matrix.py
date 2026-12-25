@@ -22,6 +22,7 @@ from agent.cvc5_cpc_coverage_matrix import (
     DEFAULT_CHECKER_TIMEOUT_MS,
     DEFAULT_MAX_ARTIFACT_BYTES,
     DEFAULT_SOLVER_TIMEOUT_MS,
+    _write_no_symlink,
     default_matrix_fixtures,
     run_coverage_matrix,
 )
@@ -170,15 +171,20 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if inputs_dir is not None:
+        if inputs_dir.is_symlink():
+            print("error: --export-inputs-dir must not be a symlink", file=sys.stderr)
+            return 2
         inputs_dir.mkdir(parents=True, exist_ok=True)
         for fixture in default_matrix_fixtures():
-            (inputs_dir / f"{fixture.fixture_id}.smt2").write_bytes(fixture.smt2_bytes)
+            _write_no_symlink(
+                inputs_dir / f"{fixture.fixture_id}.smt2", fixture.smt2_bytes
+            )
 
     encoded = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:
         output_path = Path(args.output)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(encoded, encoding="utf-8")
+        _write_no_symlink(output_path, encoded.encode("utf-8"))
     else:
         sys.stdout.write(encoded)
 

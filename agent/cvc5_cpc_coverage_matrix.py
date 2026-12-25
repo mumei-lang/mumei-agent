@@ -480,6 +480,23 @@ def has_trust_step(proof_body: bytes) -> bool:
     return _TRUST_RULE_RE.search(proof_body) is not None
 
 
+def _write_no_symlink(path: Path, data: bytes) -> None:
+    """Write bytes to path without following a symlink at the final component."""
+    if path.is_symlink():
+        raise ValueError(f"refusing to write through symlink: {path.name}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o644)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+
+
 def _validate_executable_path(path: str, label: str) -> Path:
     candidate = Path(path)
     if not candidate.is_absolute():
@@ -1329,6 +1346,8 @@ def run_coverage_matrix(
         signature_root
     )
     if artifact_output_dir is not None:
+        if artifact_output_dir.is_symlink():
+            raise ValueError("artifact_output_dir must not be a symlink")
         try:
             artifact_output_dir.resolve().relative_to(sig_dir.resolve())
         except ValueError:
@@ -1366,9 +1385,11 @@ def run_coverage_matrix(
         for fixture in selected_fixtures:
             artifact = artifacts_by_id.get(fixture.fixture_id)
             target = artifact_output_dir / f"{fixture.fixture_id}.cpc.out"
+            if target.is_symlink():
+                raise ValueError(f"refusing to overwrite symlink: {target.name}")
             if artifact:
                 artifact_output_dir.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(artifact)
+                _write_no_symlink(target, artifact)
             elif target.exists():
                 target.unlink()
 

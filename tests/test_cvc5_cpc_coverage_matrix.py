@@ -493,6 +493,29 @@ def test_oversized_artifact_is_not_exported_or_rechecked_in_negative_controls(
     assert not stale_file.exists()
 
 
+@requires_checker_boundary
+def test_artifact_export_refuses_to_follow_symlink(tmp_path: Path) -> None:
+    sig_root = _make_signature_root(tmp_path)
+    cvc5 = _make_fake_cvc5(tmp_path, "normal")
+    ethos = _make_fake_ethos(tmp_path, "strict")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("do-not-overwrite", encoding="utf-8")
+    artifacts_dir = tmp_path / "artifacts"
+    artifacts_dir.mkdir()
+    single_fixture = (default_matrix_fixtures()[0],)
+    (artifacts_dir / f"{single_fixture[0].fixture_id}.cpc.out").symlink_to(outside)
+
+    with pytest.raises(ValueError, match="symlink"):
+        run_coverage_matrix(
+            cvc5_path=str(cvc5),
+            checker_path=str(ethos),
+            signature_root=str(sig_root),
+            fixtures=single_fixture,
+            artifact_output_dir=artifacts_dir,
+        )
+    assert outside.read_text(encoding="utf-8") == "do-not-overwrite"
+
+
 def test_sat_control_fails_if_solver_emits_trailing_proof(tmp_path: Path) -> None:
     sig_root = _make_signature_root(tmp_path)
     cvc5 = _make_fake_cvc5(tmp_path, "sat_with_proof")
