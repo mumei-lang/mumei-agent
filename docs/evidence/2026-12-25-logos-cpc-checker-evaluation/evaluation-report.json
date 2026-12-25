@@ -1,0 +1,1197 @@
+{
+  "corpus_manifest_sha256": "7c849fb17ca24cc2bdd9149bcb673c05af32d8838624ea702a870f99ff5ae4d0",
+  "fragment_matrix": {
+    "LIA": {
+      "ethos_median_ms": 163.071,
+      "ethos_rechecked": 2,
+      "logos_bound_median_ms": 96.07,
+      "logos_bound_rechecked": 2,
+      "logos_raw_rechecked": 1,
+      "logos_status": "smoke_only_with_consumer_binding",
+      "total_rows": 2,
+      "unsat_rows": 2
+    },
+    "QF_AUFLIA": {
+      "ethos_median_ms": 128.792,
+      "ethos_rechecked": 2,
+      "logos_bound_median_ms": 89.689,
+      "logos_bound_rechecked": 2,
+      "logos_raw_rechecked": 0,
+      "logos_status": "smoke_only_with_consumer_binding",
+      "total_rows": 2,
+      "unsat_rows": 2
+    },
+    "QF_BV": {
+      "ethos_median_ms": 123.442,
+      "ethos_rechecked": 4,
+      "logos_bound_median_ms": 114.434,
+      "logos_bound_rechecked": 4,
+      "logos_raw_rechecked": 0,
+      "logos_status": "covered_with_consumer_binding",
+      "total_rows": 5,
+      "unsat_rows": 4
+    },
+    "QF_BV_DIV_STRESS": {
+      "ethos_median_ms": null,
+      "ethos_rechecked": 0,
+      "logos_bound_median_ms": null,
+      "logos_bound_rechecked": 0,
+      "logos_raw_rechecked": 0,
+      "logos_status": "unsupported",
+      "total_rows": 1,
+      "unsat_rows": 1
+    },
+    "QF_LIA": {
+      "ethos_median_ms": 116.828,
+      "ethos_rechecked": 4,
+      "logos_bound_median_ms": 111.059,
+      "logos_bound_rechecked": 4,
+      "logos_raw_rechecked": 0,
+      "logos_status": "covered_with_consumer_binding",
+      "total_rows": 5,
+      "unsat_rows": 4
+    },
+    "QF_NIA": {
+      "ethos_median_ms": 91.222,
+      "ethos_rechecked": 2,
+      "logos_bound_median_ms": 89.761,
+      "logos_bound_rechecked": 2,
+      "logos_raw_rechecked": 0,
+      "logos_status": "smoke_only_with_consumer_binding",
+      "total_rows": 2,
+      "unsat_rows": 2
+    },
+    "UNSUPPORTED_SHAPE": {
+      "ethos_median_ms": null,
+      "ethos_rechecked": 0,
+      "logos_bound_median_ms": null,
+      "logos_bound_rechecked": 0,
+      "logos_raw_rechecked": 0,
+      "logos_status": "unsupported",
+      "total_rows": 3,
+      "unsat_rows": 0
+    }
+  },
+  "limits": {
+    "checker_timeout_ms": 30000,
+    "ethos_memory_mb": 512,
+    "logos_memory_mb": 4096,
+    "max_artifact_bytes": 16777216,
+    "solver_timeout_ms": 30000
+  },
+  "memory_floor_probe": {
+    "at_ethos_memory_mb": {
+      "checker_exit_code": -6,
+      "checker_result": "crash",
+      "checker_terminal_state": "exited",
+      "checker_time_ms": 207.16,
+      "failure_class": "crash",
+      "stderr_empty": false,
+      "stderr_excerpt": "libc++abi: terminating due to uncaught exception of type lean::exception: failed to create thread: Resource temporarily unavailable",
+      "stdout_verdict": null
+    },
+    "at_logos_memory_mb": {
+      "checker_exit_code": 0,
+      "checker_result": "rechecked",
+      "checker_terminal_state": "exited",
+      "checker_time_ms": 88.203,
+      "failure_class": "ok",
+      "stderr_empty": true,
+      "stderr_excerpt": "",
+      "stdout_verdict": "correct"
+    },
+    "ethos_baseline_memory_mb": 512,
+    "fixture_id": "qf_lia_contradiction",
+    "logos_eval_memory_mb": 4096
+  },
+  "negative_controls": [
+    {
+      "control_id": "neg_corrupted_proof",
+      "control_passed": true,
+      "description": "Corrupt first CPC :rule name; both Ethos and Logos must reject.",
+      "ethos_result": "rejected",
+      "kind": "corrupted_proof",
+      "logos_bound_result": "parse_error",
+      "logos_bound_stderr_excerpt": "Error parsing proof: Error: unknown rule broken_rule_evaluate | Error: failed to parse command (step @p3 :rule broken_rule_evaluate :args ((not true)))",
+      "logos_raw_result": "parse_error"
+    },
+    {
+      "control_id": "neg_semantic_incorrect_step",
+      "control_passed": true,
+      "description": "Well-formed CPC syntax with invalid :rule contra step; Logos emits 'incorrect' naming stuck step.",
+      "ethos_result": "rejected",
+      "kind": "semantic_incorrect_step",
+      "logos_bound_result": "rejected",
+      "logos_bound_stderr_excerpt": "Error: the checker became stuck at step @p2 (proof command 1): | Eo.CCmd.step (Eo.CRule.contra) (Eo.CArgList.nil) (Eo.CIndexList.cons 1 (Eo.CIndexList.cons 0 (Eo.CIndexList.nil)))",
+      "logos_raw_result": "rejected"
+    },
+    {
+      "control_id": "neg_wrong_reference_input",
+      "control_passed": true,
+      "description": "Check valid proof against a different SMT-LIB input; Ethos rejects natively, raw Logos ignores reference and accepts, and consumer-side input binding rejects fail-closed.",
+      "ethos_result": "rejected",
+      "kind": "wrong_reference_input",
+      "logos_bound_result": "input_binding_rejected",
+      "logos_bound_stderr_excerpt": "proof_assumption_not_in_reference_input",
+      "logos_raw_result": "rechecked"
+    },
+    {
+      "control_id": "neg_truncated_proof_body",
+      "control_passed": true,
+      "description": "Truncate proof body mid-stream; Ethos, raw Logos, and consumer-bound Logos must all reject.",
+      "ethos_result": "rejected",
+      "kind": "truncated_proof_body",
+      "logos_bound_result": "input_binding_rejected",
+      "logos_bound_stderr_excerpt": "proof_parse_error: unbalanced SMT-LIB input",
+      "logos_raw_result": "parse_error"
+    },
+    {
+      "control_id": "neg_logos_pin_drift",
+      "control_passed": true,
+      "description": "Mismatch pinned Logos executable SHA-256; consumer must fail closed before execution.",
+      "ethos_result": "not_run",
+      "kind": "checker_version_drift",
+      "logos_bound_result": "pin_mismatch",
+      "logos_bound_stderr_excerpt": "",
+      "logos_raw_result": "pin_mismatch"
+    },
+    {
+      "control_id": "neg_trust_step",
+      "control_passed": true,
+      "description": "Proof containing :rule trust is caught by consumer trust-step gate and rejected by Logos parser.",
+      "ethos_result": "not_run",
+      "kind": "trust_step",
+      "logos_bound_result": "rejected",
+      "logos_bound_stderr_excerpt": "Error parsing proof: Error: unknown rule trust | Error: failed to parse command (step @p1 false :rule trust :premises (@p0))",
+      "logos_raw_result": "parse_error"
+    },
+    {
+      "control_id": "neg_logos_incomplete_lambda",
+      "control_passed": true,
+      "description": "Valid CPC derivation using lambda (outside Logos's SMT-LIB model); Logos exits 2 with 'incomplete' and consumer refuses to treat it as rechecked.",
+      "ethos_result": "not_run",
+      "kind": "logos_incomplete_verdict",
+      "logos_bound_result": "incomplete",
+      "logos_bound_stderr_excerpt": "Error: assumption 0 has no SMT-LIB translation, so this proof is outside the fragment the correctness theorem covers: | Eo.Term.Apply | (Eo.Term.Apply | (Eo.Term.UOp (Eo.UserOp.eq)) | (Eo.Term.UConst | 1 | (Eo.Term.Apply (Eo.Term.Apply (Eo.Term.FunType) (Eo.Term.UOp (Eo.UserOp.Int))) (Eo.Term.UOp (Eo.UserOp.Int))))) | (Eo.Term.Apply | (Eo.Term.Apply | (Eo.Term.UOp (Eo.UserOp.lambda)) | (Eo.Term...",
+      "logos_raw_result": "incomplete"
+    },
+    {
+      "control_id": "neg_assume_after_step",
+      "control_passed": true,
+      "description": "Logos rejects (assume ...) after the first proof step (stricter than Ethos).",
+      "ethos_result": "not_run",
+      "kind": "assume_after_step",
+      "logos_bound_result": "parse_error",
+      "logos_bound_stderr_excerpt": "Error parsing proof: Error: assumption after the first proof step: (assume @p2 (not (> x 5)))",
+      "logos_raw_result": "parse_error"
+    }
+  ],
+  "non_claims": [
+    "no_default_ethos_replacement",
+    "no_backend_adoption",
+    "no_default_routing",
+    "no_proof_grade_promotion",
+    "no_semantic_correspondence_expansion",
+    "no_organizational_checker_independence",
+    "no_production_ci_trust_decision",
+    "no_logos_parser_soundness_claim",
+    "no_consumer_binding_wrapper_soundness_claim"
+  ],
+  "recommendation": {
+    "blockers_for_adoption_review": [
+      "Incompatible with existing --proof-print-reference CPC artifacts as-is (omitted declarations cause parse errors unless consumer prepends declarations).",
+      "No native --reference / input-problem binding (Logos intentionally ignores reference/include, requiring an unverified consumer assumption-binding layer).",
+      "Lean 4 runtime requires RLIMIT_AS >= 4096 MiB (aborts at Ethos's 512 MiB pilot ceiling).",
+      "Reference checker rather than scale checker (11.8 MiB BV division proof timed out at 30 s) and same cvc5 organization (no organizational independence)."
+    ],
+    "next_candidates_to_watch": [
+      "kairos",
+      "pathos"
+    ],
+    "outcome": "keep_as_research_lane",
+    "rationale": "Consumer-bound Logos rechecked all base QF_LIA and QF_BV unsat artifacts (plus LIA, QF_AUFLIA, QF_NIA smoke rows) at comparable latency to Ethos with a Lean-verified proof-rule core and clear diagnostics, and all negative controls passed. However, Logos intentionally omits native --reference checking, cannot directly parse --proof-print-reference artifacts without consumer declaration injection, requires a 4 GiB RLIMIT_AS floor for Lean 4, and is maintained by the cvc5 organization. Keep Logos as a research / reference-checker lane rather than proceeding to adoption-review evidence; track Kairos and Pathos (which inherit Logos's soundness theorem while adding native reference checking and scale performance)."
+  },
+  "rows": [
+    {
+      "artifact_sha256": "ad5298f76b9f1dfb863eb2388c21333db64f4ce9583b4ce65adbedcc4e2e8665",
+      "artifact_size_bytes": 1976,
+      "description": "Basic single-variable QF_LIA inequality contradiction (2026-12-24 probe).",
+      "ethos": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_time_ms": 92.529,
+        "failure_class": "ok"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsat_rechecked",
+      "fixture_id": "qf_lia_contradiction",
+      "fragment": "QF_LIA",
+      "input_sha256": "c25083cd314aa837d2776816d3b398632044a984ff1779224aa3d9242816ca0e",
+      "input_size_bytes": 88,
+      "logos_bound": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 92.313,
+        "declaration_count": 1,
+        "failure_class": "ok",
+        "input_binding_ok": true,
+        "input_binding_reason": "ok",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": "correct"
+      },
+      "logos_raw": {
+        "checker_exit_code": 1,
+        "checker_result": "parse_error",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 98.093,
+        "failure_class": "logos_parse_error",
+        "stderr_empty": false,
+        "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (+ x (* -1 x)) | Error: failed to parse command (define @t3 () (+ x (* -1 x)))",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": 1.0,
+      "solver_result": "unsat",
+      "solver_time_ms": 12.474,
+      "tier": "base",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": "f6c02b080d581ff9b4d77d17d7768575c4bd644ff39e39fa966c91fa425e5b58",
+      "artifact_size_bytes": 3911,
+      "description": "Two-variable QF_LIA Farkas linear combination contradiction.",
+      "ethos": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_time_ms": 116.127,
+        "failure_class": "ok"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsat_rechecked",
+      "fixture_id": "qf_lia_linear_combination",
+      "fragment": "QF_LIA",
+      "input_sha256": "42c23f74b631bad9df1a72764540ba14c4843743001a630f24cd1644441ea7b7",
+      "input_size_bytes": 138,
+      "logos_bound": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 107.504,
+        "declaration_count": 2,
+        "failure_class": "ok",
+        "input_binding_ok": true,
+        "input_binding_reason": "ok",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": "correct"
+      },
+      "logos_raw": {
+        "checker_exit_code": 1,
+        "checker_result": "parse_error",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 76.286,
+        "failure_class": "logos_parse_error",
+        "stderr_empty": false,
+        "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (+ x y) | Error: failed to parse command (define @t1 () (+ x y))",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": 1.08,
+      "solver_result": "unsat",
+      "solver_time_ms": 26.023,
+      "tier": "base",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": "d63b21ea7692001141f83f28342724c262dafe003235b91cf9738c180319c044",
+      "artifact_size_bytes": 1653,
+      "description": "QF_LIA conditional ite clamp non-negative postcondition.",
+      "ethos": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_time_ms": 131.063,
+        "failure_class": "ok"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsat_rechecked",
+      "fixture_id": "qf_lia_ite_clamp",
+      "fragment": "QF_LIA",
+      "input_sha256": "c8d467d9a037b217b39248bbf1603e97d1adcc96e9b1a446302e404269553593",
+      "input_size_bytes": 134,
+      "logos_bound": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 114.613,
+        "declaration_count": 2,
+        "failure_class": "ok",
+        "input_binding_ok": true,
+        "input_binding_reason": "ok",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": "correct"
+      },
+      "logos_raw": {
+        "checker_exit_code": 1,
+        "checker_result": "parse_error",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 91.775,
+        "failure_class": "logos_parse_error",
+        "stderr_empty": false,
+        "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (< x 0) | Error: failed to parse term (ite (< x 0) 0 x) | Error: failed to parse command (define @t1 () (ite (< x 0) 0 x))",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": 1.14,
+      "solver_result": "unsat",
+      "solver_time_ms": 14.904,
+      "tier": "base",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": "b3f8feecdb6cb218d7cd95aa2fb3ba4fada6d66e34bfd8ee15f2d63d95c66f32",
+      "artifact_size_bytes": 4383,
+      "description": "QF_LIA constant-divisor Euclidean div/mod identity.",
+      "ethos": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_time_ms": 117.529,
+        "failure_class": "ok"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsat_rechecked",
+      "fixture_id": "qf_lia_div_mod",
+      "fragment": "QF_LIA",
+      "input_sha256": "bf0b684fa55faba0bc196b782d1b7b8bfad468060ce4d3d47189b787682ba03f",
+      "input_size_bytes": 105,
+      "logos_bound": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 121.836,
+        "declaration_count": 1,
+        "failure_class": "ok",
+        "input_binding_ok": true,
+        "input_binding_reason": "ok",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": "correct"
+      },
+      "logos_raw": {
+        "checker_exit_code": 1,
+        "checker_result": "parse_error",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 107.817,
+        "failure_class": "logos_parse_error",
+        "stderr_empty": false,
+        "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (div x 4) | Error: failed to parse term (* 4 (div x 4)) | Error: failed to parse command (define @t1 () (* 4 (div x 4)))",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": 0.96,
+      "solver_result": "unsat",
+      "solver_time_ms": 22.986,
+      "tier": "base",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": "d9dbf94b05b8314af9ca7f2034e92685c33447917605a7243b1099c693a12e5e",
+      "artifact_size_bytes": 4,
+      "description": "Satisfiable QF_LIA formula (negative control: must not emit proof).",
+      "ethos": {
+        "checker_exit_code": null,
+        "checker_result": "not_run",
+        "checker_time_ms": null,
+        "failure_class": "not_run"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "sat",
+      "fixture_id": "qf_lia_negative_sat",
+      "fragment": "QF_LIA",
+      "input_sha256": "8512755f22a616002c4266b9bc8f86839bee97d84153fb89f46cc6cc005d309e",
+      "input_size_bytes": 88,
+      "logos_bound": {
+        "checker_exit_code": null,
+        "checker_result": "not_run",
+        "checker_terminal_state": null,
+        "checker_time_ms": null,
+        "declaration_count": null,
+        "failure_class": "not_run",
+        "input_binding_ok": null,
+        "input_binding_reason": null,
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": null
+      },
+      "logos_raw": {
+        "checker_exit_code": null,
+        "checker_result": "not_run",
+        "checker_terminal_state": null,
+        "checker_time_ms": null,
+        "failure_class": "not_run",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": null,
+      "solver_result": "sat",
+      "solver_time_ms": 16.703,
+      "tier": "base",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": "c48a33959dba5cdfd811be991324e5c0536ea99c5e09d340f13b7abb20ebf189",
+      "artifact_size_bytes": 54367,
+      "description": "64-bit QF_BV bvadd identity contradiction (2026-12-24 probe).",
+      "ethos": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_time_ms": 141.182,
+        "failure_class": "ok"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsat_rechecked",
+      "fixture_id": "qf_bv_add_identity",
+      "fragment": "QF_BV",
+      "input_sha256": "ac76c9c7e8a499c27e6896844035990b83d1a03f7fe4546ec4af14e1dc6428f7",
+      "input_size_bytes": 122,
+      "logos_bound": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 135.621,
+        "declaration_count": 1,
+        "failure_class": "ok",
+        "input_binding_ok": true,
+        "input_binding_reason": "ok",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": "correct"
+      },
+      "logos_raw": {
+        "checker_exit_code": 1,
+        "checker_result": "parse_error",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 152.865,
+        "failure_class": "logos_parse_error",
+        "stderr_empty": false,
+        "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (bvadd x x) | Error: failed to parse command (define @t1 () (bvadd x x))",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": 1.04,
+      "solver_result": "unsat",
+      "solver_time_ms": 38.336,
+      "tier": "base",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": "e7669c00f1fb7716cb535f0ad74d9a9ce18a57e4966e6839d09a603cf9cd078b",
+      "artifact_size_bytes": 86306,
+      "description": "64-bit signed QF_BV clamp non-negative contract (correspondence pilot shape).",
+      "ethos": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_time_ms": 126.267,
+        "failure_class": "ok"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsat_rechecked",
+      "fixture_id": "qf_bv_clamp_nonnegative",
+      "fragment": "QF_BV",
+      "input_sha256": "56068775f635fbdcc020b5ec7541a927fd7ce28bcdeb4d52db175545eee509b2",
+      "input_size_bytes": 202,
+      "logos_bound": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 152.279,
+        "declaration_count": 2,
+        "failure_class": "ok",
+        "input_binding_ok": true,
+        "input_binding_reason": "ok",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": "correct"
+      },
+      "logos_raw": {
+        "checker_exit_code": 1,
+        "checker_result": "parse_error",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 119.189,
+        "failure_class": "logos_parse_error",
+        "stderr_empty": false,
+        "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (bvslt x #b0000000000000000000000000000000000000000000000000000000000000000) | Error: failed to parse command (define @t1 () (bvslt x #b0000000000000000000000000000000000000000000000000000000000000000))",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": 0.83,
+      "solver_result": "unsat",
+      "solver_time_ms": 51.39,
+      "tier": "base",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": "0d82ea6abb7bedecfc1f268dd6536a22445d4d1c7fbf5df848ef737950bcabb9",
+      "artifact_size_bytes": 1288,
+      "description": "64-bit QF_BV bitwise mask identity.",
+      "ethos": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_time_ms": 120.618,
+        "failure_class": "ok"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsat_rechecked",
+      "fixture_id": "qf_bv_shift_mask",
+      "fragment": "QF_BV",
+      "input_sha256": "e5c21706e80d501fa4da814ebfc4c5ee61dfc0422dcd41521794403a560334e4",
+      "input_size_bytes": 114,
+      "logos_bound": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 89.825,
+        "declaration_count": 1,
+        "failure_class": "ok",
+        "input_binding_ok": true,
+        "input_binding_reason": "ok",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": "correct"
+      },
+      "logos_raw": {
+        "checker_exit_code": 1,
+        "checker_result": "parse_error",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 103.729,
+        "failure_class": "logos_parse_error",
+        "stderr_empty": false,
+        "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (bvand x #b0000000000000000000000000000000000000000000000000000000000000000) | Error: failed to parse command (define @t1 () (bvand x #b0000000000000000000000000000000000000000000000000000000000000000))",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": 1.34,
+      "solver_result": "unsat",
+      "solver_time_ms": 11.035,
+      "tier": "base",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": "47345f249706adc4941f58409b97b1312527f1c480dcfda66a45c8156ef58b97",
+      "artifact_size_bytes": 509,
+      "description": "16-bit QF_BV multiplication commutativity.",
+      "ethos": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_time_ms": 110.13,
+        "failure_class": "ok"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsat_rechecked",
+      "fixture_id": "qf_bv_mul_commutativity_16",
+      "fragment": "QF_BV",
+      "input_sha256": "c4752d8bf5a3087b0eb4827be06ccd4d612d542cf267e2ab5ca96fa4d9d175ac",
+      "input_size_bytes": 139,
+      "logos_bound": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 93.247,
+        "declaration_count": 2,
+        "failure_class": "ok",
+        "input_binding_ok": true,
+        "input_binding_reason": "ok",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": "correct"
+      },
+      "logos_raw": {
+        "checker_exit_code": 1,
+        "checker_result": "parse_error",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 75.006,
+        "failure_class": "logos_parse_error",
+        "stderr_empty": false,
+        "stderr_excerpt": "Error parsing proof: Error: unknown identifier y | Error: failed to parse term y | Error: failed to parse term (bvmul y x) | Error: failed to parse command (define @t1 () (bvmul y x))",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": 1.18,
+      "solver_result": "unsat",
+      "solver_time_ms": 20.663,
+      "tier": "base",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": "d9dbf94b05b8314af9ca7f2034e92685c33447917605a7243b1099c693a12e5e",
+      "artifact_size_bytes": 4,
+      "description": "Satisfiable 64-bit QF_BV formula (negative control: must not emit proof).",
+      "ethos": {
+        "checker_exit_code": null,
+        "checker_result": "not_run",
+        "checker_time_ms": null,
+        "failure_class": "not_run"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "sat",
+      "fixture_id": "qf_bv_negative_sat",
+      "fragment": "QF_BV",
+      "input_sha256": "d14c3f54ba491af8d6a24f44eec090db4b94e9dce20584e3ef222691416c00e7",
+      "input_size_bytes": 124,
+      "logos_bound": {
+        "checker_exit_code": null,
+        "checker_result": "not_run",
+        "checker_terminal_state": null,
+        "checker_time_ms": null,
+        "declaration_count": null,
+        "failure_class": "not_run",
+        "input_binding_ok": null,
+        "input_binding_reason": null,
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": null
+      },
+      "logos_raw": {
+        "checker_exit_code": null,
+        "checker_result": "not_run",
+        "checker_terminal_state": null,
+        "checker_time_ms": null,
+        "failure_class": "not_run",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": null,
+      "solver_result": "sat",
+      "solver_time_ms": 18.257,
+      "tier": "base",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": "093908733cf3aa284e9104f5a36a189638d85ef1398b2cbe63b65c1073b652e7",
+      "artifact_size_bytes": 12425325,
+      "description": "Controlled QF_BV bitblast stress smoke: 8-bit unsigned bvudiv/bvurem identity.",
+      "ethos": {
+        "checker_exit_code": -6,
+        "checker_result": "crash",
+        "checker_time_ms": 17947.916,
+        "failure_class": "crash"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsat_rechecked",
+      "fixture_id": "smoke_qf_bv_udiv_rem_8",
+      "fragment": "QF_BV_DIV_STRESS",
+      "input_sha256": "0ab1e481e359569800c76ef09252af3007fd5f4acb4d196bda8536c54175812d",
+      "input_size_bytes": 190,
+      "logos_bound": {
+        "checker_exit_code": null,
+        "checker_result": "timeout",
+        "checker_terminal_state": "timed_out",
+        "checker_time_ms": 30090.475,
+        "declaration_count": 2,
+        "failure_class": "timeout",
+        "input_binding_ok": false,
+        "input_binding_reason": "proof_exceeds_binding_budget",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": null
+      },
+      "logos_raw": {
+        "checker_exit_code": 1,
+        "checker_result": "parse_error",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 1263.6,
+        "failure_class": "logos_parse_error",
+        "stderr_empty": false,
+        "stderr_excerpt": "Error parsing proof: Error: unknown identifier y | Error: failed to parse term y | Error: failed to parse term (= y #b00000000) | Error: failed to parse command (define @t1 () (= y #b00000000))",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": null,
+      "solver_result": "unsat",
+      "solver_time_ms": 2710.149,
+      "tier": "smoke",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": "04a82ac60e33a4f72f2be54dd48fb72fbc9d01b83d4d95bb9f163e18bd2379b4",
+      "artifact_size_bytes": 6766,
+      "description": "Controlled QF_NIA smoke: x*x < 0 contradiction (2026-12-24 probe).",
+      "ethos": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_time_ms": 92.173,
+        "failure_class": "ok"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsat_rechecked",
+      "fixture_id": "smoke_qf_nia_square_nonneg",
+      "fragment": "QF_NIA",
+      "input_sha256": "5e9a7a790ed7142830e9dc19ca1de3705ae12824e72521bbb576839dd10450a2",
+      "input_size_bytes": 77,
+      "logos_bound": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 93.884,
+        "declaration_count": 1,
+        "failure_class": "ok",
+        "input_binding_ok": true,
+        "input_binding_reason": "ok",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": "correct"
+      },
+      "logos_raw": {
+        "checker_exit_code": 1,
+        "checker_result": "parse_error",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 80.578,
+        "failure_class": "logos_parse_error",
+        "stderr_empty": false,
+        "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (* x x) | Error: failed to parse command (define @t1 () (* x x))",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": 0.98,
+      "solver_result": "unsat",
+      "solver_time_ms": 17.358,
+      "tier": "smoke",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": "f392c6eaaa8c62f11e28f3659c3b86bded11af285c8073b39e6970ce79666b03",
+      "artifact_size_bytes": 10335,
+      "description": "Controlled QF_NIA smoke: lower-bounded integer product.",
+      "ethos": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_time_ms": 90.271,
+        "failure_class": "ok"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsat_rechecked",
+      "fixture_id": "smoke_qf_nia_product_bounds",
+      "fragment": "QF_NIA",
+      "input_sha256": "3966c547c92086675d3682c756579ce0fda01589862a854229885b19a69cdce5",
+      "input_size_bytes": 136,
+      "logos_bound": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 85.637,
+        "declaration_count": 2,
+        "failure_class": "ok",
+        "input_binding_ok": true,
+        "input_binding_reason": "ok",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": "correct"
+      },
+      "logos_raw": {
+        "checker_exit_code": 1,
+        "checker_result": "parse_error",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 94.082,
+        "failure_class": "logos_parse_error",
+        "stderr_empty": false,
+        "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (>= x 2) | Error: failed to parse command (define @t1 () (>= x 2))",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": 1.05,
+      "solver_result": "unsat",
+      "solver_time_ms": 30.524,
+      "tier": "smoke",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": "3547695d3debff385fae5075f27ed7a0d0d929a9f08a8cd2412b87b56dc7e1e1",
+      "artifact_size_bytes": 2313,
+      "description": "Controlled LIA quantifier smoke: forall/exists duality (2026-12-24 probe).",
+      "ethos": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_time_ms": 116.777,
+        "failure_class": "ok"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsat_rechecked",
+      "fixture_id": "smoke_lia_quantifier_dual",
+      "fragment": "LIA",
+      "input_sha256": "adb80cf85fe413331aadf10561bb18d851b1e929fe832fcc0c9b4364db3b90b9",
+      "input_size_bytes": 101,
+      "logos_bound": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 78.139,
+        "declaration_count": 0,
+        "failure_class": "ok",
+        "input_binding_ok": true,
+        "input_binding_reason": "ok",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": "correct"
+      },
+      "logos_raw": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 90.874,
+        "failure_class": "ok",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": "correct"
+      },
+      "logos_vs_ethos_speedup": 1.49,
+      "solver_result": "unsat",
+      "solver_time_ms": 12.32,
+      "tier": "smoke",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": "e2fba563121c568de3531bb5908ad23ddf82c9657de3c7fa7d520d087b796cf6",
+      "artifact_size_bytes": 3194,
+      "description": "Controlled LIA quantifier smoke: requires instantiating forall axiom at x=0.",
+      "ethos": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_time_ms": 209.364,
+        "failure_class": "ok"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsat_rechecked",
+      "fixture_id": "smoke_lia_quantifier_instantiation",
+      "fragment": "LIA",
+      "input_sha256": "87795a2c7b8bcbfba21519a789b92fa5f889ac06ab5478bd2e6640023f7dd416",
+      "input_size_bytes": 126,
+      "logos_bound": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 114.0,
+        "declaration_count": 1,
+        "failure_class": "ok",
+        "input_binding_ok": true,
+        "input_binding_reason": "ok",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": "correct"
+      },
+      "logos_raw": {
+        "checker_exit_code": 1,
+        "checker_result": "parse_error",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 88.475,
+        "failure_class": "logos_parse_error",
+        "stderr_empty": false,
+        "stderr_excerpt": "Error parsing proof: Error: unknown identifier y | Error: failed to parse term y | Error: failed to parse term (+ @t1 y) | Error: failed to parse command (define @t2 () (+ @t1 y))",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": 1.84,
+      "solver_result": "unsat",
+      "solver_time_ms": 71.617,
+      "tier": "smoke",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": "a4337e901b309ac880b5daaec8a1ba9f0b421055561b554c6991fedeb9a456d2",
+      "artifact_size_bytes": 867,
+      "description": "Controlled QF_AUFLIA smoke: store/select contradiction (2026-12-24 probe).",
+      "ethos": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_time_ms": 148.395,
+        "failure_class": "ok"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsat_rechecked",
+      "fixture_id": "smoke_qf_auflia_store_select",
+      "fragment": "QF_AUFLIA",
+      "input_sha256": "7f5410361d5d1fa3c934b1d3891f9b8fd1dad5fa2a169cfe39c661d074877d44",
+      "input_size_bytes": 178,
+      "logos_bound": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 98.362,
+        "declaration_count": 3,
+        "failure_class": "ok",
+        "input_binding_ok": true,
+        "input_binding_reason": "ok",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": "correct"
+      },
+      "logos_raw": {
+        "checker_exit_code": 1,
+        "checker_result": "parse_error",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 117.606,
+        "failure_class": "logos_parse_error",
+        "stderr_empty": false,
+        "stderr_excerpt": "Error parsing proof: Error: unknown identifier a | Error: failed to parse term a | Error: failed to parse term (store a i v) | Error: failed to parse command (define @t1 () (store a i v))",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": 1.51,
+      "solver_result": "unsat",
+      "solver_time_ms": 11.072,
+      "tier": "smoke",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": "d43e6bbb8e42666c4f1e02c88b43820ad2ad22d2a6ce1d8c5df5a44ba62b8f99",
+      "artifact_size_bytes": 308,
+      "description": "Controlled QF_AUFLIA smoke: read-over-write at distinct index.",
+      "ethos": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_time_ms": 109.188,
+        "failure_class": "ok"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsat_rechecked",
+      "fixture_id": "smoke_qf_auflia_read_over_write_diff",
+      "fragment": "QF_AUFLIA",
+      "input_sha256": "cd53c6da6c9971d13d5a9ff5ccc93df878ab5208643bbabff649630fb2b3c8d0",
+      "input_size_bytes": 218,
+      "logos_bound": {
+        "checker_exit_code": 0,
+        "checker_result": "rechecked",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 81.016,
+        "declaration_count": 4,
+        "failure_class": "ok",
+        "input_binding_ok": true,
+        "input_binding_reason": "ok",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": "correct"
+      },
+      "logos_raw": {
+        "checker_exit_code": 1,
+        "checker_result": "parse_error",
+        "checker_terminal_state": "exited",
+        "checker_time_ms": 80.204,
+        "failure_class": "logos_parse_error",
+        "stderr_empty": false,
+        "stderr_excerpt": "Error parsing proof: Error: unknown identifier a | Error: failed to parse term a | Error: failed to parse term (store a i v) | Error: failed to parse term (select (store a i v) j) | Error: failed to parse command (define @t1 () (select (store a i v) j))",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": 1.35,
+      "solver_result": "unsat",
+      "solver_time_ms": 13.063,
+      "tier": "smoke",
+      "unsupported_shapes": []
+    },
+    {
+      "artifact_sha256": null,
+      "artifact_size_bytes": null,
+      "description": "Incremental push/pop violates the Ethos reference-input contract.",
+      "ethos": {
+        "checker_exit_code": null,
+        "checker_result": "not_run",
+        "checker_time_ms": null,
+        "failure_class": "unsupported"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsupported",
+      "fixture_id": "unsupported_incremental_push_pop",
+      "fragment": "UNSUPPORTED_SHAPE",
+      "input_sha256": "ecc4ff9760765e1195a0e186aa9ac25e67b1cd41c28e496eed03db460d6b09fe",
+      "input_size_bytes": 105,
+      "logos_bound": {
+        "checker_exit_code": null,
+        "checker_result": "not_run",
+        "checker_terminal_state": null,
+        "checker_time_ms": null,
+        "declaration_count": null,
+        "failure_class": "not_run",
+        "input_binding_ok": null,
+        "input_binding_reason": null,
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": null
+      },
+      "logos_raw": {
+        "checker_exit_code": null,
+        "checker_result": "not_run",
+        "checker_terminal_state": null,
+        "checker_time_ms": null,
+        "failure_class": "not_run",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": null,
+      "solver_result": "not_run",
+      "solver_time_ms": null,
+      "tier": "unsupported_boundary",
+      "unsupported_shapes": [
+        "incremental_push_pop"
+      ]
+    },
+    {
+      "artifact_sha256": null,
+      "artifact_size_bytes": null,
+      "description": "Recursive define-fun-rec violates the Ethos reference-input contract.",
+      "ethos": {
+        "checker_exit_code": null,
+        "checker_result": "not_run",
+        "checker_time_ms": null,
+        "failure_class": "unsupported"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsupported",
+      "fixture_id": "unsupported_define_fun_rec",
+      "fragment": "UNSUPPORTED_SHAPE",
+      "input_sha256": "245483362c111775e400970f59bb52e52dde8e7f7ca6fa0f0d3e0c80d5f58920",
+      "input_size_bytes": 120,
+      "logos_bound": {
+        "checker_exit_code": null,
+        "checker_result": "not_run",
+        "checker_terminal_state": null,
+        "checker_time_ms": null,
+        "declaration_count": null,
+        "failure_class": "not_run",
+        "input_binding_ok": null,
+        "input_binding_reason": null,
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": null
+      },
+      "logos_raw": {
+        "checker_exit_code": null,
+        "checker_result": "not_run",
+        "checker_terminal_state": null,
+        "checker_time_ms": null,
+        "failure_class": "not_run",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": null,
+      "solver_result": "not_run",
+      "solver_time_ms": null,
+      "tier": "unsupported_boundary",
+      "unsupported_shapes": [
+        "recursive_define_fun"
+      ]
+    },
+    {
+      "artifact_sha256": null,
+      "artifact_size_bytes": null,
+      "description": "Multiple check-sat commands violate the single-query reference contract.",
+      "ethos": {
+        "checker_exit_code": null,
+        "checker_result": "not_run",
+        "checker_time_ms": null,
+        "failure_class": "unsupported"
+      },
+      "ethos_vs_logos_bound_agreement": true,
+      "expected_kind": "unsupported",
+      "fixture_id": "unsupported_multiple_check_sat",
+      "fragment": "UNSUPPORTED_SHAPE",
+      "input_sha256": "faf2eac8300d18013530b5a554891d7334086e7835ffbfc6b1e05ddadd14af83",
+      "input_size_bytes": 100,
+      "logos_bound": {
+        "checker_exit_code": null,
+        "checker_result": "not_run",
+        "checker_terminal_state": null,
+        "checker_time_ms": null,
+        "declaration_count": null,
+        "failure_class": "not_run",
+        "input_binding_ok": null,
+        "input_binding_reason": null,
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": null
+      },
+      "logos_raw": {
+        "checker_exit_code": null,
+        "checker_result": "not_run",
+        "checker_terminal_state": null,
+        "checker_time_ms": null,
+        "failure_class": "not_run",
+        "stderr_empty": true,
+        "stderr_excerpt": "",
+        "stdout_verdict": null
+      },
+      "logos_vs_ethos_speedup": null,
+      "solver_result": "not_run",
+      "solver_time_ms": null,
+      "tier": "unsupported_boundary",
+      "unsupported_shapes": [
+        "multiple_check_sat"
+      ]
+    }
+  ],
+  "schema_version": "mumei.logos-cpc-evaluation-report/v1",
+  "summary": {
+    "all_negative_controls_passed": true,
+    "all_rows_ethos_logos_bound_agree": true,
+    "base_ethos_rechecked": 8,
+    "base_logos_bound_rechecked": 8,
+    "base_logos_raw_rechecked": 0,
+    "base_unsat_rows": 8,
+    "passed_negative_controls": 8,
+    "total_negative_controls": 8,
+    "total_rows": 20
+  },
+  "tool_identities": {
+    "cpc_signature": {
+      "archive_sha256": "3a3b2de68c7600acafa5cb11af441f0055c6d338c97ac1266a48fd4e7da9b57f",
+      "file_count": 55,
+      "manifest_sha256": "83fbac5fd47cd4ec6726e54d76457ece0327d42614a3294cdb3dae9b476faaf0"
+    },
+    "cvc5": {
+      "archive_sha256": "1627d6a1debbb64d1f7ae3659233d8e14e1ac53db22c1f4e5663da8972ddd6a6",
+      "executable_sha256": "f8ddc08a292b0d21ff0ec68371c742c14abe09df3a118ba913ec7e47459b602c",
+      "fixed_args": [
+        "--produce-proofs",
+        "--no-proof-allow-trust",
+        "--dump-proofs",
+        "--proof-format-mode=cpc",
+        "--proof-print-reference"
+      ],
+      "version": "1.5.0"
+    },
+    "ethos": {
+      "archive_sha256": "b275223b2823b30117c9ad8a8080470634d48920c13d5b807f338c919242dcf8",
+      "executable_sha256": "9aa25970c7a894a6fe9a6c0696c6d4c646e82bafd43548992e726a21bafffe63",
+      "fixed_args_template": [
+        "--require-proof-of-false",
+        "--include=<signature-root>/Cpc.eo",
+        "--reference=<tempdir>/input.smt2",
+        "<tempdir>/proof.cpc"
+      ],
+      "kind": "ethos-cpc-reference/v1",
+      "source_commit": "74756fb0c4a8be42e0867c4fb718c012172d5507"
+    },
+    "logos": {
+      "archive_sha256": "59dfb409d6d578154b75b8cac6d6c22f577c2057525c3026f6f04e7af13e2641",
+      "cpc_cached_eo_sha256": "254236f1b29d3bd88df93d0047269b44486975fe1a5b2ed405a262ad9fe6b987",
+      "cpc_eos_sha256": "e5d8892b12475ad39c4c7d2b03d5e984453e7e6bc226123d726ece2f2f94ef46",
+      "ethos_eoc_commit": "ea487f3da6424b92acd068e5611fc6e10c732962",
+      "executable_sha256": "8c07816db3b144501ce8335076b50da9ae4d4443efbb9cbe3a932c3e0c0189c3",
+      "fixed_args_template": [
+        "<tempdir>/proof.cpc"
+      ],
+      "kind": "logos-cpc-reference/v1",
+      "lean_toolchain": "leanprover/lean4:v4.36.0",
+      "smt_eos_sha256": "c4490cd86d4bc40e8e9a92303d774b4bd0f6bb7e25e978698699cd51975064ff",
+      "source_commit": "0f9411822731b9e258bee7462826597af6ec798d"
+    }
+  },
+  "trusted_base_comparison": {
+    "enlarged_or_shifted": [
+      "Input/reference binding shifted out of checker: Ethos natively checks --reference=<input.smt2>, whereas Logos intentionally ignores (reference ...) and (include ...). Any consumer wrapper that prepends declarations and matches proof (assume ...) against input (assert ...) enters the trusted base.",
+      "Lean 4 kernel, Lean 4 compiler (v4.36.0), and C runtime enter the trusted base (replacing Ethos's C++ compiler and GMP library).",
+      "Formalized SMT-LIB model semantics (Cpc/SmtModel.lean, Cpc/SmtTranslate.lean, Cpc/Spec.lean generated from smt.eos/Cpc.eos) must be trusted to match SMT-LIB 2.7; documented narrowings (almost-constant arrays, uninterpreted sorts capped at |Real|, RegLan restricted to regular languages, intensional function equality) agree on quantifier-free first-order input but narrow quantified/higher-order models.",
+      "Compile-time baked CPC signature: Logos embeds install/defs/Cpc.cached.eo at build time rather than accepting a consumer-supplied runtime --include directory, coupling signature identity to the Logos binary pin.",
+      "Higher virtual-memory floor: Lean 4's runtime requires RLIMIT_AS >= 4096 MiB under AttemptRunner (aborts with SIGABRT at <= 2048 MiB), versus 512 MiB for Ethos."
+    ],
+    "reduced": [
+      "CPC proof-rule checker engine: Logos's checker (Cpc/Logos.lean) is proven sound in Lean (correct___logos_check_proof in Cpc/ApiCorrect.lean) with zero sorrys and only standard Lean axioms (propext, Classical.choice, Quot.sound), replacing Ethos's unverified C++ proof-rule evaluator and unverified runtime 55-file .eo CPC signature.",
+      "Fragment side-condition checking: Logos decides TranslatableAssumptionList and CmdListTranslationOk at runtime using the exact predicates proved in Cpc/ApiChecks.lean, reporting 'incomplete' (exit 2) instead of exit 0 when a proof steps outside the modeled SMT-LIB fragment."
+    ],
+    "unchanged": [
+      "Organizational independence: Logos (github.com/cvc5/logos) is maintained by the cvc5 organization and its Cpc/ package is generated from CPC by ethos-eoc; using Logos does not establish organizational independence.",
+      "Unverified front-end parser: Logos's s-expression reader and CPC parser (Logos/Sexp.lean, Logos/Parser.lean, Cpc/Parser.lean; AI-generated under maintainer supervision) lie outside correct___logos_check_proof, analogous to Ethos's unverified C++ parser.",
+      "Semantic correspondence (source.mm <-> solver-input.smt2) and solver artifact transport remain consumer-owned outside both checkers."
+    ]
+  }
+}
