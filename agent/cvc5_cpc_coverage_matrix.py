@@ -341,14 +341,12 @@ def default_matrix_fixtures() -> tuple[MatrixFixture, ...]:
             fragment="LIA",
             tier="smoke",
             expected_kind="unsat_rechecked",
-            description="Controlled quantifier smoke (UFLIA): requires instantiating forall axiom at y.",
+            description="Controlled LIA quantifier smoke: requires instantiating forall axiom at x=0.",
             smt2_text=(
-                "(set-logic UFLIA)\n"
-                "(declare-fun p (Int) Bool)\n"
+                "(set-logic LIA)\n"
                 "(declare-fun y () Int)\n"
-                "(assert (forall ((x Int)) (=> (>= x 0) (p x))))\n"
-                "(assert (>= y 5))\n"
-                "(assert (not (p y)))\n"
+                "(assert (forall ((x Int)) (or (< x 0) (>= (+ x y) 10))))\n"
+                "(assert (<= y 5))\n"
                 "(check-sat)\n"
             ),
         ),
