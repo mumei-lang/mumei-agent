@@ -665,17 +665,25 @@ def test_overall_gate_timeout_caps_downstream_lanes(consumer, monkeypatch):
 def test_artifact_checker_is_not_spawned_when_deadline_expires_during_prep(
     consumer, monkeypatch
 ):
-    # Deadline expires before _run_checker dispatches AttemptRunner.run.
+    # Deadline expires during artifact prep, right before AttemptRunner.run.
     spawned = {"called": False}
+    now = {"t": 100.0}
+    orig_eval = gate.artifact_recheck.evaluate_capture_and_policy
+
+    def slow_eval(*args, **kwargs):
+        result = orig_eval(*args, **kwargs)
+        now["t"] = 200.0
+        return result
 
     def fail_runner_run(*_args, **_kwargs):
         spawned["called"] = True
         raise AssertionError("checker must not be spawned after deadline")
 
+    monkeypatch.setattr(gate.time, "monotonic", lambda: now["t"])
+    monkeypatch.setattr(
+        gate.artifact_recheck, "evaluate_capture_and_policy", slow_eval
+    )
     monkeypatch.setattr(gate.artifact_recheck.AttemptRunner, "run", fail_runner_run)
-    # Force artifact_recheck.time.monotonic() to be past the gate's deadline.
-    future = gate.time.monotonic() + 10_000.0
-    monkeypatch.setattr(gate.artifact_recheck.time, "monotonic", lambda: future)
 
     parser = gate.build_external_evidence_composite_gate_parser()
     args = parser.parse_args([*consumer.argv(), "--timeout-ms", "5000"])
@@ -685,4 +693,5 @@ def test_artifact_checker_is_not_spawned_when_deadline_expires_during_prep(
     assert not established
     assert not spawned["called"]
     assert "artifact_not_rechecked" in report["failure_reasons"]
+    assert "gate_timeout" in report["failure_reasons"]
     assert "checker_timeout" in report["artifact_recheck_failure_reasons"]
