@@ -864,6 +864,8 @@ def _run_checker(
     signature_root: str,
     extracted: bytes,
     proof: bytes,
+    *,
+    timeout_cap_ms: int | None = None,
 ) -> tuple[dict, set[str]]:
     checker = _checker_report_skeleton(policy["checker"]["kind"])
     failures: set[str] = set()
@@ -922,10 +924,16 @@ def _run_checker(
                 "checker_sha256": checker["executable_sha256"],
                 "signature_sha256": checker["signature_manifest_sha256"],
             }
+            effective_timeout_ms = policy["checker"]["timeout_ms"]
+            if timeout_cap_ms is not None:
+                if timeout_cap_ms <= 0:
+                    failures.add("checker_timeout")
+                    return checker, failures
+                effective_timeout_ms = min(effective_timeout_ms, timeout_cap_ms)
             request = AttemptExecutionRequest(
                 _sha256(json.dumps(request_material, sort_keys=True).encode("utf-8")),
                 1,
-                policy["checker"]["timeout_ms"],
+                effective_timeout_ms,
             )
             argv = (
                 checker_path,
@@ -1032,7 +1040,9 @@ def _validate_cli_paths(args: argparse.Namespace) -> None:
                 raise ValueError("--output must not overwrite a declared input")
 
 
-def run_external_artifact_recheck(args: argparse.Namespace) -> tuple[dict, bool]:
+def run_external_artifact_recheck(
+    args: argparse.Namespace, *, timeout_cap_ms: int | None = None
+) -> tuple[dict, bool]:
     _validate_cli_paths(args)
     policy = _load_policy(args.policy)
     evaluation, failures, extracted, proof = evaluate_capture_and_policy(
@@ -1042,7 +1052,12 @@ def run_external_artifact_recheck(args: argparse.Namespace) -> tuple[dict, bool]
     consistency_valid = all(evaluation["consistency"].values())
     if consistency_valid and not failures:
         checker, checker_failures = _run_checker(
-            policy, args.checker, args.checker_signature_root, extracted, proof
+            policy,
+            args.checker,
+            args.checker_signature_root,
+            extracted,
+            proof,
+            timeout_cap_ms=timeout_cap_ms,
         )
         failures.update(checker_failures)
     report = {
