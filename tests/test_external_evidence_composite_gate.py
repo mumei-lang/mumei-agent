@@ -695,3 +695,815 @@ def test_artifact_checker_is_not_spawned_when_deadline_expires_during_prep(
     assert "artifact_not_rechecked" in report["failure_reasons"]
     assert "gate_timeout" in report["failure_reasons"]
     assert "checker_timeout" in report["artifact_recheck_failure_reasons"]
+
+
+# Gate #4: Opt-in producer signature and key revocation verification
+
+
+def _ed25519_keypair(seed_byte: int) -> tuple[str, str]:
+    """Deterministic (secret_hex, public_hex) Ed25519 keypair for tests."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import (
+        Encoding,
+        PublicFormat,
+    )
+
+    seed = bytes([seed_byte]) * 32
+    priv = Ed25519PrivateKey.from_private_bytes(seed)
+    pub = priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    return seed.hex(), pub.hex()
+
+
+def _sign_bytes(
+    data: bytes,
+    secret_hex: str,
+    key_id: str,
+    *,
+    produced_at: str | None = None,
+) -> dict:
+    from agent.core_evidence import sign_producer_record
+
+    envelope = sign_producer_record(data, secret_hex, key_id)
+    if produced_at is not None:
+        envelope["produced_at"] = produced_at
+    return envelope
+
+
+def _write_json(path: Path, payload: dict) -> Path:
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    return path
+
+
+def _setup_signed_consumer(
+    consumer: Consumer,
+    *,
+    key_id: str = "producer-key-1",
+    produced_at: str | None = "2026-12-25T10:00:00Z",
+    revoked_keys: list[str] | None = None,
+    revocation_v2: bool = False,
+    list_version: int = 3,
+    rev_not_after: str = "2026-12-26T00:00:00Z",
+    registry_entries: dict | None = None,
+) -> dict:
+    prod_sec, prod_pub = _ed25519_keypair(0x11)
+    root_sec, root_pub = _ed25519_keypair(0x22)
+    evidence_bytes = (consumer.capture / "evidence.json").read_bytes()
+    sig_envelope = _sign_bytes(
+        evidence_bytes, prod_sec, key_id, produced_at=produced_at
+    )
+    sig_path = _write_json(consumer.root / "producer-sig.json", sig_envelope)
+
+    if revocation_v2:
+        rev_doc = {
+            "schema_version": "mumei.key-revocation-list/v2",
+            "list_version": list_version,
+            "issued_at": "2026-12-25T00:00:00Z",
+            "not_after": rev_not_after,
+            "revoked_keys": revoked_keys or [],
+        }
+    else:
+        rev_doc = {
+            "schema_version": "mumei.key-revocation-list/v1",
+            "revoked_keys": revoked_keys or [],
+        }
+    rev_path = _write_json(consumer.root / "revocation-list.json", rev_doc)
+    rev_sig_path = _write_json(
+        consumer.root / "revocation-sig.json",
+        _sign_bytes(rev_path.read_bytes(), root_sec, "root-key-1"),
+    )
+
+    if registry_entries is None:
+        registry_entries = {
+            key_id: {
+                "principal": "pilot-producer",
+                "not_before": "2026-12-01T00:00:00Z",
+                "not_after": "2027-01-01T00:00:00Z",
+            }
+        }
+    reg_doc = {
+        "schema_version": "mumei.producer-key-registry/v1",
+        "registry": registry_entries,
+    }
+    reg_path = _write_json(consumer.root / "key-registry.json", reg_doc)
+    reg_sig_path = _write_json(
+        consumer.root / "registry-sig.json",
+        _sign_bytes(reg_path.read_bytes(), root_sec, "root-key-1"),
+    )
+    return {
+        "prod_sec": prod_sec,
+        "prod_pub": prod_pub,
+        "root_sec": root_sec,
+        "root_pub": root_pub,
+        "key_id": key_id,
+        "sig_path": sig_path,
+        "rev_path": rev_path,
+        "rev_sig_path": rev_sig_path,
+        "reg_path": reg_path,
+        "reg_sig_path": reg_sig_path,
+        "ref_time": "2026-12-25T10:05:00Z",
+    }
+
+
+@requires_checker_boundary
+def test_valid_producer_signature_is_established(consumer):
+    ctx = _setup_signed_consumer(consumer)
+
+    report = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": ctx["prod_pub"],
+        }
+    )
+
+    assert report["outcome"] == "established", report
+    assert report["checks"]["producer_signature_valid"] is True
+    assert report["digests"]["producer_signature"] == sha(ctx["sig_path"].read_bytes())
+    assert "producer_authenticity" not in report["checks_not_performed"]
+    assert {
+        "key_authenticity",
+        "key_revocation",
+        "freshness",
+        "proof_grade",
+        "core_acceptance_authority",
+    } <= set(report["checks_not_performed"])
+
+
+@requires_checker_boundary
+def test_valid_full_signature_registry_revocation_and_freshness_chain(consumer):
+    ctx = _setup_signed_consumer(consumer, revocation_v2=True, list_version=5)
+
+    report = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
+            "key-registry": ctx["reg_path"],
+            "registry-signature": ctx["reg_sig_path"],
+            "registry-key": ctx["root_pub"],
+            "revocation-list": ctx["rev_path"],
+            "revocation-signature": ctx["rev_sig_path"],
+            "revocation-key": ctx["root_pub"],
+            "min-revocation-version": 5,
+            "reference-time": ctx["ref_time"],
+            "max-age-seconds": 600,
+        }
+    )
+
+    assert report["outcome"] == "established", report
+    for check in (
+        "producer_signature_valid",
+        "producer_key_pinned",
+        "producer_key_authentic",
+        "producer_key_not_revoked",
+        "revocation_list_current",
+        "producer_signature_fresh",
+    ):
+        assert report["checks"][check] is True
+    assert report["digests"]["producer_signature"] == sha(ctx["sig_path"].read_bytes())
+    assert report["digests"]["revocation_list"] == sha(ctx["rev_path"].read_bytes())
+    assert report["digests"]["key_registry"] == sha(ctx["reg_path"].read_bytes())
+    for performed in (
+        "producer_authenticity",
+        "key_authenticity",
+        "key_revocation",
+        "freshness",
+    ):
+        assert performed not in report["checks_not_performed"]
+    assert {
+        "proof_grade",
+        "core_foreign_proof_check",
+        "core_acceptance_authority",
+        "claim_truth",
+    } <= set(report["checks_not_performed"])
+
+
+@requires_checker_boundary
+def test_missing_producer_signature_fails_closed(consumer):
+    ctx = _setup_signed_consumer(consumer)
+
+    # Case 1: --producer-key supplied without --producer-signature
+    report_omitted = consumer.run(**{"producer-key": ctx["prod_pub"]})
+    assert_rejected(report_omitted, "producer_signature_missing")
+    assert report_omitted["checks"]["producer_signature_valid"] is False
+    assert report_omitted["digests"]["producer_signature"] is None
+    assert "producer_authenticity" in report_omitted["checks_not_performed"]
+
+    # Case 2: --producer-signature points to an absent path
+    missing_path = consumer.root / "does-not-exist-sig.json"
+    report_absent = consumer.run(
+        **{
+            "producer-signature": missing_path,
+            "producer-key": ctx["prod_pub"],
+        }
+    )
+    assert_rejected(report_absent, "producer_signature_missing")
+    assert report_absent["checks"]["producer_signature_valid"] is False
+    assert report_absent["digests"]["producer_signature"] is None
+
+
+@requires_checker_boundary
+def test_tampered_producer_signature_fails_closed(consumer):
+    ctx = _setup_signed_consumer(consumer)
+    # Flip a byte in the signature hex
+    doc = json.loads(ctx["sig_path"].read_text())
+    sig_hex = doc["signature"]
+    flipped = ("0" if sig_hex[0] != "0" else "1") + sig_hex[1:]
+    doc["signature"] = flipped
+    _write_json(ctx["sig_path"], doc)
+
+    report = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": ctx["prod_pub"],
+        }
+    )
+
+    assert_rejected(report, "producer_signature_invalid")
+    assert report["checks"]["producer_signature_valid"] is False
+    assert "producer_authenticity" in report["checks_not_performed"]
+
+
+@requires_checker_boundary
+def test_wrong_producer_key_fails_closed(consumer):
+    ctx = _setup_signed_consumer(consumer)
+    _other_sec, other_pub = _ed25519_keypair(0x33)
+
+    report = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": other_pub,
+        }
+    )
+
+    assert_rejected(report, "producer_signature_invalid")
+    assert report["checks"]["producer_signature_valid"] is False
+
+
+@requires_checker_boundary
+def test_subject_digest_mismatch_fails_closed(consumer):
+    ctx = _setup_signed_consumer(consumer)
+    wrong_sig = _write_json(
+        consumer.root / "wrong-subject-sig.json",
+        _sign_bytes(b"different evidence bytes", ctx["prod_sec"], ctx["key_id"]),
+    )
+
+    report = consumer.run(
+        **{
+            "producer-signature": wrong_sig,
+            "producer-key": ctx["prod_pub"],
+        }
+    )
+
+    assert_rejected(report, "producer_signature_invalid")
+    assert report["checks"]["producer_signature_valid"] is False
+
+
+@requires_checker_boundary
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"{not json",
+        b"[]",
+        b'{"schema_version": "foreign/v1"}',
+        b"x" * (gate.MAX_DOCUMENT_BYTES + 1),
+    ],
+    ids=["bad-json", "non-object", "foreign-schema", "oversized"],
+)
+def test_malformed_or_oversized_producer_signature_fails_closed(consumer, payload):
+    ctx = _setup_signed_consumer(consumer)
+    bad_sig = consumer.root / "bad-sig.json"
+    bad_sig.write_bytes(payload)
+
+    report = consumer.run(
+        **{
+            "producer-signature": bad_sig,
+            "producer-key": ctx["prod_pub"],
+        }
+    )
+
+    assert_rejected(report, "producer_signature_invalid")
+    assert report["checks"]["producer_signature_valid"] is False
+
+
+@requires_checker_boundary
+def test_unpinned_producer_key_fails_closed(consumer):
+    ctx = _setup_signed_consumer(consumer)
+
+    report = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": ctx["prod_pub"],
+            "expected-producer-key": "different-key-id",
+        }
+    )
+
+    assert_rejected(report, "producer_key_pin_mismatch")
+    assert report["checks"]["producer_signature_valid"] is True
+    assert report["checks"]["producer_key_pinned"] is False
+
+
+@requires_checker_boundary
+def test_unregistered_producer_key_fails_closed(consumer):
+    ctx = _setup_signed_consumer(
+        consumer,
+        registry_entries={
+            "other-registered-key": {
+                "principal": "other-producer",
+                "not_before": "2026-12-01T00:00:00Z",
+                "not_after": "2027-01-01T00:00:00Z",
+            }
+        },
+    )
+
+    report = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
+            "key-registry": ctx["reg_path"],
+            "reference-time": ctx["ref_time"],
+        }
+    )
+
+    assert_rejected(report, "producer_key_not_authentic")
+    assert report["checks"]["producer_key_authentic"] is False
+
+
+@requires_checker_boundary
+@pytest.mark.parametrize(
+    "ref_time",
+    ["2026-11-30T23:59:59Z", "2027-01-02T00:00:00Z"],
+    ids=["before-not-before", "after-not-after"],
+)
+def test_expired_or_not_yet_valid_registered_key_fails_closed(consumer, ref_time):
+    ctx = _setup_signed_consumer(consumer)
+
+    report = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
+            "key-registry": ctx["reg_path"],
+            "reference-time": ref_time,
+        }
+    )
+
+    assert_rejected(report, "producer_key_not_authentic")
+    assert report["checks"]["producer_key_authentic"] is False
+
+
+@requires_checker_boundary
+def test_tampered_key_registry_fails_closed(consumer):
+    ctx = _setup_signed_consumer(consumer)
+    # Tamper registry bytes after signing
+    _append(ctx["reg_path"], b" ")
+
+    report = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
+            "key-registry": ctx["reg_path"],
+            "registry-signature": ctx["reg_sig_path"],
+            "registry-key": ctx["root_pub"],
+            "reference-time": ctx["ref_time"],
+        }
+    )
+
+    assert_rejected(report, "key_registry_invalid")
+    assert report["checks"]["producer_key_authentic"] is False
+
+
+@requires_checker_boundary
+@pytest.mark.parametrize("revocation_v2", [False, True], ids=["v1", "v2"])
+def test_revoked_producer_key_fails_closed(consumer, revocation_v2):
+    ctx = _setup_signed_consumer(
+        consumer,
+        revoked_keys=["producer-key-1"],
+        revocation_v2=revocation_v2,
+    )
+    overrides = {
+        "producer-signature": ctx["sig_path"],
+        "producer-key": ctx["prod_pub"],
+        "expected-producer-key": ctx["key_id"],
+        "revocation-list": ctx["rev_path"],
+    }
+    if revocation_v2:
+        overrides.update(
+            {
+                "revocation-signature": ctx["rev_sig_path"],
+                "revocation-key": ctx["root_pub"],
+                "min-revocation-version": 3,
+                "reference-time": ctx["ref_time"],
+            }
+        )
+
+    report = consumer.run(**overrides)
+
+    assert_rejected(report, "producer_key_revoked")
+    assert report["checks"]["producer_signature_valid"] is True
+    assert report["checks"]["producer_key_not_revoked"] is False
+
+
+@requires_checker_boundary
+def test_revoked_key_with_forged_envelope_key_id_fails_closed(consumer):
+    ctx = _setup_signed_consumer(
+        consumer,
+        revoked_keys=["producer-key-1"],
+    )
+    # Attacker rewrites unsigned producer_key_id to an unrevoked key id.
+    forged = json.loads(ctx["sig_path"].read_text())
+    forged["producer_key_id"] = "unrevoked-forged-key"
+    _write_json(ctx["sig_path"], forged)
+
+    report = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
+            "revocation-list": ctx["rev_path"],
+        }
+    )
+
+    assert_rejected(report, "producer_key_pin_mismatch")
+    assert "producer_key_revoked" in report["failure_reasons"]
+    assert report["checks"]["producer_key_pinned"] is False
+    assert report["checks"]["producer_key_not_revoked"] is False
+
+
+@requires_checker_boundary
+def test_tampered_revocation_list_fails_closed(consumer):
+    ctx = _setup_signed_consumer(consumer, revocation_v2=True)
+    # Tamper revocation list after signing
+    _append(ctx["rev_path"], b" ")
+
+    report = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
+            "revocation-list": ctx["rev_path"],
+            "revocation-signature": ctx["rev_sig_path"],
+            "revocation-key": ctx["root_pub"],
+        }
+    )
+
+    assert_rejected(report, "revocation_list_invalid")
+    assert report["checks"]["producer_key_not_revoked"] is False
+
+
+@requires_checker_boundary
+def test_wrong_revocation_root_key_fails_closed(consumer):
+    ctx = _setup_signed_consumer(consumer, revocation_v2=True)
+    _other_sec, other_pub = _ed25519_keypair(0x44)
+
+    report = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
+            "revocation-list": ctx["rev_path"],
+            "revocation-signature": ctx["rev_sig_path"],
+            "revocation-key": other_pub,
+        }
+    )
+
+    assert_rejected(report, "revocation_list_invalid")
+    assert report["checks"]["producer_key_not_revoked"] is False
+
+
+@requires_checker_boundary
+def test_rolled_back_and_expired_v2_revocation_list_fail_closed(consumer):
+    ctx = _setup_signed_consumer(
+        consumer,
+        revocation_v2=True,
+        list_version=2,
+        rev_not_after="2026-12-25T09:00:00Z",
+    )
+
+    report_rollback = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
+            "revocation-list": ctx["rev_path"],
+            "revocation-signature": ctx["rev_sig_path"],
+            "revocation-key": ctx["root_pub"],
+            "min-revocation-version": 5,
+            "reference-time": "2026-12-25T08:00:00Z",
+        }
+    )
+    assert_rejected(report_rollback, "revocation_list_not_current")
+    assert report_rollback["checks"]["revocation_list_current"] is False
+
+    report_expired = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
+            "revocation-list": ctx["rev_path"],
+            "revocation-signature": ctx["rev_sig_path"],
+            "revocation-key": ctx["root_pub"],
+            "min-revocation-version": 2,
+            "reference-time": "2026-12-25T10:00:00Z",
+        }
+    )
+    assert_rejected(report_expired, "revocation_list_not_current")
+    assert report_expired["checks"]["revocation_list_current"] is False
+
+
+@requires_checker_boundary
+@pytest.mark.parametrize(
+    "produced_at",
+    ["2026-12-25T08:00:00Z", None],
+    ids=["too-old", "missing-produced-at"],
+)
+def test_stale_producer_signature_fails_closed(consumer, produced_at):
+    ctx = _setup_signed_consumer(consumer, produced_at=produced_at)
+
+    report = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": ctx["prod_pub"],
+            "reference-time": "2026-12-25T10:00:00Z",
+            "max-age-seconds": 300,
+        }
+    )
+
+    assert_rejected(report, "producer_signature_stale")
+    assert report["checks"]["producer_signature_fresh"] is False
+    assert "freshness" in report["checks_not_performed"]
+
+
+def test_invalid_package_with_opt_in_signature_still_validates_schema(consumer):
+    ctx = _setup_signed_consumer(consumer)
+    (consumer.package / "extra-file.txt").write_text("unexpected")
+
+    report = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
+            "revocation-list": ctx["rev_path"],
+        }
+    )
+
+    assert_rejected(report, "invalid_package_member")
+    assert report["checks"]["package_members_valid"] is False
+    assert report["checks"]["producer_signature_valid"] is False
+    assert report["checks"]["producer_key_not_revoked"] is False
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"{invalid json",
+        b"[]",
+        b'{"schema_version": "mumei.key-revocation-list/v99", "revoked_keys": []}',
+        b'{"schema_version": "mumei.key-revocation-list/v1", "revoked_keys": [], "extra": 1}',
+        b'{"schema_version": "mumei.key-revocation-list/v1", "revoked_keys": [123]}',
+        b'{"schema_version": "mumei.key-revocation-list/v1", "revoked_keys": [], "revoked_keys": []}',
+        b'{"schema_version": "mumei.key-revocation-list/v2", "list_version": 0, "issued_at": "2026-12-25T00:00:00Z", "revoked_keys": []}',
+        b'{"schema_version": "mumei.key-revocation-list/v2", "list_version": 1, "issued_at": "not-a-timestamp", "revoked_keys": []}',
+    ],
+    ids=[
+        "bad-json",
+        "non-object",
+        "wrong-schema",
+        "extra-field",
+        "non-string-key",
+        "duplicate-key",
+        "zero-version",
+        "bad-timestamp",
+    ],
+)
+def test_malformed_revocation_list_is_refused(consumer, raw):
+    ctx = _setup_signed_consumer(consumer)
+    bad_rev = consumer.root / "bad-revocation.json"
+    bad_rev.write_bytes(raw)
+
+    with pytest.raises(ValueError):
+        consumer.run(
+            **{
+                "producer-signature": ctx["sig_path"],
+                "producer-key": ctx["prod_pub"],
+                "expected-producer-key": ctx["key_id"],
+                "revocation-list": bad_rev,
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"{invalid json",
+        b'{"schema_version": "mumei.producer-key-registry/v1", "registry": {}}',
+        b'{"schema_version": "mumei.producer-key-registry/v1", "registry": {"k": {"principal": "p", "not_before": "2027-01-01T00:00:00Z", "not_after": "2026-01-01T00:00:00Z"}}}',
+        b'{"schema_version": "mumei.producer-key-registry/v1", "registry": {"k": {"principal": "p", "not_before": "2026-01-01T00:00:00Z", "not_after": "2027-01-01T00:00:00Z"}, "k": {"principal": "p2", "not_before": "2026-01-01T00:00:00Z", "not_after": "2027-01-01T00:00:00Z"}}}',
+    ],
+    ids=["bad-json", "empty-registry", "inverted-window", "duplicate-key"],
+)
+def test_malformed_key_registry_is_refused(consumer, raw):
+    ctx = _setup_signed_consumer(consumer)
+    bad_reg = consumer.root / "bad-registry.json"
+    bad_reg.write_bytes(raw)
+
+    with pytest.raises(ValueError):
+        consumer.run(
+            **{
+                "producer-signature": ctx["sig_path"],
+                "producer-key": ctx["prod_pub"],
+                "expected-producer-key": ctx["key_id"],
+                "key-registry": bad_reg,
+                "reference-time": ctx["ref_time"],
+            }
+        )
+
+
+def test_producer_signature_option_dependencies_and_containment_are_enforced(
+    consumer,
+):
+    ctx = _setup_signed_consumer(consumer)
+
+    # --producer-signature without --producer-key
+    with pytest.raises(ValueError):
+        consumer.run(**{"producer-signature": ctx["sig_path"]})
+
+    # --revocation-list without --producer-key
+    with pytest.raises(ValueError):
+        consumer.run(**{"revocation-list": ctx["rev_path"]})
+
+    # Invalid --producer-key hex
+    with pytest.raises(ValueError):
+        consumer.run(
+            **{
+                "producer-signature": ctx["sig_path"],
+                "producer-key": "not-hex",
+            }
+        )
+
+    # --revocation-list without --expected-producer-key
+    with pytest.raises(ValueError, match="expected-producer-key"):
+        consumer.run(
+            **{
+                "producer-signature": ctx["sig_path"],
+                "producer-key": ctx["prod_pub"],
+                "revocation-list": ctx["rev_path"],
+            }
+        )
+
+    # --key-registry without --expected-producer-key
+    with pytest.raises(ValueError, match="expected-producer-key"):
+        consumer.run(
+            **{
+                "producer-signature": ctx["sig_path"],
+                "producer-key": ctx["prod_pub"],
+                "key-registry": ctx["reg_path"],
+                "reference-time": ctx["ref_time"],
+            }
+        )
+
+    # --revocation-signature without --revocation-key
+    with pytest.raises(ValueError):
+        consumer.run(
+            **{
+                "producer-signature": ctx["sig_path"],
+                "producer-key": ctx["prod_pub"],
+                "expected-producer-key": ctx["key_id"],
+                "revocation-list": ctx["rev_path"],
+                "revocation-signature": ctx["rev_sig_path"],
+            }
+        )
+
+    # --key-registry without --reference-time
+    with pytest.raises(ValueError):
+        consumer.run(
+            **{
+                "producer-signature": ctx["sig_path"],
+                "producer-key": ctx["prod_pub"],
+                "expected-producer-key": ctx["key_id"],
+                "key-registry": ctx["reg_path"],
+            }
+        )
+
+    # --min-revocation-version with v1 revocation list
+    with pytest.raises(ValueError):
+        consumer.run(
+            **{
+                "producer-signature": ctx["sig_path"],
+                "producer-key": ctx["prod_pub"],
+                "expected-producer-key": ctx["key_id"],
+                "revocation-list": ctx["rev_path"],
+                "revocation-signature": ctx["rev_sig_path"],
+                "revocation-key": ctx["root_pub"],
+                "min-revocation-version": 1,
+                "reference-time": ctx["ref_time"],
+            }
+        )
+
+    # Trust anchor inside --package is refused
+    inside_rev = consumer.package / "revocation-inside.json"
+    shutil.copy2(ctx["rev_path"], inside_rev)
+    with pytest.raises(ValueError, match="producer package"):
+        consumer.run(
+            **{
+                "producer-signature": ctx["sig_path"],
+                "producer-key": ctx["prod_pub"],
+                "expected-producer-key": ctx["key_id"],
+                "revocation-list": inside_rev,
+            }
+        )
+    inside_rev.unlink()
+
+    # Valid symlink and dangling symlink for --producer-signature are refused
+    valid_link = consumer.root / "sig-link.json"
+    valid_link.symlink_to(ctx["sig_path"])
+    with pytest.raises(ValueError):
+        consumer.run(
+            **{
+                "producer-signature": valid_link,
+                "producer-key": ctx["prod_pub"],
+            }
+        )
+    dangling_link = consumer.root / "sig-dangling.json"
+    dangling_link.symlink_to(consumer.root / "no-such-target.json")
+    with pytest.raises(ValueError):
+        consumer.run(
+            **{
+                "producer-signature": dangling_link,
+                "producer-key": ctx["prod_pub"],
+            }
+        )
+
+
+def test_producer_signature_fifo_is_refused_without_blocking(consumer):
+    import os
+
+    ctx = _setup_signed_consumer(consumer)
+    fifo = consumer.root / "sig.fifo"
+    os.mkfifo(fifo)
+    process = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "agent",
+            "external-evidence-composite-gate",
+            *consumer.argv(
+                **{
+                    "producer-signature": fifo,
+                    "producer-key": ctx["prod_pub"],
+                }
+            ),
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert process.returncode == 1
+    assert "--producer-signature" in process.stderr
+
+
+@requires_checker_boundary
+def test_cli_exit_code_reflects_producer_signature_and_revocation(consumer, capsys):
+    ctx = _setup_signed_consumer(consumer, revoked_keys=["other-key"])
+    parser = gate.build_external_evidence_composite_gate_parser()
+
+    code_ok = gate.main_external_evidence_composite_gate(
+        parser.parse_args(
+            consumer.argv(
+                **{
+                    "producer-signature": ctx["sig_path"],
+                    "producer-key": ctx["prod_pub"],
+                    "expected-producer-key": ctx["key_id"],
+                    "revocation-list": ctx["rev_path"],
+                }
+            )
+        )
+    )
+    assert code_ok == 0
+    assert json.loads(capsys.readouterr().out)["outcome"] == "established"
+
+    _write_json(
+        ctx["rev_path"],
+        {
+            "schema_version": "mumei.key-revocation-list/v1",
+            "revoked_keys": [ctx["key_id"]],
+        },
+    )
+    code_revoked = gate.main_external_evidence_composite_gate(
+        parser.parse_args(
+            consumer.argv(
+                **{
+                    "producer-signature": ctx["sig_path"],
+                    "producer-key": ctx["prod_pub"],
+                    "expected-producer-key": ctx["key_id"],
+                    "revocation-list": ctx["rev_path"],
+                }
+            )
+        )
+    )
+    assert code_revoked == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["outcome"] == "not_established"
+    assert "producer_key_revoked" in out["failure_reasons"]

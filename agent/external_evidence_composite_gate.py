@@ -31,6 +31,10 @@ from agent import semantic_correspondence_recheck as correspondence
 from agent.core_evidence import (
     CoreCheckFailed,
     _run_check,
+    producer_key_registry,
+    revocation_key_set,
+    revocation_list_metadata,
+    verify_signature_envelope,
 )
 
 POLICY_SCHEMA = "mumei.semantic-correspondence-composite-policy/v1"
@@ -413,6 +417,301 @@ def _read_input(flag: str, path: str) -> bytes:
     raise ValueError(f"{flag} requires an absolute bounded regular file")
 
 
+def _parse_json_object(flag: str, data: bytes) -> dict:
+    """Decode a bounded duplicate-free UTF-8 JSON object or raise ValueError."""
+    try:
+        value = artifact_recheck._json_loads_bounded(data, MAX_DOCUMENT_BYTES)
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+        raise ValueError(f"{flag} is not a valid bounded JSON object") from exc
+    if type(value) is not dict:
+        raise ValueError(f"{flag} must be a JSON object")
+    return value
+
+
+def _read_optional_producer_signature(path: str | None) -> tuple[bytes | None, bool]:
+    """Read an optional producer signature file, returning (bytes | None, missing).
+
+    Ordinary absence (None or ENOENT) returns (None, True) so the gate emits a
+    fail-closed ``producer_signature_missing`` report. Relative paths, null
+    bytes, symlinks, FIFOs, directories or other non-regular files raise
+    ValueError. Oversized regular files return (None, False) so the gate emits
+    ``producer_signature_invalid``.
+    """
+    if path is None:
+        return None, True
+    if not os.path.isabs(path) or "\x00" in path or os.path.islink(path):
+        raise ValueError("--producer-signature requires an absolute bounded regular file")
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError:
+        return None, True
+    except OSError as exc:
+        raise ValueError(
+            "--producer-signature requires an absolute bounded regular file"
+        ) from exc
+    try:
+        metadata = os.fstat(descriptor)
+        if not stat_module.S_ISREG(metadata.st_mode):
+            raise ValueError(
+                "--producer-signature requires an absolute bounded regular file"
+            )
+        if metadata.st_size > MAX_DOCUMENT_BYTES:
+            return None, False
+        with os.fdopen(descriptor, "rb", closefd=False) as handle:
+            data = handle.read(MAX_DOCUMENT_BYTES + 1)
+    except OSError as exc:
+        raise ValueError(
+            "--producer-signature requires an absolute bounded regular file"
+        ) from exc
+    finally:
+        os.close(descriptor)
+    if len(data) > MAX_DOCUMENT_BYTES:
+        return None, False
+    return data, False
+
+
+def _load_producer_signature_config(args: argparse.Namespace) -> dict | None:
+    """Validate and load opt-in producer-signature and revocation inputs.
+
+    Returns None when no producer-signature option is supplied (preserving
+    default behavior). Raises ValueError on invalid consumer trust-anchor
+    paths, malformed trust-anchor documents, or inconsistent CLI flags.
+    """
+    producer_signature_path = getattr(args, "producer_signature", None)
+    producer_key = getattr(args, "producer_key", None)
+    expected_producer_key = getattr(args, "expected_producer_key", None)
+    revocation_list_path = getattr(args, "revocation_list", None)
+    revocation_signature_path = getattr(args, "revocation_signature", None)
+    revocation_key = getattr(args, "revocation_key", None)
+    min_revocation_version = getattr(args, "min_revocation_version", None)
+    key_registry_path = getattr(args, "key_registry", None)
+    registry_signature_path = getattr(args, "registry_signature", None)
+    registry_key = getattr(args, "registry_key", None)
+    reference_time = getattr(args, "reference_time", None)
+    max_age_seconds = getattr(args, "max_age_seconds", None)
+
+    all_opt_in = (
+        producer_signature_path,
+        producer_key,
+        expected_producer_key,
+        revocation_list_path,
+        revocation_signature_path,
+        revocation_key,
+        min_revocation_version,
+        key_registry_path,
+        registry_signature_path,
+        registry_key,
+        reference_time,
+        max_age_seconds,
+    )
+    if all(value is None for value in all_opt_in):
+        return None
+
+    if producer_key is None:
+        raise ValueError("producer signature options require --producer-key")
+    if isinstance(min_revocation_version, bool):
+        raise ValueError("invalid --min-revocation-version")
+    if isinstance(max_age_seconds, bool):
+        raise ValueError("invalid --max-age-seconds")
+
+    if revocation_signature_path is not None and revocation_list_path is None:
+        raise ValueError("--revocation-signature requires --revocation-list")
+    if revocation_key is not None and revocation_signature_path is None:
+        raise ValueError("--revocation-key requires --revocation-signature")
+    if revocation_signature_path is not None and revocation_key is None:
+        raise ValueError("--revocation-signature requires --revocation-key")
+    if registry_signature_path is not None and key_registry_path is None:
+        raise ValueError("--registry-signature requires --key-registry")
+    if registry_key is not None and registry_signature_path is None:
+        raise ValueError("--registry-key requires --registry-signature")
+    if registry_signature_path is not None and registry_key is None:
+        raise ValueError("--registry-signature requires --registry-key")
+    if (
+        revocation_list_path is not None or key_registry_path is not None
+    ) and expected_producer_key is None:
+        raise ValueError(
+            "--revocation-list and --key-registry require --expected-producer-key"
+        )
+
+    package = os.path.realpath(args.package)
+    for flag, path in (
+        ("--revocation-list", revocation_list_path),
+        ("--revocation-signature", revocation_signature_path),
+        ("--key-registry", key_registry_path),
+        ("--registry-signature", registry_signature_path),
+    ):
+        if path is None:
+            continue
+        if (
+            not os.path.isabs(path)
+            or "\x00" in path
+            or os.path.islink(path)
+            or not os.path.isfile(path)
+        ):
+            raise ValueError(f"{flag} requires an absolute existing input path")
+        if os.path.commonpath((os.path.realpath(path), package)) == package:
+            raise ValueError(f"{flag} must not come from the producer package")
+
+    revoked_keys = None
+    revocation_meta = None
+    revocation_digest = None
+    if revocation_list_path is not None:
+        raw = _read_input("--revocation-list", revocation_list_path)
+        declared = _parse_json_object("--revocation-list", raw)
+        revoked_keys = revocation_key_set(declared)
+        revocation_meta = revocation_list_metadata(declared)
+        revocation_digest = _sha256(raw)
+
+    key_registry = None
+    registry_digest = None
+    if key_registry_path is not None:
+        raw = _read_input("--key-registry", key_registry_path)
+        declared = _parse_json_object("--key-registry", raw)
+        key_registry = producer_key_registry(declared)
+        registry_digest = _sha256(raw)
+
+    revocation_signature = None
+    if revocation_signature_path is not None:
+        raw = _read_input("--revocation-signature", revocation_signature_path)
+        revocation_signature = _parse_json_object("--revocation-signature", raw)
+
+    registry_signature = None
+    if registry_signature_path is not None:
+        raw = _read_input("--registry-signature", registry_signature_path)
+        registry_signature = _parse_json_object("--registry-signature", raw)
+
+    sig_bytes, sig_missing = _read_optional_producer_signature(producer_signature_path)
+
+    # Validate all cross-option invariants and caller-supplied cryptographic
+    # inputs up front (fail-closed before any package lane runs).
+    verify_signature_envelope(
+        {},
+        producer_key,
+        expected_subject=None,
+        expected_key=expected_producer_key,
+        revoked_keys=revoked_keys,
+        key_registry=key_registry,
+        reference_time=reference_time,
+        max_age_seconds=max_age_seconds,
+        registry_signature=registry_signature,
+        registry_key=registry_key,
+        registry_digest=registry_digest,
+        revocation_signature=revocation_signature,
+        revocation_key=revocation_key,
+        revocation_digest=revocation_digest,
+        revocation_list_meta=revocation_meta,
+        min_revocation_version=min_revocation_version,
+    )
+
+    return {
+        "sig_bytes": sig_bytes,
+        "sig_missing": sig_missing,
+        "producer_key": producer_key,
+        "expected_producer_key": expected_producer_key,
+        "revoked_keys": revoked_keys,
+        "revocation_meta": revocation_meta,
+        "revocation_digest": revocation_digest,
+        "revocation_signature": revocation_signature,
+        "revocation_key": revocation_key,
+        "min_revocation_version": min_revocation_version,
+        "key_registry": key_registry,
+        "registry_digest": registry_digest,
+        "registry_signature": registry_signature,
+        "registry_key": registry_key,
+        "reference_time": reference_time,
+        "max_age_seconds": max_age_seconds,
+    }
+
+
+def _evaluate_producer_signature(
+    sig_config: dict, evidence_bytes: bytes
+) -> tuple[dict[str, bool], list[str]]:
+    """Verify the detached producer signature over evidence_bytes and trust anchors."""
+    sig_bytes = sig_config["sig_bytes"]
+    sig_missing = sig_config["sig_missing"]
+    envelope = _document(sig_bytes) if sig_bytes is not None else {}
+    verification = verify_signature_envelope(
+        envelope,
+        sig_config["producer_key"],
+        expected_subject=_sha256(evidence_bytes),
+        expected_key=sig_config["expected_producer_key"],
+        revoked_keys=sig_config["revoked_keys"],
+        key_registry=sig_config["key_registry"],
+        reference_time=sig_config["reference_time"],
+        max_age_seconds=sig_config["max_age_seconds"],
+        registry_signature=sig_config["registry_signature"],
+        registry_key=sig_config["registry_key"],
+        registry_digest=sig_config["registry_digest"],
+        revocation_signature=sig_config["revocation_signature"],
+        revocation_key=sig_config["revocation_key"],
+        revocation_digest=sig_config["revocation_digest"],
+        revocation_list_meta=sig_config["revocation_meta"],
+        min_revocation_version=sig_config["min_revocation_version"],
+    )
+
+    envelope_match = bool(verification.get("envelope_match"))
+    sig_checks: dict[str, bool] = {}
+    sig_failures: list[str] = []
+
+    sig_valid = (
+        not sig_missing
+        and envelope_match
+        and bool(verification.get("signature_valid"))
+        and bool(verification.get("subject_bound"))
+    )
+    sig_checks["producer_signature_valid"] = sig_valid
+    if not sig_valid:
+        sig_failures.append(
+            "producer_signature_missing" if sig_missing else "producer_signature_invalid"
+        )
+
+    if sig_config["expected_producer_key"] is not None:
+        pinned = bool(verification.get("key_pinned"))
+        sig_checks["producer_key_pinned"] = pinned
+        if not pinned and envelope_match:
+            sig_failures.append("producer_key_pin_mismatch")
+
+    if sig_config["key_registry"] is not None:
+        authentic = bool(verification.get("key_authentic")) and bool(
+            verification.get("key_pinned")
+        )
+        sig_checks["producer_key_authentic"] = authentic
+        if not authentic:
+            if verification.get("registry_authentic") is False:
+                sig_failures.append("key_registry_invalid")
+            elif envelope_match and bool(verification.get("key_pinned")):
+                sig_failures.append("producer_key_not_authentic")
+
+    if sig_config["revoked_keys"] is not None:
+        not_revoked = bool(verification.get("key_not_revoked")) and bool(
+            verification.get("key_pinned")
+        )
+        sig_checks["producer_key_not_revoked"] = not_revoked
+        if not not_revoked:
+            if verification.get("revocation_list_authentic") is False:
+                sig_failures.append("revocation_list_invalid")
+            elif envelope_match and (
+                bool(verification.get("key_pinned"))
+                or sig_config["expected_producer_key"] in sig_config["revoked_keys"]
+            ):
+                sig_failures.append("producer_key_revoked")
+
+    if sig_config["min_revocation_version"] is not None:
+        current = bool(verification.get("revocation_list_current"))
+        sig_checks["revocation_list_current"] = current
+        if not current:
+            sig_failures.append("revocation_list_not_current")
+
+    if sig_config["max_age_seconds"] is not None:
+        fresh = bool(verification.get("envelope_fresh"))
+        sig_checks["producer_signature_fresh"] = fresh
+        if not fresh and envelope_match:
+            sig_failures.append("producer_signature_stale")
+
+    return sig_checks, sig_failures
+
+
 def _validate_paths(args: argparse.Namespace) -> None:
     for flag, path, predicate in (
         ("--package", args.package, os.path.isdir),
@@ -447,6 +746,14 @@ def _validate_paths(args: argparse.Namespace) -> None:
     if os.path.lexists(args.output):
         raise ValueError("--output must not already exist")
     output = os.path.realpath(args.output)
+    producer_sig = getattr(args, "producer_signature", None)
+    if (
+        producer_sig is not None
+        and "\x00" not in producer_sig
+        and os.path.isabs(producer_sig)
+        and output == os.path.realpath(producer_sig)
+    ):
+        raise ValueError("--output must not match --producer-signature")
     for directory in (args.package, args.checker_signature_root):
         root = os.path.realpath(directory)
         if os.path.commonpath((output, root)) == root:
@@ -477,6 +784,7 @@ def _evaluate(args: argparse.Namespace, workspace: Path) -> tuple[dict, bool]:
         raise ValueError(
             "--artifact-policy must be v2 and name the composite proof witness type"
         )
+    sig_config = _load_producer_signature_config(args)
 
     checks = dict.fromkeys(CHECK_FAILURES, False)
     digests = dict.fromkeys(
@@ -486,6 +794,27 @@ def _evaluate(args: argparse.Namespace, workspace: Path) -> tuple[dict, bool]:
     digests["composite_policy"] = _sha256(policy_bytes)
     digests["artifact_policy"] = _sha256(artifact_policy_bytes)
     digests["requirement"] = _sha256(requirement_bytes)
+    if sig_config is not None:
+        checks["producer_signature_valid"] = False
+        if sig_config["expected_producer_key"] is not None:
+            checks["producer_key_pinned"] = False
+        if sig_config["key_registry"] is not None:
+            checks["producer_key_authentic"] = False
+        if sig_config["revoked_keys"] is not None:
+            checks["producer_key_not_revoked"] = False
+        if sig_config["min_revocation_version"] is not None:
+            checks["revocation_list_current"] = False
+        if sig_config["max_age_seconds"] is not None:
+            checks["producer_signature_fresh"] = False
+        digests["producer_signature"] = (
+            _sha256(sig_config["sig_bytes"])
+            if sig_config["sig_bytes"] is not None
+            else None
+        )
+        if sig_config["revocation_digest"] is not None:
+            digests["revocation_list"] = sig_config["revocation_digest"]
+        if sig_config["registry_digest"] is not None:
+            digests["key_registry"] = sig_config["registry_digest"]
     artifact_failures: list[str] = []
     timed_out = False
 
@@ -501,6 +830,15 @@ def _evaluate(args: argparse.Namespace, workspace: Path) -> tuple[dict, bool]:
             ("artifact", "capture/artifact.bin"),
         ):
             digests[key] = _sha256(members[name])
+        sig_failures: list[str] = []
+        if sig_config is not None:
+            if _remaining_ms(deadline) <= 0:
+                timed_out = True
+            else:
+                sig_checks, sig_failures = _evaluate_producer_signature(
+                    sig_config, members["capture/evidence.json"]
+                )
+                checks.update(sig_checks)
         rem = _remaining_ms(deadline)
         if rem <= 0:
             timed_out = True
@@ -546,7 +884,12 @@ def _evaluate(args: argparse.Namespace, workspace: Path) -> tuple[dict, bool]:
             )
         if _remaining_ms(deadline) <= 0:
             timed_out = True
-        failures = [CHECK_FAILURES[name] for name, ok in checks.items() if not ok]
+        failures = [
+            CHECK_FAILURES[name]
+            for name in CHECK_FAILURES
+            if not checks[name]
+        ]
+        failures.extend(sig_failures)
         if timed_out:
             failures.append(GATE_TIMEOUT_FAILURE)
     else:
@@ -559,6 +902,18 @@ def _evaluate(args: argparse.Namespace, workspace: Path) -> tuple[dict, bool]:
     not_performed = list(CHECKS_NOT_PERFORMED)
     if not established:
         not_performed.insert(0, "semantic_correspondence")
+    elif sig_config is not None:
+        idx = not_performed.index("producer_authenticity")
+        not_performed.pop(idx)
+        extras: list[str] = []
+        if sig_config["key_registry"] is None:
+            extras.append("key_authenticity")
+        if sig_config["revoked_keys"] is None:
+            extras.append("key_revocation")
+        for offset, item in enumerate(extras):
+            not_performed.insert(idx + offset, item)
+        if sig_config["max_age_seconds"] is not None:
+            not_performed.remove("freshness")
     return {
         "schema_version": REPORT_SCHEMA,
         "outcome": "established" if established else "not_established",
@@ -604,6 +959,112 @@ def build_external_evidence_composite_gate_parser(
         help=(
             "Overall wall-clock time budget in milliseconds across all lanes "
             f"(1..{MAX_TIMEOUT_MS}, default {DEFAULT_TIMEOUT_MS})."
+        ),
+    )
+    parser.add_argument(
+        "--producer-signature",
+        metavar="PATH",
+        help=(
+            "Opt-in detached producer-signature envelope JSON "
+            "(mumei.producer-signature/v1, absolute path) signing "
+            "capture/evidence.json. Requires --producer-key."
+        ),
+    )
+    parser.add_argument(
+        "--producer-key",
+        metavar="HEX",
+        help=(
+            "Opt-in raw ed25519 producer public key (64-char lowercase hex) "
+            "supplied over a separately trusted channel. Enables fail-closed "
+            "producer signature verification over capture/evidence.json."
+        ),
+    )
+    parser.add_argument(
+        "--expected-producer-key",
+        metavar="ID",
+        help=(
+            "Declared producer key id pinned against the envelope's "
+            "producer_key_id. Requires --producer-key."
+        ),
+    )
+    parser.add_argument(
+        "--revocation-list",
+        metavar="PATH",
+        help=(
+            "Declared key revocation list JSON (mumei.key-revocation-list/v1 "
+            "or /v2, absolute path outside --package). Requires --producer-key "
+            "and --expected-producer-key."
+        ),
+    )
+    parser.add_argument(
+        "--revocation-signature",
+        metavar="PATH",
+        help=(
+            "Declared mumei.producer-signature/v1 envelope signing "
+            "--revocation-list (absolute path outside --package). Requires "
+            "--revocation-list and --revocation-key."
+        ),
+    )
+    parser.add_argument(
+        "--revocation-key",
+        metavar="HEX",
+        help=(
+            "Raw ed25519 root public key (64-char lowercase hex) verifying "
+            "--revocation-signature. Requires --revocation-signature."
+        ),
+    )
+    parser.add_argument(
+        "--min-revocation-version",
+        metavar="N",
+        type=int,
+        help=(
+            "Minimum list_version required for a signed v2 revocation list. "
+            "Requires --revocation-list (v2), --revocation-signature, "
+            "--revocation-key, and --reference-time."
+        ),
+    )
+    parser.add_argument(
+        "--key-registry",
+        metavar="PATH",
+        help=(
+            "Declared producer-key registry JSON "
+            "(mumei.producer-key-registry/v1, absolute path outside --package). "
+            "Requires --producer-key, --expected-producer-key, and --reference-time."
+        ),
+    )
+    parser.add_argument(
+        "--registry-signature",
+        metavar="PATH",
+        help=(
+            "Declared mumei.producer-signature/v1 envelope signing "
+            "--key-registry (absolute path outside --package). Requires "
+            "--key-registry and --registry-key."
+        ),
+    )
+    parser.add_argument(
+        "--registry-key",
+        metavar="HEX",
+        help=(
+            "Raw ed25519 root public key (64-char lowercase hex) verifying "
+            "--registry-signature. Requires --registry-signature."
+        ),
+    )
+    parser.add_argument(
+        "--reference-time",
+        metavar="RFC3339",
+        help=(
+            "Caller-declared RFC 3339 reference time with timezone for "
+            "--key-registry, --max-age-seconds, or --min-revocation-version. "
+            "Never reads the system clock."
+        ),
+    )
+    parser.add_argument(
+        "--max-age-seconds",
+        metavar="N",
+        type=int,
+        help=(
+            "Freshness window in seconds for the envelope's produced_at stamp. "
+            "Requires --producer-key and --reference-time."
         ),
     )
     return parser
