@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import statistics
 import subprocess
 import tempfile
 import time
@@ -1220,10 +1221,10 @@ def _build_fragment_matrix(rows: list[dict[str, Any]]) -> dict[str, dict[str, An
             "ethos_rechecked": ethos_ok,
             "logos_raw_rechecked": raw_ok,
             "logos_bound_rechecked": bound_ok,
-            "ethos_median_ms": round(sorted(ethos_times)[len(ethos_times) // 2], 3)
+            "ethos_median_ms": round(statistics.median(ethos_times), 3)
             if ethos_times
             else None,
-            "logos_bound_median_ms": round(sorted(logos_times)[len(logos_times) // 2], 3)
+            "logos_bound_median_ms": round(statistics.median(logos_times), 3)
             if logos_times
             else None,
             "logos_status": status,
