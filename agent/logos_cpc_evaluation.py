@@ -1008,25 +1008,43 @@ def _run_comparison_negative_controls(
             timeout_ms=checker_timeout_ms,
             memory_mb=ethos_memory_mb,
         )
-        logos_tr = _run_logos_checker(
-            source_decl_prefix + trunc_body,
+        logos_tr_raw = _run_logos_checker(
+            trunc_body,
             logos_path=logos_path,
             expected_logos_sha256=logos_sha256,
             timeout_ms=checker_timeout_ms,
             memory_mb=logos_memory_mb,
         )
+        tr_adapt = bind_and_adapt_proof_for_logos(source_fixture.smt2_bytes, trunc_body)
+        if tr_adapt.bound and tr_adapt.adapted_proof_bytes is not None:
+            logos_tr_bound = _run_logos_checker(
+                tr_adapt.adapted_proof_bytes,
+                logos_path=logos_path,
+                expected_logos_sha256=logos_sha256,
+                timeout_ms=checker_timeout_ms,
+                memory_mb=logos_memory_mb,
+            )
+            tr_bound_result = logos_tr_bound["checker_result"]
+            tr_bound_excerpt = logos_tr_bound["stderr_excerpt"]
+        else:
+            tr_bound_result = "input_binding_rejected"
+            tr_bound_excerpt = tr_adapt.reason
         controls.append(
             {
                 "control_id": "neg_truncated_proof_body",
                 "kind": "truncated_proof_body",
-                "description": "Truncate proof body mid-stream; both Ethos and Logos must reject.",
+                "description": (
+                    "Truncate proof body mid-stream; Ethos, raw Logos, and consumer-bound "
+                    "Logos must all reject."
+                ),
                 "ethos_result": ethos_tr["checker_result"],
-                "logos_raw_result": logos_tr["checker_result"],
-                "logos_bound_result": logos_tr["checker_result"],
-                "logos_bound_stderr_excerpt": logos_tr["stderr_excerpt"],
+                "logos_raw_result": logos_tr_raw["checker_result"],
+                "logos_bound_result": tr_bound_result,
+                "logos_bound_stderr_excerpt": tr_bound_excerpt,
                 "control_passed": (
                     ethos_tr["checker_result"] == "rejected"
-                    and logos_tr["checker_result"] in {"rejected", "parse_error"}
+                    and logos_tr_raw["checker_result"] in {"rejected", "parse_error"}
+                    and tr_bound_result in {"input_binding_rejected", "rejected", "parse_error"}
                 ),
             }
         )
