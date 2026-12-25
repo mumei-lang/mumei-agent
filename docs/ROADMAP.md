@@ -36,6 +36,35 @@ and shared acceptance rules, not external-tool orchestration. Do not run Z3
 and all installed plugins in parallel by default: comparisons require a stated
 purpose, permitted user policy, budget and result-reconciliation rules.
 
+### External verifier layer status
+
+The canonical
+[cross-project implementation order](https://github.com/mumei-lang/mumei/blob/develop/docs/CROSS_PROJECT_ROADMAP.md#verification-native-program-ordered-implementation)
+owns cross-repository verifier policy. In Agent-local terms, external verifier
+work separates into implementation-contract solving, independent proof
+checking, artifact/evidence-consumer validation and state-machine/protocol
+design verification. Agent's current cvc5 CPC + Ethos lane belongs only to
+implementation-contract solving pilot infrastructure and artifact/evidence
+consumer validation. Its artifact capture, external artifact recheck,
+semantic-correspondence validator, two-stage pilot and composite consumer gate
+are documented in [EXTERNAL_VERIFIER_PILOT.md](EXTERNAL_VERIFIER_PILOT.md). A
+composite `established` result is consistency over one artifact package, not
+proof truth, backend adoption, Core typed acceptance or grade promotion.
+
+Near-term evaluation order:
+
+1. build the cvc5 CPC proof-production coverage matrix, starting with QF_LIA
+   and QF_BV before wider nonlinear, quantifier or array claims;
+2. evaluate Logos only as a stronger consumer-side checker candidate once the
+   coverage matrix exists, without treating it as solver adoption;
+3. keep the current Z3 CLI pilot non-promotable because it shares the solver
+   family and its lane emits only self-reported solver output;
+4. do not evaluate Veil, TLA+ or Quint as planner adapters until Mumei owns
+   a state-machine/protocol projection contract and a concrete use case.
+
+This status note does not adopt an external verifier, add a default route,
+change audit keys or grades, or make backend self-reports proof.
+
 ### C04 planner acceptance completion
 
 The C04 planner scope is complete as a verification-native planner contract.
