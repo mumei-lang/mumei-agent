@@ -1,0 +1,476 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.github.io/mumei-agent/schema/logos-cpc-evaluation-report-v1.schema.json",
+  "title": "Logos vs Ethos CPC consumer-side checker evaluation report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "tool_identities",
+    "limits",
+    "corpus_manifest_sha256",
+    "memory_floor_probe",
+    "rows",
+    "negative_controls",
+    "fragment_matrix",
+    "trusted_base_comparison",
+    "summary",
+    "recommendation",
+    "non_claims"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "mumei.logos-cpc-evaluation-report/v1"
+    },
+    "tool_identities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cvc5", "cpc_signature", "ethos", "logos"],
+      "properties": {
+        "cvc5": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "executable_sha256", "fixed_args", "archive_sha256"],
+          "properties": {
+            "version": {"type": "string", "minLength": 1},
+            "executable_sha256": {"$ref": "#/$defs/sha256"},
+            "fixed_args": {
+              "type": "array",
+              "items": {"type": "string"},
+              "minItems": 1
+            },
+            "archive_sha256": {"$ref": "#/$defs/nullable_sha256"}
+          }
+        },
+        "cpc_signature": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["manifest_sha256", "file_count", "archive_sha256"],
+          "properties": {
+            "manifest_sha256": {"$ref": "#/$defs/sha256"},
+            "file_count": {"type": "integer", "minimum": 1},
+            "archive_sha256": {"$ref": "#/$defs/nullable_sha256"}
+          }
+        },
+        "ethos": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "executable_sha256",
+            "fixed_args_template",
+            "source_commit",
+            "archive_sha256"
+          ],
+          "properties": {
+            "kind": {"const": "ethos-cpc-reference/v1"},
+            "executable_sha256": {"$ref": "#/$defs/sha256"},
+            "fixed_args_template": {
+              "type": "array",
+              "items": {"type": "string"},
+              "minItems": 1
+            },
+            "source_commit": {"$ref": "#/$defs/nullable_commit"},
+            "archive_sha256": {"$ref": "#/$defs/nullable_sha256"}
+          }
+        },
+        "logos": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "executable_sha256",
+            "fixed_args_template",
+            "source_commit",
+            "archive_sha256",
+            "lean_toolchain",
+            "ethos_eoc_commit",
+            "cpc_cached_eo_sha256",
+            "cpc_eos_sha256",
+            "smt_eos_sha256"
+          ],
+          "properties": {
+            "kind": {"const": "logos-cpc-reference/v1"},
+            "executable_sha256": {"$ref": "#/$defs/sha256"},
+            "fixed_args_template": {
+              "type": "array",
+              "items": {"type": "string"},
+              "minItems": 1
+            },
+            "source_commit": {"$ref": "#/$defs/nullable_commit"},
+            "archive_sha256": {"$ref": "#/$defs/nullable_sha256"},
+            "lean_toolchain": {
+              "anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]
+            },
+            "ethos_eoc_commit": {"$ref": "#/$defs/nullable_commit"},
+            "cpc_cached_eo_sha256": {"$ref": "#/$defs/nullable_sha256"},
+            "cpc_eos_sha256": {"$ref": "#/$defs/nullable_sha256"},
+            "smt_eos_sha256": {"$ref": "#/$defs/nullable_sha256"}
+          }
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "solver_timeout_ms",
+        "checker_timeout_ms",
+        "ethos_memory_mb",
+        "logos_memory_mb",
+        "max_artifact_bytes"
+      ],
+      "properties": {
+        "solver_timeout_ms": {"type": "integer", "minimum": 1},
+        "checker_timeout_ms": {"type": "integer", "minimum": 1},
+        "ethos_memory_mb": {"type": "integer", "minimum": 1},
+        "logos_memory_mb": {"type": "integer", "minimum": 1},
+        "max_artifact_bytes": {"type": "integer", "minimum": 1}
+      }
+    },
+    "corpus_manifest_sha256": {"$ref": "#/$defs/sha256"},
+    "memory_floor_probe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fixture_id",
+        "ethos_baseline_memory_mb",
+        "logos_eval_memory_mb",
+        "at_ethos_memory_mb",
+        "at_logos_memory_mb"
+      ],
+      "properties": {
+        "fixture_id": {"type": "string", "minLength": 1},
+        "ethos_baseline_memory_mb": {"type": "integer", "minimum": 1},
+        "logos_eval_memory_mb": {"type": "integer", "minimum": 1},
+        "at_ethos_memory_mb": {"$ref": "#/$defs/logos_run_summary"},
+        "at_logos_memory_mb": {"$ref": "#/$defs/logos_run_summary"}
+      }
+    },
+    "rows": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fixture_id",
+          "fragment",
+          "tier",
+          "expected_kind",
+          "description",
+          "input_sha256",
+          "input_size_bytes",
+          "artifact_sha256",
+          "artifact_size_bytes",
+          "solver_result",
+          "solver_time_ms",
+          "unsupported_shapes",
+          "ethos",
+          "logos_raw",
+          "logos_bound",
+          "ethos_vs_logos_bound_agreement",
+          "logos_vs_ethos_speedup"
+        ],
+        "properties": {
+          "fixture_id": {"type": "string", "minLength": 1},
+          "fragment": {"type": "string", "minLength": 1},
+          "tier": {"enum": ["base", "smoke", "unsupported_boundary"]},
+          "expected_kind": {"enum": ["unsat_rechecked", "sat", "unsupported"]},
+          "description": {"type": "string"},
+          "input_sha256": {"$ref": "#/$defs/sha256"},
+          "input_size_bytes": {"type": "integer", "minimum": 0},
+          "artifact_sha256": {"$ref": "#/$defs/nullable_sha256"},
+          "artifact_size_bytes": {
+            "anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]
+          },
+          "solver_result": {
+            "enum": ["not_run", "unsat", "sat", "unknown", "timeout", "oversized", "error", "unexpected"]
+          },
+          "solver_time_ms": {
+            "anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]
+          },
+          "unsupported_shapes": {
+            "type": "array",
+            "items": {"type": "string"}
+          },
+          "ethos": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "checker_result",
+              "failure_class",
+              "checker_time_ms",
+              "checker_exit_code"
+            ],
+            "properties": {
+              "checker_result": {"type": "string", "minLength": 1},
+              "failure_class": {"type": "string", "minLength": 1},
+              "checker_time_ms": {
+                "anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]
+              },
+              "checker_exit_code": {
+                "anyOf": [{"type": "integer"}, {"type": "null"}]
+              }
+            }
+          },
+          "logos_raw": {"$ref": "#/$defs/logos_run_summary"},
+          "logos_bound": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "checker_result",
+              "failure_class",
+              "checker_time_ms",
+              "checker_terminal_state",
+              "checker_exit_code",
+              "stdout_verdict",
+              "stderr_empty",
+              "stderr_excerpt",
+              "input_binding_ok",
+              "input_binding_reason",
+              "declaration_count"
+            ],
+            "properties": {
+              "checker_result": {"$ref": "#/$defs/logos_verdict"},
+              "failure_class": {"type": "string", "minLength": 1},
+              "checker_time_ms": {
+                "anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]
+              },
+              "checker_terminal_state": {
+                "anyOf": [{"type": "string"}, {"type": "null"}]
+              },
+              "checker_exit_code": {
+                "anyOf": [{"type": "integer"}, {"type": "null"}]
+              },
+              "stdout_verdict": {
+                "anyOf": [{"type": "string"}, {"type": "null"}]
+              },
+              "stderr_empty": {"type": "boolean"},
+              "stderr_excerpt": {"type": "string"},
+              "input_binding_ok": {
+                "anyOf": [{"type": "boolean"}, {"type": "null"}]
+              },
+              "input_binding_reason": {
+                "anyOf": [{"type": "string"}, {"type": "null"}]
+              },
+              "declaration_count": {
+                "anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]
+              }
+            }
+          },
+          "ethos_vs_logos_bound_agreement": {"type": "boolean"},
+          "logos_vs_ethos_speedup": {
+            "anyOf": [{"type": "number", "exclusiveMinimum": 0}, {"type": "null"}]
+          }
+        }
+      }
+    },
+    "negative_controls": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "control_id",
+          "kind",
+          "description",
+          "ethos_result",
+          "logos_raw_result",
+          "logos_bound_result",
+          "logos_bound_stderr_excerpt",
+          "control_passed"
+        ],
+        "properties": {
+          "control_id": {"type": "string", "minLength": 1},
+          "kind": {"type": "string", "minLength": 1},
+          "description": {"type": "string"},
+          "ethos_result": {"type": "string", "minLength": 1},
+          "logos_raw_result": {"type": "string", "minLength": 1},
+          "logos_bound_result": {"type": "string", "minLength": 1},
+          "logos_bound_stderr_excerpt": {"type": "string"},
+          "control_passed": {"type": "boolean"}
+        }
+      }
+    },
+    "fragment_matrix": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "total_rows",
+          "unsat_rows",
+          "ethos_rechecked",
+          "logos_raw_rechecked",
+          "logos_bound_rechecked",
+          "ethos_median_ms",
+          "logos_bound_median_ms",
+          "logos_status"
+        ],
+        "properties": {
+          "total_rows": {"type": "integer", "minimum": 1},
+          "unsat_rows": {"type": "integer", "minimum": 0},
+          "ethos_rechecked": {"type": "integer", "minimum": 0},
+          "logos_raw_rechecked": {"type": "integer", "minimum": 0},
+          "logos_bound_rechecked": {"type": "integer", "minimum": 0},
+          "ethos_median_ms": {
+            "anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]
+          },
+          "logos_bound_median_ms": {
+            "anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]
+          },
+          "logos_status": {
+            "enum": [
+              "covered_with_consumer_binding",
+              "smoke_only_with_consumer_binding",
+              "partial",
+              "unsupported"
+            ]
+          }
+        }
+      }
+    },
+    "trusted_base_comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reduced", "unchanged", "enlarged_or_shifted"],
+      "properties": {
+        "reduced": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "unchanged": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "enlarged_or_shifted": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_rows",
+        "base_unsat_rows",
+        "base_ethos_rechecked",
+        "base_logos_raw_rechecked",
+        "base_logos_bound_rechecked",
+        "all_rows_ethos_logos_bound_agree",
+        "total_negative_controls",
+        "passed_negative_controls",
+        "all_negative_controls_passed"
+      ],
+      "properties": {
+        "total_rows": {"type": "integer", "minimum": 1},
+        "base_unsat_rows": {"type": "integer", "minimum": 1},
+        "base_ethos_rechecked": {"type": "integer", "minimum": 0},
+        "base_logos_raw_rechecked": {"type": "integer", "minimum": 0},
+        "base_logos_bound_rechecked": {"type": "integer", "minimum": 0},
+        "all_rows_ethos_logos_bound_agree": {"type": "boolean"},
+        "total_negative_controls": {"type": "integer", "minimum": 1},
+        "passed_negative_controls": {"type": "integer", "minimum": 0},
+        "all_negative_controls_passed": {"type": "boolean"}
+      }
+    },
+    "recommendation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "blockers_for_adoption_review",
+        "next_candidates_to_watch",
+        "rationale"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "proceed_to_adoption_review_evidence",
+            "keep_as_research_lane",
+            "defer"
+          ]
+        },
+        "blockers_for_adoption_review": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        },
+        "next_candidates_to_watch": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        },
+        "rationale": {"type": "string", "minLength": 1}
+      }
+    },
+    "non_claims": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string", "minLength": 1}
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "nullable_sha256": {
+      "anyOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]
+    },
+    "nullable_commit": {
+      "anyOf": [{"type": "string", "pattern": "^[0-9a-f]{7,40}$"}, {"type": "null"}]
+    },
+    "logos_verdict": {
+      "enum": [
+        "rechecked",
+        "rejected",
+        "incomplete",
+        "parse_error",
+        "timeout",
+        "crash",
+        "pin_mismatch",
+        "resource_failure",
+        "input_binding_rejected",
+        "not_run"
+      ]
+    },
+    "logos_run_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "checker_result",
+        "failure_class",
+        "checker_time_ms",
+        "checker_terminal_state",
+        "checker_exit_code",
+        "stdout_verdict",
+        "stderr_empty",
+        "stderr_excerpt"
+      ],
+      "properties": {
+        "checker_result": {"$ref": "#/$defs/logos_verdict"},
+        "failure_class": {"type": "string", "minLength": 1},
+        "checker_time_ms": {
+          "anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]
+        },
+        "checker_terminal_state": {
+          "anyOf": [{"type": "string"}, {"type": "null"}]
+        },
+        "checker_exit_code": {
+          "anyOf": [{"type": "integer"}, {"type": "null"}]
+        },
+        "stdout_verdict": {
+          "anyOf": [{"type": "string"}, {"type": "null"}]
+        },
+        "stderr_empty": {"type": "boolean"},
+        "stderr_excerpt": {"type": "string"}
+      }
+    }
+  }
+}
