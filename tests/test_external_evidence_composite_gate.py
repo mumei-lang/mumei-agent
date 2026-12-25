@@ -1019,6 +1019,7 @@ def test_unregistered_producer_key_fails_closed(consumer):
         **{
             "producer-signature": ctx["sig_path"],
             "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
             "key-registry": ctx["reg_path"],
             "reference-time": ctx["ref_time"],
         }
@@ -1041,6 +1042,7 @@ def test_expired_or_not_yet_valid_registered_key_fails_closed(consumer, ref_time
         **{
             "producer-signature": ctx["sig_path"],
             "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
             "key-registry": ctx["reg_path"],
             "reference-time": ref_time,
         }
@@ -1060,6 +1062,7 @@ def test_tampered_key_registry_fails_closed(consumer):
         **{
             "producer-signature": ctx["sig_path"],
             "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
             "key-registry": ctx["reg_path"],
             "registry-signature": ctx["reg_sig_path"],
             "registry-key": ctx["root_pub"],
@@ -1082,6 +1085,7 @@ def test_revoked_producer_key_fails_closed(consumer, revocation_v2):
     overrides = {
         "producer-signature": ctx["sig_path"],
         "producer-key": ctx["prod_pub"],
+        "expected-producer-key": ctx["key_id"],
         "revocation-list": ctx["rev_path"],
     }
     if revocation_v2:
@@ -1102,6 +1106,32 @@ def test_revoked_producer_key_fails_closed(consumer, revocation_v2):
 
 
 @requires_checker_boundary
+def test_revoked_key_with_forged_envelope_key_id_fails_closed(consumer):
+    ctx = _setup_signed_consumer(
+        consumer,
+        revoked_keys=["producer-key-1"],
+    )
+    # Attacker rewrites unsigned producer_key_id to an unrevoked key id.
+    forged = json.loads(ctx["sig_path"].read_text())
+    forged["producer_key_id"] = "unrevoked-forged-key"
+    _write_json(ctx["sig_path"], forged)
+
+    report = consumer.run(
+        **{
+            "producer-signature": ctx["sig_path"],
+            "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
+            "revocation-list": ctx["rev_path"],
+        }
+    )
+
+    assert_rejected(report, "producer_key_pin_mismatch")
+    assert "producer_key_revoked" in report["failure_reasons"]
+    assert report["checks"]["producer_key_pinned"] is False
+    assert report["checks"]["producer_key_not_revoked"] is False
+
+
+@requires_checker_boundary
 def test_tampered_revocation_list_fails_closed(consumer):
     ctx = _setup_signed_consumer(consumer, revocation_v2=True)
     # Tamper revocation list after signing
@@ -1111,6 +1141,7 @@ def test_tampered_revocation_list_fails_closed(consumer):
         **{
             "producer-signature": ctx["sig_path"],
             "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
             "revocation-list": ctx["rev_path"],
             "revocation-signature": ctx["rev_sig_path"],
             "revocation-key": ctx["root_pub"],
@@ -1130,6 +1161,7 @@ def test_wrong_revocation_root_key_fails_closed(consumer):
         **{
             "producer-signature": ctx["sig_path"],
             "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
             "revocation-list": ctx["rev_path"],
             "revocation-signature": ctx["rev_sig_path"],
             "revocation-key": other_pub,
@@ -1153,6 +1185,7 @@ def test_rolled_back_and_expired_v2_revocation_list_fail_closed(consumer):
         **{
             "producer-signature": ctx["sig_path"],
             "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
             "revocation-list": ctx["rev_path"],
             "revocation-signature": ctx["rev_sig_path"],
             "revocation-key": ctx["root_pub"],
@@ -1167,6 +1200,7 @@ def test_rolled_back_and_expired_v2_revocation_list_fail_closed(consumer):
         **{
             "producer-signature": ctx["sig_path"],
             "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
             "revocation-list": ctx["rev_path"],
             "revocation-signature": ctx["rev_sig_path"],
             "revocation-key": ctx["root_pub"],
@@ -1209,6 +1243,7 @@ def test_invalid_package_with_opt_in_signature_still_validates_schema(consumer):
         **{
             "producer-signature": ctx["sig_path"],
             "producer-key": ctx["prod_pub"],
+            "expected-producer-key": ctx["key_id"],
             "revocation-list": ctx["rev_path"],
         }
     )
@@ -1252,6 +1287,7 @@ def test_malformed_revocation_list_is_refused(consumer, raw):
             **{
                 "producer-signature": ctx["sig_path"],
                 "producer-key": ctx["prod_pub"],
+                "expected-producer-key": ctx["key_id"],
                 "revocation-list": bad_rev,
             }
         )
@@ -1277,6 +1313,7 @@ def test_malformed_key_registry_is_refused(consumer, raw):
             **{
                 "producer-signature": ctx["sig_path"],
                 "producer-key": ctx["prod_pub"],
+                "expected-producer-key": ctx["key_id"],
                 "key-registry": bad_reg,
                 "reference-time": ctx["ref_time"],
             }
@@ -1305,12 +1342,34 @@ def test_producer_signature_option_dependencies_and_containment_are_enforced(
             }
         )
 
+    # --revocation-list without --expected-producer-key
+    with pytest.raises(ValueError, match="expected-producer-key"):
+        consumer.run(
+            **{
+                "producer-signature": ctx["sig_path"],
+                "producer-key": ctx["prod_pub"],
+                "revocation-list": ctx["rev_path"],
+            }
+        )
+
+    # --key-registry without --expected-producer-key
+    with pytest.raises(ValueError, match="expected-producer-key"):
+        consumer.run(
+            **{
+                "producer-signature": ctx["sig_path"],
+                "producer-key": ctx["prod_pub"],
+                "key-registry": ctx["reg_path"],
+                "reference-time": ctx["ref_time"],
+            }
+        )
+
     # --revocation-signature without --revocation-key
     with pytest.raises(ValueError):
         consumer.run(
             **{
                 "producer-signature": ctx["sig_path"],
                 "producer-key": ctx["prod_pub"],
+                "expected-producer-key": ctx["key_id"],
                 "revocation-list": ctx["rev_path"],
                 "revocation-signature": ctx["rev_sig_path"],
             }
@@ -1322,6 +1381,7 @@ def test_producer_signature_option_dependencies_and_containment_are_enforced(
             **{
                 "producer-signature": ctx["sig_path"],
                 "producer-key": ctx["prod_pub"],
+                "expected-producer-key": ctx["key_id"],
                 "key-registry": ctx["reg_path"],
             }
         )
@@ -1332,6 +1392,7 @@ def test_producer_signature_option_dependencies_and_containment_are_enforced(
             **{
                 "producer-signature": ctx["sig_path"],
                 "producer-key": ctx["prod_pub"],
+                "expected-producer-key": ctx["key_id"],
                 "revocation-list": ctx["rev_path"],
                 "revocation-signature": ctx["rev_sig_path"],
                 "revocation-key": ctx["root_pub"],
@@ -1348,6 +1409,7 @@ def test_producer_signature_option_dependencies_and_containment_are_enforced(
             **{
                 "producer-signature": ctx["sig_path"],
                 "producer-key": ctx["prod_pub"],
+                "expected-producer-key": ctx["key_id"],
                 "revocation-list": inside_rev,
             }
         )
@@ -1413,6 +1475,7 @@ def test_cli_exit_code_reflects_producer_signature_and_revocation(consumer, caps
                 **{
                     "producer-signature": ctx["sig_path"],
                     "producer-key": ctx["prod_pub"],
+                    "expected-producer-key": ctx["key_id"],
                     "revocation-list": ctx["rev_path"],
                 }
             )
@@ -1434,6 +1497,7 @@ def test_cli_exit_code_reflects_producer_signature_and_revocation(consumer, caps
                 **{
                     "producer-signature": ctx["sig_path"],
                     "producer-key": ctx["prod_pub"],
+                    "expected-producer-key": ctx["key_id"],
                     "revocation-list": ctx["rev_path"],
                 }
             )

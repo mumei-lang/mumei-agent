@@ -527,6 +527,12 @@ def _load_producer_signature_config(args: argparse.Namespace) -> dict | None:
         raise ValueError("--registry-key requires --registry-signature")
     if registry_signature_path is not None and registry_key is None:
         raise ValueError("--registry-signature requires --registry-key")
+    if (
+        revocation_list_path is not None or key_registry_path is not None
+    ) and expected_producer_key is None:
+        raise ValueError(
+            "--revocation-list and --key-registry require --expected-producer-key"
+        )
 
     package = os.path.realpath(args.package)
     for flag, path in (
@@ -667,21 +673,28 @@ def _evaluate_producer_signature(
             sig_failures.append("producer_key_pin_mismatch")
 
     if sig_config["key_registry"] is not None:
-        authentic = bool(verification.get("key_authentic"))
+        authentic = bool(verification.get("key_authentic")) and bool(
+            verification.get("key_pinned")
+        )
         sig_checks["producer_key_authentic"] = authentic
         if not authentic:
             if verification.get("registry_authentic") is False:
                 sig_failures.append("key_registry_invalid")
-            elif envelope_match:
+            elif envelope_match and bool(verification.get("key_pinned")):
                 sig_failures.append("producer_key_not_authentic")
 
     if sig_config["revoked_keys"] is not None:
-        not_revoked = bool(verification.get("key_not_revoked"))
+        not_revoked = bool(verification.get("key_not_revoked")) and bool(
+            verification.get("key_pinned")
+        )
         sig_checks["producer_key_not_revoked"] = not_revoked
         if not not_revoked:
             if verification.get("revocation_list_authentic") is False:
                 sig_failures.append("revocation_list_invalid")
-            elif envelope_match:
+            elif envelope_match and (
+                bool(verification.get("key_pinned"))
+                or sig_config["expected_producer_key"] in sig_config["revoked_keys"]
+            ):
                 sig_failures.append("producer_key_revoked")
 
     if sig_config["min_revocation_version"] is not None:
@@ -979,7 +992,8 @@ def build_external_evidence_composite_gate_parser(
         metavar="PATH",
         help=(
             "Declared key revocation list JSON (mumei.key-revocation-list/v1 "
-            "or /v2, absolute path outside --package). Requires --producer-key."
+            "or /v2, absolute path outside --package). Requires --producer-key "
+            "and --expected-producer-key."
         ),
     )
     parser.add_argument(
@@ -1015,7 +1029,7 @@ def build_external_evidence_composite_gate_parser(
         help=(
             "Declared producer-key registry JSON "
             "(mumei.producer-key-registry/v1, absolute path outside --package). "
-            "Requires --producer-key and --reference-time."
+            "Requires --producer-key, --expected-producer-key, and --reference-time."
         ),
     )
     parser.add_argument(

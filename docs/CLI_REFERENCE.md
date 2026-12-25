@@ -1409,11 +1409,11 @@ Require semantic correspondence, artifact recheck and Core Evidence acceptance t
 | `--producer-signature` | `<PATH>` | no | — | Opt-in detached producer-signature envelope JSON (mumei.producer-signature/v1, absolute path) signing capture/evidence.json. Requires --producer-key. |
 | `--producer-key` | `<HEX>` | no | — | Opt-in raw ed25519 producer public key (64-char lowercase hex) supplied over a separately trusted channel. Enables fail-closed producer signature verification over capture/evidence.json. |
 | `--expected-producer-key` | `<ID>` | no | — | Declared producer key id pinned against the envelope's producer_key_id. Requires --producer-key. |
-| `--revocation-list` | `<PATH>` | no | — | Declared key revocation list JSON (mumei.key-revocation-list/v1 or /v2, absolute path outside --package). Requires --producer-key. |
+| `--revocation-list` | `<PATH>` | no | — | Declared key revocation list JSON (mumei.key-revocation-list/v1 or /v2, absolute path outside --package). Requires --producer-key and --expected-producer-key. |
 | `--revocation-signature` | `<PATH>` | no | — | Declared mumei.producer-signature/v1 envelope signing --revocation-list (absolute path outside --package). Requires --revocation-list and --revocation-key. |
 | `--revocation-key` | `<HEX>` | no | — | Raw ed25519 root public key (64-char lowercase hex) verifying --revocation-signature. Requires --revocation-signature. |
 | `--min-revocation-version` | `<N>` | no | — | Minimum list_version required for a signed v2 revocation list. Requires --revocation-list (v2), --revocation-signature, --revocation-key, and --reference-time. |
-| `--key-registry` | `<PATH>` | no | — | Declared producer-key registry JSON (mumei.producer-key-registry/v1, absolute path outside --package). Requires --producer-key and --reference-time. |
+| `--key-registry` | `<PATH>` | no | — | Declared producer-key registry JSON (mumei.producer-key-registry/v1, absolute path outside --package). Requires --producer-key, --expected-producer-key, and --reference-time. |
 | `--registry-signature` | `<PATH>` | no | — | Declared mumei.producer-signature/v1 envelope signing --key-registry (absolute path outside --package). Requires --key-registry and --registry-key. |
 | `--registry-key` | `<HEX>` | no | — | Raw ed25519 root public key (64-char lowercase hex) verifying --registry-signature. Requires --registry-signature. |
 | `--reference-time` | `<RFC3339>` | no | — | Caller-declared RFC 3339 reference time with timezone for --key-registry, --max-age-seconds, or --min-revocation-version. Never reads the system clock. |
