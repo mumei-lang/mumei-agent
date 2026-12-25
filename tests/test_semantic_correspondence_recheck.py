@@ -747,6 +747,39 @@ def test_validator_memory_limit_fails_closed_with_resource_failure(monkeypatch):
     assert "validator_resource_failure" in report["failure_reasons"]
 
 
+def test_validator_peak_memory_limit_catches_transient_spike(monkeypatch):
+    # Current memory stays low (1 MiB), but peak traced allocation exceeds 16 MiB.
+    monkeypatch.setattr(
+        recheck.tracemalloc,
+        "get_traced_memory",
+        lambda: (1 * 1024 * 1024, 20 * 1024 * 1024),
+    )
+
+    report = recheck.evaluate_bundle(FIXTURE, memory_mb=16)
+    jsonschema.validate(report, REPORT_SCHEMA)
+
+    assert report["outcome"] == "not_validated"
+    assert "validator_resource_failure" in report["failure_reasons"]
+
+
+def test_validator_timeout_aborts_during_contract_json_decode(monkeypatch):
+    # First few monotonic() calls stay before deadline (init + manifest);
+    # subsequent call inside JSON object_pairs_hook jumps past deadline.
+    calls = {"n": 0}
+
+    def fake_monotonic() -> float:
+        calls["n"] += 1
+        return 100.0 if calls["n"] <= 4 else 200.0
+
+    monkeypatch.setattr(recheck.time, "monotonic", fake_monotonic)
+
+    report = recheck.evaluate_bundle(FIXTURE, timeout_ms=500)
+    jsonschema.validate(report, REPORT_SCHEMA)
+
+    assert report["outcome"] == "not_validated"
+    assert "validator_resource_failure" in report["failure_reasons"]
+
+
 def test_cli_accepts_and_validates_resource_limit_flags(tmp_path):
     output = tmp_path / "report.json"
     parser = recheck.build_semantic_correspondence_recheck_parser()

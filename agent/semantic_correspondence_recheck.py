@@ -19,6 +19,7 @@ import resource
 import stat as stat_module
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 
 PROFILE = "mumei.pure-i64-comparison-bitvector/v1"
@@ -167,13 +168,28 @@ def _current_rss_bytes() -> int:
 
 
 class _ResourceGuard:
-    """Explicit wall-clock time and RSS memory-growth budget for validation."""
+    """Explicit wall-clock time and peak/RSS memory budget for validation."""
 
     def __init__(self, timeout_ms: int, memory_mb: int) -> None:
         self.deadline = time.monotonic() + timeout_ms / 1000.0
         self.memory_limit_bytes = memory_mb * 1024 * 1024
         self.baseline_rss = _current_rss_bytes()
+        self._started_tracemalloc = False
+        self._baseline_traced = 0
         self._ticks = 0
+
+    def __enter__(self) -> _ResourceGuard:
+        if not tracemalloc.is_tracing():
+            tracemalloc.start()
+            self._started_tracemalloc = True
+        else:
+            self._baseline_traced = tracemalloc.get_traced_memory()[0]
+        return self
+
+    def __exit__(self, _exc_type, _exc, _tb) -> None:
+        if self._started_tracemalloc:
+            tracemalloc.stop()
+            self._started_tracemalloc = False
 
     def check(self, *, force: bool = False) -> None:
         self._ticks += 1
@@ -184,6 +200,11 @@ class _ResourceGuard:
         rss = _current_rss_bytes()
         if rss - self.baseline_rss > self.memory_limit_bytes:
             raise _ResourceLimitExceeded("validator_memory_limit")
+        if tracemalloc.is_tracing():
+            current, peak = tracemalloc.get_traced_memory()
+            used = peak if self._started_tracemalloc else current - self._baseline_traced
+            if used > self.memory_limit_bytes:
+                raise _ResourceLimitExceeded("validator_memory_limit")
 
 
 def _sha256(data: bytes) -> str:
@@ -383,13 +404,36 @@ _CONTRACT_SHAPE = _closed(
 )
 
 
-def _load_document(raw: bytes, shape, reason: str) -> dict:
+def _load_document(
+    raw: bytes, shape, reason: str, *, guard: _ResourceGuard | None = None
+) -> dict:
+    if guard is not None:
+        def _object_hook(pairs):
+            guard.check(force=True)
+            return _duplicate_free_object(pairs)
+
+        def _parse_int(text: str) -> int:
+            guard.check()
+            return int(text)
+
+        def _parse_float(text: str) -> float:
+            guard.check()
+            return float(text)
+    else:
+        _object_hook = _duplicate_free_object
+        _parse_int = int
+        _parse_float = float
+
     try:
         document = json.loads(
             raw.decode("utf-8"),
-            object_pairs_hook=_duplicate_free_object,
+            object_pairs_hook=_object_hook,
+            parse_int=_parse_int,
+            parse_float=_parse_float,
             parse_constant=_reject_json_constant,
         )
+        if guard is not None:
+            guard.check(force=True)
         if not shape(document):
             raise ValueError("unexpected JSON shape")
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
@@ -1068,7 +1112,15 @@ def evaluate_members(
 ) -> dict:
     """Validate bundle bytes the caller already holds and will go on to use."""
     _validate_resource_limits(timeout_ms, memory_mb)
-    guard = _ResourceGuard(timeout_ms=timeout_ms, memory_mb=memory_mb)
+    with _ResourceGuard(timeout_ms=timeout_ms, memory_mb=memory_mb) as guard:
+        return _evaluate_members_guarded(members, members_valid, guard)
+
+
+def _evaluate_members_guarded(
+    members: dict[str, bytes | None],
+    members_valid: bool,
+    guard: _ResourceGuard,
+) -> dict:
     resource_exhausted = False
     checks = dict.fromkeys(CHECKS, False)
     failures: set[str] = set()
@@ -1122,6 +1174,7 @@ def evaluate_members(
             members[MANIFEST_MEMBER],
             _MANIFEST_SHAPE,
             "invalid_manifest_json",
+            guard=guard,
         )
     if members[CONTRACT_MEMBER] is not None:
         contract = attempt(
@@ -1129,6 +1182,7 @@ def evaluate_members(
             members[CONTRACT_MEMBER],
             _CONTRACT_SHAPE,
             "invalid_semantic_contract_json",
+            guard=guard,
         )
 
     if manifest is not None:
