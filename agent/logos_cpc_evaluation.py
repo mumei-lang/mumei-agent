@@ -981,6 +981,7 @@ def _run_comparison_negative_controls(
                 "logos_bound_stderr_excerpt": bound_wrong.reason,
                 "control_passed": (
                     ethos_wrong["checker_result"] == "rejected"
+                    and raw_wrong["checker_result"] == "rechecked"
                     and bound_wrong_result == "input_binding_rejected"
                 ),
             }
