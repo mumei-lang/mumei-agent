@@ -883,6 +883,10 @@ def _evaluate_fixture(
     first_line = artifact.splitlines()[0].strip() if artifact else b""
     if first_line == b"sat":
         base_row["solver_result"] = "sat"
+        if artifact.strip() != b"sat":
+            base_row["failure_class"] = "envelope_invalid"
+            base_row["row_passed"] = False
+            return base_row, artifact
         base_row["failure_class"] = "sat"
         base_row["row_passed"] = fixture.expected_kind == "sat"
         return base_row, artifact

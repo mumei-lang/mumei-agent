@@ -104,6 +104,9 @@ if MODE == "trust_step_body":
 if MODE == "oversized":
     sys.stdout.write("unsat\\n(\\n" + ("a" * 4096) + "\\n)\\n")
     sys.exit(0)
+if MODE == "sat_with_proof":
+    sys.stdout.write("sat\\n(\\n(step @t0 false :rule resolution)\\n)\\n")
+    sys.exit(0)
 
 # Normal mode: return sat for negative_sat fixtures, valid CPC proof otherwise.
 if b"(assert (> x 3))" in data or b"(assert (bvsgt x (_ bv0 64)))" in data:
@@ -458,6 +461,27 @@ def test_oversized_artifact_is_not_exported_or_rechecked_in_negative_controls(
     for ctrl in report["negative_controls"]:
         assert ctrl["checker_result"] == "not_run"
         assert ctrl["control_passed"] is False
+
+
+def test_sat_control_fails_if_solver_emits_trailing_proof(tmp_path: Path) -> None:
+    sig_root = _make_signature_root(tmp_path)
+    cvc5 = _make_fake_cvc5(tmp_path, "sat_with_proof")
+    ethos = _make_fake_ethos(tmp_path, "strict")
+    sat_fixture = next(f for f in default_matrix_fixtures() if f.expected_kind == "sat")
+
+    report = run_coverage_matrix(
+        cvc5_path=str(cvc5),
+        checker_path=str(ethos),
+        signature_root=str(sig_root),
+        fixtures=(sat_fixture,),
+    )
+
+    _validate_report_schema(report)
+    row = report["rows"][0]
+    assert row["solver_result"] == "sat"
+    assert row["failure_class"] == "envelope_invalid"
+    assert row["row_passed"] is False
+    assert report["summary"]["base_matrix_passed"] is False
 
 
 def test_checker_resource_failure_when_isolation_unavailable(
