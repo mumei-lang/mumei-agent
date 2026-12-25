@@ -521,6 +521,48 @@ def test_run_logos_evaluation_end_to_end_fake_binaries(tmp_path: Path) -> None:
     assert report["memory_floor_probe"]["at_ethos_memory_mb"]["checker_result"] == "crash"
     assert report["memory_floor_probe"]["at_logos_memory_mb"]["checker_result"] == "rechecked"
     assert report["recommendation"]["outcome"] == "keep_as_research_lane"
+    # Verify neg_truncated_proof_body reports raw Logos and consumer-bound Logos separately
+    trunc = next(
+        c for c in report["negative_controls"] if c["control_id"] == "neg_truncated_proof_body"
+    )
+    assert trunc["logos_raw_result"] == "parse_error"
+    assert trunc["logos_bound_result"] == "input_binding_rejected"
+    # Verify no fabricated stress timeout blocker when no stress row was run
+    assert all("timed out" not in b for b in report["recommendation"]["blockers_for_adoption_review"])
+
+
+def test_fragment_matrix_even_length_median() -> None:
+    rows = [
+        {
+            "fragment": "QF_LIA",
+            "tier": "base",
+            "expected_kind": "unsat_rechecked",
+            "solver_result": "unsat",
+            "ethos": {"checker_result": "rechecked", "checker_time_ms": 80.0},
+            "logos_raw": {"checker_result": "parse_error"},
+            "logos_bound": {
+                "checker_result": "rechecked",
+                "input_binding_ok": True,
+                "checker_time_ms": 70.0,
+            },
+        },
+        {
+            "fragment": "QF_LIA",
+            "tier": "base",
+            "expected_kind": "unsat_rechecked",
+            "solver_result": "unsat",
+            "ethos": {"checker_result": "rechecked", "checker_time_ms": 90.0},
+            "logos_raw": {"checker_result": "parse_error"},
+            "logos_bound": {
+                "checker_result": "rechecked",
+                "input_binding_ok": True,
+                "checker_time_ms": 110.0,
+            },
+        },
+    ]
+    fm = logos_eval._build_fragment_matrix(rows)
+    assert fm["QF_LIA"]["ethos_median_ms"] == 85.0
+    assert fm["QF_LIA"]["logos_bound_median_ms"] == 90.0
 
 
 def test_trusted_base_comparison_structure() -> None:

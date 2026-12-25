@@ -2,9 +2,9 @@
   "corpus_manifest_sha256": "7c849fb17ca24cc2bdd9149bcb673c05af32d8838624ea702a870f99ff5ae4d0",
   "fragment_matrix": {
     "LIA": {
-      "ethos_median_ms": 94.798,
+      "ethos_median_ms": 163.071,
       "ethos_rechecked": 2,
-      "logos_bound_median_ms": 64.739,
+      "logos_bound_median_ms": 96.07,
       "logos_bound_rechecked": 2,
       "logos_raw_rechecked": 1,
       "logos_status": "smoke_only_with_consumer_binding",
@@ -12,9 +12,9 @@
       "unsat_rows": 2
     },
     "QF_AUFLIA": {
-      "ethos_median_ms": 146.773,
+      "ethos_median_ms": 128.792,
       "ethos_rechecked": 2,
-      "logos_bound_median_ms": 93.813,
+      "logos_bound_median_ms": 89.689,
       "logos_bound_rechecked": 2,
       "logos_raw_rechecked": 0,
       "logos_status": "smoke_only_with_consumer_binding",
@@ -22,9 +22,9 @@
       "unsat_rows": 2
     },
     "QF_BV": {
-      "ethos_median_ms": 114.491,
+      "ethos_median_ms": 123.442,
       "ethos_rechecked": 4,
-      "logos_bound_median_ms": 108.725,
+      "logos_bound_median_ms": 114.434,
       "logos_bound_rechecked": 4,
       "logos_raw_rechecked": 0,
       "logos_status": "covered_with_consumer_binding",
@@ -42,9 +42,9 @@
       "unsat_rows": 1
     },
     "QF_LIA": {
-      "ethos_median_ms": 91.066,
+      "ethos_median_ms": 116.828,
       "ethos_rechecked": 4,
-      "logos_bound_median_ms": 96.821,
+      "logos_bound_median_ms": 111.059,
       "logos_bound_rechecked": 4,
       "logos_raw_rechecked": 0,
       "logos_status": "covered_with_consumer_binding",
@@ -52,9 +52,9 @@
       "unsat_rows": 4
     },
     "QF_NIA": {
-      "ethos_median_ms": 76.003,
+      "ethos_median_ms": 91.222,
       "ethos_rechecked": 2,
-      "logos_bound_median_ms": 89.956,
+      "logos_bound_median_ms": 89.761,
       "logos_bound_rechecked": 2,
       "logos_raw_rechecked": 0,
       "logos_status": "smoke_only_with_consumer_binding",
@@ -84,7 +84,7 @@
       "checker_exit_code": -6,
       "checker_result": "crash",
       "checker_terminal_state": "exited",
-      "checker_time_ms": 160.119,
+      "checker_time_ms": 207.16,
       "failure_class": "crash",
       "stderr_empty": false,
       "stderr_excerpt": "libc++abi: terminating due to uncaught exception of type lean::exception: failed to create thread: Resource temporarily unavailable",
@@ -94,7 +94,7 @@
       "checker_exit_code": 0,
       "checker_result": "rechecked",
       "checker_terminal_state": "exited",
-      "checker_time_ms": 63.992,
+      "checker_time_ms": 88.203,
       "failure_class": "ok",
       "stderr_empty": true,
       "stderr_excerpt": "",
@@ -138,11 +138,11 @@
     {
       "control_id": "neg_truncated_proof_body",
       "control_passed": true,
-      "description": "Truncate proof body mid-stream; both Ethos and Logos must reject.",
+      "description": "Truncate proof body mid-stream; Ethos, raw Logos, and consumer-bound Logos must all reject.",
       "ethos_result": "rejected",
       "kind": "truncated_proof_body",
-      "logos_bound_result": "parse_error",
-      "logos_bound_stderr_excerpt": "Error parsing proof: offset 1006: expected ')'",
+      "logos_bound_result": "input_binding_rejected",
+      "logos_bound_stderr_excerpt": "proof_parse_error: unbalanced SMT-LIB input",
       "logos_raw_result": "parse_error"
     },
     {
@@ -202,14 +202,14 @@
       "Incompatible with existing --proof-print-reference CPC artifacts as-is (omitted declarations cause parse errors unless consumer prepends declarations).",
       "No native --reference / input-problem binding (Logos intentionally ignores reference/include, requiring an unverified consumer assumption-binding layer).",
       "Lean 4 runtime requires RLIMIT_AS >= 4096 MiB (aborts at Ethos's 512 MiB pilot ceiling).",
-      "Reference checker rather than scale checker (12.4 MiB BV division proof times out at 30 s) and same cvc5 organization (no organizational independence)."
+      "Reference checker rather than scale checker (11.8 MiB BV division proof timed out at 30 s) and same cvc5 organization (no organizational independence)."
     ],
     "next_candidates_to_watch": [
       "kairos",
       "pathos"
     ],
     "outcome": "keep_as_research_lane",
-    "rationale": "Consumer-bound Logos rechecked all base QF_LIA and QF_BV unsat artifacts (plus QF_NIA, LIA quantifier, and QF_AUFLIA smoke rows) faster than Ethos with a Lean-verified proof-rule core and clear diagnostics, and all negative controls passed. However, Logos intentionally omits native --reference checking, cannot directly parse --proof-print-reference artifacts without consumer declaration injection, requires a 4 GiB RLIMIT_AS floor for Lean 4, and is maintained by the cvc5 organization. Keep Logos as a research / reference-checker lane rather than proceeding to adoption-review evidence; track Kairos and Pathos (which inherit Logos's soundness theorem while adding native reference checking and scale performance)."
+    "rationale": "Consumer-bound Logos rechecked all base QF_LIA and QF_BV unsat artifacts (plus LIA, QF_AUFLIA, QF_NIA smoke rows) at comparable latency to Ethos with a Lean-verified proof-rule core and clear diagnostics, and all negative controls passed. However, Logos intentionally omits native --reference checking, cannot directly parse --proof-print-reference artifacts without consumer declaration injection, requires a 4 GiB RLIMIT_AS floor for Lean 4, and is maintained by the cvc5 organization. Keep Logos as a research / reference-checker lane rather than proceeding to adoption-review evidence; track Kairos and Pathos (which inherit Logos's soundness theorem while adding native reference checking and scale performance)."
   },
   "rows": [
     {
@@ -219,7 +219,7 @@
       "ethos": {
         "checker_exit_code": 0,
         "checker_result": "rechecked",
-        "checker_time_ms": 91.066,
+        "checker_time_ms": 92.529,
         "failure_class": "ok"
       },
       "ethos_vs_logos_bound_agreement": true,
@@ -232,7 +232,7 @@
         "checker_exit_code": 0,
         "checker_result": "rechecked",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 96.821,
+        "checker_time_ms": 92.313,
         "declaration_count": 1,
         "failure_class": "ok",
         "input_binding_ok": true,
@@ -245,15 +245,15 @@
         "checker_exit_code": 1,
         "checker_result": "parse_error",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 108.917,
+        "checker_time_ms": 98.093,
         "failure_class": "logos_parse_error",
         "stderr_empty": false,
         "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (+ x (* -1 x)) | Error: failed to parse command (define @t3 () (+ x (* -1 x)))",
         "stdout_verdict": null
       },
-      "logos_vs_ethos_speedup": 0.94,
+      "logos_vs_ethos_speedup": 1.0,
       "solver_result": "unsat",
-      "solver_time_ms": 28.71,
+      "solver_time_ms": 12.474,
       "tier": "base",
       "unsupported_shapes": []
     },
@@ -264,7 +264,7 @@
       "ethos": {
         "checker_exit_code": 0,
         "checker_result": "rechecked",
-        "checker_time_ms": 76.165,
+        "checker_time_ms": 116.127,
         "failure_class": "ok"
       },
       "ethos_vs_logos_bound_agreement": true,
@@ -277,7 +277,7 @@
         "checker_exit_code": 0,
         "checker_result": "rechecked",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 102.85,
+        "checker_time_ms": 107.504,
         "declaration_count": 2,
         "failure_class": "ok",
         "input_binding_ok": true,
@@ -290,15 +290,15 @@
         "checker_exit_code": 1,
         "checker_result": "parse_error",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 82.342,
+        "checker_time_ms": 76.286,
         "failure_class": "logos_parse_error",
         "stderr_empty": false,
         "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (+ x y) | Error: failed to parse command (define @t1 () (+ x y))",
         "stdout_verdict": null
       },
-      "logos_vs_ethos_speedup": 0.74,
+      "logos_vs_ethos_speedup": 1.08,
       "solver_result": "unsat",
-      "solver_time_ms": 22.393,
+      "solver_time_ms": 26.023,
       "tier": "base",
       "unsupported_shapes": []
     },
@@ -309,7 +309,7 @@
       "ethos": {
         "checker_exit_code": 0,
         "checker_result": "rechecked",
-        "checker_time_ms": 115.125,
+        "checker_time_ms": 131.063,
         "failure_class": "ok"
       },
       "ethos_vs_logos_bound_agreement": true,
@@ -322,7 +322,7 @@
         "checker_exit_code": 0,
         "checker_result": "rechecked",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 85.726,
+        "checker_time_ms": 114.613,
         "declaration_count": 2,
         "failure_class": "ok",
         "input_binding_ok": true,
@@ -335,15 +335,15 @@
         "checker_exit_code": 1,
         "checker_result": "parse_error",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 73.514,
+        "checker_time_ms": 91.775,
         "failure_class": "logos_parse_error",
         "stderr_empty": false,
         "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (< x 0) | Error: failed to parse term (ite (< x 0) 0 x) | Error: failed to parse command (define @t1 () (ite (< x 0) 0 x))",
         "stdout_verdict": null
       },
-      "logos_vs_ethos_speedup": 1.34,
+      "logos_vs_ethos_speedup": 1.14,
       "solver_result": "unsat",
-      "solver_time_ms": 21.169,
+      "solver_time_ms": 14.904,
       "tier": "base",
       "unsupported_shapes": []
     },
@@ -354,7 +354,7 @@
       "ethos": {
         "checker_exit_code": 0,
         "checker_result": "rechecked",
-        "checker_time_ms": 81.725,
+        "checker_time_ms": 117.529,
         "failure_class": "ok"
       },
       "ethos_vs_logos_bound_agreement": true,
@@ -367,7 +367,7 @@
         "checker_exit_code": 0,
         "checker_result": "rechecked",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 70.819,
+        "checker_time_ms": 121.836,
         "declaration_count": 1,
         "failure_class": "ok",
         "input_binding_ok": true,
@@ -380,15 +380,15 @@
         "checker_exit_code": 1,
         "checker_result": "parse_error",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 84.007,
+        "checker_time_ms": 107.817,
         "failure_class": "logos_parse_error",
         "stderr_empty": false,
         "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (div x 4) | Error: failed to parse term (* 4 (div x 4)) | Error: failed to parse command (define @t1 () (* 4 (div x 4)))",
         "stdout_verdict": null
       },
-      "logos_vs_ethos_speedup": 1.15,
+      "logos_vs_ethos_speedup": 0.96,
       "solver_result": "unsat",
-      "solver_time_ms": 12.788,
+      "solver_time_ms": 22.986,
       "tier": "base",
       "unsupported_shapes": []
     },
@@ -433,7 +433,7 @@
       },
       "logos_vs_ethos_speedup": null,
       "solver_result": "sat",
-      "solver_time_ms": 19.812,
+      "solver_time_ms": 16.703,
       "tier": "base",
       "unsupported_shapes": []
     },
@@ -444,7 +444,7 @@
       "ethos": {
         "checker_exit_code": 0,
         "checker_result": "rechecked",
-        "checker_time_ms": 109.027,
+        "checker_time_ms": 141.182,
         "failure_class": "ok"
       },
       "ethos_vs_logos_bound_agreement": true,
@@ -457,7 +457,7 @@
         "checker_exit_code": 0,
         "checker_result": "rechecked",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 95.674,
+        "checker_time_ms": 135.621,
         "declaration_count": 1,
         "failure_class": "ok",
         "input_binding_ok": true,
@@ -470,15 +470,15 @@
         "checker_exit_code": 1,
         "checker_result": "parse_error",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 68.431,
+        "checker_time_ms": 152.865,
         "failure_class": "logos_parse_error",
         "stderr_empty": false,
         "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (bvadd x x) | Error: failed to parse command (define @t1 () (bvadd x x))",
         "stdout_verdict": null
       },
-      "logos_vs_ethos_speedup": 1.14,
+      "logos_vs_ethos_speedup": 1.04,
       "solver_result": "unsat",
-      "solver_time_ms": 45.211,
+      "solver_time_ms": 38.336,
       "tier": "base",
       "unsupported_shapes": []
     },
@@ -489,7 +489,7 @@
       "ethos": {
         "checker_exit_code": 0,
         "checker_result": "rechecked",
-        "checker_time_ms": 102.071,
+        "checker_time_ms": 126.267,
         "failure_class": "ok"
       },
       "ethos_vs_logos_bound_agreement": true,
@@ -502,7 +502,7 @@
         "checker_exit_code": 0,
         "checker_result": "rechecked",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 136.048,
+        "checker_time_ms": 152.279,
         "declaration_count": 2,
         "failure_class": "ok",
         "input_binding_ok": true,
@@ -515,15 +515,15 @@
         "checker_exit_code": 1,
         "checker_result": "parse_error",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 72.317,
+        "checker_time_ms": 119.189,
         "failure_class": "logos_parse_error",
         "stderr_empty": false,
         "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (bvslt x #b0000000000000000000000000000000000000000000000000000000000000000) | Error: failed to parse command (define @t1 () (bvslt x #b0000000000000000000000000000000000000000000000000000000000000000))",
         "stdout_verdict": null
       },
-      "logos_vs_ethos_speedup": 0.75,
+      "logos_vs_ethos_speedup": 0.83,
       "solver_result": "unsat",
-      "solver_time_ms": 25.608,
+      "solver_time_ms": 51.39,
       "tier": "base",
       "unsupported_shapes": []
     },
@@ -534,7 +534,7 @@
       "ethos": {
         "checker_exit_code": 0,
         "checker_result": "rechecked",
-        "checker_time_ms": 114.491,
+        "checker_time_ms": 120.618,
         "failure_class": "ok"
       },
       "ethos_vs_logos_bound_agreement": true,
@@ -547,7 +547,7 @@
         "checker_exit_code": 0,
         "checker_result": "rechecked",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 108.725,
+        "checker_time_ms": 89.825,
         "declaration_count": 1,
         "failure_class": "ok",
         "input_binding_ok": true,
@@ -560,15 +560,15 @@
         "checker_exit_code": 1,
         "checker_result": "parse_error",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 105.588,
+        "checker_time_ms": 103.729,
         "failure_class": "logos_parse_error",
         "stderr_empty": false,
         "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (bvand x #b0000000000000000000000000000000000000000000000000000000000000000) | Error: failed to parse command (define @t1 () (bvand x #b0000000000000000000000000000000000000000000000000000000000000000))",
         "stdout_verdict": null
       },
-      "logos_vs_ethos_speedup": 1.05,
+      "logos_vs_ethos_speedup": 1.34,
       "solver_result": "unsat",
-      "solver_time_ms": 9.993,
+      "solver_time_ms": 11.035,
       "tier": "base",
       "unsupported_shapes": []
     },
@@ -579,7 +579,7 @@
       "ethos": {
         "checker_exit_code": 0,
         "checker_result": "rechecked",
-        "checker_time_ms": 160.907,
+        "checker_time_ms": 110.13,
         "failure_class": "ok"
       },
       "ethos_vs_logos_bound_agreement": true,
@@ -592,7 +592,7 @@
         "checker_exit_code": 0,
         "checker_result": "rechecked",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 99.51,
+        "checker_time_ms": 93.247,
         "declaration_count": 2,
         "failure_class": "ok",
         "input_binding_ok": true,
@@ -605,15 +605,15 @@
         "checker_exit_code": 1,
         "checker_result": "parse_error",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 115.485,
+        "checker_time_ms": 75.006,
         "failure_class": "logos_parse_error",
         "stderr_empty": false,
         "stderr_excerpt": "Error parsing proof: Error: unknown identifier y | Error: failed to parse term y | Error: failed to parse term (bvmul y x) | Error: failed to parse command (define @t1 () (bvmul y x))",
         "stdout_verdict": null
       },
-      "logos_vs_ethos_speedup": 1.62,
+      "logos_vs_ethos_speedup": 1.18,
       "solver_result": "unsat",
-      "solver_time_ms": 28.713,
+      "solver_time_ms": 20.663,
       "tier": "base",
       "unsupported_shapes": []
     },
@@ -658,7 +658,7 @@
       },
       "logos_vs_ethos_speedup": null,
       "solver_result": "sat",
-      "solver_time_ms": 22.678,
+      "solver_time_ms": 18.257,
       "tier": "base",
       "unsupported_shapes": []
     },
@@ -669,7 +669,7 @@
       "ethos": {
         "checker_exit_code": -6,
         "checker_result": "crash",
-        "checker_time_ms": 13401.536,
+        "checker_time_ms": 17947.916,
         "failure_class": "crash"
       },
       "ethos_vs_logos_bound_agreement": true,
@@ -682,7 +682,7 @@
         "checker_exit_code": null,
         "checker_result": "timeout",
         "checker_terminal_state": "timed_out",
-        "checker_time_ms": 30072.768,
+        "checker_time_ms": 30090.475,
         "declaration_count": 2,
         "failure_class": "timeout",
         "input_binding_ok": false,
@@ -695,7 +695,7 @@
         "checker_exit_code": 1,
         "checker_result": "parse_error",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 712.847,
+        "checker_time_ms": 1263.6,
         "failure_class": "logos_parse_error",
         "stderr_empty": false,
         "stderr_excerpt": "Error parsing proof: Error: unknown identifier y | Error: failed to parse term y | Error: failed to parse term (= y #b00000000) | Error: failed to parse command (define @t1 () (= y #b00000000))",
@@ -703,7 +703,7 @@
       },
       "logos_vs_ethos_speedup": null,
       "solver_result": "unsat",
-      "solver_time_ms": 2471.188,
+      "solver_time_ms": 2710.149,
       "tier": "smoke",
       "unsupported_shapes": []
     },
@@ -714,7 +714,7 @@
       "ethos": {
         "checker_exit_code": 0,
         "checker_result": "rechecked",
-        "checker_time_ms": 74.051,
+        "checker_time_ms": 92.173,
         "failure_class": "ok"
       },
       "ethos_vs_logos_bound_agreement": true,
@@ -727,7 +727,7 @@
         "checker_exit_code": 0,
         "checker_result": "rechecked",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 89.956,
+        "checker_time_ms": 93.884,
         "declaration_count": 1,
         "failure_class": "ok",
         "input_binding_ok": true,
@@ -740,15 +740,15 @@
         "checker_exit_code": 1,
         "checker_result": "parse_error",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 87.284,
+        "checker_time_ms": 80.578,
         "failure_class": "logos_parse_error",
         "stderr_empty": false,
         "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (* x x) | Error: failed to parse command (define @t1 () (* x x))",
         "stdout_verdict": null
       },
-      "logos_vs_ethos_speedup": 0.82,
+      "logos_vs_ethos_speedup": 0.98,
       "solver_result": "unsat",
-      "solver_time_ms": 12.252,
+      "solver_time_ms": 17.358,
       "tier": "smoke",
       "unsupported_shapes": []
     },
@@ -759,7 +759,7 @@
       "ethos": {
         "checker_exit_code": 0,
         "checker_result": "rechecked",
-        "checker_time_ms": 76.003,
+        "checker_time_ms": 90.271,
         "failure_class": "ok"
       },
       "ethos_vs_logos_bound_agreement": true,
@@ -772,7 +772,7 @@
         "checker_exit_code": 0,
         "checker_result": "rechecked",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 61.644,
+        "checker_time_ms": 85.637,
         "declaration_count": 2,
         "failure_class": "ok",
         "input_binding_ok": true,
@@ -785,15 +785,15 @@
         "checker_exit_code": 1,
         "checker_result": "parse_error",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 60.814,
+        "checker_time_ms": 94.082,
         "failure_class": "logos_parse_error",
         "stderr_empty": false,
         "stderr_excerpt": "Error parsing proof: Error: unknown identifier x | Error: failed to parse term x | Error: failed to parse term (>= x 2) | Error: failed to parse command (define @t1 () (>= x 2))",
         "stdout_verdict": null
       },
-      "logos_vs_ethos_speedup": 1.23,
+      "logos_vs_ethos_speedup": 1.05,
       "solver_result": "unsat",
-      "solver_time_ms": 13.35,
+      "solver_time_ms": 30.524,
       "tier": "smoke",
       "unsupported_shapes": []
     },
@@ -804,7 +804,7 @@
       "ethos": {
         "checker_exit_code": 0,
         "checker_result": "rechecked",
-        "checker_time_ms": 94.798,
+        "checker_time_ms": 116.777,
         "failure_class": "ok"
       },
       "ethos_vs_logos_bound_agreement": true,
@@ -817,7 +817,7 @@
         "checker_exit_code": 0,
         "checker_result": "rechecked",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 63.544,
+        "checker_time_ms": 78.139,
         "declaration_count": 0,
         "failure_class": "ok",
         "input_binding_ok": true,
@@ -830,7 +830,7 @@
         "checker_exit_code": 0,
         "checker_result": "rechecked",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 62.13,
+        "checker_time_ms": 90.874,
         "failure_class": "ok",
         "stderr_empty": true,
         "stderr_excerpt": "",
@@ -838,7 +838,7 @@
       },
       "logos_vs_ethos_speedup": 1.49,
       "solver_result": "unsat",
-      "solver_time_ms": 9.92,
+      "solver_time_ms": 12.32,
       "tier": "smoke",
       "unsupported_shapes": []
     },
@@ -849,7 +849,7 @@
       "ethos": {
         "checker_exit_code": 0,
         "checker_result": "rechecked",
-        "checker_time_ms": 84.857,
+        "checker_time_ms": 209.364,
         "failure_class": "ok"
       },
       "ethos_vs_logos_bound_agreement": true,
@@ -862,7 +862,7 @@
         "checker_exit_code": 0,
         "checker_result": "rechecked",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 64.739,
+        "checker_time_ms": 114.0,
         "declaration_count": 1,
         "failure_class": "ok",
         "input_binding_ok": true,
@@ -875,15 +875,15 @@
         "checker_exit_code": 1,
         "checker_result": "parse_error",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 64.712,
+        "checker_time_ms": 88.475,
         "failure_class": "logos_parse_error",
         "stderr_empty": false,
         "stderr_excerpt": "Error parsing proof: Error: unknown identifier y | Error: failed to parse term y | Error: failed to parse term (+ @t1 y) | Error: failed to parse command (define @t2 () (+ @t1 y))",
         "stdout_verdict": null
       },
-      "logos_vs_ethos_speedup": 1.31,
+      "logos_vs_ethos_speedup": 1.84,
       "solver_result": "unsat",
-      "solver_time_ms": 11.184,
+      "solver_time_ms": 71.617,
       "tier": "smoke",
       "unsupported_shapes": []
     },
@@ -894,7 +894,7 @@
       "ethos": {
         "checker_exit_code": 0,
         "checker_result": "rechecked",
-        "checker_time_ms": 75.089,
+        "checker_time_ms": 148.395,
         "failure_class": "ok"
       },
       "ethos_vs_logos_bound_agreement": true,
@@ -907,7 +907,7 @@
         "checker_exit_code": 0,
         "checker_result": "rechecked",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 63.264,
+        "checker_time_ms": 98.362,
         "declaration_count": 3,
         "failure_class": "ok",
         "input_binding_ok": true,
@@ -920,15 +920,15 @@
         "checker_exit_code": 1,
         "checker_result": "parse_error",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 61.865,
+        "checker_time_ms": 117.606,
         "failure_class": "logos_parse_error",
         "stderr_empty": false,
         "stderr_excerpt": "Error parsing proof: Error: unknown identifier a | Error: failed to parse term a | Error: failed to parse term (store a i v) | Error: failed to parse command (define @t1 () (store a i v))",
         "stdout_verdict": null
       },
-      "logos_vs_ethos_speedup": 1.19,
+      "logos_vs_ethos_speedup": 1.51,
       "solver_result": "unsat",
-      "solver_time_ms": 9.861,
+      "solver_time_ms": 11.072,
       "tier": "smoke",
       "unsupported_shapes": []
     },
@@ -939,7 +939,7 @@
       "ethos": {
         "checker_exit_code": 0,
         "checker_result": "rechecked",
-        "checker_time_ms": 146.773,
+        "checker_time_ms": 109.188,
         "failure_class": "ok"
       },
       "ethos_vs_logos_bound_agreement": true,
@@ -952,7 +952,7 @@
         "checker_exit_code": 0,
         "checker_result": "rechecked",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 93.813,
+        "checker_time_ms": 81.016,
         "declaration_count": 4,
         "failure_class": "ok",
         "input_binding_ok": true,
@@ -965,15 +965,15 @@
         "checker_exit_code": 1,
         "checker_result": "parse_error",
         "checker_terminal_state": "exited",
-        "checker_time_ms": 60.877,
+        "checker_time_ms": 80.204,
         "failure_class": "logos_parse_error",
         "stderr_empty": false,
         "stderr_excerpt": "Error parsing proof: Error: unknown identifier a | Error: failed to parse term a | Error: failed to parse term (store a i v) | Error: failed to parse term (select (store a i v) j) | Error: failed to parse command (define @t1 () (select (store a i v) j))",
         "stdout_verdict": null
       },
-      "logos_vs_ethos_speedup": 1.56,
+      "logos_vs_ethos_speedup": 1.35,
       "solver_result": "unsat",
-      "solver_time_ms": 9.601,
+      "solver_time_ms": 13.063,
       "tier": "smoke",
       "unsupported_shapes": []
     },

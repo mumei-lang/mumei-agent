@@ -77,12 +77,12 @@ Three concrete incompatibilities were observed immediately:
 
 | Fragment | Tier | Rows (unsat) | Ethos rechecked | Raw Logos rechecked | Consumer-bound Logos rechecked | Ethos median (ms) | Bound Logos median (ms) | Logos status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `QF_LIA` | base | 5 (4) | 4/4 | 0/4 | 4/4 | 91.1 | 96.8 | `covered_with_consumer_binding` |
-| `QF_BV` | base | 5 (4) | 4/4 | 0/4 | 4/4 | 114.5 | 108.7 | `covered_with_consumer_binding` |
-| `QF_NIA` | smoke | 2 (2) | 2/2 | 0/2 | 2/2 | 76.0 | 90.0 | `smoke_only_with_consumer_binding` |
-| `LIA` (quantifiers) | smoke | 2 (2) | 2/2 | 1/2 | 2/2 | 94.8 | 64.7 | `smoke_only_with_consumer_binding` |
-| `QF_AUFLIA` | smoke | 2 (2) | 2/2 | 0/2 | 2/2 | 146.8 | 93.8 | `smoke_only_with_consumer_binding` |
-| `QF_BV_DIV_STRESS` | smoke | 1 (1) | 0/1 (`crash` / OOM at 512 MiB, 13.4 s) | 0/1 (`parse_error`, 0.7 s) | 0/1 (`timeout` at 30.1 s, 4096 MiB; binding rejected > 2 MiB budget) | — | — | `unsupported` |
+| `QF_LIA` | base | 5 (4) | 4/4 | 0/4 | 4/4 | 116.8 | 111.1 | `covered_with_consumer_binding` |
+| `QF_BV` | base | 5 (4) | 4/4 | 0/4 | 4/4 | 123.4 | 114.4 | `covered_with_consumer_binding` |
+| `QF_NIA` | smoke | 2 (2) | 2/2 | 0/2 | 2/2 | 91.2 | 89.8 | `smoke_only_with_consumer_binding` |
+| `LIA` (quantifiers) | smoke | 2 (2) | 2/2 | 1/2 | 2/2 | 163.1 | 96.1 | `smoke_only_with_consumer_binding` |
+| `QF_AUFLIA` | smoke | 2 (2) | 2/2 | 0/2 | 2/2 | 128.8 | 89.7 | `smoke_only_with_consumer_binding` |
+| `QF_BV_DIV_STRESS` | smoke | 1 (1) | 0/1 (`crash` / OOM at 512 MiB) | 0/1 (`parse_error`) | 0/1 (`timeout` at 30 s, 4096 MiB; binding rejected > 2 MiB budget) | — | — | `unsupported` |
 | `UNSUPPORTED_SHAPE` | unsupported | 3 (0) | not run | not run | not run | — | — | `unsupported` |
 
 All 20/20 rows agree between Ethos and consumer-bound Logos (`all_rows_ethos_logos_bound_agree: true`).
@@ -123,7 +123,7 @@ All 20/20 rows agree between Ethos and consumer-bound Logos (`all_rows_ethos_log
 | `neg_corrupted_proof` | Corrupt first `:rule` name | `rejected` | `parse_error` | `parse_error` | yes |
 | `neg_semantic_incorrect_step` | Valid CPC syntax, invalid `:rule contra` | `rejected` | `rejected` (`incorrect`, names `@p2`) | `rejected` (`incorrect`, names `@p2`) | yes |
 | `neg_wrong_reference_input` | Valid proof paired with different SMT-LIB problem | `rejected` | **`rechecked` (ignores reference)** | `input_binding_rejected` | yes |
-| `neg_truncated_proof_body` | Truncated proof body | `rejected` | `parse_error` | `parse_error` | yes |
+| `neg_truncated_proof_body` | Truncated proof body | `rejected` | `parse_error` | `input_binding_rejected` | yes |
 | `neg_logos_pin_drift` | Mismatched Logos executable SHA-256 | `not_run` | `pin_mismatch` | `pin_mismatch` | yes |
 | `neg_trust_step` | Proof containing `:rule trust` | `not_run` | `parse_error` | `rejected` | yes |
 | `neg_logos_incomplete_lambda` | Valid CPC derivation with `lambda` (outside Logos SMT-LIB model) | `not_run` | `incomplete` (exit 2) | `incomplete` (exit 2, not treated as rechecked) | yes |
