@@ -907,6 +907,8 @@ def _parse_source(
         return _flatten_chains(node)
 
     requires = contract_clause(clauses["requires"])
+    if requires == ("var", "false"):
+        raise _Rejected("vacuity_control_unsupported")
     ensures = contract_clause(clauses["ensures"])
     body_parser = _Parser(body_tokens, keep_groups=False, arithmetic=arithmetic)
     braced, body = body_parser.branch()

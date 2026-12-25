@@ -1059,6 +1059,20 @@ def test_arithmetic_unsupported_source_constructs(tmp_path, case):
     assert "unsupported_source_construct" in report["failure_reasons"]
 
 
+@pytest.mark.parametrize("requires", ["false", "(false)"])
+def test_arithmetic_literal_false_requires_is_rejected(tmp_path, requires):
+    report = _arithmetic_custom(
+        tmp_path,
+        "{ x }",
+        "true",
+        requires=requires,
+        condition="false",
+        body_text="{ x }",
+    )
+
+    assert report["failure_reasons"] == ["vacuity_control_unsupported"]
+
+
 def test_arithmetic_is_still_rejected_by_the_comparison_profile(tmp_path):
     report = _custom(
         tmp_path,
