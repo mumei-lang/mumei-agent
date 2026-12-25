@@ -816,3 +816,337 @@ def test_cli_accepts_and_validates_resource_limit_flags(tmp_path):
     )
     assert bad_code == 1
     assert not bad_output.exists()
+
+
+ARITHMETIC_FIXTURES = (
+    "arith_add_one",
+    "arith_div_requires",
+    "arith_div_under_if",
+    "arith_nested_ifs",
+    "arith_remainder",
+    "arith_precedence",
+    "arith_left_assoc",
+)
+P1 = "mumei.pure-i64-comparison-bitvector/v1"
+P2 = "mumei.pure-i64-arithmetic-bitvector/v1"
+MINIMUM = "#x8000000000000000"
+MINUS_ONE = "#xffffffffffffffff"
+ONE = "#x0000000000000001"
+
+
+def _defined(dividend: str, divisor: str) -> str:
+    return (
+        f"(and (not (= {divisor} {ZERO})) "
+        f"(not (and (= {dividend} {MINIMUM}) (= {divisor} {MINUS_ONE}))))"
+    )
+
+
+DIVIDE_DEFINED = _defined("input_0", "input_1")
+
+
+def _arithmetic_bundle(tmp_path: Path, name: str) -> Path:
+    bundle = tmp_path / "bundle"
+    shutil.copytree(FIXTURE.parent / name, bundle)
+    return bundle
+
+
+def _arithmetic_identity_edit(requires, ensures, body, profile=None):
+    def edit(contract):
+        identity = json.dumps(
+            {
+                "ensures": ensures,
+                "params": contract["specification"]["binders"],
+                "profile": profile or "mumei.pure-i64-arithmetic/v1",
+                "requires": requires,
+                "return_type": "i64",
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode()
+        atom = contract["atom"]
+        contract["specification_sha256"] = _sha(identity)
+        contract["obligation_id"] = f"{atom}:postcondition:{_sha(identity)}"
+        contract["implementation_sha256"] = _sha(body.encode())
+        contract["specification"]["requires"] = requires
+        contract["specification"]["ensures"] = ensures
+
+    return edit
+
+
+def _arithmetic_custom(
+    tmp_path,
+    body,
+    conclusion,
+    *,
+    requires="true",
+    ensures="true",
+    condition="true",
+    body_text=None,
+) -> dict:
+    bundle = _arithmetic_bundle(tmp_path, "arith_div_requires")
+    (bundle / "source.mm").write_text(
+        "atom arith_div_requires(x: i64, y: i64) -> i64\n"
+        f"requires: {requires};\nensures: {ensures};\nbody: {body};\n"
+    )
+    declarations = "".join(
+        f"(declare-fun input_{index} () (_ BitVec 64))\n" for index in range(2)
+    )
+    (bundle / "solver-input.smt2").write_text(
+        f"(set-logic QF_BV)\n{declarations}"
+        f"(assert (and {condition} (not {conclusion})))\n(check-sat)\n"
+    )
+    _rebind(bundle, _arithmetic_identity_edit(requires, ensures, body_text or body))
+    return _evaluate(bundle)
+
+
+@pytest.mark.parametrize("name", ARITHMETIC_FIXTURES)
+def test_arithmetic_fixtures_validate(tmp_path, name):
+    bundle = _arithmetic_bundle(tmp_path, name)
+    report = _evaluate(bundle)
+
+    assert report["failure_reasons"] == []
+    assert report["outcome"] == "validated"
+    assert report["source_profile"] == P2
+    assert all(report["checks"].values())
+    before = (bundle / "correspondence-manifest.json").read_bytes()
+    _rebind(bundle)
+    assert (bundle / "correspondence-manifest.json").read_bytes() == before
+
+
+def test_comparison_fixture_keeps_its_profile_and_is_not_an_arithmetic_bundle(
+    tmp_path,
+):
+    bundle = _bundle(tmp_path)
+    assert _evaluate(bundle)["source_profile"] == P1
+    _rebind(bundle, manifest_edit=lambda m: m.update(source_profile=P2))
+
+    report = _evaluate(bundle)
+
+    assert report["outcome"] == "not_validated"
+    assert "invalid_manifest_json" in report["failure_reasons"]
+
+
+ARITHMETIC_ACCEPTED = {
+    "definedness_once_although_result_occurs_twice": (
+        "{ x / y }",
+        f"(and {DIVIDE_DEFINED} (= (bvsdiv input_0 input_1) (bvsdiv input_0 input_1)))",
+        {"ensures": "result == result"},
+    ),
+    "post_order": (
+        "{ x / y %(y / x) }",
+        f"(and {DIVIDE_DEFINED} {_defined('input_1', 'input_0')} "
+        + _defined("(bvsdiv input_0 input_1)", "(bvsdiv input_1 input_0)")
+        + " true)",
+        {},
+    ),
+    "definedness_without_result": (
+        "x / y",
+        f"(and {DIVIDE_DEFINED} true)",
+        {},
+    ),
+    "negative_literals_and_parentheses": (
+        "{ (x - -1) * -2 }",
+        f"(= (bvmul (bvsub input_0 {MINUS_ONE}) #xfffffffffffffffe) input_0)",
+        {"ensures": "result == x", "body_text": "{(x - - 1) * - 2 }"},
+    ),
+    "true_false_and_chain_in_requires": (
+        "{ x }",
+        "true",
+        {
+            "requires": "! false && 0 < x < y",
+            "condition": "(and (not false) (and (bvslt #x0000000000000000 input_0) "
+            "(bvslt input_0 input_1)))",
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "case", ARITHMETIC_ACCEPTED.values(), ids=ARITHMETIC_ACCEPTED.keys()
+)
+def test_arithmetic_reencoding_accepts(tmp_path, case):
+    body, conclusion, options = case
+    report = _arithmetic_custom(tmp_path, body, conclusion, **options)
+
+    assert report["failure_reasons"] == []
+
+
+QUOTIENT = f"(=> (= input_0 {ZERO}) (= (bvsdiv input_0 input_1) {ZERO}))"
+GUARDED = f"(=> (bvsgt input_0 {ZERO}) {DIVIDE_DEFINED})"
+ARITHMETIC_SOLVER_MUTATIONS = {
+    "definedness_missing": ("arith_div_requires", f"{DIVIDE_DEFINED} ", ""),
+    "minimum_over_minus_one_missing": (
+        "arith_div_requires",
+        DIVIDE_DEFINED,
+        f"(not (= input_1 {ZERO}))",
+    ),
+    "guard_missing": ("arith_div_under_if", GUARDED, DIVIDE_DEFINED),
+    "nested_guard_order": (
+        "arith_nested_ifs",
+        f"(and (bvsgt input_0 {ZERO}) (bvsgt input_1 "
+        "(bvmul input_0 #x0000000000000002)))",
+        "(and (bvsgt input_1 (bvmul input_0 #x0000000000000002)) "
+        f"(bvsgt input_0 {ZERO}))",
+    ),
+    "unsigned_division": ("arith_div_requires", "bvsdiv", "bvudiv"),
+    "unsigned_remainder": ("arith_remainder", "bvsrem", "bvurem"),
+    "operand_order": (
+        "arith_div_requires",
+        "(bvsdiv input_0 input_1)",
+        "(bvsdiv input_1 input_0)",
+    ),
+    "precedence": (
+        "arith_precedence",
+        "(bvadd input_0 (bvmul input_1 #x0000000000000002))",
+        "(bvmul (bvadd input_0 input_1) #x0000000000000002)",
+    ),
+    "right_associated": (
+        "arith_left_assoc",
+        f"(bvsub (bvsub input_0 input_1) {ONE})",
+        f"(bvsub input_0 (bvsub input_1 {ONE}))",
+    ),
+    "requires_replaced_by_true": (
+        "arith_div_requires",
+        f"(assert (and (not (= input_1 {ZERO})) ",
+        "(assert (and true ",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "case",
+    ARITHMETIC_SOLVER_MUTATIONS.values(),
+    ids=ARITHMETIC_SOLVER_MUTATIONS.keys(),
+)
+def test_arithmetic_solver_input_mutations(tmp_path, case):
+    name, old, new = case
+    bundle = _arithmetic_bundle(tmp_path, name)
+    solver = (bundle / "solver-input.smt2").read_text()
+    assert old in solver
+    (bundle / "solver-input.smt2").write_text(solver.replace(old, new))
+    _rebind(bundle)
+
+    assert _evaluate(bundle)["failure_reasons"] == [MISMATCH]
+
+
+ARITHMETIC_UNSUPPORTED = {
+    "division_in_condition": ("{ if x / y > 0 { x } else { y } }", {}),
+    "remainder_in_condition": ("{ if x > y % 2 { x } else { y } }", {}),
+    "division_in_nested_condition": (
+        "{ if x > 0 { if (x / y) > 0 { x } else { y } } else { y } }",
+        {},
+    ),
+    "arithmetic_in_requires": ("{ x }", {"requires": "x + 1 > y"}),
+    "arithmetic_in_ensures": ("{ x }", {"ensures": "result == x + 1"}),
+    "result_in_requires": ("{ x }", {"requires": "result > 0"}),
+    "unary_minus_on_a_name": ("{ -x }", {}),
+    "detached_negative_literal": ("{ x * - 1 }", {}),
+    "power": ("{ x ** 2 }", {}),
+    "shift": ("{ x << 1 }", {}),
+    "call": ("{ abs(x) + 1 }", {}),
+    "oversized_literal": ("{ x - 9223372036854775808 }", {}),
+}
+
+
+@pytest.mark.parametrize(
+    "case", ARITHMETIC_UNSUPPORTED.values(), ids=ARITHMETIC_UNSUPPORTED.keys()
+)
+def test_arithmetic_unsupported_source_constructs(tmp_path, case):
+    body, options = case
+    report = _arithmetic_custom(tmp_path, body, "true", **options)
+
+    assert "unsupported_source_construct" in report["failure_reasons"]
+
+
+@pytest.mark.parametrize("requires", ["false", "(false)"])
+def test_arithmetic_literal_false_requires_is_rejected(tmp_path, requires):
+    report = _arithmetic_custom(
+        tmp_path,
+        "{ x }",
+        "true",
+        requires=requires,
+        condition="false",
+        body_text="{ x }",
+    )
+
+    assert report["failure_reasons"] == ["vacuity_control_unsupported"]
+
+
+def test_arithmetic_is_still_rejected_by_the_comparison_profile(tmp_path):
+    report = _custom(
+        tmp_path,
+        _atom("true", "{ x + 1 }"),
+        _script(1, "true"),
+        ["x"],
+        "true",
+        "{ x + 1 }",
+    )
+
+    assert report["failure_reasons"] == ["unsupported_source_construct"]
+
+
+def test_arithmetic_identity_with_comparison_profile_string_is_rejected(tmp_path):
+    bundle = _arithmetic_bundle(tmp_path, "arith_div_requires")
+    _rebind(
+        bundle,
+        _arithmetic_identity_edit(
+            "y != 0",
+            "x == 0 => result == 0",
+            "{ x / y }",
+            profile="mumei.pure-i64-comparison/v1",
+        ),
+    )
+
+    assert _evaluate(bundle)["failure_reasons"] == [
+        "semantic_contract_binding_mismatch"
+    ]
+
+
+def test_arithmetic_contract_requires_dropped_is_rejected(tmp_path):
+    bundle = _arithmetic_bundle(tmp_path, "arith_div_requires")
+    _rebind(
+        bundle,
+        _arithmetic_identity_edit("true", "x == 0 => result == 0", "{ x / y }"),
+    )
+
+    assert _evaluate(bundle)["failure_reasons"] == [
+        "semantic_contract_binding_mismatch"
+    ]
+
+
+ARITHMETIC_CONTRACT_MUTATIONS = {
+    "arithmetic": lambda c: c["numeric_semantics"].update(arithmetic="not_in_profile"),
+    "division": lambda c: c["numeric_semantics"].update(division="not_in_profile"),
+    "relation": lambda c: c["transformation"].update(
+        relation="literal_true_requires_and_negated_postcondition_after_result_substitution"
+    ),
+    "assumption_missing": lambda c: c["assumptions"].pop(),
+    "profile": lambda c: c.update(profile=P1),
+}
+
+
+@pytest.mark.parametrize(
+    "edit",
+    ARITHMETIC_CONTRACT_MUTATIONS.values(),
+    ids=ARITHMETIC_CONTRACT_MUTATIONS.keys(),
+)
+def test_arithmetic_contract_shape_is_closed(tmp_path, edit):
+    bundle = _arithmetic_bundle(tmp_path, "arith_div_requires")
+    _rebind(bundle, edit)
+    report = _evaluate(bundle)
+
+    assert report["outcome"] == "not_validated"
+    assert "invalid_semantic_contract_json" in report["failure_reasons"]
+
+
+def test_arithmetic_manifest_rejects_comparison_fingerprint(tmp_path):
+    bundle = _arithmetic_bundle(tmp_path, "arith_add_one")
+    _rebind(
+        bundle,
+        manifest_edit=lambda m: m["exporter"].update(
+            configuration_fingerprint=recheck.EXPORTER_FINGERPRINT
+        ),
+    )
+
+    assert "invalid_manifest_json" in _evaluate(bundle)["failure_reasons"]

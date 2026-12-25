@@ -1,0 +1,5 @@
+(set-logic QF_BV)
+(declare-fun input_0 () (_ BitVec 64))
+(declare-fun input_1 () (_ BitVec 64))
+(assert (and (not (= input_1 #x0000000000000000)) (not (and (=> (bvsgt input_0 #x0000000000000000) (and (not (= input_1 #x0000000000000000)) (not (and (= input_0 #x8000000000000000) (= input_1 #xffffffffffffffff))))) (=> (bvsle input_0 #x0000000000000000) (= (ite (bvsgt input_0 #x0000000000000000) (bvsdiv input_0 input_1) #x0000000000000000) #x0000000000000000))))))
+(check-sat)

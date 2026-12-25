@@ -62,11 +62,11 @@ def composite_policy() -> dict:
 class Consumer:
     """One produced package plus the consumer's own policies and tools."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, bundle: Path = FIXTURE):
         self.root = root
         self.core = fake_core(root, requirement_fingerprint=REQUIREMENT_FINGERPRINT)
         cvc5, _record = fake_cvc5(root)
-        process, self.package = run_wrapper(root, cvc5, core=self.core)
+        process, self.package = run_wrapper(root, cvc5, core=self.core, bundle=bundle)
         assert process.returncode == 0, process.stderr
         artifact_policy, self.artifact_policy, self.checker, self.signature = (
             policy_for(root)
@@ -1507,3 +1507,40 @@ def test_cli_exit_code_reflects_producer_signature_and_revocation(consumer, caps
     out = json.loads(capsys.readouterr().out)
     assert out["outcome"] == "not_established"
     assert "producer_key_revoked" in out["failure_reasons"]
+
+
+@requires_checker_boundary
+def test_policy_profile_must_match_the_rechecked_bundle(consumer):
+    policy = composite_policy()
+    policy["source_profile"] = correspondence.ARITHMETIC_PROFILE
+    consumer.policy.write_text(json.dumps(policy))
+
+    assert_rejected(consumer.run(), "evidence_binding_mismatch")
+
+
+def _arithmetic_consumer(root: Path) -> Consumer:
+    consumer = Consumer(root, bundle=FIXTURE.parent / "arith_div_requires")
+    policy = composite_policy()
+    policy["source_profile"] = correspondence.ARITHMETIC_PROFILE
+    consumer.policy.write_text(json.dumps(policy))
+    return consumer
+
+
+@requires_checker_boundary
+def test_arithmetic_package_flows_without_proof_authority(tmp_path):
+    report = _arithmetic_consumer(tmp_path).run()
+
+    assert report["outcome"] == "established", report
+    assert report["core_role"] == "evidence_representation_acceptance_only"
+    assert "proof_grade" in report["checks_not_performed"]
+
+
+def test_arithmetic_evidence_must_record_the_trusted_precondition(tmp_path):
+    consumer = _arithmetic_consumer(tmp_path)
+    _evidence(
+        lambda e: e["assumptions"].remove(
+            "requires_clause_is_a_trusted_caller_precondition"
+        )
+    )(consumer)
+
+    assert_rejected(consumer.run(), "evidence_correspondence_mismatch")

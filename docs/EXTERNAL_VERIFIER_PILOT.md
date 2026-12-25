@@ -138,7 +138,9 @@ python -m agent semantic-correspondence-recheck \
   --output /path/to/report.json
 ```
 
-It re-parses `source.mm` with its own bounded parser for the `mumei.pure-i64-comparison-bitvector/v1` profile, recomputes the specification, implementation and obligation identities, re-encodes the counterexample script and requires the parsed `solver-input.smt2` to equal it. Only comments and whitespace are normalized. It calls neither the Core parser or encoder nor a solver. The report is `mumei.semantic-correspondence-report/v1` ([schema](../schema/semantic-correspondence-report-v1.schema.json)); exit status is 0 only for `outcome: "validated"`.
+It re-parses `source.mm` with its own bounded parser for the profile named by the manifest's `source_profile` (`mumei.pure-i64-comparison-bitvector/v1` or `mumei.pure-i64-arithmetic-bitvector/v1`), recomputes the specification, implementation and obligation identities, re-encodes the counterexample script and requires the parsed `solver-input.smt2` to equal it. Only comments and whitespace are normalized. It calls neither the Core parser or encoder nor a solver. The report is `mumei.semantic-correspondence-report/v1` ([schema](../schema/semantic-correspondence-report-v1.schema.json)); exit status is 0 only for `outcome: "validated"`.
+
+The arithmetic profile adds binary `+ - * / %` to body integer expressions (`/` and `%` not inside `if` conditions) and a boolean `requires` with the same grammar as `ensures`, without `result` or arithmetic. Operators map to `bvadd`, `bvsub`, `bvmul`, `bvsdiv` and `bvsrem`. Every `/` and `%` in the body adds a definedness obligation (divisor non-zero and not `MIN / -1`), guarded by its `if` path, which is conjoined with the postcondition before negation. A prefix `-` must be adjacent to its digits; unary `-` on anything else is rejected. `requires` is a trusted caller precondition. Only a literal `false` is rejected structurally (`vacuity_control_unsupported`); whether another `requires` is unsatisfiable remains the Core verifier's vacuity check. The profile encodes wrapping machine arithmetic, so it can legitimately disagree with the Core verifier's `Int` semantics (for example on `+` overflow). It is pilot-only like the comparison profile and promotes nothing.
 
 `validated` says only that this validator's re-encoding matches the bundled solver input. The command does not change Evidence `correspondence.status`, and it does not establish claim truth, proof-artifact validity, Evidence acceptance, producer authenticity, freshness, proof grade, Core acceptance authority, correctness of the compiler encoder or of this validator, or organizational independence. The report's `validator.implementation_sha256` covers the validator module file only.
 
@@ -168,6 +170,8 @@ The composite policy has schema `mumei.semantic-correspondence-composite-policy/
   "tool": {"name": "cvc5", "version": "<version>"}
 }
 ```
+
+`source_profile` is either validator profile and must equal the rechecked bundle's profile. For the arithmetic profile the Evidence `assumptions` must also include `requires_clause_is_a_trusted_caller_precondition`.
 
 The report is `mumei.semantic-correspondence-composite-report/v1` (`schema/semantic-correspondence-composite-report-v1.schema.json`). The exit status is 0 only for `established`. `semantic_correspondence` leaves `checks_not_performed` because the validation method succeeded, not because the solver answered `unsat` or the proof checked. `core_role` is `evidence_representation_acceptance_only`: Core does not check the foreign proof, and the result grants no proof grade or acceptance authority.
 

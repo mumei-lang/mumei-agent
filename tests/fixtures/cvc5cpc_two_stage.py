@@ -98,6 +98,11 @@ def _evidence(
             "assumptions": [
                 "validator_implementation_and_runtime_remain_host_trusted_computing_base",
                 "producer_output_is_self_reported_dispatch_observation",
+                *(
+                    ["requires_clause_is_a_trusted_caller_precondition"]
+                    if contract["profile"] == correspondence.ARITHMETIC_PROFILE
+                    else []
+                ),
             ],
             "exclusions": [
                 "no_parser_or_validator_correctness_proof",

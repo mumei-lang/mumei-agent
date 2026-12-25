@@ -52,6 +52,11 @@ MAX_DOCUMENT_BYTES = 65_536
 REQUIRED_ASSUMPTIONS = frozenset(
     {"validator_implementation_and_runtime_remain_host_trusted_computing_base"}
 )
+PROFILE_ASSUMPTIONS = {
+    correspondence.ARITHMETIC_PROFILE: frozenset(
+        {"requires_clause_is_a_trusted_caller_precondition"}
+    ),
+}
 REQUIRED_EXCLUSIONS = frozenset(
     {
         "no_parser_or_validator_correctness_proof",
@@ -132,7 +137,6 @@ def _load_policy(data: bytes) -> dict:
     policy = _document(data)
     constants = {
         "schema_version": POLICY_SCHEMA,
-        "source_profile": correspondence.PROFILE,
         "validation_method": correspondence.VALIDATION_METHOD,
         "validation_report_schema": correspondence.REPORT_SCHEMA,
         "edge_correspondence": EDGE_CORRESPONDENCE,
@@ -143,8 +147,10 @@ def _load_policy(data: bytes) -> dict:
         "adapter": ("id", "version", "protocol_version"),
         "tool": ("name", "version"),
     }
-    if set(policy) != {*constants, *objects} or any(
-        policy[key] != value for key, value in constants.items()
+    if (
+        set(policy) != {"source_profile", *constants, *objects}
+        or policy["source_profile"] not in correspondence.PROFILES
+        or any(policy[key] != value for key, value in constants.items())
     ):
         raise ValueError("invalid composite consumer policy")
     for key, fields in objects.items():
@@ -369,6 +375,7 @@ def _cross_check(
             and _object(evidence.get("specification")).get("sha256")
             == contract["specification_sha256"]
             and evidence.get("obligation_id") == contract["obligation_id"]
+            and report["source_profile"] == policy["source_profile"]
             and evidence.get("semantics")
             == {
                 "profile": policy["source_profile"],
@@ -385,7 +392,11 @@ def _cross_check(
             and notes.get("status") == "validated"
             and edge.get("correspondence") == policy["edge_correspondence"]
             and type(assumptions) is list
-            and all(item in assumptions for item in REQUIRED_ASSUMPTIONS)
+            and all(
+                item in assumptions
+                for item in REQUIRED_ASSUMPTIONS
+                | PROFILE_ASSUMPTIONS.get(policy["source_profile"], frozenset())
+            )
             and type(exclusions) is list
             and all(item in exclusions for item in REQUIRED_EXCLUSIONS)
         ),

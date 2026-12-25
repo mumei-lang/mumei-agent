@@ -31,6 +31,10 @@ CANONICALIZATION = "smtlib2-structural-ast/v1"
 VALIDATOR_ID = "mumei-agent.semantic-correspondence-recheck"
 VALIDATOR_VERSION = "1"
 SPECIFICATION_PROFILE = "mumei.pure-i64-comparison/v1"
+# P2 adds body arithmetic with definedness obligations and boolean `requires`.
+ARITHMETIC_PROFILE = "mumei.pure-i64-arithmetic-bitvector/v1"
+ARITHMETIC_SPECIFICATION_PROFILE = "mumei.pure-i64-arithmetic/v1"
+PROFILES = (PROFILE, ARITHMETIC_PROFILE)
 
 MANIFEST_MEMBER = "correspondence-manifest.json"
 SOURCE_MEMBER = "source.mm"
@@ -43,21 +47,30 @@ MEMBER_BOUNDS = {
     SOLVER_INPUT_MEMBER: 65_536,
 }
 
-EXPORTER_FINGERPRINT = hashlib.sha256(
-    json.dumps(
-        {
-            "canonicalization": CANONICALIZATION,
-            "profile": PROFILE,
-            "solver_logic": "QF_BV",
-            "validation_method": VALIDATION_METHOD,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-).hexdigest()
+
+def _exporter_fingerprint(profile: str) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            {
+                "canonicalization": CANONICALIZATION,
+                "profile": profile,
+                "solver_logic": "QF_BV",
+                "validation_method": VALIDATION_METHOD,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+EXPORTER_FINGERPRINT = _exporter_fingerprint(PROFILE)
 CONTRACT_ASSUMPTIONS = [
     "inputs_range_over_all_signed_bitvector_64_values",
     "validator_implementation_and_runtime_remain_host_trusted_computing_base",
+]
+ARITHMETIC_CONTRACT_ASSUMPTIONS = [
+    *CONTRACT_ASSUMPTIONS,
+    "requires_clause_is_a_trusted_caller_precondition",
 ]
 CONTRACT_EXCLUSIONS = [
     "exporter_does_not_validate_semantic_correspondence",
@@ -82,6 +95,7 @@ MAX_TIMEOUT_MS = 300_000
 DEFAULT_MEMORY_MB = 256
 MAX_MEMORY_MB = 4_096
 I64_MAX = 2**63 - 1
+I64_MIN_BITVECTOR = "#x8000000000000000"
 
 CHECKS = (
     "bundle_members_valid",
@@ -320,88 +334,112 @@ def _sized_member(maximum: int):
     )
 
 
-_MANIFEST_SHAPE = _closed(
-    {
-        "schema_version": _const(MANIFEST_SCHEMA),
-        "source_profile": _const(PROFILE),
-        "validation_method": _const(VALIDATION_METHOD),
-        "atom": _is_text,
-        "obligation_id": _is_text,
-        "source": _sized_member(MEMBER_BOUNDS[SOURCE_MEMBER]),
-        "semantic_contract": _sized_member(MEMBER_BOUNDS[CONTRACT_MEMBER]),
-        "solver_input": _sized_member(MEMBER_BOUNDS[SOLVER_INPUT_MEMBER]),
-        "integer_model": _const("wrapping_i64"),
-        "solver_logic": _const("QF_BV"),
-        "canonicalization": _const(CANONICALIZATION),
-        "exporter": _closed(
-            {
-                "tool": _const("mumei"),
-                "version": _is_text,
-                "configuration_fingerprint": _const(EXPORTER_FINGERPRINT),
-            }
-        ),
-    }
-)
+def _manifest_shape(profile: str):
+    return _closed(
+        {
+            "schema_version": _const(MANIFEST_SCHEMA),
+            "source_profile": _const(profile),
+            "validation_method": _const(VALIDATION_METHOD),
+            "atom": _is_text,
+            "obligation_id": _is_text,
+            "source": _sized_member(MEMBER_BOUNDS[SOURCE_MEMBER]),
+            "semantic_contract": _sized_member(MEMBER_BOUNDS[CONTRACT_MEMBER]),
+            "solver_input": _sized_member(MEMBER_BOUNDS[SOLVER_INPUT_MEMBER]),
+            "integer_model": _const("wrapping_i64"),
+            "solver_logic": _const("QF_BV"),
+            "canonicalization": _const(CANONICALIZATION),
+            "exporter": _closed(
+                {
+                    "tool": _const("mumei"),
+                    "version": _is_text,
+                    "configuration_fingerprint": _const(_exporter_fingerprint(profile)),
+                }
+            ),
+        }
+    )
 
-_CONTRACT_SHAPE = _closed(
-    {
-        "schema_version": _const(CONTRACT_SCHEMA),
-        "profile": _const(PROFILE),
-        "atom": _is_text,
-        "source_sha256": _is_digest,
-        "specification_sha256": _is_digest,
-        "implementation_sha256": _is_digest,
-        "obligation_id": _is_text,
-        "specification": _closed(
-            {
-                "binders": _list_of(
-                    _closed({"name": _is_text, "type": _const("i64")}),
-                    0,
-                    MAX_PARAMETERS,
-                ),
-                "return_type": _const("i64"),
-                "requires": _const("true"),
-                "ensures": _is_text,
-            }
-        ),
-        "numeric_semantics": _closed(
-            {
-                "source_integer": _const("signed_i64"),
-                "solver_integer": _const("bitvector_64"),
-                "comparisons": _const("signed_bitvector_64"),
-                "arithmetic": _const("not_in_profile"),
-                "division": _const("not_in_profile"),
-                "shifts": _const("not_in_profile"),
-                "bitwise": _const("not_in_profile"),
-                "conversions": _const("not_in_profile"),
-            }
-        ),
-        "transformation": _closed(
-            {
-                "from": _const("specification"),
-                "to": _const("canonical_smt_counterexample_input"),
-                "relation": _const(
-                    "literal_true_requires_and_negated_postcondition_after_result_substitution"
-                ),
-                "output_identity": _is_digest,
-                "validation": _const("not_executed_by_exporter"),
-            }
-        ),
-        "digest_algorithms": _closed(
-            {
-                "canonical_json": _const("json-utf8-compact-sorted-object-keys/v1"),
-                "specification_identity": _const(
-                    "mumei.pure-i64-specification-identity-json-sha256/v1"
-                ),
-                "implementation_identity": _const(
-                    "mumei.body-expression-utf8-sha256/v1"
-                ),
-            }
-        ),
-        "assumptions": _const(CONTRACT_ASSUMPTIONS),
-        "exclusions": _const(CONTRACT_EXCLUSIONS),
-    }
-)
+
+def _contract_shape(profile: str):
+    arithmetic = profile == ARITHMETIC_PROFILE
+    return _closed(
+        {
+            "schema_version": _const(CONTRACT_SCHEMA),
+            "profile": _const(profile),
+            "atom": _is_text,
+            "source_sha256": _is_digest,
+            "specification_sha256": _is_digest,
+            "implementation_sha256": _is_digest,
+            "obligation_id": _is_text,
+            "specification": _closed(
+                {
+                    "binders": _list_of(
+                        _closed({"name": _is_text, "type": _const("i64")}),
+                        0,
+                        MAX_PARAMETERS,
+                    ),
+                    "return_type": _const("i64"),
+                    "requires": _is_text if arithmetic else _const("true"),
+                    "ensures": _is_text,
+                }
+            ),
+            "numeric_semantics": _closed(
+                {
+                    "source_integer": _const("signed_i64"),
+                    "solver_integer": _const("bitvector_64"),
+                    "comparisons": _const("signed_bitvector_64"),
+                    "arithmetic": _const(
+                        "wrapping_bitvector_64" if arithmetic else "not_in_profile"
+                    ),
+                    "division": _const(
+                        "signed_truncating_bitvector_64_definedness_obligation"
+                        if arithmetic
+                        else "not_in_profile"
+                    ),
+                    "shifts": _const("not_in_profile"),
+                    "bitwise": _const("not_in_profile"),
+                    "conversions": _const("not_in_profile"),
+                }
+            ),
+            "transformation": _closed(
+                {
+                    "from": _const("specification"),
+                    "to": _const("canonical_smt_counterexample_input"),
+                    "relation": _const(
+                        "requires_and_negated_definedness_and_postcondition_after_result_substitution"
+                        if arithmetic
+                        else "literal_true_requires_and_negated_postcondition_after_result_substitution"
+                    ),
+                    "output_identity": _is_digest,
+                    "validation": _const("not_executed_by_exporter"),
+                }
+            ),
+            "digest_algorithms": _closed(
+                {
+                    "canonical_json": _const("json-utf8-compact-sorted-object-keys/v1"),
+                    "specification_identity": _const(
+                        "mumei.pure-i64-arithmetic-specification-identity-json-sha256/v1"
+                        if arithmetic
+                        else "mumei.pure-i64-specification-identity-json-sha256/v1"
+                    ),
+                    "implementation_identity": _const(
+                        "mumei.body-expression-utf8-sha256/v1"
+                    ),
+                }
+            ),
+            "assumptions": _const(
+                ARITHMETIC_CONTRACT_ASSUMPTIONS if arithmetic else CONTRACT_ASSUMPTIONS
+            ),
+            "exclusions": _const(CONTRACT_EXCLUSIONS),
+        }
+    )
+
+
+_MANIFEST_SHAPES = {profile: _manifest_shape(profile) for profile in PROFILES}
+_CONTRACT_SHAPES = {profile: _contract_shape(profile) for profile in PROFILES}
+
+
+def _is_manifest(value) -> bool:
+    return any(shape(value) for shape in _MANIFEST_SHAPES.values())
 
 
 def _load_document(
@@ -479,16 +517,26 @@ _KEYWORDS = frozenset(
     "law priority mode exclusive shared includes parent as contract chan send recv "
     "cancel".split()
 )
+_ARITHMETIC_PUNCTUATION = ("+", "*", "/", "%")
+_ARITHMETIC_SYMBOLS = {
+    "+": "bvadd",
+    "-": "bvsub",
+    "*": "bvmul",
+    "/": "bvsdiv",
+    "%": "bvsrem",
+}
+_DIVISION = frozenset({"/", "%"})
 _FRAGMENT_KEYWORDS = frozenset("atom requires ensures body if else true false".split())
 
 
 def _tokenize_source(
-    text: str, *, guard: _ResourceGuard | None = None
+    text: str, *, arithmetic: bool = False, guard: _ResourceGuard | None = None
 ) -> list[tuple[str, str, int]]:
     """Return `(kind, text, position)` tokens; kind is punct, int, word or ident."""
     tokens: list[tuple[str, str, int]] = []
     index = 0
     length = len(text)
+    punctuation = _PUNCTUATION + (_ARITHMETIC_PUNCTUATION if arithmetic else ())
     while index < length:
         if guard is not None:
             guard.check()
@@ -531,7 +579,7 @@ def _tokenize_source(
         else:
             if text.startswith(_FOREIGN_LEXEMES, index):
                 raise _Rejected("unsupported_source_construct")
-            for lexeme in _PUNCTUATION:
+            for lexeme in punctuation:
                 if text.startswith(lexeme, index):
                     break
             else:
@@ -543,7 +591,7 @@ def _tokenize_source(
     return tokens
 
 
-def _check_lexical_bounds(tokens) -> None:
+def _check_lexical_bounds(tokens, *, arithmetic: bool = False) -> None:
     depth = prefix_run = 0
     for index, (_kind, text, position) in enumerate(tokens):
         if text in ("(", "{"):
@@ -553,7 +601,8 @@ def _check_lexical_bounds(tokens) -> None:
         prefix_run = prefix_run + 1 if text in ("!", "-") else 0
         if depth > MAX_LEXICAL_NESTING or prefix_run > MAX_PREFIX_RUN:
             raise _Rejected("source_profile_violation")
-        if text == "-" and index + 1 < len(tokens):
+        # With binary `-` in the profile, the parser checks prefix `-` itself.
+        if not arithmetic and text == "-" and index + 1 < len(tokens):
             kind, _digits, following = tokens[index + 1]
             if kind == "int" and following != position + 1:
                 raise _Rejected("unsupported_source_construct")
@@ -607,13 +656,25 @@ _BINDING_POWER = {
     ">": (11, 12),
     ">=": (11, 12),
 }
+_ARITHMETIC_BINDING_POWER = {
+    **_BINDING_POWER,
+    "+": (21, 22),
+    "-": (21, 22),
+    "*": (23, 24),
+    "/": (23, 24),
+    "%": (23, 24),
+}
 _PREFIX_BINDING_POWER = 27
 
 
 class _Parser:
-    def __init__(self, tokens, *, keep_groups: bool) -> None:
+    def __init__(self, tokens, *, keep_groups: bool, arithmetic: bool = False) -> None:
         self.tokens = tokens
         self.keep_groups = keep_groups
+        self.arithmetic = arithmetic
+        self.binding_power = (
+            _ARITHMETIC_BINDING_POWER if arithmetic else _BINDING_POWER
+        )
         self.index = 0
         self.depth = 0
 
@@ -633,7 +694,7 @@ class _Parser:
         left = self.prefix()
         while True:
             operator = self.peek()
-            power = _BINDING_POWER.get(operator)
+            power = self.binding_power.get(operator)
             if power is None or power[0] < minimum:
                 return left
             self.index += 1
@@ -663,8 +724,8 @@ class _Parser:
                 raise _Rejected("unsupported_source_construct")
             return ("var", text)
         if text == "-":
-            kind, digits, _position = self.take()
-            if kind != "int":
+            kind, digits, following = self.take()
+            if kind != "int" or (self.arithmetic and following != _position + 1):
                 raise _Rejected("unsupported_source_construct")
             return ("num", -int(digits))
         if text == "(":
@@ -779,13 +840,16 @@ def _split_clause(tokens, index: int) -> tuple[list, int]:
     raise _Rejected("source_profile_violation")
 
 
-def _parse_source(data: bytes, *, guard: _ResourceGuard | None = None) -> dict:
+def _parse_source(
+    data: bytes, *, profile: str = PROFILE, guard: _ResourceGuard | None = None
+) -> dict:
+    arithmetic = profile == ARITHMETIC_PROFILE
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise _Rejected("unsupported_source_construct") from exc
-    tokens = _tokenize_source(text, guard=guard)
-    _check_lexical_bounds(tokens)
+    tokens = _tokenize_source(text, arithmetic=arithmetic, guard=guard)
+    _check_lexical_bounds(tokens, arithmetic=arithmetic)
     header = _Parser(tokens, keep_groups=False)
 
     def expect(expected: str) -> None:
@@ -830,16 +894,23 @@ def _parse_source(data: bytes, *, guard: _ResourceGuard | None = None) -> dict:
     if header.index != len(tokens):
         raise _Rejected("source_profile_violation")
 
-    if [token[1] for token in clauses["requires"]] != ["true"]:
+    if not arithmetic and [token[1] for token in clauses["requires"]] != ["true"]:
         raise _Rejected("vacuity_control_unsupported")
-    ensures_tokens = clauses["ensures"]
-    if any(token[1] in (",", ":", "if", "else", "{", "}") for token in ensures_tokens):
-        raise _Rejected("unsupported_source_construct")
 
-    ensures_parser = _Parser(ensures_tokens, keep_groups=True)
-    ensures = ensures_parser.expression()
-    ensures_parser.finish()
-    body_parser = _Parser(body_tokens, keep_groups=False)
+    def contract_clause(clause_tokens):
+        forbidden = (",", ":", "if", "else", "{", "}")
+        if any(token[1] in forbidden for token in clause_tokens):
+            raise _Rejected("unsupported_source_construct")
+        parser = _Parser(clause_tokens, keep_groups=True, arithmetic=arithmetic)
+        node = parser.expression()
+        parser.finish()
+        return _flatten_chains(node)
+
+    requires = contract_clause(clauses["requires"])
+    if requires == ("var", "false"):
+        raise _Rejected("vacuity_control_unsupported")
+    ensures = contract_clause(clauses["ensures"])
+    body_parser = _Parser(body_tokens, keep_groups=False, arithmetic=arithmetic)
     braced, body = body_parser.branch()
     body_parser.finish()
     if body_tokens[0][1] == "{" and not braced:
@@ -848,9 +919,12 @@ def _parse_source(data: bytes, *, guard: _ResourceGuard | None = None) -> dict:
     return {
         "atom": atom,
         "params": params,
-        "ensures_text": _clause_text(ensures_tokens),
+        "requires_text": _clause_text(clauses["requires"]),
+        "ensures_text": _clause_text(clauses["ensures"]),
         "body_text": _body_text(body_tokens),
-        "ensures": _flatten_chains(ensures),
+        "profile": profile,
+        "requires": requires,
+        "ensures": ensures,
         "body": body,
     }
 
@@ -862,10 +936,14 @@ def _bitvector(value: int) -> str:
 class _Encoder:
     """Re-encode the obligation as nested lists of SMT-LIB symbols."""
 
-    def __init__(self, params: list[str], body) -> None:
+    def __init__(self, params: list[str], body, *, arithmetic: bool = False) -> None:
         self.symbols = {name: f"input_{index}" for index, name in enumerate(params)}
         self.body = body
         self.emitted = 0
+        self.arithmetic = arithmetic
+        self.path: list = []
+        # Definedness obligations in post-order of the encoded expressions.
+        self.definedness: list = []
 
     def enter(self, depth: int) -> None:
         self.emitted += 1
@@ -879,61 +957,101 @@ class _Encoder:
             return self.symbols[node[1]]
         raise _Rejected("unsupported_source_construct")
 
-    def integer(self, node, depth: int):
+    def integer(self, node, depth: int, *, in_condition: bool = False):
         self.enter(depth)
+        if node[0] == "bin" and self.arithmetic and node[1] in _ARITHMETIC_SYMBOLS:
+            _tag, operator, left, right = node
+            if in_condition and operator in _DIVISION:
+                raise _Rejected("unsupported_source_construct")
+            first = self.integer(left, depth + 1, in_condition=in_condition)
+            second = self.integer(right, depth + 1, in_condition=in_condition)
+            if operator in _DIVISION:
+                self.require_defined(first, second)
+            return [_ARITHMETIC_SYMBOLS[operator], first, second]
         if node[0] != "if":
             return self.leaf(node)
         _tag, condition, (then_braced, then_node), (else_braced, else_node) = node
         encoded = self.boolean(condition, depth + 1, in_body=True)
         if not (then_braced and else_braced):
             raise _Rejected("unsupported_source_construct")
-        return [
-            "ite",
-            encoded,
-            self.integer(then_node, depth + 1),
-            self.integer(else_node, depth + 1),
-        ]
+        branches = []
+        for guard, branch in ((encoded, then_node), (["not", encoded], else_node)):
+            self.path.append(guard)
+            branches.append(
+                self.integer(branch, depth + 1, in_condition=in_condition)
+            )
+            self.path.pop()
+        return ["ite", encoded, *branches]
 
-    def operand(self, node, depth: int, *, in_body: bool):
-        if not in_body and node == ("var", "result"):
+    def require_defined(self, dividend, divisor) -> None:
+        defined = [
+            "and",
+            ["not", ["=", divisor, _bitvector(0)]],
+            [
+                "not",
+                [
+                    "and",
+                    ["=", dividend, I64_MIN_BITVECTOR],
+                    ["=", divisor, _bitvector(-1)],
+                ],
+            ],
+        ]
+        if self.path:
+            guard = self.path[0] if len(self.path) == 1 else ["and", *self.path]
+            defined = ["=>", guard, defined]
+        self.definedness.append(defined)
+
+    def operand(self, node, depth: int, *, in_body: bool, substitute: bool):
+        if not in_body and substitute and node == ("var", "result"):
             return self.integer(self.body, depth)
         if in_body:
-            return self.integer(node, depth)
+            return self.integer(node, depth, in_condition=True)
         self.enter(depth)
         return self.leaf(node)
 
-    def boolean(self, node, depth: int, *, in_body: bool):
+    def boolean(self, node, depth: int, *, in_body: bool, substitute: bool = True):
         self.enter(depth)
         if node[0] == "var" and node[1] in ("true", "false"):
             return node[1]
+        flags = {"in_body": in_body, "substitute": substitute}
         if node[0] == "bin":
             _tag, operator, left, right = node
             if operator in _EQUALITY | _ORDERING:
-                first = self.operand(left, depth + 1, in_body=in_body)
-                second = self.operand(right, depth + 1, in_body=in_body)
+                first = self.operand(left, depth + 1, **flags)
+                second = self.operand(right, depth + 1, **flags)
                 if operator == "==":
                     return ["=", first, second]
                 if operator == "!=":
                     return ["not", ["=", first, second]]
                 symbol = {"<": "bvslt", "<=": "bvsle", ">": "bvsgt", ">=": "bvsge"}
                 return [symbol[operator], first, second]
-            first = self.boolean(left, depth + 1, in_body=in_body)
-            second = self.boolean(right, depth + 1, in_body=in_body)
-            return [{"&&": "and", "||": "or", "=>": "=>"}[operator], first, second]
+            connective = {"&&": "and", "||": "or", "=>": "=>"}.get(operator)
+            if connective is None:
+                raise _Rejected("unsupported_source_construct")
+            first = self.boolean(left, depth + 1, **flags)
+            second = self.boolean(right, depth + 1, **flags)
+            return [connective, first, second]
         if (
             node[0] == "if"
             and node[2][1] == ("var", "false")
             and node[3][1] == ("var", "true")
         ):
-            return ["not", self.boolean(node[1], depth + 1, in_body=in_body)]
+            return ["not", self.boolean(node[1], depth + 1, **flags)]
         raise _Rejected("unsupported_source_construct")
 
 
 def _expected_obligation(source: dict) -> list:
     # The body must be a well-formed integer expression even if `result` is unused.
-    _Encoder(source["params"], source["body"]).integer(source["body"], 0)
-    encoder = _Encoder(source["params"], source["body"])
+    arguments = (source["params"], source["body"])
+    arithmetic = source["profile"] == ARITHMETIC_PROFILE
+    body = _Encoder(*arguments, arithmetic=arithmetic)
+    body.integer(source["body"], 0)
+    requires = _Encoder(*arguments, arithmetic=arithmetic).boolean(
+        source["requires"], 0, in_body=False, substitute=False
+    )
+    encoder = _Encoder(*arguments, arithmetic=arithmetic)
     ensures = encoder.boolean(source["ensures"], 0, in_body=False)
+    conclusion = ["and", *body.definedness, ensures] if body.definedness else ensures
     declarations = [
         ["declare-fun", f"input_{index}", [], ["_", "BitVec", "64"]]
         for index in range(len(source["params"]))
@@ -941,7 +1059,7 @@ def _expected_obligation(source: dict) -> list:
     return [
         ["set-logic", "QF_BV"],
         *declarations,
-        ["assert", ["and", "true", ["not", ensures]]],
+        ["assert", ["and", requires, ["not", conclusion]]],
         ["check-sat"],
     ]
 
@@ -1063,8 +1181,10 @@ def _check_contract_binding(contract, manifest, source, members) -> bool:
         {
             "ensures": source["ensures_text"],
             "params": [{"name": name, "type": "i64"} for name in source["params"]],
-            "profile": SPECIFICATION_PROFILE,
-            "requires": "true",
+            "profile": ARITHMETIC_SPECIFICATION_PROFILE
+            if source["profile"] == ARITHMETIC_PROFILE
+            else SPECIFICATION_PROFILE,
+            "requires": source["requires_text"],
             "return_type": "i64",
         },
         sort_keys=True,
@@ -1082,6 +1202,7 @@ def _check_contract_binding(contract, manifest, source, members) -> bool:
         and contract["implementation_sha256"]
         == _sha256(source["body_text"].encode("utf-8"))
         and [binder["name"] for binder in specification["binders"]] == source["params"]
+        and specification["requires"] == source["requires_text"]
         and specification["ensures"] == source["ensures_text"]
         and contract["transformation"]["output_identity"]
         == _sha256(members[SOLVER_INPUT_MEMBER])
@@ -1168,19 +1289,22 @@ def _evaluate_members_guarded(
             report[field] = _sha256(members[name])
 
     manifest = contract = source = expected = None
+    profile = PROFILE
     if members[MANIFEST_MEMBER] is not None:
         manifest = attempt(
             _load_document,
             members[MANIFEST_MEMBER],
-            _MANIFEST_SHAPE,
+            _is_manifest,
             "invalid_manifest_json",
             guard=guard,
         )
+    if manifest is not None:
+        profile = report["source_profile"] = manifest["source_profile"]
     if members[CONTRACT_MEMBER] is not None:
         contract = attempt(
             _load_document,
             members[CONTRACT_MEMBER],
-            _CONTRACT_SHAPE,
+            _CONTRACT_SHAPES[profile],
             "invalid_semantic_contract_json",
             guard=guard,
         )
@@ -1203,7 +1327,9 @@ def _evaluate_members_guarded(
             failures.add("bundle_digest_mismatch")
 
     if members[SOURCE_MEMBER] is not None:
-        source = attempt(_parse_source, members[SOURCE_MEMBER], guard=guard)
+        source = attempt(
+            _parse_source, members[SOURCE_MEMBER], profile=profile, guard=guard
+        )
         if source is not None:
             expected = attempt(_expected_obligation, source)
             checks["source_profile_valid"] = expected is not None
