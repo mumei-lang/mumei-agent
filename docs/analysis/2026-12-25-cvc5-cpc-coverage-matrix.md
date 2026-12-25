@@ -7,7 +7,7 @@ and `--reference`.
 
 Machine-readable report and exact pinned inputs:
 [`docs/evidence/2026-12-25-cvc5-cpc-coverage-matrix/matrix-report.json`](../evidence/2026-12-25-cvc5-cpc-coverage-matrix/matrix-report.json)
-(corpus manifest SHA-256 `1b18f709df196a9f708b20a7b8e8d1bb35903fa690f0c99e924f86acc87e6061`).
+(corpus manifest SHA-256 `1b834fb7beada4ef86f2b091b37c644e6201232e34370b8b865a16316241332d`).
 
 ## Verdict and next-checker recommendation
 
@@ -68,7 +68,7 @@ or a claim that the CPC calculus or Ethos implementation is sound.
 | `smoke_qf_nia_square_nonneg` | `QF_NIA` | `smoke` | `5e9a7a790ed7142830e9dc19ca1de3705ae12824e72521bbb576839dd10450a2` | `04a82ac60e33a4f72f2be54dd48fb72fbc9d01b83d4d95bb9f163e18bd2379b4` | 6,766 | 14.6 | `rechecked` | `ok` | — |
 | `smoke_qf_nia_product_bounds` | `QF_NIA` | `smoke` | `3966c547c92086675d3682c756579ce0fda01589862a854229885b19a69cdce5` | `f392c6eaaa8c62f11e28f3659c3b86bded11af285c8073b39e6970ce79666b03` | 10,335 | 20.5 | `rechecked` | `ok` | — |
 | `smoke_lia_quantifier_dual` | `LIA` | `smoke` | `adb80cf85fe413331aadf10561bb18d851b1e929fe832fcc0c9b4364db3b90b9` | `3547695d3debff385fae5075f27ed7a0d0d929a9f08a8cd2412b87b56dc7e1e1` | 2,313 | 13.1 | `rechecked` | `ok` | — |
-| `smoke_lia_quantifier_instantiation` | `LIA` | `smoke` | `ce4e65cdc08ba93dc0c2b4e2fd9b8535722de11deaae1aa74afd0cf0ec5c47c7` | `b8dc4d85992f877325fe52653d83967b68601c588160108ad984e6eb44ea5b07` | 1,029 | 12.8 | `rechecked` | `ok` | — |
+| `smoke_lia_quantifier_instantiation` | `LIA` | `smoke` | `d4a4842188c435bdaacee5bb1612b371af9e73433c341afd2ace1afedbccb9ca` | `fd4974faabe2a7c543679203b1828ebeeacd9c69d5ec87f958625bf8d23b7520` | 1,911 | 14.4 | `rechecked` | `ok` | — |
 | `smoke_qf_auflia_store_select` | `QF_AUFLIA` | `smoke` | `7f5410361d5d1fa3c934b1d3891f9b8fd1dad5fa2a169cfe39c661d074877d44` | `a4337e901b309ac880b5daaec8a1ba9f0b421055561b554c6991fedeb9a456d2` | 867 | 12.6 | `rechecked` | `ok` | — |
 | `smoke_qf_auflia_read_over_write_diff` | `QF_AUFLIA` | `smoke` | `cd53c6da6c9971d13d5a9ff5ccc93df878ab5208643bbabff649630fb2b3c8d0` | `d43e6bbb8e42666c4f1e02c88b43820ad2ad22d2a6ce1d8c5df5a44ba62b8f99` | 308 | 12.8 | `rechecked` | `ok` | — |
 | `unsupported_incremental_push_pop` | `UNSUPPORTED_SHAPE` | `unsupported_boundary` | `ecc4ff9760765e1195a0e186aa9ac25e67b1cd41c28e496eed03db460d6b09fe` | `null` | — | — | `not_run` | `unsupported` | `incremental_push_pop` |
