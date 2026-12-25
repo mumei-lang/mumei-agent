@@ -789,16 +789,11 @@ def _evaluate_fixture(
     checker_timeout_ms: int,
     checker_memory_mb: int,
     max_artifact_bytes: int,
-    artifact_output_dir: Path | None,
 ) -> tuple[dict[str, Any], bytes | None]:
     """Run one fixture through input-contract check, cvc5, and Ethos."""
     smt2_bytes = fixture.smt2_bytes
     input_sha256 = fixture.input_sha256
     unsupported_shapes = detect_unsupported_shapes(smt2_bytes)
-    if artifact_output_dir is not None:
-        stale_artifact = artifact_output_dir / f"{fixture.fixture_id}.cpc.out"
-        if stale_artifact.exists():
-            stale_artifact.unlink()
 
     base_row: dict[str, Any] = {
         "fixture_id": fixture.fixture_id,
@@ -861,10 +856,6 @@ def _evaluate_fixture(
 
     base_row["artifact_sha256"] = _sha256(artifact) if artifact else None
     base_row["artifact_size_bytes"] = len(artifact)
-
-    if artifact_output_dir is not None and artifact:
-        artifact_output_dir.mkdir(parents=True, exist_ok=True)
-        (artifact_output_dir / f"{fixture.fixture_id}.cpc.out").write_bytes(artifact)
 
     combined_diag = solver_stderr + b"\n" + artifact[:4096]
 
@@ -1367,10 +1358,19 @@ def run_coverage_matrix(
             checker_timeout_ms=checker_timeout_ms,
             checker_memory_mb=checker_memory_mb,
             max_artifact_bytes=max_artifact_bytes,
-            artifact_output_dir=artifact_output_dir,
         )
         rows.append(row)
         artifacts_by_id[fixture.fixture_id] = artifact
+
+    if artifact_output_dir is not None:
+        for fixture in selected_fixtures:
+            artifact = artifacts_by_id.get(fixture.fixture_id)
+            target = artifact_output_dir / f"{fixture.fixture_id}.cpc.out"
+            if artifact:
+                artifact_output_dir.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(artifact)
+            elif target.exists():
+                target.unlink()
 
     # Pick the first passed positive fixture (preferring qf_lia_contradiction)
     # and a distinct second fixture for the wrong-reference control.
