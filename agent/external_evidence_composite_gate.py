@@ -52,6 +52,11 @@ MAX_DOCUMENT_BYTES = 65_536
 REQUIRED_ASSUMPTIONS = frozenset(
     {"validator_implementation_and_runtime_remain_host_trusted_computing_base"}
 )
+PROFILE_ASSUMPTIONS = {
+    correspondence.ARITHMETIC_PROFILE: frozenset(
+        {"requires_clause_is_a_trusted_caller_precondition"}
+    ),
+}
 REQUIRED_EXCLUSIONS = frozenset(
     {
         "no_parser_or_validator_correctness_proof",
@@ -387,7 +392,11 @@ def _cross_check(
             and notes.get("status") == "validated"
             and edge.get("correspondence") == policy["edge_correspondence"]
             and type(assumptions) is list
-            and all(item in assumptions for item in REQUIRED_ASSUMPTIONS)
+            and all(
+                item in assumptions
+                for item in REQUIRED_ASSUMPTIONS
+                | PROFILE_ASSUMPTIONS.get(policy["source_profile"], frozenset())
+            )
             and type(exclusions) is list
             and all(item in exclusions for item in REQUIRED_EXCLUSIONS)
         ),

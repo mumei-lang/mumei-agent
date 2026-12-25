@@ -171,7 +171,7 @@ The composite policy has schema `mumei.semantic-correspondence-composite-policy/
 }
 ```
 
-`source_profile` is either validator profile and must equal the rechecked bundle's profile.
+`source_profile` is either validator profile and must equal the rechecked bundle's profile. For the arithmetic profile the Evidence `assumptions` must also include `requires_clause_is_a_trusted_caller_precondition`.
 
 The report is `mumei.semantic-correspondence-composite-report/v1` (`schema/semantic-correspondence-composite-report-v1.schema.json`). The exit status is 0 only for `established`. `semantic_correspondence` leaves `checks_not_performed` because the validation method succeeded, not because the solver answered `unsat` or the proof checked. `core_role` is `evidence_representation_acceptance_only`: Core does not check the foreign proof, and the result grants no proof grade or acceptance authority.
 
