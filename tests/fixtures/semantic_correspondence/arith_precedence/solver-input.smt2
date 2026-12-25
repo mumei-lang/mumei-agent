@@ -1,0 +1,5 @@
+(set-logic QF_BV)
+(declare-fun input_0 () (_ BitVec 64))
+(declare-fun input_1 () (_ BitVec 64))
+(assert (and true (not (= (bvadd input_0 (bvmul input_1 #x0000000000000002)) (bvadd input_0 (bvmul input_1 #x0000000000000002))))))
+(check-sat)

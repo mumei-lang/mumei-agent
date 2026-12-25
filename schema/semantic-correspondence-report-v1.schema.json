@@ -23,7 +23,12 @@
   "properties": {
     "schema_version": { "const": "mumei.semantic-correspondence-report/v1" },
     "outcome": { "enum": ["validated", "not_validated"] },
-    "source_profile": { "const": "mumei.pure-i64-comparison-bitvector/v1" },
+    "source_profile": {
+      "enum": [
+        "mumei.pure-i64-comparison-bitvector/v1",
+        "mumei.pure-i64-arithmetic-bitvector/v1"
+      ]
+    },
     "validation_method": { "const": "independent-structural-reencoding/v1" },
     "source_sha256": { "$ref": "#/$defs/optionalDigest" },
     "semantic_contract_sha256": { "$ref": "#/$defs/optionalDigest" },
