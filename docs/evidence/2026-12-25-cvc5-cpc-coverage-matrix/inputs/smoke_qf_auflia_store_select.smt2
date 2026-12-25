@@ -1,0 +1,7 @@
+(set-logic QF_AUFLIA)
+(declare-fun a () (Array Int Int))
+(declare-fun i () Int)
+(declare-fun v () Int)
+(assert (= (store a i v) a))
+(assert (not (= (select a i) v)))
+(check-sat)

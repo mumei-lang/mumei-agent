@@ -1,0 +1,7 @@
+(set-logic QF_LIA)
+(declare-fun x () Int)
+(push 1)
+(assert (> x 5))
+(assert (< x 3))
+(check-sat)
+(pop 1)

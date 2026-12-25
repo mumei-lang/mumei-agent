@@ -1,0 +1,6 @@
+(set-logic QF_BV)
+(declare-fun x () (_ BitVec 64))
+(declare-fun result () (_ BitVec 64))
+(assert (= result (ite (bvslt x (_ bv0 64)) (_ bv0 64) x)))
+(assert (not (bvsge result (_ bv0 64))))
+(check-sat)

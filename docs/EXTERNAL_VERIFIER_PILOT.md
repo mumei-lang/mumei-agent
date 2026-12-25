@@ -170,3 +170,9 @@ The composite policy has schema `mumei.semantic-correspondence-composite-policy/
 ```
 
 The report is `mumei.semantic-correspondence-composite-report/v1` (`schema/semantic-correspondence-composite-report-v1.schema.json`). The exit status is 0 only for `established`. `semantic_correspondence` leaves `checks_not_performed` because the validation method succeeded, not because the solver answered `unsat` or the proof checked. `core_role` is `evidence_representation_acceptance_only`: Core does not check the foreign proof, and the result grants no proof grade or acceptance authority.
+
+## cvc5 CPC proof-production coverage matrix, measured 2026-12-25 (#1774)
+
+`agent/cvc5_cpc_coverage_matrix.py` and `scripts/run_cvc5_cpc_coverage_matrix.py` provide a reproducible coverage-matrix harness (`mumei.cvc5-cpc-coverage-matrix-report/v1`, schema [`schema/cvc5-cpc-coverage-matrix-report-v1.schema.json`](../schema/cvc5-cpc-coverage-matrix-report-v1.schema.json)) pinning cvc5, CPC signature manifest, and Ethos checker identities.
+
+The 2026-12-25 measurement ([analysis](analysis/2026-12-25-cvc5-cpc-coverage-matrix.md), [pinned evidence](evidence/2026-12-25-cvc5-cpc-coverage-matrix/report.json)) verified base `QF_LIA` (5/5) and linear/comparison/bitwise `QF_BV` (5/5) fixtures plus all seven negative controls (`corrupted_proof`, `wrong_reference_input`, `truncated_artifact`, `truncated_proof_body`, `checker_version_drift`, `signature_manifest_drift`, `trust_step`), kept `QF_NIA`, `LIA` quantifiers, and `QF_AUFLIA` as `pilot_only_smoke`, and recorded bitblasted 8-bit `bvudiv`/`bvurem` (`12.4 MiB` proof, Ethos OOM at `512 MiB`) and incremental/recursive/multi-query SMT-LIB shapes as `unsupported`. This unblocks evaluating Logos as a stronger consumer-side reference checker candidate over the same pinned base artifacts; it does not adopt a backend or promote proof grade.
