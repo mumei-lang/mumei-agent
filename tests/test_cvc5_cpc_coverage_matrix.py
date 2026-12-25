@@ -430,6 +430,36 @@ def test_failure_classes_are_distinguished(
     assert report["recommendation"]["proceed_with_next_checker_evaluation"] is False
 
 
+@requires_checker_boundary
+def test_oversized_artifact_is_not_exported_or_rechecked_in_negative_controls(
+    tmp_path: Path,
+) -> None:
+    sig_root = _make_signature_root(tmp_path)
+    cvc5 = _make_fake_cvc5(tmp_path, "oversized")
+    ethos = _make_fake_ethos(tmp_path, "strict")
+    artifacts_dir = tmp_path / "artifacts"
+    single_fixture = (default_matrix_fixtures()[0],)
+
+    report = run_coverage_matrix(
+        cvc5_path=str(cvc5),
+        checker_path=str(ethos),
+        signature_root=str(sig_root),
+        fixtures=single_fixture,
+        max_artifact_bytes=512,
+        artifact_output_dir=artifacts_dir,
+    )
+
+    _validate_report_schema(report)
+    row = report["rows"][0]
+    assert row["failure_class"] == "unsupported"
+    assert row["unsupported_shapes"] == ["artifact_exceeds_max_bytes"]
+    assert row["artifact_sha256"] is None
+    assert not artifacts_dir.exists()
+    for ctrl in report["negative_controls"]:
+        assert ctrl["checker_result"] == "not_run"
+        assert ctrl["control_passed"] is False
+
+
 def test_checker_resource_failure_when_isolation_unavailable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

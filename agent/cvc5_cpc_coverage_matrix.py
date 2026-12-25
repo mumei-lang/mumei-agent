@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import selectors
 import subprocess
 import tempfile
 import time
@@ -678,6 +679,102 @@ def _run_pinned_checker(
     }
 
 
+_MAX_SOLVER_STDERR_BYTES = 64 * 1024
+
+
+def _run_solver_bounded(
+    argv: list[str],
+    smt2_bytes: bytes,
+    *,
+    timeout_ms: int,
+    max_artifact_bytes: int,
+) -> tuple[int, bytes, bytes, bool]:
+    """Run cvc5 with bounded stdout/stderr capture and wall-clock timeout.
+
+    Returns ``(returncode, stdout, stderr, stdout_oversized)``. If stdout
+    exceeds ``max_artifact_bytes``, the child process is terminated immediately
+    without buffering unbounded output in memory.
+    """
+    proc = subprocess.Popen(
+        argv,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env={},
+    )
+    assert proc.stdin is not None
+    assert proc.stdout is not None
+    assert proc.stderr is not None
+
+    try:
+        try:
+            proc.stdin.write(smt2_bytes)
+        except BrokenPipeError:
+            pass
+        finally:
+            proc.stdin.close()
+
+        sel = selectors.DefaultSelector()
+        sel.register(proc.stdout, selectors.EVENT_READ, "stdout")
+        sel.register(proc.stderr, selectors.EVENT_READ, "stderr")
+
+        stdout_chunks: list[bytes] = []
+        stderr_chunks: list[bytes] = []
+        stdout_len = 0
+        stderr_len = 0
+        stdout_oversized = False
+        deadline = time.monotonic() + (timeout_ms / 1000.0)
+
+        try:
+            while sel.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    proc.kill()
+                    proc.wait()
+                    raise subprocess.TimeoutExpired(argv, timeout_ms / 1000.0)
+                events = sel.select(timeout=remaining)
+                if not events:
+                    proc.kill()
+                    proc.wait()
+                    raise subprocess.TimeoutExpired(argv, timeout_ms / 1000.0)
+                for key, _mask in events:
+                    chunk = os.read(key.fd, 65536)
+                    if not chunk:
+                        sel.unregister(key.fileobj)
+                        continue
+                    if key.data == "stdout":
+                        stdout_len += len(chunk)
+                        if stdout_len > max_artifact_bytes:
+                            stdout_oversized = True
+                            proc.kill()
+                            proc.wait()
+                            return (
+                                proc.returncode if proc.returncode is not None else -9,
+                                b"",
+                                b"".join(stderr_chunks),
+                                True,
+                            )
+                        stdout_chunks.append(chunk)
+                    else:
+                        if stderr_len < _MAX_SOLVER_STDERR_BYTES:
+                            take = _MAX_SOLVER_STDERR_BYTES - stderr_len
+                            stderr_chunks.append(chunk[:take])
+                            stderr_len += min(len(chunk), take)
+        finally:
+            sel.close()
+            proc.stdout.close()
+            proc.stderr.close()
+
+        remaining = max(0.0, deadline - time.monotonic())
+        returncode = proc.wait(timeout=remaining)
+        return returncode, b"".join(stdout_chunks), b"".join(stderr_chunks), stdout_oversized
+    except BaseException:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        raise
+
+
 def _evaluate_fixture(
     fixture: MatrixFixture,
     *,
@@ -725,12 +822,11 @@ def _evaluate_fixture(
 
     start_ns = time.monotonic_ns()
     try:
-        completed = subprocess.run(
+        returncode, artifact, solver_stderr, stdout_oversized = _run_solver_bounded(
             [cvc5_path, *FIXED_CVC5_ARGS],
-            input=smt2_bytes,
-            capture_output=True,
-            timeout=solver_timeout_ms / 1000.0,
-            env={},
+            smt2_bytes,
+            timeout_ms=solver_timeout_ms,
+            max_artifact_bytes=max_artifact_bytes,
         )
     except subprocess.TimeoutExpired:
         base_row["solver_result"] = "timeout"
@@ -748,9 +844,15 @@ def _evaluate_fixture(
         return base_row, None
 
     solver_time_ms = round((time.monotonic_ns() - start_ns) / 1_000_000, 3)
-    artifact = completed.stdout
     base_row["solver_time_ms"] = solver_time_ms
-    base_row["solver_exit_code"] = completed.returncode
+    base_row["solver_exit_code"] = returncode
+
+    if stdout_oversized or len(artifact) > max_artifact_bytes:
+        base_row["solver_result"] = "unsupported"
+        base_row["failure_class"] = "unsupported"
+        base_row["unsupported_shapes"] = ["artifact_exceeds_max_bytes"]
+        return base_row, None
+
     base_row["artifact_sha256"] = _sha256(artifact) if artifact else None
     base_row["artifact_size_bytes"] = len(artifact)
 
@@ -758,14 +860,14 @@ def _evaluate_fixture(
         artifact_output_dir.mkdir(parents=True, exist_ok=True)
         (artifact_output_dir / f"{fixture.fixture_id}.cpc.out").write_bytes(artifact)
 
-    combined_diag = completed.stderr + b"\n" + artifact[:4096]
+    combined_diag = solver_stderr + b"\n" + artifact[:4096]
 
-    if completed.returncode < 0:
+    if returncode < 0:
         base_row["solver_result"] = "crash"
         base_row["failure_class"] = "crash"
         return base_row, artifact
 
-    if completed.returncode != 0:
+    if returncode != 0:
         if _TRUST_STDERR_RE.search(combined_diag):
             base_row["solver_result"] = "trust_refused"
             base_row["failure_class"] = "trust_step"
@@ -1250,12 +1352,18 @@ def run_coverage_matrix(
 
     # Pick the first passed positive fixture (preferring qf_lia_contradiction)
     # and a distinct second fixture for the wrong-reference control.
+    rows_by_id = {row["fixture_id"]: row for row in rows}
     unsat_fixtures = [f for f in selected_fixtures if f.expected_kind == "unsat_rechecked"]
     source_fixture = unsat_fixtures[0] if unsat_fixtures else selected_fixtures[0]
     for candidate in unsat_fixtures:
-        if artifacts_by_id.get(candidate.fixture_id) is not None and _proof_envelope(
-            artifacts_by_id[candidate.fixture_id] or b""
-        ) is not None:
+        cand_row = rows_by_id.get(candidate.fixture_id)
+        cand_artifact = artifacts_by_id.get(candidate.fixture_id)
+        if (
+            cand_row is not None
+            and cand_row["row_passed"]
+            and cand_artifact is not None
+            and _proof_envelope(cand_artifact) is not None
+        ):
             source_fixture = candidate
             break
     wrong_fixture = next(
