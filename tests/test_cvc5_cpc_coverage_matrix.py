@@ -478,6 +478,20 @@ def test_oversized_artifact_is_not_exported_or_rechecked_in_negative_controls(
         assert ctrl["checker_result"] == "not_run"
         assert ctrl["control_passed"] is False
 
+    # Re-running into a directory containing a stale .cpc.out must remove it.
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    stale_file = artifacts_dir / f"{single_fixture[0].fixture_id}.cpc.out"
+    stale_file.write_bytes(b"stale proof")
+    run_coverage_matrix(
+        cvc5_path=str(cvc5),
+        checker_path=str(ethos),
+        signature_root=str(sig_root),
+        fixtures=single_fixture,
+        max_artifact_bytes=512,
+        artifact_output_dir=artifacts_dir,
+    )
+    assert not stale_file.exists()
+
 
 def test_sat_control_fails_if_solver_emits_trailing_proof(tmp_path: Path) -> None:
     sig_root = _make_signature_root(tmp_path)

@@ -797,6 +797,10 @@ def _evaluate_fixture(
     smt2_bytes = fixture.smt2_bytes
     input_sha256 = fixture.input_sha256
     unsupported_shapes = detect_unsupported_shapes(smt2_bytes)
+    if artifact_output_dir is not None:
+        stale_artifact = artifact_output_dir / f"{fixture.fixture_id}.cpc.out"
+        if stale_artifact.exists():
+            stale_artifact.unlink()
 
     base_row: dict[str, Any] = {
         "fixture_id": fixture.fixture_id,
