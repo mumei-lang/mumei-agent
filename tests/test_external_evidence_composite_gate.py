@@ -641,8 +641,8 @@ def test_overall_gate_timeout_fails_closed_and_skips_later_lanes(
 def test_overall_gate_timeout_caps_downstream_lanes(consumer, monkeypatch):
     seen = {}
 
-    def fake_recheck(_workspace, _members, _policy, _args, *, timeout_cap_ms=None):
-        seen["artifact_cap_ms"] = timeout_cap_ms
+    def fake_recheck(_workspace, _members, _policy, _args, *, deadline=None):
+        seen["artifact_deadline"] = deadline
         return {"failure_reasons": []}, True
 
     def fake_core(_core, _requirement, _evidence, *, timeout_ms=gate.CORE_TIMEOUT_MS):
@@ -658,5 +658,31 @@ def test_overall_gate_timeout_caps_downstream_lanes(consumer, monkeypatch):
     jsonschema.validate(report, SCHEMA)
 
     assert established
-    assert 1 <= seen["artifact_cap_ms"] <= 2000
+    assert seen["artifact_deadline"] is not None
     assert 1 <= seen["core_timeout_ms"] <= 2000
+
+
+def test_artifact_checker_is_not_spawned_when_deadline_expires_during_prep(
+    consumer, monkeypatch
+):
+    # Deadline expires before _run_checker dispatches AttemptRunner.run.
+    spawned = {"called": False}
+
+    def fail_runner_run(*_args, **_kwargs):
+        spawned["called"] = True
+        raise AssertionError("checker must not be spawned after deadline")
+
+    monkeypatch.setattr(gate.artifact_recheck.AttemptRunner, "run", fail_runner_run)
+    # Force artifact_recheck.time.monotonic() to be past the gate's deadline.
+    future = gate.time.monotonic() + 10_000.0
+    monkeypatch.setattr(gate.artifact_recheck.time, "monotonic", lambda: future)
+
+    parser = gate.build_external_evidence_composite_gate_parser()
+    args = parser.parse_args([*consumer.argv(), "--timeout-ms", "5000"])
+    report, established = gate.run_composite_gate(args)
+    jsonschema.validate(report, SCHEMA)
+
+    assert not established
+    assert not spawned["called"]
+    assert "artifact_not_rechecked" in report["failure_reasons"]
+    assert "checker_timeout" in report["artifact_recheck_failure_reasons"]

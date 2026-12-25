@@ -247,7 +247,7 @@ def _recheck_artifact(
     policy: Path,
     args: argparse.Namespace,
     *,
-    timeout_cap_ms: int | None = None,
+    deadline: float | None = None,
 ) -> tuple[dict, bool]:
     """Run the v2 artifact recheck over a private copy of the bytes held."""
     capture = workspace / "capture"
@@ -262,7 +262,7 @@ def _recheck_artifact(
             checker_signature_root=args.checker_signature_root,
             output=None,
         ),
-        timeout_cap_ms=timeout_cap_ms,
+        deadline=deadline,
     )
 
 
@@ -528,16 +528,16 @@ def _evaluate(args: argparse.Namespace, workspace: Path) -> tuple[dict, bool]:
             timed_out = True
         else:
             recheck, rechecked = _recheck_artifact(
-                workspace, members, held_artifact_policy, args, timeout_cap_ms=rem
+                workspace, members, held_artifact_policy, args, deadline=deadline
             )
             checks["artifact_rechecked"] = rechecked
             artifact_failures = recheck["failure_reasons"]
+        consumer_requirement = workspace / "requirement.json"
+        consumer_requirement.write_bytes(requirement_bytes)
         rem = _remaining_ms(deadline)
         if rem <= 0:
             timed_out = True
         else:
-            consumer_requirement = workspace / "requirement.json"
-            consumer_requirement.write_bytes(requirement_bytes)
             checks["core_accepted"] = _core_accepts(
                 args.core,
                 consumer_requirement,
