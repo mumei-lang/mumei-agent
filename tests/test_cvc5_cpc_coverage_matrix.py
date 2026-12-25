@@ -331,6 +331,22 @@ def test_path_validation_rejects_relative_symlink_and_missing_cpc(tmp_path: Path
             checker_memory_mb=-1,
         )
 
+    with pytest.raises(ValueError, match="cvc5_archive_sha256"):
+        run_coverage_matrix(
+            cvc5_path=str(cvc5),
+            checker_path=str(ethos),
+            signature_root=str(sig_root),
+            cvc5_archive_sha256="deadbeef",
+        )
+
+    with pytest.raises(ValueError, match="checker_source_commit"):
+        run_coverage_matrix(
+            cvc5_path=str(cvc5),
+            checker_path=str(ethos),
+            signature_root=str(sig_root),
+            checker_source_commit="abc",
+        )
+
 
 # ---------------------------------------------------------------------------
 # End-to-end harness & failure-class matrix (with fake cvc5 + fake Ethos)

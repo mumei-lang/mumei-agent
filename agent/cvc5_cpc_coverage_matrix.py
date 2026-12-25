@@ -88,6 +88,8 @@ NON_CLAIMS: tuple[str, ...] = (
     "no_checker_runtime_library_pinning",
 )
 
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _CVC5_VERSION_RE = re.compile(
     rb"^cvc5 (?:version )?([0-9][A-Za-z0-9.+_-]{0,63})(?:\s|$)"
 )
@@ -1313,6 +1315,18 @@ def run_coverage_matrix(
         raise ValueError("checker_memory_mb must be positive")
     if max_artifact_bytes <= 0:
         raise ValueError("max_artifact_bytes must be positive")
+    for label, digest in (
+        ("cvc5_archive_sha256", cvc5_archive_sha256),
+        ("cpc_signature_archive_sha256", cpc_signature_archive_sha256),
+        ("checker_archive_sha256", checker_archive_sha256),
+    ):
+        if digest is not None and _SHA256_RE.fullmatch(digest) is None:
+            raise ValueError(f"{label} must be a 64-character lowercase hex SHA-256")
+    if (
+        checker_source_commit is not None
+        and _COMMIT_SHA_RE.fullmatch(checker_source_commit) is None
+    ):
+        raise ValueError("checker_source_commit must be a 7-40 character lowercase hex commit SHA")
 
     cvc5_file = _validate_executable_path(cvc5_path, "cvc5")
     checker_file = _validate_executable_path(checker_path, "checker")
