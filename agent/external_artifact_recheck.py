@@ -887,6 +887,10 @@ def _run_checker(
         failures.add("signature_pin_mismatch")
     if failures:
         return checker, failures
+    if deadline is not None and deadline - time.monotonic() <= 0:
+        checker["terminal_state"] = "timeout"
+        failures.add("checker_timeout")
+        return checker, failures
     if not (
         memory_bound_enforceable()
         and network_isolation_enforceable()
