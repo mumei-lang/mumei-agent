@@ -1010,7 +1010,7 @@ def _run_comparison_negative_controls(
             memory_mb=ethos_memory_mb,
         )
         logos_tr_raw = _run_logos_checker(
-            trunc_body,
+            source_decl_prefix + trunc_body,
             logos_path=logos_path,
             expected_logos_sha256=logos_sha256,
             timeout_ms=checker_timeout_ms,
