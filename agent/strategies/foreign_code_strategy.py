@@ -256,7 +256,7 @@ def _go_spec_signature(
 ) -> tuple[dict[str, str], str]:
     if inferred is not None:
         return {param.name: param.type for param in inferred.params}, inferred.return_type
-    params = _go_contract_params(params_text, _go_param_types(params_text))
+    params, _ = _go_contract_params(params_text, _go_param_types(params_text))
     return {param.name: param.type for param in params}, _mumei_return_type(return_text)
 
 

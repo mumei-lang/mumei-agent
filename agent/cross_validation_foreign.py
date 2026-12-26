@@ -2253,14 +2253,13 @@ def _infer_go_contracts_tree_sitter(code: str) -> list[MumeiContractAtom] | None
         if _is_go_test_name(fn.raw_name or fn.name):
             continue
         go_param_types = _go_param_types(fn.params_text)
-        params = _go_contract_params(fn.params_text, go_param_types)
+        params, ambiguous_params = _go_contract_params(fn.params_text, go_param_types)
         nillable_names = _go_nillable_param_names(fn.params_text)
         raw_return_expr = _raw_return_statement_expression(fn.body, "go")
         return_type = _mumei_return_type(fn.return_type)
         if return_type in ("i64", "u64") and _is_go_string_literal(raw_return_expr):
             return_type = "Str"
-        if not fn.body.strip():
-            # Assembly forward declarations and other external signatures have no body.
+        if ambiguous_params or not fn.body.strip():
             requires = "true"
             ensures = "true"
         else:
@@ -2320,7 +2319,7 @@ def _infer_go_contracts(code: str) -> list[MumeiContractAtom]:
     known_constants = semantic_safety.collect_declared_constants(code, "go")
     for name, params_text, return_type, body in _go_function_declarations(code):
         go_param_types = _go_param_types(params_text)
-        params = _go_contract_params(params_text, go_param_types)
+        params, ambiguous_params = _go_contract_params(params_text, go_param_types)
         # Only params whose declared Go type is nillable may carry a `!= nil`
         # precondition; value types (e.g. `reflect.Value`) can never be nil, so
         # inferring one produces a false `refuted` verdict (#295).
@@ -2337,10 +2336,15 @@ def _infer_go_contracts(code: str) -> list[MumeiContractAtom]:
         local_names = _local_variable_names(body, "go")
         nillable_param_names = [param.name for param in params if param.name in nillable_names]
         requirements: list[str] = []
-        for expr in _all_return_expressions(body, "go"):
-            req = _go_safety_requires_for_expression(expr, nillable_param_names, known_constants)
-            if req and req != "true":
-                requirements.extend(part.strip() for part in req.split("&&") if part.strip())
+        ensures = "true"
+        if not ambiguous_params:
+            for expr in _all_return_expressions(body, "go"):
+                req = _go_safety_requires_for_expression(expr, nillable_param_names, known_constants)
+                if req and req != "true":
+                    requirements.extend(part.strip() for part in req.split("&&") if part.strip())
+            ensures = _ensures_for_return_expression(
+                return_expr, mumei_return_type, param_names, known_constants, local_names, param_types=go_param_types,
+            )
         requires = " && ".join(_dedupe_strings(requirements)) if requirements else "true"
         atoms.append(
             MumeiContractAtom(
@@ -2348,16 +2352,17 @@ def _infer_go_contracts(code: str) -> list[MumeiContractAtom]:
                 params=params,
                 return_type=mumei_return_type,
                 requires=requires,
-                ensures=_ensures_for_return_expression(return_expr, mumei_return_type, param_names, known_constants, local_names, param_types=go_param_types),
+                ensures=ensures,
             )
         )
     # Assembly forward declarations and other external function signatures have
     # no Go body; emit them as trusted atoms.
     for name, params_text, return_type, _start in _go_external_declarations(code):
+        params, _ = _go_contract_params(params_text, _go_param_types(params_text))
         atoms.append(
             MumeiContractAtom(
                 name=_safe_identifier(name),
-                params=_go_contract_params(params_text, _go_param_types(params_text)),
+                params=params,
                 return_type=_mumei_return_type(return_type),
                 requires="true",
                 ensures="true",
@@ -2523,12 +2528,18 @@ def _go_param_types(params_text: str) -> dict[str, str]:
     return types
 
 
-def _go_contract_params(params_text: str, raw_types: dict[str, str]) -> list[ContractParam]:
-    types = {_safe_identifier(name): raw_type for name, raw_type in raw_types.items()}
-    return [
-        ContractParam(name=param.name, type=_mumei_return_type(types.get(param.name, param.type)))
-        for param in _params_from_signature(params_text, language="go")
-    ]
+def _go_contract_params(params_text: str, raw_types: dict[str, str]) -> tuple[list[ContractParam], bool]:
+    types: dict[str, str] = {}
+    for name, raw_type in raw_types.items():
+        types.setdefault(_safe_identifier(name), raw_type)
+    signature = _params_from_signature(params_text, language="go")
+    params: dict[str, ContractParam] = {}
+    for param in signature:
+        if param.name not in params:
+            params[param.name] = ContractParam(
+                name=param.name, type=_mumei_return_type(types.get(param.name, param.type)),
+            )
+    return list(params.values()), len(params) != len(signature)
 
 
 def _params_from_signature(params_text: str, *, language: str = "") -> list[ContractParam]:

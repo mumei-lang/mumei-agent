@@ -255,6 +255,30 @@ func (b *Second) f(self, s string) int { return 42 }
     assert first.postconditions == second.postconditions == []
 
 
+@pytest.mark.parametrize("use_tree_sitter", [True, False])
+@pytest.mark.parametrize(
+    ("signature", "first_type", "clause"),
+    [
+        ("enabled bool", "bool", "result == enabled"),
+        ("enabled bool, enabled_ string", "bool", "true"),
+        ("enabled_ string, enabled bool", "Str", "true"),
+    ],
+)
+def test_go_parameter_type_collision_fails_closed(
+    monkeypatch, use_tree_sitter: bool, signature: str, first_type: str, clause: str,
+) -> None:
+    if not use_tree_sitter:
+        monkeypatch.setattr("agent.cross_validation_foreign._infer_go_contracts_tree_sitter", lambda _: None)
+        monkeypatch.setattr("agent.strategies.foreign_code_strategy._extract_go_with_tree_sitter", lambda _: None)
+    source = f"package p\nfunc f({signature}) bool {{ return enabled }}"
+    atom, = _infer_foreign_contracts_with_patterns(source, "go")
+    spec, = ForeignCodeExtractor().extract_go(source)
+    assert [(param.name, param.type) for param in atom.params] == [("enabled", first_type)]
+    assert spec.params == {"enabled": first_type}
+    assert atom.ensures == clause
+    assert spec.postconditions == ([] if clause == "true" else [clause])
+
+
 def test_existing_postcondition_is_not_duplicated() -> None:
     source = "/** @ensures result == 3 */\nfunction f(): number { return 3; }"
     spec, = ForeignCodeExtractor().extract_typescript(source)
