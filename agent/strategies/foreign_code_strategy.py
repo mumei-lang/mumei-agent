@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import argparse
 import ast
-from dataclasses import asdict, dataclass, field
+from collections import Counter
+from dataclasses import asdict, dataclass, field, replace
 import json
 from pathlib import Path
 import re
@@ -21,6 +22,16 @@ from agent.cross_validation import (
     _infer_go_contracts,
     _is_go_test_name,
 )
+from agent.cross_validation_foreign import (
+    _go_contract_params,
+    _go_param_types,
+    _infer_foreign_contracts_with_patterns,
+    _mumei_return_type,
+    _python_function_contract,
+    _python_mumei_return_type,
+)
+from agent.cross_validation_models import MumeiContractAtom
+from agent.deterministic_postconditions import python_shadowed_names
 from agent.mumei_client import create_mumei_client
 
 from agent.language_patterns import language_pattern_issues
@@ -48,8 +59,6 @@ from agent.strategies.foreign_code_strategy_helpers import (
     _first_counterexample_payload,
     _go_function_blocks,
     _go_nil_dereference_values,
-    _go_params,
-    _go_type,
     _issues_for_expression,
     _join_contracts,
     _last_rust_expression,
@@ -172,7 +181,10 @@ def _extract_go_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
     functions = tree_sitter_extract.extract_functions(source, "go", _safe_identifier)
     if functions is None:
         return None
-    inferred_atoms = {atom.name: atom for atom in _infer_go_contracts(source)}
+    atoms = _infer_go_contracts(source)
+    inferred_atoms = {atom.name: atom for atom in atoms}
+    atom_counts = Counter(atom.name for atom in atoms)
+    function_counts = Counter(fn.name for fn in functions)
     pattern = re.compile(
         r"(?P<comment>(?:\s*//[^\n]*\n)*)\s*"
         r"func\s+(?:\([^)]*\)\s*)?(?P<name>[^\W\d][^\W]*)"
@@ -184,17 +196,21 @@ def _extract_go_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
     specs: list[ForeignCodeSpec] = []
     for fn in functions:
         function_name = fn.name
-        inferred = inferred_atoms.get(function_name)
+        inferred = (
+            inferred_atoms.get(function_name)
+            if atom_counts[function_name] == function_counts[function_name] == 1 else None
+        )
+        params, return_type = _go_spec_signature(fn.params_text, fn.return_type, inferred)
         if not fn.has_body:
             # Assembly forward declarations and external signatures have no body;
             # emit a trusted atom so the file is not reported as unverifiable.
-            if inferred is None:
+            if inferred is None and function_counts[function_name] == 1:
                 continue
             specs.append(
                 ForeignCodeSpec(
                     function_name=function_name,
-                    params={param.name: param.type for param in inferred.params},
-                    return_type=inferred.return_type,
+                    params=params,
+                    return_type=return_type,
                     preconditions=[],
                     postconditions=[],
                     source_line=fn.line,
@@ -219,22 +235,13 @@ def _extract_go_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
                 req = req.strip()
                 if req and "!= nil" in req and req not in preconditions:
                     preconditions.append(req)
-        if inferred is not None and inferred.ensures != "true":
-            postconditions = _dedupe_strings([*postconditions, inferred.ensures])
+        if inferred is not None and inferred.ensures != "true" and all(value == "true" for value in postconditions):
+            postconditions = [inferred.ensures]
         specs.append(
             ForeignCodeSpec(
                 function_name=function_name,
-                params={
-                    param.name: param.type
-                    for param in inferred.params
-                }
-                if inferred is not None
-                else _go_params(match.group("params")),
-                return_type=(
-                    inferred.return_type
-                    if inferred is not None
-                    else _go_type(match.group("ret") or "bool")
-                ),
+                params=params,
+                return_type=return_type,
                 preconditions=preconditions,
                 postconditions=postconditions,
                 source_line=fn.line,
@@ -242,6 +249,15 @@ def _extract_go_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
             )
         )
     return specs
+
+
+def _go_spec_signature(
+    params_text: str, return_text: str | None, inferred: MumeiContractAtom | None,
+) -> tuple[dict[str, str], str]:
+    if inferred is not None:
+        return {param.name: param.type for param in inferred.params}, inferred.return_type
+    params, _ = _go_contract_params(params_text, _go_param_types(params_text))
+    return {param.name: param.type for param in params}, _mumei_return_type(return_text)
 
 
 def _extract_typescript_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
@@ -343,6 +359,42 @@ def _extract_solidity_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | N
     return specs
 
 
+def _merge_postcondition(
+    spec: ForeignCodeSpec, clause: str, return_type: str, *, infer_type: bool = False,
+) -> ForeignCodeSpec:
+    if clause in {"", "true"} or any(value != "true" for value in spec.postconditions):
+        return spec
+    if not infer_type and spec.return_type != return_type and {spec.return_type, return_type} != {"i64", "u64"}:
+        return spec
+    if any(name != _safe_identifier(name) and re.search(rf"\b{re.escape(name)}\b", clause) for name in spec.params):
+        return spec
+    return replace(spec, postconditions=[clause], return_type=return_type if infer_type else spec.return_type)
+
+
+def _merge_foreign_postconditions(
+    source: str, language: str, specs: list[ForeignCodeSpec],
+) -> list[ForeignCodeSpec]:
+    if not any(all(clause == "true" for clause in spec.postconditions) for spec in specs):
+        return specs
+    # A bare name does not identify overloaded functions, methods or members
+    # of different containers. Leave those specs as extracted.
+    atoms = _infer_foreign_contracts_with_patterns(source, language)
+    atom_counts = Counter(atom.name for atom in atoms)
+    spec_counts = Counter(spec.function_name for spec in specs)
+    unique = {atom.name: atom for atom in atoms if atom_counts[atom.name] == 1}
+    for index, spec in enumerate(specs):
+        atom = unique.get(spec.function_name)
+        if (
+            atom is not None and spec_counts[spec.function_name] == 1
+            and (set(spec.params) == {param.name for param in atom.params})
+        ):
+            specs[index] = _merge_postcondition(
+                spec, atom.ensures, atom.return_type,
+                infer_type=language == "typescript" and spec.return_type == "()",
+            )
+    return specs
+
+
 class ForeignCodeExtractor:
     """Extract function signatures and comment contracts from foreign code."""
 
@@ -374,6 +426,7 @@ class ForeignCodeExtractor:
 
         specs: list[ForeignCodeSpec] = []
         typing_only_functions = _python_type_checking_function_ids(tree)
+        shadowed_names = python_shadowed_names(tree)
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
@@ -435,18 +488,27 @@ class ForeignCodeExtractor:
                         # human-written contract wins.
                         continue
                     inferred_preconditions.append(clause)
-            specs.append(
-                ForeignCodeSpec(
-                    function_name=node.name,
-                    params=params,
-                    return_type=_python_type(node.returns),
-                    preconditions=preconditions,
-                    postconditions=postconditions,
-                    source_line=node.lineno,
-                    inferred_preconditions=inferred_preconditions,
-                    memory_footprint=_extract_memory_footprint(node.name, raw_types, "python", doc),
-                )
+            spec = ForeignCodeSpec(
+                function_name=node.name,
+                params=params,
+                return_type=_python_type(node.returns),
+                preconditions=preconditions,
+                postconditions=postconditions,
+                source_line=node.lineno,
+                inferred_preconditions=inferred_preconditions,
+                memory_footprint=_extract_memory_footprint(node.name, raw_types, "python", doc),
             )
+            if all(value == "true" for value in postconditions):
+                clause, _ = _python_function_contract(
+                    node, parameter_names=set(params), shadowed_names=shadowed_names,
+                )
+                spec = _merge_postcondition(
+                    spec, clause, _python_mumei_return_type(node),
+                    infer_type=node.returns is None or (
+                        isinstance(node.returns, ast.Constant) and isinstance(node.returns.value, str)
+                    ),
+                )
+            specs.append(spec)
         return specs
 
     def extract_go(self, source: str) -> list[ForeignCodeSpec]:
@@ -470,37 +532,33 @@ class ForeignCodeExtractor:
             r"(?P<ret>(?:\([^)]*\)|[^{]+))?\s*\{",
             re.DOTALL,
         )
-        inferred_atoms = {atom.name: atom for atom in _infer_go_contracts(source)}
+        atoms = _infer_go_contracts(source)
+        atom_counts = Counter(atom.name for atom in atoms)
+        matches = list(pattern.finditer(source))
+        function_counts = Counter(_safe_identifier(match.group("name")) for match in matches)
+        inferred_atoms = {atom.name: atom for atom in atoms if atom_counts[atom.name] == function_counts[atom.name] == 1}
         source_lines = _infer_foreign_source_line_map(source, "go")
         specs: list[ForeignCodeSpec] = []
-        for match in pattern.finditer(source):
+        for match in matches:
             function_name = _safe_identifier(match.group("name"))
             comment = _clean_go_doc(match.group("comment") or "")
             preconditions, postconditions = _contract_lines(comment)
             preconditions = _dedupe_strings([*preconditions, *_extract_go_caller_contracts(comment)])
             inferred = inferred_atoms.get(function_name)
+            params_text = ", ".join(part for part in (match.group("receiver"), match.group("params")) if part)
+            params, return_type = _go_spec_signature(params_text, match.group("ret"), inferred)
             if inferred is not None and inferred.requires not in ("", "true"):
                 for req in inferred.requires.split("&&"):
                     req = req.strip()
                     if req and "!= nil" in req and req not in preconditions:
                         preconditions.append(req)
-            if inferred is not None:
-                if inferred.ensures != "true":
-                    postconditions = _dedupe_strings([*postconditions, inferred.ensures])
+            if inferred is not None and inferred.ensures != "true" and all(value == "true" for value in postconditions):
+                postconditions = [inferred.ensures]
             specs.append(
                 ForeignCodeSpec(
                     function_name=function_name,
-                    params={
-                        param.name: param.type
-                        for param in inferred.params
-                    }
-                    if inferred is not None
-                    else _go_params(match.group("params")),
-                    return_type=(
-                        inferred.return_type
-                        if inferred is not None
-                        else _go_type(match.group("ret") or "bool")
-                    ),
+                    params=params,
+                    return_type=return_type,
                     preconditions=preconditions,
                     postconditions=postconditions,
                     source_line=source_lines.get(
@@ -519,9 +577,9 @@ class ForeignCodeExtractor:
     def extract_typescript(self, source: str) -> list[ForeignCodeSpec]:
         """Extract TypeScript function declarations and JSDoc contracts."""
         specs = _extract_typescript_with_tree_sitter(source)
-        if specs is not None:
-            return specs
-        return self._extract_typescript_regex(source)
+        if specs is None:
+            specs = self._extract_typescript_regex(source)
+        return _merge_foreign_postconditions(source, "typescript", specs)
 
     def _extract_typescript_regex(self, source: str) -> list[ForeignCodeSpec]:
         """Regex fallback for TypeScript function extraction."""
@@ -569,9 +627,9 @@ class ForeignCodeExtractor:
     def extract_rust(self, source: str) -> list[ForeignCodeSpec]:
         """Extract Rust ``fn`` declarations and preceding ``///`` contracts."""
         specs = _extract_rust_with_tree_sitter(source)
-        if specs is not None:
-            return specs
-        return self._extract_rust_regex(source)
+        if specs is None:
+            specs = self._extract_rust_regex(source)
+        return _merge_foreign_postconditions(source, "rust", specs)
 
     def _extract_rust_regex(self, source: str) -> list[ForeignCodeSpec]:
         """Regex fallback for Rust ``fn`` extraction."""
@@ -609,9 +667,9 @@ class ForeignCodeExtractor:
     def extract_solidity(self, source: str) -> list[ForeignCodeSpec]:
         """Extract Solidity ``function`` declarations and preceding ``///`` NatSpec."""
         specs = _extract_solidity_with_tree_sitter(source)
-        if specs is not None:
-            return specs
-        return self._extract_solidity_regex(source)
+        if specs is None:
+            specs = self._extract_solidity_regex(source)
+        return _merge_foreign_postconditions(source, "solidity", specs)
 
     def _extract_solidity_regex(self, source: str) -> list[ForeignCodeSpec]:
         """Regex fallback for Solidity ``function`` extraction."""

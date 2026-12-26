@@ -52,7 +52,6 @@ from agent.cross_validation_models import (
 )
 from agent.adoption_edge_patterns import scan_source
 from agent.cross_validation_foreign import (
-    _absolute_value_param,
     _balanced_brace_body,
     _dedupe_strings,
     _foreign_signature_type,
@@ -75,7 +74,6 @@ from agent.cross_validation_foreign import (
     _last_expression,
     _normalize_foreign_expression,
     _normalize_foreign_language,
-    _normalized_python_return,
     _params_from_signature,
     _python_function_contract,
     _raw_return_statement_expression,

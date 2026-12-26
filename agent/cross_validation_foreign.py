@@ -16,6 +16,22 @@ from agent.cross_validation_models import (
     CrossValidationIssue,
     MumeiContractAtom,
 )
+from agent.deterministic_postconditions import (
+    PYTHON_RETURN_BUILTINS,
+    contract_integer_literals_fit,
+    exact_foreign_arithmetic_supported,
+    foreign_return_type_shadowed,
+    foreign_shadowed_primitives,
+    infer_foreign_postcondition,
+    infer_python_postcondition,
+    parse_foreign_body,
+    plain_solidity_function,
+    python_binding_names,
+    python_is_generator,
+    python_shadowed_names,
+    rust_tail_value,
+    safe_foreign_exact,
+)
 
 def _normalize_foreign_language(language: str) -> str:
     aliases = {
@@ -427,11 +443,14 @@ def _infer_python_contracts(code: str) -> list[MumeiContractAtom]:
             elif isinstance(child, ast.ClassDef):
                 yield from collect_functions(child, in_class=True)
 
+    shadowed_names = python_shadowed_names(tree)
     for node, in_class in collect_functions(tree):
         if _is_python_overload_stub(node):
             continue
         params = _python_params_from_node(node, in_class)
-        ensures, return_expr = _python_function_contract(node)
+        ensures, return_expr = _python_function_contract(
+            node, parameter_names={param.name for param in params}, shadowed_names=shadowed_names,
+        )
         requires = _safety_requires_for_expression(
             return_expr,
             non_integer_indices={param.name for param in params if param.type == "Str"},
@@ -459,16 +478,16 @@ def _is_python_staticmethod(node: ast.FunctionDef | ast.AsyncFunctionDef) -> boo
 def _python_params_from_node(
     node: ast.FunctionDef | ast.AsyncFunctionDef, in_class: bool
 ) -> list[ContractParam]:
-    args = node.args.args
-    if in_class and args and not _is_python_staticmethod(node):
-        first = args[0].arg
+    positional = [*node.args.posonlyargs, *node.args.args]
+    if in_class and positional and not _is_python_staticmethod(node):
+        first = positional[0].arg
         if first in {"self", "cls"}:
-            args = args[1:]
+            positional = positional[1:]
     # Lazy import: foreign_code_strategy_helpers imports back into this module.
     from agent.strategies.foreign_code_strategy_helpers import _mumei_type
 
     params: list[ContractParam] = []
-    for arg in args:
+    for arg in (*positional, *node.args.kwonlyargs):
         param_type = "i64"
         if arg.annotation is not None:
             try:
@@ -498,7 +517,9 @@ def _python_params_from_node(
 
 
 def _python_assigned_names(function_node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
-    assigned: set[str] = set()
+    assigned = set().union(*(
+        python_binding_names(stmt, include_comprehension_targets=False) for stmt in function_node.body
+    ))
 
     def target_names(target: ast.AST) -> Iterable[str]:
         for child in ast.walk(target):
@@ -533,24 +554,54 @@ def _python_return_uses_assigned_local(
     returned_names = {
         child.id for child in ast.walk(expression) if isinstance(child, ast.Name)
     }
-    return bool(returned_names & _python_assigned_names(function_node))
+    assigned = _python_assigned_names(function_node)
+    return "*" in assigned or bool(returned_names & assigned)
 
 
 def _python_function_contract(
     function_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    *,
+    parameter_names: set[str],
+    shadowed_names: set[str] | None = None,
 ) -> tuple[str, str]:
-    abs_param = _absolute_value_param(function_node)
-    if abs_param:
-        return f"result >= 0 && (result == {abs_param} || result == -{abs_param})", abs_param
     return_expr = _single_return_expr(function_node)
+    return_type = _python_mumei_return_type(function_node)
+    shadowed = python_shadowed_names(function_node) if shadowed_names is None else shadowed_names
+    inferred = infer_python_postcondition(
+        function_node, return_type, parameter_names=parameter_names, shadowed_names=shadowed,
+    )
+    if inferred is not None:
+        return (inferred if _python_clause_identifiers_fit(inferred) else "true"), return_expr
     if not return_expr:
+        return "true", return_expr
+    if function_node.decorator_list or python_is_generator(function_node) or not isinstance(function_node.body[-1], ast.Return):
+        return "true", return_expr
+    args = function_node.args
+    param_names = {arg.arg for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs]}
+    param_names.update(arg.arg for arg in (args.vararg, args.kwarg) if arg is not None)
+    if "result" in param_names:
+        return "true", return_expr
+    if any(
+        isinstance(node, ast.Name) and (node.id == "result" or node.id in param_names - parameter_names)
+        for node in ast.walk(function_node.body[-1])
+    ):
+        return "true", return_expr
+    if any(
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        and node.func.id in PYTHON_RETURN_BUILTINS
+        and (node.func.id in shadowed | param_names or node.func.id == "abs" or return_type not in {"i64", "u64"})
+        for node in ast.walk(function_node.body[-1])
+    ):
         return "true", return_expr
     # String equality is outside the encodable fragment, so any clause over a
     # string result predictably fails lowering downstream as encoding-gap
     # noise; emit the honest vacuous ensures instead.  ``Str`` is the
     # canonical Mumei spelling produced by ``_mumei_return_type``.
-    return_type = _python_mumei_return_type(function_node)
-    if return_type == "Str":
+    if return_type in {"Str", "()"}:
+        return "true", return_expr
+    if isinstance(value := function_node.body[-1].value, ast.Constant) and (
+        isinstance(value.value, bool) != (return_type == "bool")
+    ):
         return "true", return_expr
     if _python_return_uses_assigned_local(function_node, return_expr):
         # Ensures clauses may reference only inputs and ``result``. A local
@@ -570,13 +621,20 @@ def _python_function_contract(
     # (``result == true``) lowers as a boolean equality rather than a comparison
     # against a fabricated ``True`` symbol.
     translated = _translate_python_expression(return_expr)
-    if translated is None:
+    if (
+        translated is None or not contract_integer_literals_fit(translated)
+        or not _python_clause_identifiers_fit(translated)
+    ):
         # Anything without an exact-mechanical mumei translation (floor
         # division, modulo, true division, bitwise/shift operators, container
         # literals, keyword calls, ...) is an honest vacuous fallback rather
         # than a verbatim copy that corrupts or mislowers the spec.
         return "true", return_expr
     return f"result == {translated}", return_expr
+
+
+def _python_clause_identifiers_fit(clause: str) -> bool:
+    return all(name == _safe_identifier(name) for name in re.findall(r"[A-Za-z_]\w*", clause))
 
 
 _PYTHON_BINOP_TRANSLATION: dict[type, str] = {
@@ -761,7 +819,10 @@ def _python_mumei_return_type(function_node: ast.FunctionDef | ast.AsyncFunction
     returns do not get coerced to ``i64`` and then rejected by Mumei.
     """
     if function_node.returns:
-        return _mumei_return_type(ast.unparse(function_node.returns))
+        annotation = function_node.returns
+        if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+            return _mumei_return_type(annotation.value)
+        return _mumei_return_type(ast.unparse(annotation))
     return_values = _python_return_values(function_node)
     if not return_values:
         return "()"
@@ -813,28 +874,6 @@ def _mumei_type_from_python_value(value: ast.AST) -> str:
         if isinstance(func, ast.Name) and func.id in {"len", "abs"}:
             return "i64"
     return "i64"
-
-
-def _absolute_value_param(function_node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
-    params = [arg.arg for arg in function_node.args.args]
-    if len(params) != 1:
-        return ""
-    param = params[0]
-    return_expr = _single_return_expr(function_node)
-    if return_expr == f"abs({param})":
-        return param
-    returns = _direct_returns(function_node)
-    returned = {_normalized_python_return(node.value) for node in returns if node.value is not None}
-    if {param, f"-{param}"}.issubset(returned):
-        return param
-    return ""
-
-
-def _normalized_python_return(node: ast.AST) -> str:
-    try:
-        return ast.unparse(node).replace(" ", "")
-    except ValueError:
-        return ""
 
 
 def _single_return_expr(function_node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
@@ -1651,11 +1690,12 @@ def _infer_rust_contracts_tree_sitter(code: str) -> list[MumeiContractAtom] | No
         return None
     atoms: list[MumeiContractAtom] = []
     known_constants = semantic_safety.collect_declared_constants(code, "rust")
+    shadowed_types = foreign_shadowed_primitives(code, "rust")
     for fn in extracted:
         if "test" in fn.attributes or "bench" in fn.attributes:
             continue
         return_type = _mumei_return_type(fn.return_type)
-        params = _params_from_signature(fn.params_text)
+        params = _params_from_signature(fn.params_text, language="rust")
         param_names = {p.name for p in params}
         param_types = {p.name: p.type for p in params}
         if not fn.body.strip():
@@ -1663,17 +1703,18 @@ def _infer_rust_contracts_tree_sitter(code: str) -> list[MumeiContractAtom] | No
             requires = "true"
             ensures = "true"
         else:
-            return_expr = _normalize_foreign_expression(
-                _last_expression(fn.body), known_constants, "rust"
-            )
             safety_expr = _last_expression(_strip_go_rust_literals_and_comments(fn.body))
             requires = _rust_safety_requires_for_expression(safety_expr, known_constants)
             local_names = _local_variable_names(fn.body, "rust")
-            ensures = _ensures_for_return_expression(return_expr, return_type, param_names, known_constants, local_names, param_types=param_types)
+            ensures = _ensures_for_foreign_function(
+                fn, "rust", "", return_type, param_names, known_constants, local_names,
+                param_types, _colon_param_types(fn.params_text, rust=True),
+                shadowed_types=shadowed_types,
+            )
         atoms.append(
             MumeiContractAtom(
                 name=fn.name,
-                params=_params_from_signature(fn.params_text),
+                params=params,
                 return_type=return_type,
                 requires=requires,
                 ensures=ensures,
@@ -1703,33 +1744,24 @@ def _infer_rust_contracts(code: str) -> list[MumeiContractAtom]:
         mumei_return_type = _mumei_return_type(return_type_text)
         # Trait methods and external function declarations terminate with `;`
         # and have no body to analyze, so emit them as trusted atoms.
+        params = _params_from_signature(params_text, language="rust")
         if body_start < len(code) and code[body_start] == ";":
-            return_expr = ""
             requires = "true"
-            ensures = "true"
         else:
             body = _balanced_brace_body(code, body_start)
-            params = _params_from_signature(params_text)
-            param_names = {p.name for p in params}
-            param_types = {p.name: p.type for p in params}
-            return_expr = _normalize_foreign_expression(
-                _last_expression(body), known_constants, "rust"
-            )
             safety_expr = _last_expression(
                 _strip_go_rust_literals_and_comments(body)
             )
             requires = _rust_safety_requires_for_expression(
                 safety_expr, known_constants
             )
-            local_names = _local_variable_names(body, "rust")
-            ensures = _ensures_for_return_expression(return_expr, mumei_return_type, param_names, known_constants, local_names, param_types=param_types)
         atoms.append(
             MumeiContractAtom(
                 name=_safe_identifier(match.group("name")),
-                params=_params_from_signature(params_text),
+                params=params,
                 return_type=mumei_return_type,
                 requires=requires,
-                ensures=ensures,
+                ensures="true",
             )
         )
     return atoms
@@ -1760,7 +1792,10 @@ def _infer_solidity_contracts(code: str) -> list[MumeiContractAtom]:
                     associative_containers,
                 )
                 local_names = _local_variable_names(fn.body, "solidity")
-                ensures = _ensures_for_return_expression(return_expr, return_type, param_names, known_constants, local_names)
+                ensures = _ensures_for_foreign_function(
+                    fn, "solidity", return_expr, return_type, param_names, known_constants,
+                    local_names, param_types,
+                )
             else:
                 raw_return_expr = ""
                 requires = "true"
@@ -2095,7 +2130,10 @@ def _infer_typescript_contracts(code: str) -> list[MumeiContractAtom]:
                     ),
                 )
                 local_names = _local_variable_names(fn.body, "typescript")
-                ensures = _ensures_for_return_expression(return_expr, return_type, param_names, known_constants, local_names, param_types=param_types)
+                ensures = _ensures_for_foreign_function(
+                    fn, "typescript", return_expr, return_type, param_names, known_constants,
+                    local_names, param_types, _colon_param_types(fn.params_text),
+                )
             else:
                 requires = "true"
                 ensures = "true"
@@ -2206,22 +2244,22 @@ def _infer_go_contracts_tree_sitter(code: str) -> list[MumeiContractAtom] | None
         return None
     atoms: list[MumeiContractAtom] = []
     known_constants = semantic_safety.collect_declared_constants(code, "go")
+    masked = _strip_go_rust_literals_and_comments(code)
+    go_len_unshadowed = not re.search(
+        r"\b(?:func\s+len\b|len\b(?!\s*\())|\bimport\s*(?:\(\s*)?\.\s", masked
+    )
+    shadowed_types = foreign_shadowed_primitives(code, "go")
     for fn in extracted:
         if _is_go_test_name(fn.raw_name or fn.name):
             continue
-        params = _params_from_signature(fn.params_text, language="go")
         go_param_types = _go_param_types(fn.params_text)
-        params = [
-            ContractParam(name=p.name, type=_mumei_return_type(go_param_types.get(p.name, p.type)))
-            for p in params
-        ]
+        params, ambiguous_params = _go_contract_params(fn.params_text, go_param_types)
         nillable_names = _go_nillable_param_names(fn.params_text)
         raw_return_expr = _raw_return_statement_expression(fn.body, "go")
         return_type = _mumei_return_type(fn.return_type)
         if return_type in ("i64", "u64") and _is_go_string_literal(raw_return_expr):
             return_type = "Str"
-        if not fn.body.strip():
-            # Assembly forward declarations and other external signatures have no body.
+        if ambiguous_params or not fn.body.strip():
             requires = "true"
             ensures = "true"
         else:
@@ -2253,7 +2291,12 @@ def _infer_go_contracts_tree_sitter(code: str) -> list[MumeiContractAtom] | None
                 if req and req != "true":
                     requirements.extend(part.strip() for part in req.split("&&") if part.strip())
             requires = " && ".join(_dedupe_strings(requirements)) if requirements else "true"
-            ensures = _ensures_for_return_expression(return_expr, return_type, param_names, known_constants, local_names, param_types=go_param_types)
+            if not go_len_unshadowed and re.search(r"\blen\s*\(", raw_return_expr):
+                return_expr = ""
+            ensures = _ensures_for_foreign_function(
+                fn, "go", return_expr, return_type, param_names, known_constants, local_names,
+                go_param_types, go_len_unshadowed=go_len_unshadowed, shadowed_types=shadowed_types,
+            )
         atoms.append(
             MumeiContractAtom(
                 name=fn.name,
@@ -2275,12 +2318,8 @@ def _infer_go_contracts(code: str) -> list[MumeiContractAtom]:
     atoms: list[MumeiContractAtom] = []
     known_constants = semantic_safety.collect_declared_constants(code, "go")
     for name, params_text, return_type, body in _go_function_declarations(code):
-        params = _params_from_signature(params_text, language="go")
         go_param_types = _go_param_types(params_text)
-        params = [
-            ContractParam(name=p.name, type=_mumei_return_type(go_param_types.get(p.name, p.type)))
-            for p in params
-        ]
+        params, ambiguous_params = _go_contract_params(params_text, go_param_types)
         # Only params whose declared Go type is nillable may carry a `!= nil`
         # precondition; value types (e.g. `reflect.Value`) can never be nil, so
         # inferring one produces a false `refuted` verdict (#295).
@@ -2297,10 +2336,15 @@ def _infer_go_contracts(code: str) -> list[MumeiContractAtom]:
         local_names = _local_variable_names(body, "go")
         nillable_param_names = [param.name for param in params if param.name in nillable_names]
         requirements: list[str] = []
-        for expr in _all_return_expressions(body, "go"):
-            req = _go_safety_requires_for_expression(expr, nillable_param_names, known_constants)
-            if req and req != "true":
-                requirements.extend(part.strip() for part in req.split("&&") if part.strip())
+        ensures = "true"
+        if not ambiguous_params:
+            for expr in _all_return_expressions(body, "go"):
+                req = _go_safety_requires_for_expression(expr, nillable_param_names, known_constants)
+                if req and req != "true":
+                    requirements.extend(part.strip() for part in req.split("&&") if part.strip())
+            ensures = _ensures_for_return_expression(
+                return_expr, mumei_return_type, param_names, known_constants, local_names, param_types=go_param_types,
+            )
         requires = " && ".join(_dedupe_strings(requirements)) if requirements else "true"
         atoms.append(
             MumeiContractAtom(
@@ -2308,16 +2352,17 @@ def _infer_go_contracts(code: str) -> list[MumeiContractAtom]:
                 params=params,
                 return_type=mumei_return_type,
                 requires=requires,
-                ensures=_ensures_for_return_expression(return_expr, mumei_return_type, param_names, known_constants, local_names, param_types=go_param_types),
+                ensures=ensures,
             )
         )
     # Assembly forward declarations and other external function signatures have
     # no Go body; emit them as trusted atoms.
     for name, params_text, return_type, _start in _go_external_declarations(code):
+        params, _ = _go_contract_params(params_text, _go_param_types(params_text))
         atoms.append(
             MumeiContractAtom(
                 name=_safe_identifier(name),
-                params=_params_from_signature(params_text),
+                params=params,
                 return_type=_mumei_return_type(return_type),
                 requires="true",
                 ensures="true",
@@ -2468,19 +2513,33 @@ def _go_param_types(params_text: str) -> dict[str, str]:
         raw = raw.strip()
         if not raw:
             continue
-        match = re.fullmatch(r"([A-Za-z_]\w*)\s+(.+)", raw)
+        match = re.fullmatch(r"([^\W\d]\w*)\s+(.+)", raw)
         if match:
             name, typ = match.group(1), match.group(2).strip()
             for pending_name in pending:
                 types[pending_name] = typ
             types[name] = typ
             pending.clear()
-        elif re.fullmatch(r"[A-Za-z_]\w*", raw):
+        elif re.fullmatch(r"[^\W\d]\w*", raw):
             # Bare identifier whose type is declared in a later segment.
             pending.append(raw)
         else:
             pending.clear()
     return types
+
+
+def _go_contract_params(params_text: str, raw_types: dict[str, str]) -> tuple[list[ContractParam], bool]:
+    types: dict[str, str] = {}
+    for name, raw_type in raw_types.items():
+        types.setdefault(_safe_identifier(name), raw_type)
+    signature = _params_from_signature(params_text, language="go")
+    params: dict[str, ContractParam] = {}
+    for param in signature:
+        if param.name not in params:
+            params[param.name] = ContractParam(
+                name=param.name, type=_mumei_return_type(types.get(param.name, param.type)),
+            )
+    return list(params.values()), len(params) != len(signature)
 
 
 def _params_from_signature(params_text: str, *, language: str = "") -> list[ContractParam]:
@@ -2490,9 +2549,11 @@ def _params_from_signature(params_text: str, *, language: str = "") -> list[Cont
         raw = part.strip()
         if not raw:
             continue
+        if language == "rust":
+            raw = raw.removeprefix("mut ").strip()
         # Skip Rust/TS method receivers such as `&mut self`, `&'a mut self`,
         # `self: &mut Self`, etc.
-        if re.fullmatch(
+        if language != "go" and re.fullmatch(
             r"&?\s*(?:'[A-Za-z_][A-Za-z0-9_]*\s+)?(?:mut\s+)?self(?:\s*:\s*.+)?",
             raw.strip(),
             flags=re.IGNORECASE,
@@ -3330,6 +3391,65 @@ def _is_mumei_string_type(return_type: str) -> bool:
     return return_type.lower() in ("string", "str")
 
 
+def _colon_param_types(params_text: str, *, rust: bool = False) -> dict[str, str]:
+    types: dict[str, str] = {}
+    for param in _split_signature_params(params_text):
+        name, _, raw_type = param.partition(":")
+        name = name.strip()
+        if rust:
+            name = name.removeprefix("ref ").removeprefix("mut ").strip()
+        if re.fullmatch(r"[A-Za-z_]\w*", name):
+            types[name] = raw_type.strip()
+    return types
+
+
+def _ensures_for_foreign_function(
+    fn: tree_sitter_extract.ExtractedFunction,
+    language: str,
+    return_expr: str,
+    return_type: str,
+    param_names: set[str],
+    known_constants: dict[str, int],
+    local_names: set[str],
+    param_types: dict[str, str],
+    raw_param_types: dict[str, str] | None = None,
+    *,
+    go_len_unshadowed: bool = False,
+    shadowed_types: set[str] | None = None,
+) -> str:
+    raw_return_type = fn.return_type or ("number" if language == "typescript" else "")
+    if return_type == "()" or raw_return_type.strip() in {"void", "never", "undefined"}:
+        return "true"
+    if shadowed_types and foreign_return_type_shadowed(raw_return_type, language, shadowed_types):
+        return "true"
+    if language == "solidity" and not plain_solidity_function(fn.attrs_text):
+        return "true"
+    body = parse_foreign_body(fn.body, language, is_expression_body=fn.is_expression_body)
+    if language == "rust":
+        return_expr = _normalize_foreign_expression(rust_tail_value(body), known_constants, language)
+    exact = _ensures_for_return_expression(
+        return_expr, return_type, param_names, known_constants, local_names,
+        param_types=param_types if language != "solidity" else None,
+    )
+    rust_length = language == "rust" and re.fullmatch(r"result == \w+_len\(\)", exact)
+    input_names = param_names | set(raw_param_types or ())
+    if (
+        exact != "true" and not rust_length
+        and contract_integer_literals_fit(exact, javascript=language == "typescript")
+        and exact_foreign_arithmetic_supported(return_expr, language)
+        and safe_foreign_exact(body, language, return_expr, input_names)
+    ):
+        return exact
+    return infer_foreign_postcondition(
+        body, language, return_type, param_names, local_names,
+        param_types if raw_param_types is None else raw_param_types,
+        raw_return_type=raw_return_type,
+        is_expression_body=fn.is_expression_body,
+        go_len_unshadowed=go_len_unshadowed,
+        shadowed_types=shadowed_types,
+    ) or "true"
+
+
 def _ensures_for_return_expression(
     return_expr: str,
     return_type: str,
@@ -4020,7 +4140,8 @@ def _normalize_foreign_expression(
     normalized = _coerce_typeof_and_string_literals(normalized)
     normalized = _coerce_undefined_and_bang(normalized)
     normalized = _simplify_boolean_literals(normalized)
-    normalized = _normalize_bit_shifts(normalized)
+    if _normalize_foreign_language(language) != "typescript":
+        normalized = _normalize_bit_shifts(normalized)
     normalized = _inline_character_literals(normalized, _normalize_foreign_language(language))
     normalized = _parenthesize_boolean_expression(normalized)
     return normalized
