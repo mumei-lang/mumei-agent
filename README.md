@@ -59,26 +59,31 @@ Agent outputs are proposals and observations. Mumei Core, Z3, Lean, and explicit
 
 ## Try it
 
-Save this as `nth.go` and audit it without an LLM (needs `mumei` and [`uv`](https://docs.astral.sh/uv/)):
+Find a crash in existing code without tests, specs or an LLM key (needs `mumei` and [`uv`](https://docs.astral.sh/uv/)). This Go function returns the last element, but crashes with `index out of range` when `values` is empty:
 
 ```go
-// nth.go
+// last.go
 package lists
 
-func nth(values []int, idx int) int {
-	return values[idx]
+func last(values []int) int {
+	return values[len(values)-1]
 }
 ```
 
 ```bash
 uv tool install git+https://github.com/mumei-lang/mumei-agent   # once
-mumei-agent audit --code-file nth.go --format text
+mumei-agent audit --code-file last.go --format text
 ```
 
 ```text
 verification_status: refuted
-verification_violations: ['Go function `nth` can index `values[idx]` without a bounds contract (Z3 counterexample: idx=-1, len_values=0)']
+verification_violations: ['Go function `last` can index `values[len(values)-1]` without a bounds contract (Z3 counterexample: len_values=0)']
 ```
+
+- `refuted`: some input makes `last` crash.
+- `len_values=0`: that input is an empty slice, `last([]int{})`.
+- Tests check only the inputs you wrote; audit checks every input.
+- Add `if len(values) == 0 { return 0 }` and rerun: `verification_status: verified`.
 
 **Next steps:**
 
