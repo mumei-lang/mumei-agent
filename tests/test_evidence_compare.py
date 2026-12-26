@@ -179,6 +179,17 @@ def test_output_does_not_overwrite_release_report(
     assert path.read_text() == body
 
 
+def test_unreadable_release_report_with_output_path(tmp_path: Path) -> None:
+    parent = Path(_write(tmp_path, "not-a-directory.json", "{}"))
+    args = _release_args(tmp_path, parent / "claimbook.json")
+    output = tmp_path / "output.json"
+    args.output = str(output)
+    assert main_compare(args) == 0
+    descriptor = json.loads(output.read_text(encoding="utf-8"))
+    assert descriptor["dual_checker_release"] == "unavailable"
+    assert descriptor["claims_match"] is True
+
+
 def test_subject_mismatch_only(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     a = _write(tmp_path, "a.json", _evidence(_sha256("atom x")))
     b = _write(tmp_path, "b.json", _evidence(_sha256("atom y")))
