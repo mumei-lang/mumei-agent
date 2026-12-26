@@ -71,6 +71,14 @@ def test_nested_generator_does_not_mark_outer_python_function_as_generator() -> 
     assert _ensures(source, "python") == "result == 4"
 
 
+@pytest.mark.parametrize("expression", ["result", "result + 1", "result(x)"])
+def test_python_result_name_cannot_bind_to_contract_return_variable(expression: str) -> None:
+    source = f"def f(x: int) -> int:\n    return {expression}"
+    assert _ensures(source, "python") == "true"
+    spec, = ForeignCodeExtractor().extract_python(source)
+    assert spec.postconditions == []
+
+
 def test_python_relational_clause_references_declared_keyword_and_positional_parameters() -> None:
     source = "def f(a: int, /, *, b: int) -> int: return min(a, b)"
     atom, = _infer_foreign_contracts_with_patterns(source, "python")
@@ -237,12 +245,12 @@ def test_duplicate_go_methods_preserve_their_own_signatures(monkeypatch, use_tre
 package p
 type First struct{}
 type Second struct{}
-func (a *First) f(x, y string) {}
-func (b *Second) f(s string) int { return 42 }
+func (self *First) f(étiquette, état string) {}
+func (b *Second) f(self, s string) int { return 42 }
 """
     first, second = ForeignCodeExtractor().extract_go(source)
-    assert first.params == {"a": "i64", "x": "Str", "y": "Str"}
-    assert second.params == {"b": "i64", "s": "Str"}
+    assert first.params == {"self": "i64", "étiquette": "Str", "état": "Str"}
+    assert second.params == {"b": "i64", "self": "Str", "s": "Str"}
     assert [first.return_type, second.return_type] == ["()", "i64"]
     assert first.postconditions == second.postconditions == []
 

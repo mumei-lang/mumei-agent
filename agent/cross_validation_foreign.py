@@ -582,7 +582,7 @@ def _python_function_contract(
     if "result" in param_names:
         return "true", return_expr
     if any(
-        isinstance(node, ast.Name) and node.id in param_names - parameter_names
+        isinstance(node, ast.Name) and (node.id == "result" or node.id in param_names - parameter_names)
         for node in ast.walk(function_node.body[-1])
     ):
         return "true", return_expr
@@ -2357,7 +2357,7 @@ def _infer_go_contracts(code: str) -> list[MumeiContractAtom]:
         atoms.append(
             MumeiContractAtom(
                 name=_safe_identifier(name),
-                params=_params_from_signature(params_text),
+                params=_go_contract_params(params_text, _go_param_types(params_text)),
                 return_type=_mumei_return_type(return_type),
                 requires="true",
                 ensures="true",
@@ -2508,14 +2508,14 @@ def _go_param_types(params_text: str) -> dict[str, str]:
         raw = raw.strip()
         if not raw:
             continue
-        match = re.fullmatch(r"([A-Za-z_]\w*)\s+(.+)", raw)
+        match = re.fullmatch(r"([^\W\d]\w*)\s+(.+)", raw)
         if match:
             name, typ = match.group(1), match.group(2).strip()
             for pending_name in pending:
                 types[pending_name] = typ
             types[name] = typ
             pending.clear()
-        elif re.fullmatch(r"[A-Za-z_]\w*", raw):
+        elif re.fullmatch(r"[^\W\d]\w*", raw):
             # Bare identifier whose type is declared in a later segment.
             pending.append(raw)
         else:
@@ -2524,8 +2524,9 @@ def _go_param_types(params_text: str) -> dict[str, str]:
 
 
 def _go_contract_params(params_text: str, raw_types: dict[str, str]) -> list[ContractParam]:
+    types = {_safe_identifier(name): raw_type for name, raw_type in raw_types.items()}
     return [
-        ContractParam(name=param.name, type=_mumei_return_type(raw_types.get(param.name, param.type)))
+        ContractParam(name=param.name, type=_mumei_return_type(types.get(param.name, param.type)))
         for param in _params_from_signature(params_text, language="go")
     ]
 
@@ -2541,7 +2542,7 @@ def _params_from_signature(params_text: str, *, language: str = "") -> list[Cont
             raw = raw.removeprefix("mut ").strip()
         # Skip Rust/TS method receivers such as `&mut self`, `&'a mut self`,
         # `self: &mut Self`, etc.
-        if re.fullmatch(
+        if language != "go" and re.fullmatch(
             r"&?\s*(?:'[A-Za-z_][A-Za-z0-9_]*\s+)?(?:mut\s+)?self(?:\s*:\s*.+)?",
             raw.strip(),
             flags=re.IGNORECASE,
