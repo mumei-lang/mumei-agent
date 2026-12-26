@@ -1,0 +1,83 @@
+{
+  "inventory": "mumei-agent.schema-budget/v1",
+  "boundary": "descriptive registry of schema families; adding a schema requires deprecating/retiring one or raising max_active with a recorded consolidation reason",
+  "max_active": 14,
+  "budget_history": [
+    {
+      "max_active": 14,
+      "reason": "initial baseline (R5b): 14 active schema files"
+    }
+  ],
+  "schemas": [
+    {
+      "file": "schema/canonical-contract-report-v1.schema.json",
+      "family": "canonical-contract-report",
+      "status": "active"
+    },
+    {
+      "file": "schema/capability-contract.schema.json",
+      "family": "capability-contract",
+      "status": "active"
+    },
+    {
+      "file": "schema/cvc5-cpc-coverage-matrix-report-v1.schema.json",
+      "family": "cvc5-cpc-coverage-matrix",
+      "status": "active"
+    },
+    {
+      "file": "schema/llm-provenance-row-v2.schema.json",
+      "family": "llm-provenance-row-v2",
+      "status": "active"
+    },
+    {
+      "file": "schema/llm-provenance-row.schema.json",
+      "family": "llm-provenance-row",
+      "status": "active"
+    },
+    {
+      "file": "schema/logos-cpc-evaluation-report-v1.schema.json",
+      "family": "logos-cpc-evaluation",
+      "status": "active"
+    },
+    {
+      "file": "schema/migration-execution.schema.json",
+      "family": "migration-execution",
+      "status": "active"
+    },
+    {
+      "file": "schema/option-surface-annotations.schema.json",
+      "family": "option-surface-annotations",
+      "status": "active"
+    },
+    {
+      "file": "schema/option-surface-mapping.schema.json",
+      "family": "option-surface-mapping",
+      "status": "active"
+    },
+    {
+      "file": "schema/option-taxonomy.schema.json",
+      "family": "option-taxonomy",
+      "status": "active"
+    },
+    {
+      "file": "schema/proof-cert.schema.json",
+      "family": "proof-certificate",
+      "status": "active"
+    },
+    {
+      "file": "schema/semantic-correspondence-composite-report-v1.schema.json",
+      "family": "semantic-correspondence-composite-report",
+      "status": "active"
+    },
+    {
+      "file": "schema/semantic-correspondence-report-v1.schema.json",
+      "family": "semantic-correspondence-report",
+      "status": "active"
+    },
+    {
+      "file": "schema/unknown-triage-v1.schema.json",
+      "family": "unknown-triage",
+      "status": "active"
+    }
+  ]
+}

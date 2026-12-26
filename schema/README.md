@@ -12,3 +12,10 @@ machine-readable solver-unknown routing vocabulary documented in
 contract for future mumei core canonical-contract inspection output. It is an
 inspection input contract only, not a proof-approval or verdict-override
 channel.
+
+## Schema budget
+
+`inventory/schema-budget.v1.json` records the active schema families. Adding
+a schema requires deprecating or retiring one, or raising `max_active` with a
+recorded consolidation reason. Check the registry with
+`python3 scripts/check_schema_budget.py`.
