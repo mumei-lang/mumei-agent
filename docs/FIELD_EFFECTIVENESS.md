@@ -26,6 +26,8 @@ deterministic arithmetic, validators, and decision guards. The initial pilot
 admits only one pure `i64`/`bool` atom with scalar expressions and expression
 bodies; the generated body is never run. No imports, calls, multi-statement
 bodies, mutable state, storage, FFI, UI, aliasing, or dynamic dispatch.
+Generated headers may include `//` comments, repeated conditions (conjoined),
+and an empty `effects: [];` declaration anywhere before `body:`.
 
 The checked-in pilot uses generated, intent-origin contracts and three
 expression-only pairs from [Lane D at 02c1495a](https://github.com/mumei-lang/mumei-demo/tree/02c1495a269d413148e6575a51d2ed0ce467d15e/lane_d/cases).

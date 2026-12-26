@@ -15,7 +15,7 @@ from time import monotonic
 
 from agent.controls_gate import ControlsGate
 from agent.strategies.spec_health_strategy_helpers import _structured_vacuity_diagnostics
-from agent.target_signature import check_target_signature, parse_target_signature
+from agent.target_signature import TargetSignature, check_target_signature, parse_target_signature
 
 
 CLASSES = (
@@ -24,12 +24,9 @@ CLASSES = (
 )
 OUTCOMES = ("proof", "refutation", "unknown", "timeout", "unsupported", "out_of_profile", "not_run")
 GENERATION = ("provided", "missing", "signature_mismatch", "unsupported", "out_of_profile")
-_CANDIDATE = re.compile(
-    r"\s*atom\s+(?P<signature>[^;{}:]+\([^;{}]*?\)\s*->\s*\w+)\s*"
-    r"(?:requires\s*:\s*(?P<requires>[^;]+);\s*)?"
-    r"(?:ensures\s*:\s*(?P<ensures>[^;]+);\s*)?"
-    r"(?:effects\s*:\s*\[\s*\]\s*;\s*)?body\s*:\s*\S",
-)
+_CANDIDATE_HEADER = re.compile(r"\s*atom\s+(?P<signature>[^;{}:]+\([^;{}]*?\)\s*->\s*\w+)\s*")
+_CANDIDATE_CLAUSE = re.compile(r"(?P<kind>requires|ensures|effects)\s*:\s*(?P<value>[^;]+);\s*")
+_CANDIDATE_BODY = re.compile(r"body\s*:\s*\S")
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 _EXPRESSION = re.compile(r"[A-Za-z_0-9\s()+*/%<>=!&|{},-]+", re.ASCII)
 _MUTATION_COUNTS = ("tested", "killed", "survived", "unanalyzable")
@@ -46,6 +43,34 @@ def _expression(value: object, names: set[str], *, body: bool = False) -> str:
     ):
         raise ValueError("unsupported scalar expression")
     return value.strip()
+
+
+def _conjoin(existing: str, addition: str) -> str:
+    if addition == "true":
+        return existing
+    return addition if existing == "true" else f"({existing}) && ({addition})"
+
+
+def _candidate_contract(mm: str, expected: TargetSignature) -> tuple[str, str]:
+    code = re.sub(r"//[^\n]*", " ", mm)
+    header = _CANDIDATE_HEADER.match(code)
+    if header is None or parse_target_signature(header["signature"]) != expected:
+        raise ValueError("unsupported contract surface")
+    names = {name for name, _ in expected.params}
+    conditions = {"requires": "true", "ensures": "true"}
+    pos = header.end()
+    while clause := _CANDIDATE_CLAUSE.match(code, pos):
+        kind, value = clause["kind"], clause["value"]
+        if kind == "effects":
+            if not re.fullmatch(r"\[\s*\]\s*", value):
+                raise ValueError("unsupported effects declaration")
+        else:
+            allowed = names | {"result"} if kind == "ensures" else names
+            conditions[kind] = _conjoin(conditions[kind], _expression(value, allowed))
+        pos = clause.end()
+    if _CANDIDATE_BODY.match(code, pos) is None:
+        raise ValueError("unsupported contract surface")
+    return conditions["requires"], conditions["ensures"]
 
 
 def _json(raw: bytes) -> dict | None:
@@ -306,11 +331,9 @@ def _measure_case(case: dict, root: Path, directory: Path, probe: CoreProbe) -> 
         if not signature.matches:
             return {**row, "generation": "signature_mismatch", "classification": "unsupported",
                     "verification": "not_run", "reason": "signature_mismatch"}
-        candidate = _CANDIDATE.match(mm)
-        if len(signature.found) != 1 or candidate is None or parse_target_signature(candidate["signature"]) != expected:
+        if len(signature.found) != 1:
             raise ValueError("unsupported contract surface")
-        pre = _expression(candidate["requires"] or "true", names)
-        post = _expression(candidate["ensures"] or "true", names | {"result"})
+        pre, post = _candidate_contract(mm, expected)
         domain = _expression(case["domain"], names)
         bodies = {key: _expression(case[f"{key}_body"], names, body=True) for key in ("fixed", "buggy")}
         proposed = _expression(review["ensures"], names | {"result"}) if review else None
@@ -365,7 +388,7 @@ def _measure_case(case: dict, root: Path, directory: Path, probe: CoreProbe) -> 
             row["refinement_candidate"] = "underspecified_intent"
             break
         row["applied_reviewed_clauses"] = 1
-        post = proposed if post == "true" else f"({post}) && ({proposed})"
+        post = _conjoin(post, proposed)
     return {**row, "generation": "provided", "domain_check": domain_result, "domain_integer_encoding": domain_encoding,
             "classification": label, "non_vacuity": non_vacuity}
 

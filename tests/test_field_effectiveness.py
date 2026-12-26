@@ -248,6 +248,36 @@ def test_additional_atoms_are_not_transplanted(tmp_path, fake_core):
     assert not fake_core
 
 
+def test_comments_empty_effects_first_and_repeated_conditions(tmp_path, fake_core):
+    case = _cases(tmp_path)
+    (tmp_path / "generated.mm").write_text(
+        "// atom ignored(x: i64) -> i64;\n"
+        "atom increment(x: i64) -> i64\n"
+        "effects: []; // before the conditions\n"
+        "requires: x >= 0;\n"
+        "ensures: result >= 0;\n"
+        "requires: x <= 1000; // both bounds must survive\n"
+        "ensures: result == x + 1;\n"
+        "body: 9000;\n"
+    )
+    report = measure(_manifest(tmp_path, [case]), tmp_path / "out", Path(sys.executable), 1)
+    assert report["rows"][0]["signature_match"] is True
+    assert report["passed"]
+    assert "ensures: (x >= 0) && (x <= 1000);" in fake_core[0][1]
+    paired_inputs = [source for command, source in fake_core if command == "verify" and "body: 0;" not in source]
+    assert len(paired_inputs) == 3
+    assert all("ensures: (result >= 0) && (result == x + 1);" in source for source in paired_inputs)
+
+
+@pytest.mark.parametrize("clause", ["effects: [Log];", "requires: ;", "semantics: bitvec;"])
+def test_unsupported_clause_cannot_be_silently_skipped(tmp_path, fake_core, clause):
+    case = _cases(tmp_path)
+    (tmp_path / "generated.mm").write_text(f"atom increment(x: i64) -> i64 {clause} body: 9000;")
+    report = measure(_manifest(tmp_path, [case]), tmp_path / "out", Path(sys.executable), 1)
+    assert report["rows"][0]["classification"] == "unsupported"
+    assert not fake_core
+
+
 def test_empty_and_invalid_corpus(tmp_path, fake_core):
     report = measure(_manifest(tmp_path, []), tmp_path / "out", Path(sys.executable), 1)
     assert not report["passed"]
