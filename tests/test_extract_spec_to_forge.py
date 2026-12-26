@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from openai import AuthenticationError
 
 from agent.config import AgentConfig
 from agent.extract_spec import build_parser, main
@@ -156,6 +157,27 @@ def test_standalone_no_key_contradiction_report(tmp_path, monkeypatch, no_llm_ke
     assert report["spec"]["atoms"][0]["ensures"] == "result == x"
     assert report["contradiction_found"] is False
     create_client.assert_not_called()
+
+
+def test_standalone_text_provider_error_omits_credentials(tmp_path, monkeypatch, capsys, caplog):
+    sentinel = "sentinel-test-only"
+    monkeypatch.setenv("LLM_API_KEY", sentinel)
+    client = MagicMock()
+    client.chat.completions.create.side_effect = AuthenticationError(
+        f"Rejected {sentinel}", response=MagicMock(status_code=401), body=None,
+    )
+    monkeypatch.setattr(AgentConfig, "create_client", lambda self: client)
+    output = tmp_path / "spec.json"
+    args = build_parser().parse_args(["--text", "Return the input", "--output", str(output)])
+
+    with pytest.raises(SystemExit) as exc:
+        main(args)
+
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert "LLM provider error (status 401)" in captured.err
+    assert sentinel not in captured.out + captured.err + caplog.text
+    assert not output.exists()
 
 
 def test_extract_spec_forge_option_parses() -> None:

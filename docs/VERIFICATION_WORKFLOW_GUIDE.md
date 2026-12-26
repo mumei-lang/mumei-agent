@@ -270,6 +270,7 @@ uv run mumei-agent audit --code-file src/ --format json --output reports/audit.j
 `extract-spec --code-file` は単一ファイルとディレクトリの両方を受け付ける。ディレクトリを渡すと対応拡張子のファイルをまとめて処理する。
 
 `LLM_API_KEY` / `OPENAI_API_KEY` が未設定でも、単一のソースファイルから決定論的パーサーで関数の条件を抽出できる場合は、仕様 JSON を出力する。出力はソースからの推論結果であり、意図された要件や検証済みの実装を示すものではない。自然言語からの抽出、ディレクトリの仕様統合、`--generate`、および dry-run でない `--forge` には LLM キーが必要。
+
 `validate-code --input`、`validate-spec-to-code --code`、`validate-code-to-spec --code` は単一コードファイルを指定する。
 
 `extract-spec` の対応言語: `rust`, `c`, `cpp`, `go`, `python`, `javascript`, `typescript`, `java`（拡張子から自動検出）。

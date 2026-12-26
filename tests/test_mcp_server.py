@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from mcp import types as mcp_types
+from openai import AuthenticationError
 
 from agent import mcp_server
 
@@ -1214,12 +1215,99 @@ class TestScanAndFix:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("route", ["natural-language", "contradiction", "directory"])
+def test_spec_mcp_provider_error_omits_credentials(tmp_path, monkeypatch, capsys, caplog, route):
+    from agent.config import AgentConfig
+
+    sentinel = "sentinel-test-only"
+    monkeypatch.setenv("LLM_API_KEY", sentinel)
+    monkeypatch.setenv("USE_MCP_SAMPLING", "false")
+    client = MagicMock()
+    client.chat.completions.create.side_effect = AuthenticationError(
+        f"Rejected {sentinel}", response=MagicMock(status_code=401), body=None,
+    )
+    monkeypatch.setattr(AgentConfig, "create_client", lambda self: client)
+    monkeypatch.setattr("agent.mumei_client.create_mumei_client", MagicMock())
+    if route == "directory":
+        (tmp_path / "lib.py").write_text("def identity(x): return x\n", encoding="utf-8")
+        raw = mcp_server.extract_spec_from_code(str(tmp_path))
+    elif route == "contradiction":
+        raw = mcp_server.check_spec_contradiction("Return the input")
+    else:
+        raw = mcp_server.extract_spec("Return the input")
+
+    result = _payload(raw)
+    assert result["status"] == "error"
+    assert "status 401" in raw
+    captured = capsys.readouterr()
+    assert sentinel not in raw + captured.out + captured.err + caplog.text
+    assert "spec" not in result
+
+
 class TestExtractSpecFromCode:
     def test_missing_file_returns_error(self) -> None:
         result = _payload(mcp_server.extract_spec_from_code("/no/such/file.rs"))
 
         assert result["status"] == "error"
         assert "does not exist" in result["error"]
+
+    @pytest.mark.parametrize("sampling", ["disabled", "no-capability", "closed-protocol"])
+    def test_single_file_extracts_without_available_llm(self, tmp_path, monkeypatch, sampling):
+        from agent.config import AgentConfig
+
+        monkeypatch.delenv("LLM_API_KEY", raising=False)
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        monkeypatch.setenv("USE_MCP_SAMPLING", "false" if sampling == "disabled" else "true")
+        create_client = MagicMock(side_effect=AssertionError("unexpected OpenAI client"))
+        monkeypatch.setattr(AgentConfig, "create_client", create_client)
+        ctx = None
+        if sampling != "disabled":
+            ctx = _no_capability_ctx()
+            if sampling == "closed-protocol":
+                ctx.session._client_params = {"capabilities": {"sampling": {}}}
+                ctx.request_context = SimpleNamespace(protocol_version="2026-07-28")
+        source = tmp_path / "lib.py"
+        source.write_text("def identity(x: int) -> int:\n    return x\n", encoding="utf-8")
+
+        result = _payload(mcp_server.extract_spec_from_code(str(source), ctx=ctx))
+
+        assert result["status"] == "ok"
+        assert result["spec"]["atoms"][0]["ensures"] == "result == x"
+        assert any("LLM extraction skipped" in warning for warning in result["warnings"])
+        create_client.assert_not_called()
+        if ctx is not None:
+            ctx.session.create_message.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("mode", "expected_error"),
+        [
+            ("empty-path", "code_file must be a non-empty path"),
+            ("empty-source", "no function contracts could be extracted"),
+            ("empty-dir", "no supported source-code files found"),
+            ("merge", "LLM_API_KEY (or OPENAI_API_KEY) is not set"),
+            ("generate", "generation requires an LLM"),
+        ],
+    )
+    def test_code_no_key_fail_closed(self, tmp_path, monkeypatch, mode, expected_error):
+        monkeypatch.delenv("LLM_API_KEY", raising=False)
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        monkeypatch.setenv("USE_MCP_SAMPLING", "false")
+        source = tmp_path / "lib.py"
+        if mode in {"empty-source", "merge", "generate"}:
+            source.write_text(
+                "# no functions\n" if mode == "empty-source" else "def identity(x): return x\n",
+                encoding="utf-8",
+            )
+        code_file = (
+            "" if mode == "empty-path" else str(tmp_path) if mode in {"empty-dir", "merge"} else str(source)
+        )
+
+        result = _payload(mcp_server.extract_spec_from_code(code_file, generate=mode == "generate"))
+
+        assert result["status"] == "error"
+        assert expected_error in result["error"]
+        assert "code" not in result
+        assert "spec" not in result
 
     def test_extracts_spec_with_mock_extractor(self, tmp_path: Path) -> None:
         source = tmp_path / "simple_add.rs"
@@ -1821,6 +1909,41 @@ class TestMcpSamplingVerifyTraceability:
 
 
 class TestMcpSamplingExtractSpecFromCode:
+    def test_generation_gets_sampling_client(self, tmp_path, monkeypatch):
+        from agent.config import AgentConfig
+
+        monkeypatch.setenv("USE_MCP_SAMPLING", "true")
+        monkeypatch.delenv("LLM_API_KEY", raising=False)
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        create_client = MagicMock(side_effect=AssertionError("unexpected OpenAI client"))
+        monkeypatch.setattr(AgentConfig, "create_client", create_client)
+        source = tmp_path / "lib.py"
+        source.write_text("def identity(x): return x\n", encoding="utf-8")
+        ctx = _sampling_ctx("sampled code")
+        original_spec = {
+            "task_id": "identity",
+            "atoms": [{"name": "identity", "return_type": "i64"}],
+        }
+        extractor = MagicMock()
+        extractor.extract_from_file.return_value = SimpleNamespace(
+            success=True, forge_task_spec=original_spec, natural_language_spec="identity",
+            detected_language="python", warnings=[],
+        )
+        monkeypatch.setattr("agent.code_to_spec.CodeToSpecExtractor", extractor)
+
+        def refine(client, model, spec, *args, **kwargs):
+            response = client.chat.completions.create(
+                model=model, messages=[{"role": "user", "content": "Generate identity"}],
+            )
+            return response.choices[0].message.content, True, spec
+
+        monkeypatch.setattr("agent.strategies.spec_refinement.run_refinement_loop", refine)
+        result = _payload(mcp_server.extract_spec_from_code(str(source), generate=True, ctx=ctx))
+
+        assert result["status"] == "ok"
+        assert result["code"] == "sampled code"
+        create_client.assert_not_called()
+
     def test_extract_spec_from_code_uses_sampling(
         self, monkeypatch, tmp_path: Path
     ) -> None:

@@ -11,6 +11,8 @@ import queue
 import threading
 from typing import TYPE_CHECKING, Any, Protocol
 
+from openai import APIError
+
 from agent.config import AgentConfig
 from agent import telemetry
 
@@ -20,6 +22,16 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 Message = Mapping[str, Any]
+
+
+def llm_provider_error_detail(exc: Exception) -> str | None:
+    """Return a provider diagnostic without its potentially sensitive body."""
+    status_code = getattr(exc, "status_code", None)
+    is_status_error = isinstance(status_code, int) and 400 <= status_code < 600
+    if not isinstance(exc, APIError) and not is_status_error:
+        return None
+    status = f"status {status_code}" if is_status_error else type(exc).__name__
+    return f"LLM provider error ({status}); requested LLM extraction did not run"
 
 
 def _span_total_tokens(response: Any) -> int:
@@ -165,7 +177,8 @@ class McpSamplingLLMProvider:
                 if self.fallback is None:
                     raise
                 logger.warning(
-                    "MCP sampling failed; falling back to OpenAI-compatible LLM: %s", exc
+                    "MCP sampling failed; falling back to OpenAI-compatible LLM (%s)",
+                    type(exc).__name__,
                 )
                 return self.fallback.complete(messages, model)
 

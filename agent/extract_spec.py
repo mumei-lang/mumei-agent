@@ -24,7 +24,7 @@ from agent.extract_spec_helpers import (
     _spec_to_contradiction_check_module,
     _write_forge_task_spec,
 )
-from agent.llm_provider import LLMProvider
+from agent.llm_provider import LLMProvider, llm_provider_error_detail
 from agent.metrics import Metrics
 from agent.mumei_client import create_mumei_client
 from agent.spec_extractor import extract_spec
@@ -622,8 +622,11 @@ def main(args=None):
     except ObservationCheckError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
-    except ValueError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+    except Exception as exc:
+        detail = llm_provider_error_detail(exc)
+        if detail is None and not isinstance(exc, ValueError):
+            raise
+        print(f"Error: {detail or exc}", file=sys.stderr)
         sys.exit(1)
 
     output_payload: dict[str, Any] | None = None
