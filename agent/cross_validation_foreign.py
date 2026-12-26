@@ -448,7 +448,9 @@ def _infer_python_contracts(code: str) -> list[MumeiContractAtom]:
         if _is_python_overload_stub(node):
             continue
         params = _python_params_from_node(node, in_class)
-        ensures, return_expr = _python_function_contract(node, shadowed_names=shadowed_names)
+        ensures, return_expr = _python_function_contract(
+            node, parameter_names={param.name for param in params}, shadowed_names=shadowed_names,
+        )
         requires = _safety_requires_for_expression(
             return_expr,
             non_integer_indices={param.name for param in params if param.type == "Str"},
@@ -476,16 +478,16 @@ def _is_python_staticmethod(node: ast.FunctionDef | ast.AsyncFunctionDef) -> boo
 def _python_params_from_node(
     node: ast.FunctionDef | ast.AsyncFunctionDef, in_class: bool
 ) -> list[ContractParam]:
-    args = node.args.args
-    if in_class and args and not _is_python_staticmethod(node):
-        first = args[0].arg
+    positional = [*node.args.posonlyargs, *node.args.args]
+    if in_class and positional and not _is_python_staticmethod(node):
+        first = positional[0].arg
         if first in {"self", "cls"}:
-            args = args[1:]
+            positional = positional[1:]
     # Lazy import: foreign_code_strategy_helpers imports back into this module.
     from agent.strategies.foreign_code_strategy_helpers import _mumei_type
 
     params: list[ContractParam] = []
-    for arg in args:
+    for arg in (*positional, *node.args.kwonlyargs):
         param_type = "i64"
         if arg.annotation is not None:
             try:
@@ -515,7 +517,9 @@ def _python_params_from_node(
 
 
 def _python_assigned_names(function_node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
-    assigned = set().union(*(python_binding_names(stmt) for stmt in function_node.body))
+    assigned = set().union(*(
+        python_binding_names(stmt, include_comprehension_targets=False) for stmt in function_node.body
+    ))
 
     def target_names(target: ast.AST) -> Iterable[str]:
         for child in ast.walk(target):
@@ -557,12 +561,15 @@ def _python_return_uses_assigned_local(
 def _python_function_contract(
     function_node: ast.FunctionDef | ast.AsyncFunctionDef,
     *,
+    parameter_names: set[str],
     shadowed_names: set[str] | None = None,
 ) -> tuple[str, str]:
     return_expr = _single_return_expr(function_node)
     return_type = _python_mumei_return_type(function_node)
     shadowed = python_shadowed_names(function_node) if shadowed_names is None else shadowed_names
-    inferred = infer_python_postcondition(function_node, return_type, shadowed_names=shadowed)
+    inferred = infer_python_postcondition(
+        function_node, return_type, parameter_names=parameter_names, shadowed_names=shadowed,
+    )
     if inferred is not None:
         return (inferred if _python_clause_identifiers_fit(inferred) else "true"), return_expr
     if not return_expr:
@@ -573,6 +580,11 @@ def _python_function_contract(
     param_names = {arg.arg for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs]}
     param_names.update(arg.arg for arg in (args.vararg, args.kwarg) if arg is not None)
     if "result" in param_names:
+        return "true", return_expr
+    if any(
+        isinstance(node, ast.Name) and node.id in param_names - parameter_names
+        for node in ast.walk(function_node.body[-1])
+    ):
         return "true", return_expr
     if any(
         isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
@@ -2240,12 +2252,8 @@ def _infer_go_contracts_tree_sitter(code: str) -> list[MumeiContractAtom] | None
     for fn in extracted:
         if _is_go_test_name(fn.raw_name or fn.name):
             continue
-        params = _params_from_signature(fn.params_text, language="go")
         go_param_types = _go_param_types(fn.params_text)
-        params = [
-            ContractParam(name=p.name, type=_mumei_return_type(go_param_types.get(p.name, p.type)))
-            for p in params
-        ]
+        params = _go_contract_params(fn.params_text, go_param_types)
         nillable_names = _go_nillable_param_names(fn.params_text)
         raw_return_expr = _raw_return_statement_expression(fn.body, "go")
         return_type = _mumei_return_type(fn.return_type)
@@ -2311,12 +2319,8 @@ def _infer_go_contracts(code: str) -> list[MumeiContractAtom]:
     atoms: list[MumeiContractAtom] = []
     known_constants = semantic_safety.collect_declared_constants(code, "go")
     for name, params_text, return_type, body in _go_function_declarations(code):
-        params = _params_from_signature(params_text, language="go")
         go_param_types = _go_param_types(params_text)
-        params = [
-            ContractParam(name=p.name, type=_mumei_return_type(go_param_types.get(p.name, p.type)))
-            for p in params
-        ]
+        params = _go_contract_params(params_text, go_param_types)
         # Only params whose declared Go type is nillable may carry a `!= nil`
         # precondition; value types (e.g. `reflect.Value`) can never be nil, so
         # inferring one produces a false `refuted` verdict (#295).
@@ -2517,6 +2521,13 @@ def _go_param_types(params_text: str) -> dict[str, str]:
         else:
             pending.clear()
     return types
+
+
+def _go_contract_params(params_text: str, raw_types: dict[str, str]) -> list[ContractParam]:
+    return [
+        ContractParam(name=param.name, type=_mumei_return_type(raw_types.get(param.name, param.type)))
+        for param in _params_from_signature(params_text, language="go")
+    ]
 
 
 def _params_from_signature(params_text: str, *, language: str = "") -> list[ContractParam]:

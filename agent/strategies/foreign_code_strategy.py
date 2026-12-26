@@ -23,10 +23,14 @@ from agent.cross_validation import (
     _is_go_test_name,
 )
 from agent.cross_validation_foreign import (
+    _go_contract_params,
+    _go_param_types,
     _infer_foreign_contracts_with_patterns,
+    _mumei_return_type,
     _python_function_contract,
     _python_mumei_return_type,
 )
+from agent.cross_validation_models import MumeiContractAtom
 from agent.deterministic_postconditions import python_shadowed_names
 from agent.mumei_client import create_mumei_client
 
@@ -55,8 +59,6 @@ from agent.strategies.foreign_code_strategy_helpers import (
     _first_counterexample_payload,
     _go_function_blocks,
     _go_nil_dereference_values,
-    _go_params,
-    _go_type,
     _issues_for_expression,
     _join_contracts,
     _last_rust_expression,
@@ -198,16 +200,17 @@ def _extract_go_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
             inferred_atoms.get(function_name)
             if atom_counts[function_name] == function_counts[function_name] == 1 else None
         )
+        params, return_type = _go_spec_signature(fn.params_text, fn.return_type, inferred)
         if not fn.has_body:
             # Assembly forward declarations and external signatures have no body;
             # emit a trusted atom so the file is not reported as unverifiable.
-            if inferred is None:
+            if inferred is None and function_counts[function_name] == 1:
                 continue
             specs.append(
                 ForeignCodeSpec(
                     function_name=function_name,
-                    params={param.name: param.type for param in inferred.params},
-                    return_type=inferred.return_type,
+                    params=params,
+                    return_type=return_type,
                     preconditions=[],
                     postconditions=[],
                     source_line=fn.line,
@@ -237,17 +240,8 @@ def _extract_go_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
         specs.append(
             ForeignCodeSpec(
                 function_name=function_name,
-                params={
-                    param.name: param.type
-                    for param in inferred.params
-                }
-                if inferred is not None
-                else _go_params(match.group("params")),
-                return_type=(
-                    inferred.return_type
-                    if inferred is not None
-                    else _go_type(match.group("ret") or "bool")
-                ),
+                params=params,
+                return_type=return_type,
                 preconditions=preconditions,
                 postconditions=postconditions,
                 source_line=fn.line,
@@ -255,6 +249,15 @@ def _extract_go_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
             )
         )
     return specs
+
+
+def _go_spec_signature(
+    params_text: str, return_text: str | None, inferred: MumeiContractAtom | None,
+) -> tuple[dict[str, str], str]:
+    if inferred is not None:
+        return {param.name: param.type for param in inferred.params}, inferred.return_type
+    params = _go_contract_params(params_text, _go_param_types(params_text))
+    return {param.name: param.type for param in params}, _mumei_return_type(return_text)
 
 
 def _extract_typescript_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
@@ -496,7 +499,9 @@ class ForeignCodeExtractor:
                 memory_footprint=_extract_memory_footprint(node.name, raw_types, "python", doc),
             )
             if all(value == "true" for value in postconditions):
-                clause, _ = _python_function_contract(node, shadowed_names=shadowed_names)
+                clause, _ = _python_function_contract(
+                    node, parameter_names=set(params), shadowed_names=shadowed_names,
+                )
                 spec = _merge_postcondition(
                     spec, clause, _python_mumei_return_type(node),
                     infer_type=node.returns is None or (
@@ -540,6 +545,8 @@ class ForeignCodeExtractor:
             preconditions, postconditions = _contract_lines(comment)
             preconditions = _dedupe_strings([*preconditions, *_extract_go_caller_contracts(comment)])
             inferred = inferred_atoms.get(function_name)
+            params_text = ", ".join(part for part in (match.group("receiver"), match.group("params")) if part)
+            params, return_type = _go_spec_signature(params_text, match.group("ret"), inferred)
             if inferred is not None and inferred.requires not in ("", "true"):
                 for req in inferred.requires.split("&&"):
                     req = req.strip()
@@ -550,17 +557,8 @@ class ForeignCodeExtractor:
             specs.append(
                 ForeignCodeSpec(
                     function_name=function_name,
-                    params={
-                        param.name: param.type
-                        for param in inferred.params
-                    }
-                    if inferred is not None
-                    else _go_params(match.group("params")),
-                    return_type=(
-                        inferred.return_type
-                        if inferred is not None
-                        else _go_type(match.group("ret") or "bool")
-                    ),
+                    params=params,
+                    return_type=return_type,
                     preconditions=preconditions,
                     postconditions=postconditions,
                     source_line=source_lines.get(

@@ -71,6 +71,22 @@ def test_nested_generator_does_not_mark_outer_python_function_as_generator() -> 
     assert _ensures(source, "python") == "result == 4"
 
 
+def test_python_relational_clause_references_declared_keyword_and_positional_parameters() -> None:
+    source = "def f(a: int, /, *, b: int) -> int: return min(a, b)"
+    atom, = _infer_foreign_contracts_with_patterns(source, "python")
+    spec, = ForeignCodeExtractor().extract_python(source)
+    assert [param.name for param in atom.params] == list(spec.params) == ["a", "b"]
+    assert atom.ensures == "result <= a && result <= b && (result == a || result == b)"
+    assert spec.postconditions == [atom.ensures]
+    assert "atom f(a: i64, b: i64)" in to_mumei_atom(spec)
+
+
+@pytest.mark.parametrize("expression", ["[x for x in items]", "{x for x in items}", "{x: x for x in items}", "(x for x in items)"])
+def test_python_comprehension_target_does_not_rebind_parameter(expression: str) -> None:
+    source = f"def f(x: int, items):\n    values = {expression}\n    return x"
+    assert _ensures(source, "python") == "result == x"
+
+
 @pytest.mark.parametrize(
     "source",
     [
@@ -79,6 +95,9 @@ def test_nested_generator_does_not_mark_outer_python_function_as_generator() -> 
         "def f(x: int):\n    match (1,):\n        case (x,): pass\n    return x",
         "def f(x: int):\n    match (1,):\n        case [*x]: pass\n    return x",
         "def f(x: int):\n    match {}:\n        case {**x}: pass\n    return x",
+        "def f(x: int, items):\n    values = [(x := y) for y in items]\n    return x",
+        "def f(*items): return items",
+        "def f(**options): return options",
         "def f(x: int):\n    def x(): pass\n    return x",
         "def f(x: int) -> 'str': return len(x)",
         "def f() -> int: return False",
@@ -155,6 +174,8 @@ def test_foreign_patterns(language: str, source: str, clause: str) -> None:
         ("rust", "fn f(x: i8) -> i8 { -x }"),
         ("rust", "fn f(x: i64) -> i64 { x +\n    2 }"),
         ("rust", "fn f(x: i64) -> i64 { unsafe { x } }"),
+        ("rust", "fn f(x: &i64) -> i64 { *x }"),
+        ("rust", "fn f(x: &i64) -> i64 { return (*x); }"),
         ("typescript", "function f(x: number): number { function update(){x++;} update(); return x; }"),
         ("typescript", "function f(x: number): number { return x + 1; }"),
         ("typescript", "function f(): number { return 1 << 31; }"),
@@ -206,6 +227,24 @@ def test_go_authored_postcondition_takes_precedence(monkeypatch, use_tree_sitter
     source = "package p\n// Ensures: result >= -1\nfunc f() int { return 2 }"
     spec, = ForeignCodeExtractor().extract_go(source)
     assert spec.postconditions == ["result >= -1"]
+
+
+@pytest.mark.parametrize("use_tree_sitter", [True, False])
+def test_duplicate_go_methods_preserve_their_own_signatures(monkeypatch, use_tree_sitter: bool) -> None:
+    if not use_tree_sitter:
+        monkeypatch.setattr("agent.strategies.foreign_code_strategy._extract_go_with_tree_sitter", lambda _: None)
+    source = """
+package p
+type First struct{}
+type Second struct{}
+func (a *First) f(x, y string) {}
+func (b *Second) f(s string) int { return 42 }
+"""
+    first, second = ForeignCodeExtractor().extract_go(source)
+    assert first.params == {"a": "i64", "x": "Str", "y": "Str"}
+    assert second.params == {"b": "i64", "s": "Str"}
+    assert [first.return_type, second.return_type] == ["()", "i64"]
+    assert first.postconditions == second.postconditions == []
 
 
 def test_existing_postcondition_is_not_duplicated() -> None:

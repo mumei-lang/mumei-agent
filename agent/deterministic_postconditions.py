@@ -53,7 +53,7 @@ def exact_foreign_arithmetic_supported(expression: str, language: str) -> bool:
     try:
         node = ast.parse(f"({expression})", mode="eval")
     except SyntaxError:
-        return True
+        return language != "rust"
     if language == "typescript" and any(
         isinstance(child, ast.Constant) and isinstance(child.value, float) for child in ast.walk(node)
     ):
@@ -159,9 +159,16 @@ PYTHON_RETURN_BUILTINS = frozenset({"abs", "len", "min", "max"})
 _PYTHON_RELEVANT_BINDINGS = PYTHON_RETURN_BUILTINS | {"int", "bool"}
 
 
-def python_binding_names(tree: ast.AST) -> set[str]:
+def python_binding_names(tree: ast.AST, *, include_comprehension_targets: bool = True) -> set[str]:
     names: set[str] = set()
+    excluded = {
+        id(child)
+        for node in ast.walk(tree) if isinstance(node, ast.comprehension)
+        for child in ast.walk(node.target)
+    } if not include_comprehension_targets else set()
     for node in ast.walk(tree):
+        if id(node) in excluded:
+            continue
         if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
             names.add(node.id)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -276,6 +283,7 @@ def infer_python_postcondition(
     function_node: ast.FunctionDef | ast.AsyncFunctionDef,
     return_type: str,
     *,
+    parameter_names: set[str],
     shadowed_names: set[str] | None = None,
 ) -> str | None:
     if return_type not in {"i64", "u64"} or function_node.decorator_list:
@@ -294,7 +302,7 @@ def infer_python_postcondition(
     builtins = set(PYTHON_RETURN_BUILTINS) - shadowed - names
     integer_params = {
         arg.arg for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)
-        if isinstance(arg.annotation, ast.Name) and arg.annotation.id == "int"
+        if arg.arg in parameter_names and isinstance(arg.annotation, ast.Name) and arg.annotation.id == "int"
         and "int" not in shadowed and arg.arg not in {"self", "cls", "this", "result"}
         and re.fullmatch(_IDENT, arg.arg)
     }
@@ -315,7 +323,8 @@ def infer_python_postcondition(
                 return f"{_NONNEGATIVE} && (result == {param} || result == -{param})"
     boolean_params = {
         arg.arg for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)
-        if isinstance(arg.annotation, ast.Name) and arg.annotation.id == "bool" and "bool" not in shadowed
+        if arg.arg in parameter_names and isinstance(arg.annotation, ast.Name)
+        and arg.annotation.id == "bool" and "bool" not in shadowed
     }
     if _python_plain_tests(block, integer_params, boolean_params) and all(
         _python_nonnegative(ast.parse(value, mode="eval").body, integer_params, builtins)
