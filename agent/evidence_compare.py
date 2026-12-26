@@ -142,10 +142,10 @@ def main_compare(args: argparse.Namespace | None = None) -> int:
         release_path = getattr(args, "dual_checker_report", None)
         if output_path is not None:
             out_path = Path(output_path)
-            inputs = [(args.evidence_a, False), (args.evidence_b, False)]
+            inputs = [args.evidence_a, args.evidence_b]
             if release_path is not None:
-                inputs.append((release_path, True))
-            for declared, optional in inputs:
+                inputs.append(release_path)
+            for declared in inputs:
                 try:
                     if Path(declared).samefile(out_path):
                         raise ValueError(
@@ -154,8 +154,8 @@ def main_compare(args: argparse.Namespace | None = None) -> int:
                         )
                 except FileNotFoundError:
                     continue
-                except OSError:
-                    if not optional:
+                except NotADirectoryError:
+                    if declared != release_path:
                         raise
         descriptor = compute_comparison_descriptor(
             args.evidence_a, args.evidence_b, dual_checker_report_path=release_path

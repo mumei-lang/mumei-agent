@@ -208,6 +208,27 @@ def test_unreadable_release_report_with_output_path(tmp_path: Path) -> None:
     assert descriptor["claims_match"] is True
 
 
+def test_unproven_release_output_identity_cannot_overwrite_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = _core_claimbook("accepted").read_text()
+    path = Path(_write(tmp_path, "claimbook.json", body))
+    args = _release_args(tmp_path, path)
+    output = tmp_path / "alias.json"
+    output.hardlink_to(path)
+    args.output = str(output)
+    samefile = Path.samefile
+
+    def denied(self: Path, other: Path) -> bool:
+        if self == path:
+            raise PermissionError("fixture permission denied")
+        return samefile(self, other)
+
+    monkeypatch.setattr(Path, "samefile", denied)
+    assert main_compare(args) == 1
+    assert path.read_text() == body
+
+
 def test_subject_mismatch_only(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     a = _write(tmp_path, "a.json", _evidence(_sha256("atom x")))
     b = _write(tmp_path, "b.json", _evidence(_sha256("atom y")))
