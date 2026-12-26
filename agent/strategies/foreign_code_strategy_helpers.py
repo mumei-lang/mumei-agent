@@ -8222,6 +8222,107 @@ def _go_short_circuit_or_guarded_indices(body: str) -> set[str]:
     return guarded
 
 
+def _go_early_exit_index_bound_guards(
+    body: str,
+) -> tuple[set[str], set[tuple[str, str]]]:
+    """Return signed index bounds guaranteed after early-exit guards.
+
+    The result is function-wide, matching the scope of the other Go
+    ``_go_*_guarded_indices`` helpers.
+    """
+    lower_guarded: set[str] = set()
+    upper_guarded: set[tuple[str, str]] = set()
+    stripped = _strip_go_rust_literals_and_comments(body)
+    stripped_body = stripped.strip()
+    top_level_depth = 0
+    if stripped_body.startswith("{"):
+        depth = 0
+        for position, char in enumerate(stripped_body):
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    top_level_depth = int(position == len(stripped_body) - 1)
+                    break
+
+    def strip_outer_parentheses(condition: str) -> str:
+        condition = condition.strip()
+        while condition.startswith("(") and condition.endswith(")"):
+            depth = 0
+            wraps_condition = True
+            for position, char in enumerate(condition):
+                if char == "(":
+                    depth += 1
+                elif char == ")":
+                    depth -= 1
+                    if depth == 0 and position != len(condition) - 1:
+                        wraps_condition = False
+                        break
+            if not wraps_condition:
+                break
+            condition = condition[1:-1].strip()
+        return condition
+
+    def lower_index(condition: str) -> str | None:
+        for pattern in (
+            r"(?P<index>\w+)\s*<\s*0",
+            r"0\s*>\s*(?P<index>\w+)",
+            r"(?P<index>\w+)\s*<=\s*-\s*1",
+        ):
+            match = re.fullmatch(pattern, strip_outer_parentheses(condition))
+            if match is not None:
+                return match.group("index")
+        return None
+
+    def upper_bound(condition: str) -> tuple[str, str] | None:
+        condition = strip_outer_parentheses(condition)
+        patterns = (
+            r"(?P<index>\w+)\s*>=\s*len\(\s*(?P<container>\w+)\s*\)",
+            r"len\(\s*(?P<container>\w+)\s*\)\s*<=\s*(?P<index>\w+)",
+            r"(?P<index>\w+)\s*>\s*len\(\s*(?P<container>\w+)\s*\)\s*-\s*1",
+        )
+        for pattern in patterns:
+            match = re.fullmatch(pattern, condition)
+            if match is not None:
+                return match.group("container"), match.group("index")
+        return None
+
+    brace_depth = 0
+    scan_position = 0
+    for match in re.finditer(
+        r"\bif\s+(?P<condition>[^{}]+?)\s*\{(?P<block>[^{}]*)\}",
+        stripped,
+        re.DOTALL,
+    ):
+        for char in stripped[scan_position : match.start()]:
+            if char == "{":
+                brace_depth += 1
+            elif char == "}":
+                brace_depth -= 1
+        scan_position = match.start()
+        if brace_depth != top_level_depth:
+            continue
+        if re.search(r"\belse\s*$", stripped[: match.start()]) is not None:
+            continue
+        if re.match(r"\s*(?:return\b|panic\s*\()", match.group("block")) is None:
+            continue
+        condition = strip_outer_parentheses(match.group("condition"))
+        if "&&" in condition or condition.startswith("!"):
+            continue
+        conditions = [
+            strip_outer_parentheses(part) for part in re.split(r"\|\|", condition)
+        ]
+        for condition in conditions:
+            index = lower_index(condition)
+            if index is not None:
+                lower_guarded.add(index)
+            bound = upper_bound(condition)
+            if bound is not None:
+                upper_guarded.add(bound)
+    return lower_guarded, upper_guarded
+
+
 def _go_pow10_guarded_indices(body: str) -> set[str]:
     """``nd := log10Pow2(bits.Len64(x))`` indexing ``uint64pow10[nd]`` is in bounds.
 
@@ -11267,6 +11368,8 @@ def _detect_block_safety_issues(
             dereference_values = nullable_params.get(name)
         per_function_nonzero = (guaranteed_nonzero or set()).copy()
         per_function_guarded_indices: set[str] = set()
+        lower_guarded_indices: set[str] = set()
+        upper_guarded_indices: set[tuple[str, str]] = set()
         per_function_float_vars: set[str] = set()
         per_function_unsigned_vars: set[str] = set()
         if label == "Solidity":
@@ -11275,6 +11378,10 @@ def _detect_block_safety_issues(
             per_function_guarded_indices = _solidity_guarded_indices(body)
         if label == "Go":
             per_function_guarded_indices = _go_guarded_indices(body)
+            (
+                lower_guarded_indices,
+                upper_guarded_indices,
+            ) = _go_early_exit_index_bound_guards(body)
         if label == "Rust":
             per_function_float_vars = _rust_float_variables(body)
             per_function_guarded_indices = _rust_guarded_indices(body)
@@ -11396,6 +11503,8 @@ def _detect_block_safety_issues(
                 mapping_names=mapping_names,
                 guaranteed_nonzero=per_function_nonzero,
                 guarded_indices=per_function_guarded_indices,
+                lower_guarded_indices=lower_guarded_indices,
+                upper_guarded_indices=upper_guarded_indices,
                 float_variables=per_function_float_vars,
                 unsigned_locals=per_function_unsigned_vars,
                 solidity_default_checks=solidity_checked_arithmetic,
@@ -12576,6 +12685,9 @@ def _detect_go_safety_issues(
             ) | _go_accessor_index_guarded_indices(body, fn.params_text, source) | _go_fixed_array_param_guarded_indices(body, fn.params_text, source) | _go_bitmask_guarded_indices(body, fn.params_text, source) | _go_runtime_level_guarded_indices(
                 body, package_name, set(param_types.keys())
             ) | _go_enum_string_guarded_indices(body, fn.name, receiver_name) | _go_enum_string_array_guarded_indices(body, fn.name, receiver_name, original_source or source)
+            lower_guarded_indices, upper_guarded_indices = (
+                _go_early_exit_index_bound_guards(body)
+            )
             suppress_nil = (
                 fn.name in {"String", "Get"}
                 and rtype is not None
@@ -12714,6 +12826,8 @@ def _detect_go_safety_issues(
                     known_types=known_types,
                     float_arrays=go_float_arrays,
                     guarded_indices=expr_guarded,
+                    lower_guarded_indices=lower_guarded_indices,
+                    upper_guarded_indices=upper_guarded_indices,
                     unsigned_locals=unsigned_vars,
                     source=source,
                     params_text=fn.params_text,
@@ -12844,6 +12958,8 @@ def _detect_go_safety_issues(
                     known_types=known_types,
                     float_arrays=go_float_arrays,
                     guarded_indices=expr_guarded,
+                    lower_guarded_indices=lower_guarded_indices,
+                    upper_guarded_indices=upper_guarded_indices,
                     unsigned_locals=unsigned_vars,
                     source=source,
                     params_text=fn.params_text,
@@ -13022,6 +13138,9 @@ def _detect_go_safety_issues(
             rtype=rtype,
             function_name=name,
         ) | _go_accessor_index_guarded_indices(body, params_text, source) | _go_fixed_array_param_guarded_indices(body, params_text, source) | _go_bitmask_guarded_indices(body, params_text, source) | _go_enum_string_guarded_indices(body, name, receiver_name) | _go_enum_string_array_guarded_indices(body, name, receiver_name, original_source or source)
+        lower_guarded_indices, upper_guarded_indices = (
+            _go_early_exit_index_bound_guards(body)
+        )
         rtype_base = _go_type_basename(rtype) if rtype else None
         suppress_nil = (
             name in {"String", "Get"}
@@ -13055,6 +13174,8 @@ def _detect_go_safety_issues(
                 known_types=known_types,
                 float_arrays=go_float_arrays,
                 guarded_indices=guarded_indices,
+                lower_guarded_indices=lower_guarded_indices,
+                upper_guarded_indices=upper_guarded_indices,
                 parallel_slicing=parallel_slicing,
                 unsigned_locals=unsigned_vars,
                 source=source,
@@ -13534,6 +13655,8 @@ def _index_safety_issue(
     mapping_names: set[str] | None = None,
     parallel_slicing: set[tuple[str, str]] | None = None,
     guarded_indices: set[str] | None = None,
+    lower_guarded_indices: set[str] | None = None,
+    upper_guarded_indices: set[tuple[str, str]] | None = None,
     known_array_keys: dict[str, set[str]] | None = None,
     known_types: set[str] | None = None,
 ) -> ForeignSafetyIssue | None:
@@ -13624,6 +13747,10 @@ def _index_safety_issue(
         # Fixed-width unsigned Go index into a package-level array that is larger
         # than the type's maximum value (e.g. ``byte`` into ``[256]encoding``).
         return None
+    lower_bounded = bool(lower_guarded_indices and index in lower_guarded_indices)
+    upper_bounded = bool(
+        upper_guarded_indices and (container, index) in upper_guarded_indices
+    )
     counterexample = _z3_index_counterexample(
         index,
         f"len_{container}",
@@ -13633,7 +13760,22 @@ def _index_safety_issue(
         if known_constants
         else None,
         python_negative_indexing=label == "Python",
+        lower_bounded=lower_bounded,
+        upper_bounded=upper_bounded,
     )
+    unbounded_fallback = False
+    if counterexample is None and (lower_bounded or upper_bounded):
+        counterexample = _z3_index_counterexample(
+            index,
+            f"len_{container}",
+            known_index=known_index,
+            is_unsigned=index_is_unsigned,
+            known_length=(known_constants or {}).get(f"len({container})")
+            if known_constants
+            else None,
+            python_negative_indexing=label == "Python",
+        )
+        unbounded_fallback = counterexample is not None
     if counterexample is None:
         return None
     if index_is_unsigned:
@@ -13645,8 +13787,15 @@ def _index_safety_issue(
         required_contracts = (f"{index} >= -len_{container}", f"{index} < len_{container}")
     elif known_index is not None:
         required_contracts = (f"{index} < len_{container}",)
-    else:
+    elif unbounded_fallback:
         required_contracts = (f"{index} >= 0", f"{index} < len_{container}")
+    else:
+        requirements = []
+        if not lower_guarded_indices or index not in lower_guarded_indices:
+            requirements.append(f"{index} >= 0")
+        if not upper_guarded_indices or (container, index) not in upper_guarded_indices:
+            requirements.append(f"{index} < len_{container}")
+        required_contracts = tuple(requirements)
     return ForeignSafetyIssue(
         function_name=function_name,
         message=(
@@ -16329,6 +16478,8 @@ def _issues_for_expression(
     guaranteed_nonzero: set[str] | None = None,
     parallel_slicing: set[tuple[str, str]] | None = None,
     guarded_indices: set[str] | None = None,
+    lower_guarded_indices: set[str] | None = None,
+    upper_guarded_indices: set[tuple[str, str]] | None = None,
     guarded_index_pairs: set[tuple[str, str]] | None = None,
     float_variables: set[str] | None = None,
     unsigned_locals: set[str] | None = None,
@@ -16364,6 +16515,8 @@ def _issues_for_expression(
             mapping_names=mapping_names,
             parallel_slicing=parallel_slicing,
             guarded_indices=guarded_indices,
+            lower_guarded_indices=lower_guarded_indices,
+            upper_guarded_indices=upper_guarded_indices,
             float_variables=float_variables,
             unsigned_locals=unsigned_locals,
             known_strings=known_strings,
@@ -16439,7 +16592,19 @@ def _issues_for_expression(
                 # Solidity / Rust mappings have no bounds; missing keys return zero.
                 continue
             issue = _index_safety_issue(
-                function_name, container, index, label, known_constants, param_types=param_types, mapping_names=mapping_names, parallel_slicing=parallel_slicing, guarded_indices=guarded_indices, known_array_keys=known_array_keys, known_types=known_types
+                function_name,
+                container,
+                index,
+                label,
+                known_constants,
+                param_types=param_types,
+                mapping_names=mapping_names,
+                parallel_slicing=parallel_slicing,
+                guarded_indices=guarded_indices,
+                lower_guarded_indices=lower_guarded_indices,
+                upper_guarded_indices=upper_guarded_indices,
+                known_array_keys=known_array_keys,
+                known_types=known_types,
             )
             if issue is not None:
                 issues.append(issue)
@@ -16563,6 +16728,8 @@ def _issues_from_findings(
     mapping_names: set[str] | None = None,
     parallel_slicing: set[tuple[str, str]] | None = None,
     guarded_indices: set[str] | None = None,
+    lower_guarded_indices: set[str] | None = None,
+    upper_guarded_indices: set[tuple[str, str]] | None = None,
     known_strings: set[str] | None = None,
     known_array_keys: dict[str, set[str]] | None = None,
     known_types: set[str] | None = None,
@@ -16581,7 +16748,21 @@ def _issues_from_findings(
     float_divisors = float_variables or set()
     if label not in {"TypeScript", "JavaScript"}:
         for container, index in findings.index_accesses:
-            issue = _index_safety_issue(function_name, container, index, label, known_constants, param_types=param_types, mapping_names=mapping_names, parallel_slicing=parallel_slicing, guarded_indices=guarded_indices, known_array_keys=known_array_keys, known_types=known_types)
+            issue = _index_safety_issue(
+                function_name,
+                container,
+                index,
+                label,
+                known_constants,
+                param_types=param_types,
+                mapping_names=mapping_names,
+                parallel_slicing=parallel_slicing,
+                guarded_indices=guarded_indices,
+                lower_guarded_indices=lower_guarded_indices,
+                upper_guarded_indices=upper_guarded_indices,
+                known_array_keys=known_array_keys,
+                known_types=known_types,
+            )
             if issue is not None:
                 issues.append(issue)
     if label == "Go":
@@ -16714,6 +16895,8 @@ def _z3_index_counterexample(
     is_unsigned: bool = False,
     known_length: int | None = None,
     python_negative_indexing: bool = False,
+    lower_bounded: bool = False,
+    upper_bounded: bool = False,
 ) -> dict[str, int] | None:
     """Counterexample for an unbounded index access, or ``None`` if provably safe.
 
@@ -16729,6 +16912,10 @@ def _z3_index_counterexample(
     length = z3.Int(length_name)
     solver = z3.Solver()
     solver.add(length >= 0)
+    if lower_bounded:
+        solver.add(index >= 0)
+    if upper_bounded:
+        solver.add(index < length)
     if is_unsigned:
         solver.add(index >= 0, index >= length)
     elif python_negative_indexing:
