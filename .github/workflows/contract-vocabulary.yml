@@ -14,7 +14,11 @@ on:
       - 'docs/MCP_SERVER.md'
       - 'agent/mcp_server.py'
       - 'tests/test_contract_vocabulary.py'
+      - 'schema/**'
       - 'schema/bridge_lemma_catalog.json'
+      - 'inventory/schema-budget.v1.json'
+      - 'scripts/check_schema_budget.py'
+      - 'tests/test_schema_budget.py'
       - 'agent/strategies/foreign_code_strategy_helpers.py'
       - 'tests/test_mcp_tool_contract.py'
       - 'tests/test_ci_workflow_timeouts.py'
@@ -28,7 +32,11 @@ on:
       - 'docs/MCP_SERVER.md'
       - 'agent/mcp_server.py'
       - 'tests/test_contract_vocabulary.py'
+      - 'schema/**'
       - 'schema/bridge_lemma_catalog.json'
+      - 'inventory/schema-budget.v1.json'
+      - 'scripts/check_schema_budget.py'
+      - 'tests/test_schema_budget.py'
       - 'agent/strategies/foreign_code_strategy_helpers.py'
       - 'tests/test_mcp_tool_contract.py'
       - 'tests/test_ci_workflow_timeouts.py'
@@ -56,4 +64,4 @@ jobs:
         with:
           python_version: '3.11'
           install_command: python -m pip install -e ".[test]"
-          check_command: python -m pytest tests/test_contract_vocabulary.py tests/test_ci_workflow_timeouts.py tests/test_mcp_tool_contract.py -q
+          check_command: python -m pytest tests/test_contract_vocabulary.py tests/test_ci_workflow_timeouts.py tests/test_mcp_tool_contract.py tests/test_schema_budget.py -q
