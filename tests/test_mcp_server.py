@@ -1285,12 +1285,16 @@ class TestExtractSpecFromCode:
             assert result["verified"] is True
 
     @pytest.mark.parametrize(
-        ("generate", "message"),
-        [(False, "requires generate=true"), (True, "invalid target signature")],
+        ("generate", "signature", "message"),
+        [
+            (False, "identity()", "requires generate=true"),
+            (True, "identity()", "invalid target signature"),
+            (True, "", "invalid target signature"),
+        ],
     )
-    def test_invalid_target_signature(self, generate, message):
+    def test_invalid_target_signature(self, generate, signature, message):
         result = _payload(mcp_server.extract_spec_from_code(
-            "unused.py", generate=generate, target_signature="identity()",
+            "unused.py", generate=generate, target_signature=signature,
         ))
         assert result["status"] == "error"
         assert message in result["error"]

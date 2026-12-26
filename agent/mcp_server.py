@@ -6982,7 +6982,7 @@ def extract_spec_from_code(
     generate: bool = False,
     mumei_repo: str = "",
     ctx: Context | None = None,
-    target_signature: str = "",
+    target_signature: str | None = None,
 ) -> str:
     """Extract a Mumei forge task spec from an existing source-code path.
 
@@ -7006,7 +7006,7 @@ def extract_spec_from_code(
         **{"mcp.tool.generate": generate},
     ):
         signature = None
-        if target_signature:
+        if target_signature is not None:
             if not generate:
                 return _err("target_signature requires generate=true")
             try:

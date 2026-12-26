@@ -1,13 +1,16 @@
 """Parse and compare explicit signatures for generated top-level Mumei atoms."""
 from __future__ import annotations
 
+import os
 import re
+import stat
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
-_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _TOKEN = re.compile(
-    r'//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"(?:\\[\s\S]|[^"\\])*"|->|[A-Za-z_][A-Za-z0-9_]*|\S'
+    r'//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"(?:\\[\s\S]|[^"\\])*(?:"|\Z)|->|\w+|\S'
 )
+MAX_SIGNATURE_FILE_BYTES = 64 * 1024
 _HEADER_ENDS = {
     "", "{", ";", "atom", "trusted", "async", "unverified", "type", "import", "struct",
     "enum", "trait", "impl", "extern", "resource", "effect",
@@ -60,6 +63,26 @@ class SignatureMismatchError(Exception):
         self.report = result.report()
 
 
+def _is_identifier(value: str) -> bool:
+    return bool(value) and (value[0].isalpha() or value[0] == "_") and all(
+        char.isalnum() or char == "_" for char in value[1:]
+    )
+
+
+def _open_signature_file(path: str, flags: int) -> int:
+    return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
+
+
+def read_target_signature_file(path: str | Path) -> str:
+    with open(path, "rb", opener=_open_signature_file) as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            raise ValueError("target signature must be a regular file")
+        data = file.read(MAX_SIGNATURE_FILE_BYTES + 1)
+    if len(data) > MAX_SIGNATURE_FILE_BYTES:
+        raise ValueError("target signature file is too large")
+    return data.decode("utf-8")
+
+
 class _SignatureParser:
     def __init__(self, tokens: list[str], pos: int = 0):
         self.tokens = tokens
@@ -80,12 +103,12 @@ class _SignatureParser:
 
     def identifier(self) -> str:
         name = self.peek()
-        if not _IDENT.fullmatch(name):
+        if not _is_identifier(name):
             raise ValueError("expected an identifier")
         self.pos += 1
         return name
 
-    def type_ref(self, depth: int = 0) -> str:
+    def type_ref(self, depth: int = 0, *, parameter_type: bool = True) -> str:
         if depth >= 64:
             raise ValueError("type nesting is too deep")
         if self.accept("["):
@@ -101,6 +124,28 @@ class _SignatureParser:
             self.expect(")")
             return f"({', '.join(types)})"
         name = self.identifier()
+        if name == "atom_ref" and parameter_type and self.accept("("):
+            params = []
+            if not self.accept(")"):
+                params.append(self.type_ref(depth + 1))
+                while self.accept(","):
+                    params.append(self.type_ref(depth + 1))
+                self.expect(")")
+            result = f"atom_ref({', '.join(params)})"
+            if self.accept("->"):
+                result += f" -> {self.type_ref(depth + 1)}"
+                if self.accept("with"):
+                    if self.accept("["):
+                        effects = []
+                        if not self.accept("]"):
+                            effects.append(self.identifier())
+                            while self.accept(","):
+                                effects.append(self.identifier())
+                            self.expect("]")
+                        result += f" with [{', '.join(effects)}]"
+                    else:
+                        result += f" with {self.identifier()}"
+            return result
         if self.accept("<"):
             types = [self.type_ref(depth + 1)]
             while self.accept(","):
@@ -125,13 +170,14 @@ class _SignatureParser:
                 self.expect(")")
                 break
         self.expect("->")
-        return TargetSignature(name, tuple(params), self.type_ref())
+        return TargetSignature(name, tuple(params), self.type_ref(parameter_type=False))
 
 
 def parse_target_signature(raw: str) -> TargetSignature:
     """Parse a standalone atom header, with an optional leading `atom`."""
     parser = _SignatureParser(_TOKEN.findall(raw))
-    parser.accept("atom")
+    if parser.tokens[:1] == ["atom"] and parser.tokens[1:2] != ["("]:
+        parser.accept("atom")
     signature = parser.signature()
     if parser.peek():
         raise ValueError("unexpected text after the return type")
@@ -150,7 +196,7 @@ def _mm_atom_headers(mm_code: str) -> list[tuple[str, TargetSignature | None]]:
         elif token == "atom" and not nesting and pos + 1 < len(tokens):
             parser = _SignatureParser(tokens, pos + 1)
             name = parser.peek()
-            if not _IDENT.fullmatch(name):
+            if not _is_identifier(name):
                 continue
             try:
                 signature = parser.signature()

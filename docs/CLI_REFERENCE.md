@@ -371,7 +371,7 @@ Exactly one of `--text`, `--text-file`, `--code-file` is required.
 | `--check-contradiction-only` | — | no | — | Extract specs and run only direct contradiction detection; skip code generation |
 | `--generate-output` | `<GENERATE_OUTPUT>` | no | — | Output path for generated .mm code when --generate is set |
 | `--target-signature` | `<TARGET_SIGNATURE>` | no | — | Require this atom signature (e.g. 'foo(a: i64) -> i64') with --generate |
-| `--target-signature-file` | `<TARGET_SIGNATURE_FILE>` | no | — | Read the required atom signature from a UTF-8 file; requires --generate |
+| `--target-signature-file` | `<TARGET_SIGNATURE_FILE>` | no | — | Read the required atom signature from a regular UTF-8 file (max 64 KiB); requires --generate |
 | `--max-retries` | `<MAX_RETRIES>` | no | 3 | Maximum spec extraction retry attempts |
 | `--max-generation-retries` | `<MAX_GENERATION_RETRIES>` | no | — | Maximum code generation/self-healing retry attempts |
 | `--max-refinements` | `<MAX_REFINEMENTS>` | no | 3 | Maximum spec refinement attempts when --generate is set |

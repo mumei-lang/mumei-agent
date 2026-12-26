@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -6,7 +7,12 @@ from unittest.mock import Mock
 import pytest
 
 from agent import extract_spec
-from agent.target_signature import check_target_signature, extract_mm_atom_signatures, parse_target_signature
+from agent.target_signature import (
+    MAX_SIGNATURE_FILE_BYTES,
+    check_target_signature,
+    extract_mm_atom_signatures,
+    parse_target_signature,
+)
 
 
 _TARGET = "identity(value: i64) -> i64"
@@ -145,6 +151,25 @@ def test_generate_rechecks_signature_after_parse_repair(generation, capsys):
     assert not generation.code_out.exists()
 
 
+def test_signature_mismatch_with_zero_retries_keeps_existing_outputs(generation, capsys, monkeypatch):
+    sentinel = "test-secret-sentinel-should-not-reach-model"
+    monkeypatch.setenv("LLM_API_KEY", sentinel)
+    generation.code_out.write_text("existing code", encoding="utf-8")
+    generation.spec_out.write_text("existing spec", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as exc:
+        generation.run([_WRONG], "--target-signature", _TARGET, "--max-generation-retries", "0")
+
+    stderr = capsys.readouterr().err
+    assert exc.value.code == 1
+    assert json.loads(stderr.strip().splitlines()[-1])["error"] == "signature_mismatch"
+    generation.completion.assert_called_once()
+    assert sentinel not in _prompt(generation.completion.call_args) + stderr
+    generation.verifier.verify.assert_not_called()
+    assert generation.code_out.read_text(encoding="utf-8") == "existing code"
+    assert generation.spec_out.read_text(encoding="utf-8") == "existing spec"
+
+
 def test_generate_without_target_preserves_existing_behavior(generation):
     unanchored = _WRONG.replace("atom identity", "atom inferred_identity")
     generation.run([unanchored])
@@ -199,6 +224,52 @@ def test_rejects_invalid_target_options(monkeypatch, tmp_path, capsys, flags, me
     assert not Path("code.mm").exists()
 
 
+@pytest.mark.parametrize("kind", ["oversized", "directory", "invalid-utf8", "fifo"])
+def test_rejects_unsafe_signature_files_before_config(monkeypatch, tmp_path, capsys, kind):
+    path = tmp_path / "test-signature-path-sentinel"
+    if kind == "oversized":
+        path.write_bytes(b" " * MAX_SIGNATURE_FILE_BYTES + b"x")
+    elif kind == "directory":
+        path.mkdir()
+    elif kind == "invalid-utf8":
+        path.write_bytes(b"test-secret-file-content-sentinel\xff")
+    else:
+        if not hasattr(os, "mkfifo"):
+            pytest.skip("FIFO requires mkfifo")
+        os.mkfifo(path)
+    config = Mock()
+    monkeypatch.setattr(extract_spec, "AgentConfig", config)
+    args = extract_spec.build_parser().parse_args([
+        "--text", "Requirements", "--output", str(tmp_path / "spec.json"),
+        "--generate", "--generate-output", str(tmp_path / "code.mm"),
+        "--target-signature-file", str(path),
+    ])
+
+    with pytest.raises(SystemExit) as exc:
+        extract_spec.main(args)
+
+    assert exc.value.code == 1
+    stderr = capsys.readouterr().err
+    assert "cannot read target signature file" in stderr
+    assert path.name not in stderr and "test-secret-file-content-sentinel" not in stderr
+    config.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("header", "source"),
+    [
+        ("増加(値: i64) -> i64", "atom 増加(値: i64) -> i64 body: 値;"),
+        ("atom() -> i64", "atom atom() -> i64 body: 0;"),
+        ("identity(x: NonZero) -> NonZero", "type NonZero = i64 where v != 0;\n"
+         "atom identity(x: NonZero) -> NonZero body: x;"),
+        ("apply(f: atom_ref(i64) -> i64 with [Network, Crypto]) -> i64",
+         "atom apply(f: atom_ref( i64 )-> i64 with [Network,Crypto]) -> i64 body: 0;"),
+    ],
+)
+def test_checks_valid_mumei_type_and_identifier_spellings(header, source):
+    assert check_target_signature(source, parse_target_signature(header)).matches
+
+
 def test_extracts_only_real_top_level_headers():
     source = """
 // atom bogus() -> bool
@@ -224,3 +295,9 @@ atom empty() -> i64
     assert check_target_signature(source + "\natom main() body: 0;", signatures[0]).diffs == {
         "atom_count": {"expected": 1, "found": 2},
     }
+
+
+def test_does_not_find_atoms_in_escaped_or_unterminated_string():
+    source = 'atom first() -> Str body: "escaped \\" quote";\n'
+    source += 'atom second() -> Str body: "unterminated\natom hidden() -> i64'
+    assert [signature.name for signature in extract_mm_atom_signatures(source)] == ["first", "second"]

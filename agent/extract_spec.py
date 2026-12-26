@@ -28,7 +28,7 @@ from agent.llm_provider import LLMProvider, llm_provider_error_detail
 from agent.metrics import Metrics
 from agent.mumei_client import create_mumei_client
 from agent.spec_extractor import extract_spec
-from agent.target_signature import SignatureMismatchError, parse_target_signature
+from agent.target_signature import SignatureMismatchError, parse_target_signature, read_target_signature_file
 from agent.test_harvest import HarvestInputError, harvest_tests
 from agent.test_observations import (
     ObservationCheckError,
@@ -282,7 +282,7 @@ def build_parser(parser=None):
     )
     signature_group.add_argument(
         "--target-signature-file",
-        help="Read the required atom signature from a UTF-8 file; requires --generate",
+        help="Read the required atom signature from a regular UTF-8 file (max 64 KiB); requires --generate",
     )
     parser.add_argument(
         "--max-retries",
@@ -357,9 +357,9 @@ def main(args=None):
             sys.exit(1)
         try:
             if signature_file is not None:
-                raw_signature = Path(signature_file).read_text(encoding="utf-8")
-        except (OSError, UnicodeError, ValueError):
-            print("Error: cannot read target signature file as UTF-8.", file=sys.stderr)
+                raw_signature = read_target_signature_file(signature_file)
+        except (OSError, ValueError):
+            print("Error: cannot read target signature file as UTF-8 (regular file, max 64 KiB).", file=sys.stderr)
             sys.exit(1)
         try:
             target_signature = parse_target_signature(raw_signature)
