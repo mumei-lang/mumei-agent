@@ -5,6 +5,9 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from agent.config import AgentConfig
 from agent.extract_spec import build_parser, main
 
 
@@ -22,6 +25,137 @@ def _mock_client(response_text: str) -> MagicMock:
     client = MagicMock()
     client.chat.completions.create.return_value = _make_response(response_text)
     return client
+
+
+@pytest.fixture
+def no_llm_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+
+@pytest.mark.parametrize(
+    ("filename", "language", "source_text"),
+    [
+        ("lib.py", None, "def identity(x: int) -> int:\n    return x\n"),
+        ("lib.txt", "python", "def identity(x: int) -> int:\n    return x\n"),
+        ("lib.ts", "typescript", "function identity(x: number): number { return x; }"),
+        ("lib.js", None, "function identity(x) { return x; }"),
+        ("lib.go", None, "package lib\nfunc identity(x int64) int64 { return x }\n"),
+        ("lib.rs", None, "pub fn identity(x: i64) -> i64 { x }"),
+    ],
+)
+def test_standalone_code_extraction_without_llm_key(
+    tmp_path, monkeypatch, capsys, no_llm_key, filename, language, source_text,
+):
+    source = tmp_path / filename
+    source.write_text(source_text, encoding="utf-8")
+    output = tmp_path / "spec.json"
+    create_client = MagicMock(side_effect=AssertionError("unexpected LLM client"))
+    monkeypatch.setattr(AgentConfig, "create_client", create_client)
+    args = ["--code-file", str(source), "--output", str(output)]
+    if language:
+        args.extend(["--code-language", language])
+
+    main(build_parser().parse_args(args))
+    first = output.read_bytes()
+    main(build_parser().parse_args(args))
+
+    assert output.read_bytes() == first
+    assert [(a["name"], a["ensures"]) for a in json.loads(first)["atoms"]] == [
+        ("identity", "result == x")
+    ]
+    assert "LLM extraction skipped" in capsys.readouterr().err
+    create_client.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("flag", "value", "source_text", "extra", "error"),
+    [
+        ("--text", "  ", None, (), "natural_language must be non-empty"),
+        ("--text", "Return the input", None, (), "LLM_API_KEY (or OPENAI_API_KEY) is not set"),
+        ("--text-file", "missing.md", None, (), "Failed to read --text-file"),
+        ("--text-file", "invalid.md", b"\xff", (), "Failed to read --text-file"),
+        ("--text-file", "blank.md", b"\n", (), "natural_language must be non-empty"),
+        ("--text-file", "input.md", b"Return the input", (), "LLM_API_KEY (or OPENAI_API_KEY) is not set"),
+        ("--code-file", "", None, (), "--code-file must be a non-empty path"),
+        ("--code-file", "missing.py", None, (), "File not found"),
+        ("--code-file", "missing.py", None, ("--forge",), "File not found"),
+        ("--code-file", "empty.py", b"# no functions\n", (), "no function contracts could be extracted"),
+        ("--code-file", "unsupported.c", b"int id(int x) { return x; }", (), "Deterministic extraction unavailable"),
+        ("--code-file", "src", b"def id(x): return x\n", (), "LLM_API_KEY (or OPENAI_API_KEY) is not set"),
+        ("--code-file", "empty-dir", None, (), "no supported source-code files found"),
+        ("--code-file", "lib.py", b"def id(x): return x\n", ("--forge",), "LLM_API_KEY (or OPENAI_API_KEY) is not set"),
+        (
+            "--code-file", "lib.py", b"def id(x): return x\n",
+            ("--generate", "--generate-output", "generated.mm"), "LLM_API_KEY (or OPENAI_API_KEY) is not set",
+        ),
+    ],
+    ids=[
+        "inline-blank", "inline-valid", "text-missing", "text-invalid-encoding", "text-blank",
+        "text-valid", "code-empty-path", "code-missing", "forge-code-missing", "code-no-functions",
+        "code-unsupported", "directory-merge", "directory-empty", "forge-needs-key", "generate-needs-key",
+    ],
+)
+def test_standalone_no_key_fail_closed_after_input_validation(
+    tmp_path, monkeypatch, capsys, no_llm_key, flag, value, source_text, extra, error,
+):
+    monkeypatch.chdir(tmp_path)
+    if value in ("src", "empty-dir"):
+        Path(value).mkdir()
+        if source_text is not None:
+            (Path(value) / "lib.py").write_bytes(source_text)
+    elif source_text is not None:
+        Path(value).write_bytes(source_text)
+
+    with pytest.raises(SystemExit) as exc:
+        main(build_parser().parse_args([flag, value, "--output", "spec.json", *extra]))
+
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert error in captured.err
+    assert "Traceback" not in captured.err
+    assert not Path("spec.json").exists()
+    assert not Path("generated.mm").exists()
+    assert not Path("forge_tasks").exists()
+
+
+def test_standalone_no_key_forge_dry_run(tmp_path, monkeypatch, capsys, no_llm_key):
+    monkeypatch.chdir(tmp_path)
+    Path("lib.py").write_text("def identity(x: int) -> int:\n    return x\n", encoding="utf-8")
+    create_client = MagicMock(side_effect=AssertionError("unexpected LLM client"))
+    monkeypatch.setattr(AgentConfig, "create_client", create_client)
+
+    main(build_parser().parse_args([
+        "--code-file", "lib.py", "--output", "spec.json", "--forge", "--forge-dry-run",
+    ]))
+
+    spec = json.loads(Path("spec.json").read_text(encoding="utf-8"))
+    assert json.loads(Path("forge_tasks/code-lib.json").read_text(encoding="utf-8")) == spec
+    assert "Forge result: code-lib skipped (dry-run)" in capsys.readouterr().out
+    create_client.assert_not_called()
+
+
+def test_standalone_no_key_contradiction_report(tmp_path, monkeypatch, no_llm_key):
+    source = tmp_path / "lib.py"
+    source.write_text("def identity(x: int) -> int:\n    return x\n", encoding="utf-8")
+    output = tmp_path / "report.json"
+    create_client = MagicMock(side_effect=AssertionError("unexpected LLM client"))
+    monkeypatch.setattr(AgentConfig, "create_client", create_client)
+    check = MagicMock(return_value={
+        "contradiction_found": False,
+        "natural_language_explanation": "No contradiction.",
+    })
+    monkeypatch.setattr("agent.extract_spec.check_spec_contradiction_from_spec", check)
+
+    main(build_parser().parse_args([
+        "--code-file", str(source), "--output", str(output), "--check-contradiction-only",
+    ]))
+
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert report["spec"] == check.call_args.args[0]
+    assert report["spec"]["atoms"][0]["ensures"] == "result == x"
+    assert report["contradiction_found"] is False
+    create_client.assert_not_called()
 
 
 def test_extract_spec_forge_option_parses() -> None:

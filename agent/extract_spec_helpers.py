@@ -167,7 +167,7 @@ def _read_text(args: argparse.Namespace) -> str:
         return args.text
     try:
         return Path(args.text_file).read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         print(f"Error: Failed to read --text-file: {exc}", file=sys.stderr)
         sys.exit(1)
 

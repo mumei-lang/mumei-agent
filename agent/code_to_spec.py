@@ -698,8 +698,21 @@ class CodeToSpecExtractor:
                 errors=[],
             )
 
-        if deterministic.success and not self.config.api_key and self._injected_client is None:
+        if not self.config.api_key and self._injected_client is None:
             warnings.extend(deterministic.warnings)
+            if not deterministic.success:
+                return CodeToSpecResult(
+                    success=False,
+                    natural_language_spec="",
+                    forge_task_spec=None,
+                    detected_language=detected_language,
+                    warnings=warnings,
+                    errors=[
+                        "Deterministic extraction unavailable; "
+                        "LLM_API_KEY (or OPENAI_API_KEY) is not set.",
+                        *deterministic.errors,
+                    ],
+                )
             warnings.append("LLM extraction skipped because LLM_API_KEY/OPENAI_API_KEY is not set.")
             return CodeToSpecResult(
                 success=True,
