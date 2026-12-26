@@ -645,6 +645,18 @@ class TestEvidenceCompareTool:
         c = out["comparison"]
         assert c["schema_version"] == "mumei.evidence-comparison/v1"
         assert c["claims_match"] is True
+        assert c["dual_checker_release"] == "unavailable"
+
+    def test_release_projection(self, tmp_path):
+        body = self._evidence(_sha256("atom x"))
+        a = tmp_path / "a.json"; a.write_text(body)
+        b = tmp_path / "b.json"; b.write_text(body)
+        book = Path(__file__).parent / "fixtures" / "dual_checker_claimbook_rejected.json"
+        out = json.loads(mcp_server.evidence_compare(str(a), str(b), str(book)))
+        assert out["status"] == "ok"
+        assert out["comparison"]["dual_checker_release"] == json.loads(book.read_text())[
+            "dual_checker_release"
+        ]
 
     def test_claims_mismatch(self, tmp_path):
         a = tmp_path / "a.json"; a.write_text(self._evidence(_sha256("x")))

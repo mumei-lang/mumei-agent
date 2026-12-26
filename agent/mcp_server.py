@@ -2727,7 +2727,11 @@ def evidence_producer_check(
 
 
 @mcp.tool()
-def evidence_compare(evidence_a_path: str, evidence_b_path: str) -> str:
+def evidence_compare(
+    evidence_a_path: str,
+    evidence_b_path: str,
+    dual_checker_report_path: str | None = None,
+) -> str:
     """Compare two declared Evidence records' claim surfaces.
 
     Reads two declared `mumei.verification-evidence/v1` records under
@@ -2735,10 +2739,13 @@ def evidence_compare(evidence_a_path: str, evidence_b_path: str) -> str:
     `evidence-compare` route, then emits the
     `mumei.evidence-comparison/v1` descriptor — `subject_match`,
     `specification_match` and `claims_match` (both must hold).
+    An optional Core Claim Book supplies a declared dual-checker release
+    section, independent of the record comparison.
 
     Args:
         evidence_a_path: Path to the first declared evidence record JSON.
         evidence_b_path: Path to the second declared evidence record JSON.
+        dual_checker_report_path: Path to a Core Claim Book JSON, if available.
 
     Returns:
         JSON with `comparison` — the descriptor — on success, or
@@ -2762,7 +2769,13 @@ def evidence_compare(evidence_a_path: str, evidence_b_path: str) -> str:
 
     try:
         descriptor = compute_comparison_descriptor(
-            evidence_a_path, evidence_b_path
+            evidence_a_path,
+            evidence_b_path,
+            dual_checker_report_path=(
+                dual_checker_report_path
+                if _valid_declared_path(dual_checker_report_path)
+                else None
+            ),
         )
     except (OSError, ValueError) as exc:
         return _err(

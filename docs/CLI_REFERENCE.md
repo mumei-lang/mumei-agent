@@ -71,7 +71,7 @@ A bare `python -m agent <file>` invocation uses `heal` mode. The `mumei-heal`,
 | `binding-eval` | 3 | Pin a declared subject-bearing document to record bytes and emit the binding descriptor. |
 | `evidence-identity-check` | 3 | Check a declared evidence record's source binding against a declared source file and emit the representation-level file-identity descriptor. |
 | `evidence-producer-check` | 6 | Check a declared evidence record's provenance against declared producer expectations and emit the representation-level producer-identity descriptor. |
-| `evidence-compare` | 3 | Compare two declared evidence records' bound subject and specification claims and emit the representation-level comparison descriptor. |
+| `evidence-compare` | 4 | Compare two declared evidence records' bound subject and specification claims and emit the representation-level comparison descriptor. |
 | `verify-attempt` | 8 | Run a declared Core source-evidence production as one attempt and emit the reconciled lineage plus the live representation check record and its acceptance evaluation. |
 | `verify-recheck` | 8 | Run a declared Core source-evidence recheck as one attempt and emit the reconciled lineage plus the declared recheck outcome. |
 | `verify-accept` | 8 | Run a declared Core source-evidence acceptance evaluation as one attempt and emit the reconciled lineage plus the declared acceptance outcome. |
@@ -1149,6 +1149,7 @@ Compare two declared evidence records' bound subject and specification claims an
 |---|---|---|---|---|
 | `--evidence-a` | `<PATH>` | yes | — | First declared verification-evidence record (mumei.verification-evidence/v1 JSON). |
 | `--evidence-b` | `<PATH>` | yes | — | Second declared verification-evidence record (mumei.verification-evidence/v1 JSON). |
+| `--dual-checker-report` | `<PATH>` | no | — | Read the declared dual-checker release section from a Core Claim Book JSON. |
 | `--output` | `<PATH>` | no | — | Write the comparison descriptor to PATH instead of stdout. |
 
 
