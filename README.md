@@ -2,7 +2,15 @@
 
 Mumei Agent connects existing source code and specifications to Mumei verification workflows. It proposes candidate contracts, code repairs, and observations; it is not a proof authority.
 
+## Why use it
+
+- Audit Python, Rust, TypeScript, Go, and Solidity without starting from a `.mm` file.
+- Keep deterministic verifier findings distinct from LLM-generated hypotheses.
+- Orchestrate extraction, migration, repair, and MCP tools; consumers decide what evidence to accept.
+
 ## Ecosystem
+
+![Mumei ecosystem: mumei-agent proposes, mumei and mumei-lean decide, mumei-demo measures](docs/assets/ecosystem.svg)
 
 Across the ecosystem, LLMs, agents, and adapters propose; Mumei Core + Z3, the Lean kernel, and explicit acceptance rules decide; the demo measures results and never strengthens evidence. See the canonical [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md).
 
@@ -19,23 +27,42 @@ Agent outputs are proposals and observations. Mumei Core, Z3, Lean, and explicit
 
 `--enable-body-port` checks an LLM-translated port, not the original foreign code. `--enable-native-replay` is a finite observation of selected executions, not semantic equivalence.
 
-## Quick start
+## Try it
+
+Audit the linked Go fixture without an LLM, then request a deterministic migration suggestion:
 
 ```bash
 uv sync
-uv run python -m agent audit --help
-uv run python -m agent extract-spec --help
 ```
+
+Save [scenarios/no_mm_audit/buggy_nth.go](https://github.com/mumei-lang/mumei-demo/blob/main/scenarios/no_mm_audit/buggy_nth.go) as `nth.go`:
+
+```go
+package lists
+
+func nth(values []int, idx int) int {
+    return values[idx]
+}
+```
+
+```bash
+MUMEI_BIN="$HOME/repos/mumei/target/debug/mumei" uv run python -m agent audit --code-file nth.go --language go --format json --output report.json
+python -c 'import json; r=json.load(open("report.json")); print("verification_status=" + r["verification_status"] + "; verification_violations=" + str(r["verification_violations"]))'
+uv run python -m agent migrate-suggest --code-file nth.go --language go --output generated/mm
+```
+
+```text
+verification_status=refuted; verification_violations=['Go function `nth` can index `values[idx]` without a bounds contract (Z3 counterexample: idx=-1, len_values=0)']
+"migration_hints": []
+```
+
+- Set `MUMEI_BIN` to the Mumei binary; audit needs it for verifier checks. This deterministic/no-LLM suggestion run emitted no `.mm` skeleton.
 
 ## Start from existing code
 
-No `.mm` file is required to begin: run `audit`, review its findings, then use `migrate-suggest` and `heal` to create and repair a candidate. Plain `audit` does not create migration or healed `.mm` files; request `--auto-migrate` / `--auto-heal` or run the explicit subcommands.
-
-```bash
-uv run python -m agent audit --code-file path/to/source.py --language python --auto-migrate --auto-heal
-```
-
-`extract-spec` can deterministically extract supported source contracts without a provider key. LLM-backed natural-language extraction, generation, and healing use `LLM_API_KEY` or its `OPENAI_API_KEY` fallback; `LLM_BASE_URL`, `LLM_MODEL`, and `MUMEI_LLM_PROFILE` configure the provider when needed.
+- No `.mm` is needed: audit → `migrate-suggest` → `heal`. Plain audit writes no migration or healed `.mm` files; use explicit subcommands or `--auto-migrate` / `--auto-heal`.
+- `extract-spec` deterministically extracts supported source contracts without a provider key. LLM-backed extraction, generation, and healing use `LLM_API_KEY` or the `OPENAI_API_KEY` fallback; `LLM_BASE_URL`, `LLM_MODEL`, and `MUMEI_LLM_PROFILE` configure the provider.
+- Python docstring-only intent can remain `verified`; `next_steps` marks it underspecified. Audit does not infer intent from the docstring.
 
 Audit reports retain the stable keys `spec_health_issues`, `verification_violations`, `verification_status`, `cross_validation_gaps`, `next_steps`, `migration_hints`, `healed_files`, `heal_errors`, and `trusted_atoms`.
 
