@@ -49,7 +49,7 @@ Go function `nth` can index `values[idx]` without a bounds contract (Z3 countere
 
 **Next steps:**
 
-- `migrate-suggest` deterministically drafts `.mm` candidates without a key; plain `audit` writes no `.mm` files. Use explicit subcommands or `--auto-migrate` / `--auto-heal`; LLM-backed generation and repairs need `LLM_API_KEY` (or `OPENAI_API_KEY`).
+- `migrate-suggest` → `heal` turn findings into a `.mm` candidate and repair it. Plain `audit` writes no `.mm` files; use the subcommands or `--auto-migrate` / `--auto-heal`. LLM-backed generation and repair need `LLM_API_KEY` (or `OPENAI_API_KEY`).
 - Supported-code `extract-spec` is deterministic and keyless.
 - Docstring-only Python intent can stay `verified`; `next_steps` marks it underspecified.
 
