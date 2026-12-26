@@ -7411,6 +7411,24 @@ func nth(values []int, idx int) int {
     assert issue.required_contracts == ("idx >= 0",)
 
 
+def test_go_partial_early_exit_bounds_fallback_reports_original_contracts() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _index_safety_issue
+
+    issue = _index_safety_issue(
+        function_name="nth",
+        container="values",
+        index="idx",
+        label="Go",
+        known_constants={},
+        lower_guarded_indices={"idx"},
+        upper_guarded_indices={("values", "idx")},
+    )
+
+    assert issue is not None
+    assert issue.counterexample == {"idx": -1, "len_values": 0}
+    assert issue.required_contracts == ("idx >= 0", "idx < len_values")
+
+
 @pytest.mark.parametrize(
     ("condition", "expected_lower", "expected_upper"),
     [

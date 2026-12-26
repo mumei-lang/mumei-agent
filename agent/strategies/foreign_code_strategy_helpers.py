@@ -13721,6 +13721,10 @@ def _index_safety_issue(
         # Fixed-width unsigned Go index into a package-level array that is larger
         # than the type's maximum value (e.g. ``byte`` into ``[256]encoding``).
         return None
+    lower_bounded = bool(lower_guarded_indices and index in lower_guarded_indices)
+    upper_bounded = bool(
+        upper_guarded_indices and (container, index) in upper_guarded_indices
+    )
     counterexample = _z3_index_counterexample(
         index,
         f"len_{container}",
@@ -13730,11 +13734,22 @@ def _index_safety_issue(
         if known_constants
         else None,
         python_negative_indexing=label == "Python",
-        lower_bounded=bool(lower_guarded_indices and index in lower_guarded_indices),
-        upper_bounded=bool(
-            upper_guarded_indices and (container, index) in upper_guarded_indices
-        ),
+        lower_bounded=lower_bounded,
+        upper_bounded=upper_bounded,
     )
+    unbounded_fallback = False
+    if counterexample is None and (lower_bounded or upper_bounded):
+        counterexample = _z3_index_counterexample(
+            index,
+            f"len_{container}",
+            known_index=known_index,
+            is_unsigned=index_is_unsigned,
+            known_length=(known_constants or {}).get(f"len({container})")
+            if known_constants
+            else None,
+            python_negative_indexing=label == "Python",
+        )
+        unbounded_fallback = counterexample is not None
     if counterexample is None:
         return None
     if index_is_unsigned:
@@ -13746,6 +13761,8 @@ def _index_safety_issue(
         required_contracts = (f"{index} >= -len_{container}", f"{index} < len_{container}")
     elif known_index is not None:
         required_contracts = (f"{index} < len_{container}",)
+    elif unbounded_fallback:
+        required_contracts = (f"{index} >= 0", f"{index} < len_{container}")
     else:
         requirements = []
         if not lower_guarded_indices or index not in lower_guarded_indices:
