@@ -1,0 +1,316 @@
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from agent.field_effectiveness import classify, measure, verification_outcome
+
+
+@pytest.mark.parametrize(
+    "domain,fixed,buggy,weak,mutation,expected",
+    [
+        ("proof", "proof", "refutation", False, {"status": "no_mutants"}, ("discriminating", True)),
+        ("proof", "proof", "proof", True, {"status": "no_mutants"}, ("vacuous_or_weak", False)),
+        ("proof", "proof", "proof", False, {"status": "weak", "survived": 1}, ("vacuous_or_weak", False)),
+        ("proof", "proof", "proof", False, {"status": "weak", "killed": 1, "survived": 1}, ("non_discriminating", True)),
+        ("proof", "proof", "proof", False, {"status": "no_mutants"}, ("non_discriminating", None)),
+        ("proof", "refutation", "proof", False, {}, ("overstrict", None)),
+        ("refutation", "not_run", "not_run", False, {}, ("overstrict", None)),
+        ("proof", "proof", "unsupported", False, {}, ("unsupported", None)),
+        ("proof", "proof", "timeout", False, {}, ("inconclusive", None)),
+        ("proof", "proof", "refutation", False, {"status": "inconclusive"}, ("inconclusive", None)),
+    ],
+)
+def test_classifications(domain, fixed, buggy, weak, mutation, expected):
+    assert classify(domain, fixed, buggy, weak, mutation) == expected
+
+
+def evidence(*, refuted=False):
+    status = "failed" if refuted else "verified"
+    z3 = "sat" if refuted else "unsat"
+    code = int(refuted)
+    return code, {
+        "atom": "increment",
+        "status": "failed" if refuted else "success",
+        "outcome_class": "refuted" if refuted else "passed",
+        "exit_code": code,
+        "context_reachability": "reachable",
+        "skipped_clauses": 0,
+        "diagnostics": [],
+        "ensures_outcomes": [{"outcome": "fails_on_some_inputs" if refuted else "proved"}],
+    }, {"all_verified": not refuted, "atoms": [{"name": "increment", "status": status,
+                                                "encoding": "int",
+                                                "acceptance_path": "not_accepted" if refuted else "fresh_z3",
+                                                "z3_check_result": z3, "z3_result_class": z3}]}
+
+
+@pytest.mark.parametrize("refuted", [False, True])
+def test_agreeing_core_evidence(refuted):
+    assert verification_outcome(*evidence(refuted=refuted), "increment") == ("refutation" if refuted else "proof")
+
+
+def test_always_false_is_a_refutation():
+    code, report, cert = evidence(refuted=True)
+    report["ensures_outcomes"][0]["outcome"] = "always_false"
+    assert verification_outcome(code, report, cert, "increment") == "refutation"
+
+
+@pytest.mark.parametrize(
+    "target,change,expected",
+    [
+        ("report", {"outcome_class": "unknown"}, "unknown"),
+        ("report", {"outcome_class": "timeout"}, "timeout"),
+        ("report", {"outcome_class": "unsupported_fragment"}, "unsupported"),
+        ("report", {"skipped_clauses": 1}, "unknown"),
+        ("report", {"ensures_outcomes": [{"outcome": "unknown"}]}, "unknown"),
+        ("report", {"ensures_outcomes": []}, "unknown"),
+        ("report", {"context_reachability": "unreachable"}, "unknown"),
+        ("report", {"diagnostics": [{"tags": ["z3_unknown"]}]}, "unknown"),
+        ("cert", {"atoms": []}, "unknown"),
+        ("atom", {"z3_check_result": "unknown"}, "unknown"),
+        ("atom", {"z3_result_class": "timeout"}, "unknown"),
+        ("atom", {"z3_check_result": "skipped"}, "unknown"),
+        ("atom", {"acceptance_path": "trusted"}, "unknown"),
+        ("atom", {"acceptance_path": "project_cache_reuse"}, "unknown"),
+        ("atom", {"name": "different"}, "unknown"),
+    ],
+)
+def test_no_false_proof(target, change, expected):
+    code, report, cert = evidence()
+    {"report": report, "cert": cert, "atom": cert["atoms"][0]}[target].update(change)
+    assert verification_outcome(code, report, cert, "increment") == expected
+
+
+def test_timeout_and_missing_certificate_never_prove():
+    code, report, cert = evidence()
+    assert verification_outcome(None, report, cert, "increment") == "timeout"
+    assert verification_outcome(code, report, None, "increment") == "unknown"
+
+
+def test_empty_clause_evidence_requires_actual_literal_true():
+    code, report, cert = evidence()
+    report["ensures_outcomes"] = []
+    cert["atoms"][0]["ensures"] = "true"
+    assert verification_outcome(code, report, cert, "increment") == "unknown"
+    assert verification_outcome(code, report, cert, "increment", literal_true=True) == "proof"
+
+
+def _cases(tmp_path):
+    (tmp_path / "generated.mm").write_bytes(
+        b"atom increment(x: i64) -> i64 requires: true; ensures: true; body: 9000;\n"
+    )
+    (tmp_path / "review.json").write_text(json.dumps({
+        "source": "original successor specification", "ensures": "result == x + 1",
+    }))
+    return {
+        "id": "increment", "target_signature": "atom increment(x: i64) -> i64",
+        "domain": "x >= 0 && x <= 1000", "fixed_body": "x + 1", "buggy_body": "x - 1",
+        "generated": "generated.mm", "review": "review.json", "human_edit_count": 1,
+    }
+
+
+def _manifest(tmp_path, cases):
+    manifest = tmp_path / "corpus.json"
+    manifest.write_text(json.dumps({"schema": "mumei-agent.field-corpus/v1", "cases": cases}))
+    return manifest
+
+
+@pytest.fixture
+def fake_core(monkeypatch):
+    calls = []
+
+    def run(command, *, cwd, **kwargs):
+        source = (cwd / "input.mm").read_text()
+        calls.append((command[1], source))
+        assert "9000" not in source
+        if command[1] == "controls":
+            survives = "ensures: result >= 0;" in source
+            return subprocess.CompletedProcess(command, 0, json.dumps({"atoms": [{
+                "name": "increment", "status": "weak" if survives else "discriminating", "tested": 1,
+                "killed": int(not survives), "survived": int(survives), "unanalyzable": 0,
+                "mutants": [{"id": "change", "outcome": "survived" if survives else "killed"}],
+            }]}).encode())
+        refuted = "result == x + 1" in source and "body: x - 1;" in source
+        code, report, cert = evidence(refuted=refuted)
+        (cwd / "proof.json").write_text(json.dumps(cert))
+        return subprocess.CompletedProcess(command, code, json.dumps(report).encode())
+
+    monkeypatch.setattr("agent.field_effectiveness.subprocess.run", run)
+    return calls
+
+
+def test_reviewed_refinement_strengthens_a_proving_weak_contract(tmp_path, fake_core):
+    manifest = _manifest(tmp_path, [_cases(tmp_path), {"id": "aliasing", "exclusion": "aliasing"}])
+    output = tmp_path / "out"
+    report = measure(manifest, output, Path(sys.executable), 1)
+    assert report["passed"]
+    row, excluded = report["rows"]
+    assert [a["classification"] for a in row["attempts"]] == ["vacuous_or_weak", "discriminating"]
+    assert row["attempts"][0]["verification"] == {"fixed": "proof", "buggy": "proof"}
+    assert row["attempts"][1]["verification"] == {"fixed": "proof", "buggy": "refutation"}
+    assert sum(command == "controls" for command, _ in fake_core) == 2
+    assert excluded["verification"] == "out_of_profile"
+    summary = report["summary"]
+    assert summary["initial_verification"]["proof"] == 2
+    assert summary["verification"]["refutation"] == 1
+    assert summary["verification"]["out_of_profile"] == 2
+    assert summary["domain_checks"]["proof"] == 1
+    assert summary["human_edit_count"] == summary["applied_reviewed_clauses"] == 1
+    assert summary["signature_match"]["rate"] == summary["mutation_discrimination"]["rate"] == 1
+    assert report["wall_seconds"] >= 0
+    assert json.loads((output / "report.json").read_bytes()) == report
+    artifacts = {p.relative_to(output).as_posix() for p in output.rglob("*") if p.is_file()}
+    assert set(report["artifact_sha256"]) == artifacts - {"report.json"}
+    for path, digest in report["artifact_sha256"].items():
+        assert digest == hashlib.sha256((output / path).read_bytes()).hexdigest()
+
+
+def test_unreviewed_weakness_returns_intent_candidate(tmp_path, fake_core):
+    case = _cases(tmp_path)
+    del case["review"]
+    report = measure(_manifest(tmp_path, [case]), tmp_path / "out", Path(sys.executable), 1)
+    assert not report["passed"]
+    assert report["rows"][0]["refinement_candidate"] == "underspecified_intent"
+    assert len(report["rows"][0]["attempts"]) == 1
+
+
+@pytest.mark.parametrize("fixed,buggy", [("int", "bv64"), ("bv64", "bv64"), ("int", None)])
+def test_incompatible_or_missing_integer_encodings_do_not_discriminate(tmp_path, fake_core, monkeypatch, fixed, buggy):
+    case = _cases(tmp_path)
+    (tmp_path / "generated.mm").write_text(
+        "atom increment(x: i64) -> i64 ensures: result == x + 1; body: x;"
+    )
+    run = subprocess.run
+
+    def with_encodings(command, *, cwd, **kwargs):
+        result = run(command, cwd=cwd, **kwargs)
+        source = (cwd / "input.mm").read_text()
+        if command[1] == "verify" and "ensures: result == x + 1;" in source:
+            certificate = cwd / "proof.json"
+            data = json.loads(certificate.read_bytes())
+            row = data["atoms"][0]
+            encoding = buggy if "body: x - 1;" in source else fixed
+            if encoding is None:
+                del row["encoding"]
+            else:
+                row["encoding"] = encoding
+            certificate.write_text(json.dumps(data))
+        return result
+
+    monkeypatch.setattr("agent.field_effectiveness.subprocess.run", with_encodings)
+    report = measure(_manifest(tmp_path, [case]), tmp_path / "out", Path(sys.executable), 1)
+    row = report["rows"][0]
+    assert row["domain_integer_encoding"] == "int"
+    assert row["attempts"][0]["integer_encodings"] == {"fixed": fixed, "buggy": buggy}
+    assert row["attempts"][0]["verification"] == {"fixed": "proof", "buggy": "refutation"}
+    assert row["classification"] == "inconclusive"
+    assert not report["passed"]
+
+
+def test_surviving_mutant_drives_reviewed_strengthening(tmp_path, fake_core):
+    case = _cases(tmp_path)
+    (tmp_path / "generated.mm").write_text(
+        "atom increment(x: i64) -> i64 requires: true; ensures: result >= 0; body: 9000;"
+    )
+    report = measure(_manifest(tmp_path, [case]), tmp_path / "out", Path(sys.executable), 1)
+    first, second = report["rows"][0]["attempts"]
+    assert first["mutation"]["survived"] == 1
+    assert not first["vacuity_signal"]
+    assert first["classification"] == "vacuous_or_weak"
+    assert second["classification"] == "discriminating"
+    assert any("ensures: (result >= 0) && (result == x + 1);" in source for _, source in fake_core)
+
+
+@pytest.mark.parametrize("field,value,status", [
+    ("target_signature", "atom other(x: i64) -> i64", "signature_mismatch"),
+    ("fixed_body", "x; atom injected() -> i64", "unsupported"),
+    ("generated", None, "missing"),
+])
+def test_unevaluable_inputs_do_not_run_core(tmp_path, fake_core, field, value, status):
+    case = _cases(tmp_path)
+    case[field] = value
+    report = measure(_manifest(tmp_path, [case]), tmp_path / "out", Path(sys.executable), 1)
+    assert report["summary"]["generation"][status] == 1
+    assert not report["passed"]
+    assert not fake_core
+
+
+def test_additional_atoms_are_not_transplanted(tmp_path, fake_core):
+    case = _cases(tmp_path)
+    source = tmp_path / "generated.mm"
+    source.write_text(source.read_text() + "atom helper() -> i64 body: 0;\n")
+    report = measure(_manifest(tmp_path, [case]), tmp_path / "out", Path(sys.executable), 1)
+    assert report["rows"][0]["signature_match"] is True
+    assert report["rows"][0]["classification"] == "unsupported"
+    assert not fake_core
+
+
+def test_comments_empty_effects_first_and_repeated_conditions(tmp_path, fake_core):
+    case = _cases(tmp_path)
+    (tmp_path / "generated.mm").write_text(
+        "// atom ignored(x: i64) -> i64;\n"
+        "atom increment(x: i64) -> i64\n"
+        "effects: []; // before the conditions\n"
+        "requires: x >= 0;\n"
+        "ensures: result >= 0;\n"
+        "requires: x <= 1000; // both bounds must survive\n"
+        "ensures: result == x + 1;\n"
+        "body: 9000;\n"
+    )
+    report = measure(_manifest(tmp_path, [case]), tmp_path / "out", Path(sys.executable), 1)
+    assert report["rows"][0]["signature_match"] is True
+    assert report["passed"]
+    assert "ensures: (x >= 0) && (x <= 1000);" in fake_core[0][1]
+    paired_inputs = [source for command, source in fake_core if command == "verify" and "body: 0;" not in source]
+    assert len(paired_inputs) == 3
+    assert all("ensures: (result >= 0) && (result == x + 1);" in source for source in paired_inputs)
+
+
+@pytest.mark.parametrize("clause", ["effects: [Log];", "requires: ;", "semantics: bitvec;"])
+def test_unsupported_clause_cannot_be_silently_skipped(tmp_path, fake_core, clause):
+    case = _cases(tmp_path)
+    (tmp_path / "generated.mm").write_text(f"atom increment(x: i64) -> i64 {clause} body: 9000;")
+    report = measure(_manifest(tmp_path, [case]), tmp_path / "out", Path(sys.executable), 1)
+    assert report["rows"][0]["classification"] == "unsupported"
+    assert not fake_core
+
+
+def test_empty_and_invalid_corpus(tmp_path, fake_core):
+    report = measure(_manifest(tmp_path, []), tmp_path / "out", Path(sys.executable), 1)
+    assert not report["passed"]
+    assert report["summary"]["signature_match"] == {"numerator": 0, "denominator": 0, "rate": None}
+    with pytest.raises(ValueError, match="duplicate"):
+        case = _cases(tmp_path)
+        measure(_manifest(tmp_path, [case, case]), tmp_path / "out2", Path(sys.executable), 1)
+    assert not fake_core
+
+
+@pytest.mark.parametrize("artifact", ["stdout.json", "proof.json"])
+def test_private_core_output_is_withheld_and_never_used(tmp_path, monkeypatch, artifact):
+    sentinel = "not-a-real-key-sentinel"
+    monkeypatch.setenv("LLM_API_KEY", sentinel)
+
+    def run(command, *, cwd, env, **kwargs):
+        assert "LLM_API_KEY" not in env
+        code, report, cert = evidence()
+        leaking = report if artifact == "stdout.json" else cert
+        leaking["location"] = str(tmp_path / "private-file")
+        (cwd / "proof.json").write_text(json.dumps(cert))
+        return subprocess.CompletedProcess(command, code, json.dumps(report).encode())
+
+    monkeypatch.setattr("agent.field_effectiveness.subprocess.run", run)
+    output = tmp_path / "out"
+    report = measure(_manifest(tmp_path, [_cases(tmp_path)]), output, Path(sys.executable), 1)
+    assert report["rows"][0]["domain_check"] == "unknown"
+    assert not report["passed"]
+    directory = output / "case-0000" / "domain"
+    assert not (directory / artifact).exists()
+    assert json.loads((directory / "run.json").read_bytes())["withheld_artifacts"] == [artifact]
+    for path in output.rglob("*"):
+        if path.is_file():
+            data = path.read_bytes()
+            assert str(tmp_path).encode() not in data
+            assert sentinel.encode() not in data

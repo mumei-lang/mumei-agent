@@ -51,6 +51,13 @@ def _rel(path: Path) -> str:
 # pattern matching is involved at all. Extending coverage requires reviewing the new
 # line and writing its classification here explicitly.
 REVIEWED_ALLOWLIST = {
+    'verified|and cert.get("all_verified") is True and row.get("status") == "verified"': 'operational_verifier_verdict',
+    'vacuous|vacuity_found = bool(report and report.get("outcome_class") == "vacuous") or any(': 'operational_verifier_verdict',
+    'review|if required - value.keys() or value.keys() - required - {"review", "human_edit_count"}:': 'evidence_data_key',
+    'review|for field in ("generated", "review"):': 'evidence_data_key',
+    'review|if case.get("review") is not None:': 'evidence_data_key',
+    'review|review_raw = _load_artifact(root, case["review"])': 'evidence_data_key',
+    'vacuity|attempt_dir / "vacuity", source, expected.name, literal_true=literal_true, vacuity=True,': 'control_or_mutation_context',
     'valid|"valid": not problems,': 'structural_validity_flag',
     'adoption|"adoption",  # prohibited claim — never assertable by iteration evidence': 'prohibited_claims_list',
     'correctness|"correctness",  # prohibited claim — never assertable by iteration evidence': 'prohibited_claims_list',

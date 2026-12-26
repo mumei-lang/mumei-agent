@@ -1,0 +1,41 @@
+{
+  "schema": "mumei-agent.field-corpus/v1",
+  "cases": [
+    {
+      "id": "date-fns-days-to-weeks",
+      "target_signature": "atom days_to_weeks(days: i64) -> i64",
+      "domain": "days >= -1000000 && days <= 1000000",
+      "buggy_body": "if days < 0 { 0 - ((0 - days + 6) / 7) } else { days / 7 }",
+      "fixed_body": "if days < 0 { 0 - ((0 - days) / 7) } else { days / 7 }",
+      "generated": "date-fns-days-to-weeks.mm"
+    },
+    {
+      "id": "go-div32",
+      "target_signature": "atom div32_overflow(hi: i64, y: i64) -> i64",
+      "domain": "hi >= 0 && hi <= 4294967295 && y > 0 && y <= 4294967295",
+      "buggy_body": "0",
+      "fixed_body": "if y != 0 && y <= hi { 1 } else { 0 }",
+      "generated": "go-div32.mm"
+    },
+    {
+      "id": "go-binomial",
+      "target_signature": "atom binomial_guard(n: i64, k: i64) -> i64",
+      "domain": "n >= 0 && n <= 1000000 && k >= -1000000 && k <= 1000000 && (k <= 0 || k > n)",
+      "buggy_body": "if k > n { 0 } else { 1 }",
+      "fixed_body": "if k > n || k < 0 { 0 } else { 1 }",
+      "generated": "go-binomial.mm"
+    },
+    {
+      "id": "go-slices-clone",
+      "exclusion": "Backing-array lifetime and aliasing are out of profile."
+    },
+    {
+      "id": "cpython-dedent",
+      "exclusion": "Variable-length indentation and regex semantics are out of profile."
+    },
+    {
+      "id": "cpython-calendar",
+      "exclusion": "The fixed projection uses a multi-statement let block outside this gate."
+    }
+  ]
+}
