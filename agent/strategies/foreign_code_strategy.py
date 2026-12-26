@@ -194,7 +194,10 @@ def _extract_go_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
     specs: list[ForeignCodeSpec] = []
     for fn in functions:
         function_name = fn.name
-        inferred = inferred_atoms.get(function_name)
+        inferred = (
+            inferred_atoms.get(function_name)
+            if atom_counts[function_name] == function_counts[function_name] == 1 else None
+        )
         if not fn.has_body:
             # Assembly forward declarations and external signatures have no body;
             # emit a trusted atom so the file is not reported as unverifiable.
@@ -229,11 +232,8 @@ def _extract_go_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
                 req = req.strip()
                 if req and "!= nil" in req and req not in preconditions:
                     preconditions.append(req)
-        if (
-            inferred is not None and inferred.ensures != "true"
-            and atom_counts[function_name] == function_counts[function_name] == 1
-        ):
-            postconditions = _dedupe_strings([*postconditions, inferred.ensures])
+        if inferred is not None and inferred.ensures != "true" and all(value == "true" for value in postconditions):
+            postconditions = [inferred.ensures]
         specs.append(
             ForeignCodeSpec(
                 function_name=function_name,
@@ -362,6 +362,8 @@ def _merge_postcondition(
     if clause in {"", "true"} or any(value != "true" for value in spec.postconditions):
         return spec
     if not infer_type and spec.return_type != return_type and {spec.return_type, return_type} != {"i64", "u64"}:
+        return spec
+    if any(name != _safe_identifier(name) and re.search(rf"\b{re.escape(name)}\b", clause) for name in spec.params):
         return spec
     return replace(spec, postconditions=[clause], return_type=return_type if infer_type else spec.return_type)
 
@@ -496,7 +498,10 @@ class ForeignCodeExtractor:
             if all(value == "true" for value in postconditions):
                 clause, _ = _python_function_contract(node, shadowed_names=shadowed_names)
                 spec = _merge_postcondition(
-                    spec, clause, _python_mumei_return_type(node), infer_type=node.returns is None,
+                    spec, clause, _python_mumei_return_type(node),
+                    infer_type=node.returns is None or (
+                        isinstance(node.returns, ast.Constant) and isinstance(node.returns.value, str)
+                    ),
                 )
             specs.append(spec)
         return specs
@@ -522,10 +527,14 @@ class ForeignCodeExtractor:
             r"(?P<ret>(?:\([^)]*\)|[^{]+))?\s*\{",
             re.DOTALL,
         )
-        inferred_atoms = {atom.name: atom for atom in _infer_go_contracts(source)}
+        atoms = _infer_go_contracts(source)
+        atom_counts = Counter(atom.name for atom in atoms)
+        matches = list(pattern.finditer(source))
+        function_counts = Counter(_safe_identifier(match.group("name")) for match in matches)
+        inferred_atoms = {atom.name: atom for atom in atoms if atom_counts[atom.name] == function_counts[atom.name] == 1}
         source_lines = _infer_foreign_source_line_map(source, "go")
         specs: list[ForeignCodeSpec] = []
-        for match in pattern.finditer(source):
+        for match in matches:
             function_name = _safe_identifier(match.group("name"))
             comment = _clean_go_doc(match.group("comment") or "")
             preconditions, postconditions = _contract_lines(comment)
@@ -536,9 +545,8 @@ class ForeignCodeExtractor:
                     req = req.strip()
                     if req and "!= nil" in req and req not in preconditions:
                         preconditions.append(req)
-            if inferred is not None:
-                if inferred.ensures != "true":
-                    postconditions = _dedupe_strings([*postconditions, inferred.ensures])
+            if inferred is not None and inferred.ensures != "true" and all(value == "true" for value in postconditions):
+                postconditions = [inferred.ensures]
             specs.append(
                 ForeignCodeSpec(
                     function_name=function_name,

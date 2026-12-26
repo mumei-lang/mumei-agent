@@ -25,13 +25,46 @@ _IDENT = r"[A-Za-z_][A-Za-z_0-9]*"
 _INT = r"-?\s*(?:0|[1-9][0-9]{0,19})"
 _COMPARISON = re.compile(rf"({_IDENT})\s*(<=|>=|<|>)\s*({_IDENT}|{_INT})")
 _NONNEGATIVE = "result >= 0"
+_MAX_LITERAL = 2**63 - 1
+_MAX_JS_SAFE_INTEGER = 2**53 - 1
+_NUMBER_TOKEN = re.compile(r"(?<![\w.])(?:\d[\d_]*)(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?(?![\w.])")
 
 
 def _literal(value: str) -> int | None:
     if not re.fullmatch(_INT, value):
         return None
     number = int("".join(value.split()))
-    return number if -(2**63) <= number < 2**63 else None
+    # Mumei parses the magnitude before the unary minus.
+    return number if abs(number) <= _MAX_LITERAL else None
+
+
+def contract_integer_literals_fit(clause: str, *, javascript: bool = False) -> bool:
+    limit = str(_MAX_JS_SAFE_INTEGER if javascript else _MAX_LITERAL)
+    for token in _NUMBER_TOKEN.findall(clause):
+        digits = token.replace("_", "").lstrip("0")
+        if digits.isdecimal() and (len(digits), digits) > (len(limit), limit):
+            return False
+    return True
+
+
+def exact_foreign_arithmetic_supported(expression: str, language: str) -> bool:
+    # Exact arithmetic over unbounded Z3 integers does not model JS rounding,
+    # floating-point exceptional values, or wrapping foreign integer operators.
+    try:
+        node = ast.parse(f"({expression})", mode="eval")
+    except SyntaxError:
+        return True
+    if language == "typescript" and any(
+        isinstance(child, ast.Constant) and isinstance(child.value, float) for child in ast.walk(node)
+    ):
+        return False
+    return not any(
+        isinstance(child, ast.BinOp) or (
+            isinstance(child, ast.UnaryOp) and isinstance(child.op, ast.USub)
+            and not isinstance(child.operand, ast.Constant)
+        )
+        for child in ast.walk(node)
+    )
 
 
 def _return_exits(block: _Block) -> tuple[list[str], bool]:
@@ -126,8 +159,7 @@ PYTHON_RETURN_BUILTINS = frozenset({"abs", "len", "min", "max"})
 _PYTHON_RELEVANT_BINDINGS = PYTHON_RETURN_BUILTINS | {"int", "bool"}
 
 
-def python_shadowed_names(tree: ast.AST) -> set[str]:
-    """Collect possible bindings without treating a builtin spelling as proof."""
+def python_binding_names(tree: ast.AST) -> set[str]:
     names: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
@@ -139,9 +171,15 @@ def python_shadowed_names(tree: ast.AST) -> set[str]:
         elif isinstance(node, ast.MatchMapping) and node.rest:
             names.add(node.rest)
         elif isinstance(node, ast.alias):
-            if node.name == "*":
-                return set(_PYTHON_RELEVANT_BINDINGS)
             names.add(node.asname or node.name.split(".")[0])
+    return names
+
+
+def python_shadowed_names(tree: ast.AST) -> set[str]:
+    """Collect possible bindings without treating a builtin spelling as proof."""
+    names = python_binding_names(tree)
+    if "*" in names:
+        return set(_PYTHON_RELEVANT_BINDINGS)
     return names & _PYTHON_RELEVANT_BINDINGS
 
 
@@ -166,6 +204,22 @@ def _python_block(body: list[ast.stmt]) -> _Block | None:
         else:
             return None
     return tuple(statements)
+
+
+def python_is_generator(function_node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    stack: list[ast.AST] = list(function_node.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.Yield, ast.YieldFrom)):
+            return True
+        for field, value in ast.iter_fields(node):
+            if field == "body" and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                continue
+            if isinstance(value, ast.AST):
+                stack.append(value)
+            elif isinstance(value, list):
+                stack.extend(child for child in value if isinstance(child, ast.AST))
+    return False
 
 
 def _python_call(expr: ast.AST, builtins: set[str]) -> tuple[str, list[ast.expr]]:
@@ -234,10 +288,12 @@ def infer_python_postcondition(
     args = function_node.args
     names = {arg.arg for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs]}
     names.update(arg.arg for arg in (args.vararg, args.kwarg) if arg is not None)
+    if "result" in names:
+        return None
     shadowed = python_shadowed_names(function_node) if shadowed_names is None else shadowed_names
     builtins = set(PYTHON_RETURN_BUILTINS) - shadowed - names
     integer_params = {
-        arg.arg for arg in args.args
+        arg.arg for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)
         if isinstance(arg.annotation, ast.Name) and arg.annotation.id == "int"
         and "int" not in shadowed and arg.arg not in {"self", "cls", "this", "result"}
         and re.fullmatch(_IDENT, arg.arg)
@@ -258,7 +314,7 @@ def infer_python_postcondition(
                 param = ast.unparse(operands[0])
                 return f"{_NONNEGATIVE} && (result == {param} || result == -{param})"
     boolean_params = {
-        arg.arg for arg in args.args
+        arg.arg for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)
         if isinstance(arg.annotation, ast.Name) and arg.annotation.id == "bool" and "bool" not in shadowed
     }
     if _python_plain_tests(block, integer_params, boolean_params) and all(
@@ -424,7 +480,8 @@ def parse_foreign_body(body: str, language: str, *, is_expression_body: bool = F
 _ASSIGNMENTS = {
     "assignment_statement", "assignment_expression", "augmented_assignment_expression",
     "compound_assignment_expr", "short_var_declaration", "update_expression",
-    "inc_statement", "dec_statement",
+    "inc_statement", "dec_statement", "var_spec", "const_spec", "let_declaration",
+    "variable_declarator", "variable_declaration_statement", "for_in_statement",
 }
 _NESTED_FUNCTIONS = {
     "function_declaration", "function_expression", "generator_function", "generator_function_declaration",
@@ -434,20 +491,28 @@ _NESTED_FUNCTIONS = {
 
 def safe_foreign_exact(body_node, language: str, return_expr: str, param_names: set[str]) -> bool:
     """Reject exact candidates based on only one exit or on mutable inputs."""
-    if body_node is None:
+    if body_node is None or "result" in param_names:
         return False
-    in_expr = set(re.findall(_IDENT, return_expr)) & param_names
+    identifiers = set(re.findall(_IDENT, return_expr))
+    in_expr = {
+        param for param in param_names
+        if param in identifiers or f"len_{param}" in identifiers
+        or any(name.startswith(f"{param}_") for name in identifiers)
+    }
     outer_statements = _children(body_node)
     tail = _unwrap(outer_statements[-1], {"statement", "expression_statement"}) if outer_statements else None
     if language in {"typescript", "solidity"} and body_node.type in _BLOCK_TYPES:
         if tail is None or tail.type not in _RETURN_TYPES:
             return False
-    stack = [body_node]
+    stack = [(body_node, True)]
     while stack:
-        node = stack.pop()
-        if node is not body_node and node.type in _NESTED_FUNCTIONS:
-            continue
-        if language == "rust" and node.type in _RETURN_TYPES and node != tail:
+        node, outer_scope = stack.pop()
+        outer_scope = outer_scope and (node is body_node or node.type not in _NESTED_FUNCTIONS)
+        if outer_scope and node.type in {"defer_statement", "assembly_statement", "macro_invocation"}:
+            # A deferred recovery can bypass the return, and either
+            # construct can change the value returned by the function.
+            return False
+        if outer_scope and language == "rust" and node.type in _RETURN_TYPES and node != tail:
             return False
         if in_expr and node.type in _ASSIGNMENTS:
             target = node.child_by_field_name("left") or node.child_by_field_name("argument")
@@ -455,8 +520,35 @@ def safe_foreign_exact(body_node, language: str, return_expr: str, param_names: 
                 target = node
             if in_expr & set(re.findall(_IDENT, _text(target))):
                 return False
-        stack.extend(_children(node))
+        go_operand = node.child_by_field_name("operand") if language == "go" and node.type == "unary_expression" else None
+        mutable_reference = (
+            go_operand is not None and go_operand.type != "composite_literal" and _text(node).startswith("&")
+            or language == "rust" and node.type == "reference_expression"
+            and any(child.type == "mutable_specifier" for child in _children(node))
+        )
+        if mutable_reference and in_expr & set(re.findall(_IDENT, _text(node))):
+            return False
+        stack.extend((child, outer_scope) for child in _children(node))
     return True
+
+
+def rust_tail_value(body_node) -> str:
+    if body_node is None or not (children := _children(body_node)):
+        return ""
+    end = children[-1]
+    tail = _unwrap(end, {"expression_statement"})
+    if tail.type == "return_expression":
+        return _text(values[0]) if len(values := _children(tail)) == 1 else ""
+    if end.type in {"empty_statement", "let_declaration", "macro_invocation"} or tail.type in {
+        "if_expression", "match_expression", "block", "loop_expression", "while_expression", "for_expression",
+        "unsafe_block", "async_block", "const_block",
+    } or end.type == "expression_statement" and any(child.type == ";" for child in end.children):
+        return ""
+    return _text(tail)
+
+
+def foreign_return_type_shadowed(raw_return_type: str, language: str, names: set[str]) -> bool:
+    return _scalar_return_type(raw_return_type, language) in names
 
 
 def infer_foreign_postcondition(
@@ -472,16 +564,20 @@ def infer_foreign_postcondition(
     go_len_unshadowed: bool = False,
     shadowed_types: set[str] | None = None,
 ) -> str | None:
-    if return_type not in {"i64", "u64"} or body_node is None:
+    if return_type not in {"i64", "u64"} or body_node is None or "result" in param_names:
         return None
     raw = _scalar_return_type(raw_return_type, language)
     if not re.fullmatch(_INTEGER_TYPE[language], raw) or (shadowed_types and raw in shadowed_types):
+        return None
+    if language == "solidity" and any(
+        node.type == "assembly_statement" for node in tree_sitter_extract._syntax_nodes(body_node)
+    ):
         return None
     block = (_Return(_text(body_node)),) if is_expression_body else _foreign_block(body_node, language)
     values = _return_values(block)
     if block is not None and values:
         clause = _literal_range(values)
-        if clause:
+        if clause and contract_integer_literals_fit(clause, javascript=language == "typescript"):
             return clause
         # JavaScript numbers can be NaN; comparison branches do not imply
         # either order relation without a separate integer-domain proof.

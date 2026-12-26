@@ -2579,7 +2579,7 @@ def test_typescript_contract_inference_extracts_unparenthesized_arrow_functions(
     assert len(atoms) == 1
     assert atoms[0].name == "inc"
     assert [p.name for p in atoms[0].params] == ["x"]
-    assert atoms[0].ensures == "result == x + 1"
+    assert atoms[0].ensures == "true"
 
 
 def test_typescript_raw_return_expression_ignores_nested_callback_returns() -> None:

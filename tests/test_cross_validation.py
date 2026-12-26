@@ -669,7 +669,7 @@ def test_validate_foreign_code_genuine_go_failure_is_refuted_despite_skips(tmp_p
     any mumei failure refutes the clauses that *were* checked (#304)."""
     source = tmp_path / "inconclusive.go"
     source.write_text(
-        "package demo\nfunc size(input []byte) int { return len(input) + 1 }\n",
+        "package demo\nfunc size(input []byte) int { return len(input) }\n",
         encoding="utf-8",
     )
     mumei = MagicMock()

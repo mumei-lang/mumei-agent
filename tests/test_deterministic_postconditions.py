@@ -3,8 +3,10 @@ from __future__ import annotations
 from textwrap import indent
 
 import pytest
+import z3
 
 from agent.cross_validation_foreign import _infer_foreign_contracts_with_patterns
+from agent.cross_validation_z3 import _clause_to_z3
 from agent.strategies.foreign_code_strategy import ForeignCodeExtractor, to_mumei_atom
 
 
@@ -50,9 +52,38 @@ def test_python_patterns(body: str, clause: str) -> None:
     assert f"ensures: {clause};" in to_mumei_atom(spec)
 
 
+def test_async_python_clamp_lowers_as_a_closed_integer_range() -> None:
+    source = "async def f(x: int, /) -> 'int':\n    if x < -3:\n        return -3\n    return x"
+    clause = _ensures(source, "python")
+    assert clause == "result >= -3"
+    spec, = ForeignCodeExtractor().extract_python(source)
+    assert f"ensures: {clause};" in to_mumei_atom(spec)
+    result = z3.Int("result")
+    constraints, warnings = _clause_to_z3(clause, {"result": result, "x": z3.Int("x")})
+    assert not warnings
+    solver = z3.Solver()
+    solver.add(*constraints, result < -3)
+    assert solver.check() == z3.unsat
+
+
+def test_nested_generator_does_not_mark_outer_python_function_as_generator() -> None:
+    source = "async def f():\n    async def inner():\n        yield 10\n    return 4"
+    assert _ensures(source, "python") == "result == 4"
+
+
 @pytest.mark.parametrize(
     "source",
     [
+        "@decorate\ndef f(x: int): return x",
+        "def f(call: int): return min(call, call)",
+        "def f(x: int):\n    match (1,):\n        case (x,): pass\n    return x",
+        "def f(x: int):\n    match (1,):\n        case [*x]: pass\n    return x",
+        "def f(x: int):\n    match {}:\n        case {**x}: pass\n    return x",
+        "def f(x: int):\n    def x(): pass\n    return x",
+        "def f(x: int) -> 'str': return len(x)",
+        "def f() -> int: return False",
+        "def f() -> int: return -9223372036854775808",
+        "def f(x: bool): return -9223372036854775808 if x else 1",
         "def f(x: int):\n    if x < 0:\n        return -x",
         "def f(x: int):\n    if x < 0:\n        return x\n    return -x",
         "def f(x: int):\n    if x < 0:\n        return -x\n    if x > 3:\n        return -9\n    return x",
@@ -98,6 +129,7 @@ def test_python_incomplete_or_unsupported_paths(source: str) -> None:
         ("rust", "fn f() -> u64 { unknown() }", "result >= 0"),
         ("rust", "fn f(x: &[u8]) -> usize { x.len() }", "result >= 0"),
         ("typescript", "function f(x: boolean): number { if (x) return -8; else return 3; }", "-8 <= result && result <= 3"),
+        ("typescript", "function f(x: boolean): number { if (x) return 0; else return 9007199254740991; }", "0 <= result && result <= 9007199254740991"),
         ("typescript", "const f = (x: boolean): number => { if (x) { return 5; } return 2; };", "2 <= result && result <= 5"),
         ("solidity", "contract C { function f(int256 x) pure public returns (int256) { if (x < 0) return -8; return 3; } }", "-8 <= result && result <= 3"),
         ("solidity", "contract C { function f(int256 x) pure public returns (int256) { if (x > 3) return 3; return x; } }", "result <= 3"),
@@ -114,6 +146,22 @@ def test_foreign_patterns(language: str, source: str, clause: str) -> None:
 @pytest.mark.parametrize(
     ("language", "source"),
     [
+        ("go", "package p\nfunc f(x int) int { inc(&x); return x }"),
+        ("go", "package p\nfunc f(x int) int { func(){x++}(); return x }"),
+        ("go", "package p\nfunc f() (r int) { defer func(){r=2}(); return 1 }"),
+        ("go", "package p\nfunc f(x int8) int8 { return x + 1 }"),
+        ("rust", "fn f(mut x: i64) -> i64 { inc(&mut x); x }"),
+        ("rust", "fn f(x: i64) -> i64 { x;\n choose! { 1 }\n }"),
+        ("rust", "fn f(x: i8) -> i8 { -x }"),
+        ("rust", "fn f(x: i64) -> i64 { x +\n    2 }"),
+        ("rust", "fn f(x: i64) -> i64 { unsafe { x } }"),
+        ("typescript", "function f(x: number): number { function update(){x++;} update(); return x; }"),
+        ("typescript", "function f(x: number): number { return x + 1; }"),
+        ("typescript", "function f(): number { return 1 << 31; }"),
+        ("typescript", "function f(x: boolean) { if (x) return 0; else return 9007199254740993; }"),
+        ("typescript", "function f(x: boolean) { if (x) return -9007199254740993; else return 0; }"),
+        ("solidity", "contract C { function f(int x) public returns (int) { assembly { x := 1 } return x; } }"),
+        ("solidity", "contract C { function f() public returns (uint) { assembly { return(0, 32) } } }"),
         ("go", "package p\nfunc f(x int) int { if x < 0 { return -x }; return x }"),
         ("go", "package p\nfunc f(x int) int { x += 1; if x < 0 { return 0 }; return x }"),
         ("go", "package p\nfunc f(x int) int { x++; return x }"),
@@ -149,6 +197,15 @@ def test_authored_postcondition_takes_precedence() -> None:
     source = 'def f(x: int):\n    """Ensures: result == 0 or result == 1"""\n    return 0 if x else 1'
     spec, = ForeignCodeExtractor().extract_python(source)
     assert spec.postconditions == ["result == 0 or result == 1"]
+
+
+@pytest.mark.parametrize("use_tree_sitter", [True, False])
+def test_go_authored_postcondition_takes_precedence(monkeypatch, use_tree_sitter: bool) -> None:
+    if not use_tree_sitter:
+        monkeypatch.setattr("agent.strategies.foreign_code_strategy._extract_go_with_tree_sitter", lambda _: None)
+    source = "package p\n// Ensures: result >= -1\nfunc f() int { return 2 }"
+    spec, = ForeignCodeExtractor().extract_go(source)
+    assert spec.postconditions == ["result >= -1"]
 
 
 def test_existing_postcondition_is_not_duplicated() -> None:
