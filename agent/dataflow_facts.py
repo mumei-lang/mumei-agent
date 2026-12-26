@@ -942,9 +942,30 @@ def _split_comparison(text: str) -> tuple[str, str, str] | None:
 class _Facts:
     """Collects facts implied by a boolean condition being true or false."""
 
-    def __init__(self, env: _Env, constants: dict[str, int]):
+    def __init__(
+        self,
+        env: _Env,
+        constants: dict[str, int],
+        type_conversions: set[str] | None = None,
+    ):
         self.env = env
         self.constants = constants
+        self.type_conversions = set(type_conversions or ())
+
+    def _is_integer_conversion(self, name: str) -> bool:
+        return name in _GO_INT_TYPES | {"uintptr", "byte", "rune"} | self.type_conversions
+
+    def _unwrap_index_conversion(self, text: str) -> str:
+        text = _strip_parens(text)
+        match = re.fullmatch(r"([A-Za-z_]\w*)\s*\((.*)\)", text)
+        if match is None or not self._is_integer_conversion(match.group(1)):
+            return text
+        if match.group(1) in {
+            "int8", "uint8", "byte", "int16", "uint16", "int32", "uint32", "rune"
+        }:
+            return text
+        inner = self._unwrap_index_conversion(match.group(2))
+        return inner if re.fullmatch(r"[A-Za-z_]\w*", inner) else text
 
     def from_condition(self, text: str, truth: bool) -> _Env:
         """Return a fresh env containing only the facts implied by ``text`` == ``truth``."""
@@ -993,6 +1014,10 @@ class _Facts:
         self._comparison(_norm(left), op, _norm(right), out)
 
     def _comparison(self, left: str, op: str, right: str, out: _Env) -> None:
+        left = _norm(left)
+        right = _norm(right)
+        if self._length_of(right) is not None:
+            left = self._unwrap_index_conversion(left)
         if (
             op in {"<", "<=", ">", ">="}
             and self._length_of(left) is not None
@@ -1084,6 +1109,12 @@ class _Facts:
 
     def _length_of(self, text: str) -> tuple[str, int] | None:
         """Return ``(container, delta)`` when ``text`` == ``len(container) + delta``."""
+        text = _strip_parens(text)
+        conversion = re.fullmatch(r"([A-Za-z_]\w*)\s*\((.*)\)", text)
+        if conversion and self._is_integer_conversion(conversion.group(1)):
+            converted_length = self._length_of(conversion.group(2))
+            if converted_length is not None:
+                return converted_length
         match = _LEN_EXPR.match(text)
         if match:
             return match.group(1), 0
@@ -1518,6 +1549,7 @@ class _Walker:
         body: str,
         contract_results: set[str] | None = None,
         contract_outputs: set[str] | None = None,
+        type_conversions: set[str] | None = None,
         backward_regions: dict[
             str, tuple[tree_sitter_extract.Statement, ...]
         ] | None = None,
@@ -1527,6 +1559,7 @@ class _Walker:
         self.constants = dict(constants)
         self.param_names = param_names
         self.body = body
+        self.type_conversions = set(type_conversions or ())
         self.unreliable = set(tree.closure_assigned) | set(tree.address_taken)
         self.return_facts: dict[str, list[_Env]] = {}
         self.return_site_facts: dict[int, list[_Env]] = {}
@@ -1601,7 +1634,7 @@ class _Walker:
         return root not in self.unreliable
 
     def _facts(self, env: _Env) -> _Facts:
-        return _Facts(env, self.constants)
+        return _Facts(env, self.constants, self.type_conversions)
 
     def _apply_condition(self, env: _Env, condition: str, truth: bool) -> _Env:
         result = env.copy()
@@ -1785,7 +1818,15 @@ class _Walker:
                     and value_index < len(statement.targets)
                 ):
                     scan_value = f"{statement.targets[value_index]} {statement.operator[0]} {value}"
-                if scan_value and ("/" in scan_value or "%" in scan_value):
+                has_index_access = False
+                if "[" in scan_value:
+                    findings = tree_sitter_extract.analyze_expression(scan_value, "go")
+                    has_index_access = (
+                        findings is not None and bool(findings.index_accesses)
+                    )
+                if scan_value and (
+                    "/" in scan_value or "%" in scan_value or has_index_access
+                ):
                     key = (statement.start, value_index, _norm(scan_value))
                     self.expression_facts.setdefault(key, []).append(env.copy())
         if kind in {
@@ -3445,6 +3486,7 @@ def analyze_function(
     sequence_names: set[str] | None = None,
     contract_results: set[str] | None = None,
     contract_outputs: set[str] | None = None,
+    type_conversions: set[str] | None = None,
 ) -> FunctionDataflow | None:
     """Return function-local dataflow facts for ``body`` or ``None`` to fall back.
 
@@ -3468,6 +3510,7 @@ def analyze_function(
         body,
         contract_results=contract_results,
         contract_outputs=contract_outputs,
+        type_conversions=type_conversions,
         backward_regions=backward_regions,
         backward_gotos=backward_gotos,
     )

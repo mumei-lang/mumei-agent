@@ -7429,6 +7429,111 @@ def test_go_partial_early_exit_bounds_fallback_reports_original_contracts() -> N
     assert issue.required_contracts == ("idx >= 0", "idx < len_values")
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        """package lists
+
+func nth(values []int, idx int) int {
+    v := values[idx]
+    return v
+}
+""",
+        """package lists
+
+func nth(values []int, idx int) int {
+    v := values[idx]
+    if idx < 0 || idx >= len(values) {
+        return 0
+    }
+    return v
+}
+""",
+        """package lists
+
+func nth(values []int, idx int) int {
+    r := values[idx] + 1
+    if idx < 0 || idx >= len(values) {
+        return 0
+    }
+    return r + values[idx]
+}
+""",
+        """package lists
+
+func nth(values []int, idx int, flag bool) int {
+    if flag {
+        return values[idx]
+    }
+    if idx < 0 || idx >= len(values) {
+        return 0
+    }
+    return values[idx]
+}
+""",
+        """package lists
+
+func nth(values []int, idx int, flag bool) int {
+    if flag {
+        return values[idx]
+    }
+    if idx >= 0 && idx < len(values) {
+        return values[idx]
+    }
+    return 0
+}
+""",
+    ],
+    ids=["assignment", "assignment-before-invalid-guard", "assignment-and-return", "order-or", "order-and"],
+)
+def test_go_assignment_and_ordered_index_accesses_report_bounds(source: str) -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if issue.function_name == "nth" and "can index" in issue.message
+    ]
+
+    assert issues
+    assert issues[0].counterexample == {"idx": -1, "len_values": 0}
+    assert issues[0].required_contracts == ("idx >= 0", "idx < len_values")
+
+
+def test_go_assignment_index_findings_are_deduplicated_by_message() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package lists
+
+func nth(values []int, idx int) int {
+    v := values[idx]
+    return values[idx] + v
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if issue.function_name == "nth" and "can index" in issue.message
+    ]
+
+    assert len(issues) == 1
+    assert issues[0].counterexample == {"idx": -1, "len_values": 0}
+    assert issues[0].required_contracts == ("idx >= 0", "idx < len_values")
+
+
+def test_go_assignment_index_scanner_skips_closures_and_constant_indices() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import (
+        _go_assignment_index_expressions,
+    )
+
+    assert _go_assignment_index_expressions(
+        "f := func() int { return values[idx] }\n_ = f"
+    ) == ()
+    assert _go_assignment_index_expressions(
+        "v := values[0]\nreturn v"
+    ) == ()
+
+
 def test_go_nested_lower_guard_does_not_change_upper_only_issue() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
 

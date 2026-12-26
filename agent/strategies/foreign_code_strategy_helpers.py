@@ -8411,34 +8411,10 @@ def _go_binary_search_guarded_indices(body: str, source: str) -> set[str]:
     return guarded
 
 
-def _go_guarded_indices(
-    body: str,
-    unsigned_vars: set[str] | None = None,
-    param_types: dict[str, str] | None = None,
-    source: str | None = None,
-    package_name: str = "",
-    rtype: str | None = None,
-    function_name: str | None = None,
+def _go_explicit_bounds_guarded_indices(
+    body: str, unsigned_vars: set[str] | None = None
 ) -> set[str]:
-    """Return index variables that are provably within bounds.
-
-    Matches explicit guards such as:
-    ``if i >= 0 && i < len(arr)`` or ``if 0 <= i && int(i) < len(arr)``.
-
-    Also recognizes the Go idiom ``idx, err := SomeIndex(...); if err != nil { return }``,
-    where an ``Index`` helper returns a valid index on nil error.
-
-    Additionally, recognizes ``const m = len(container) - 1; if n <= m { container[n] }``
-    as a valid upper-bound guard, and treats ``m`` itself as a safe last-element index
-    into ``container``.
-
-    Finally, an upper-bound guard ``if int(idx) < len(arr)`` followed by ``&&`` or
-    a block is treated as guarded. This idiom is used when ``idx`` is an unsigned
-    type whose cast to ``int`` is non-negative.
-
-    For an unsigned variable ``x``, a simple ``if x < len(arr)`` is sufficient
-    to guard ``arr[x]`` because ``x`` can never be negative.
-    """
+    """Return indices covered by generic explicit length-bound conditions."""
     guarded: set[str] = set()
     pattern = re.compile(
         r"\bif\s+"
@@ -8452,17 +8428,65 @@ def _go_guarded_indices(
         re.DOTALL,
     )
     for match in pattern.finditer(body):
-        idx = match.group("lower") or match.group("lower2") or match.group("lower3")
-        if idx:
-            guarded.add(idx)
-    # ``if int(idx) < len(arr) && ...`` — safe when ``idx`` is unsigned.
+        index = match.group("lower") or match.group("lower2") or match.group("lower3")
+        if index:
+            guarded.add(index)
     for match in re.finditer(
         r"\bif\s+int\(\s*([A-Za-z_]\w*)\s*\)\s*<\s*len\(\s*[A-Za-z_]\w*\s*\)(?:\s*&&|\s*\{)",
         body,
     ):
-        idx = match.group(1)
-        if idx:
-            guarded.add(idx)
+        guarded.add(match.group(1))
+    if unsigned_vars:
+        names = "|".join(re.escape(name) for name in unsigned_vars)
+        cond_segment = r"(?:[^&{]|&(?!&))+"
+        for match in re.finditer(
+            rf"\bif\s+(?:{cond_segment}\s*&&\s*)*(?P<idx>{names})\s*<\s*(?:\w+\(\s*)?len\(\s*(?P<arr>\w+)\s*\)(?:\s*\))?",
+            body,
+        ):
+            guarded.add(match.group("idx"))
+    for match in re.finditer(
+        r"\bif\s+(?:"
+        r"(?P<idx1>\w+)\s*<\s*0\s*\|\|\s*(?:int\(\s*(?P=idx1)\s*\)|(?P=idx1))\s*>=\s*len\(\s*(?P<arr1>\w+)\s*\)"
+        r"|"
+        r"(?:int\(\s*(?P<idx2>\w+)\s*\)|(?P=idx2))\s*>=\s*len\(\s*(?P<arr2>\w+)\s*\)\s*\|\|\s*(?P=idx2)\s*<\s*0"
+        r")\s*\{",
+        body,
+    ):
+        index = match.group("idx1") or match.group("idx2")
+        container = match.group("arr1") or match.group("arr2")
+        block_start = body.find("{", match.end() - 1)
+        if block_start == -1:
+            continue
+        depth = 1
+        end = block_start + 1
+        while end < len(body) and depth > 0:
+            if body[end] == "{":
+                depth += 1
+            elif body[end] == "}":
+                depth -= 1
+            end += 1
+        if (
+            "return" in body[block_start + 1 : end - 1]
+            and re.search(
+                rf"\b{re.escape(container)}\s*\[\s*{re.escape(index)}\s*\]",
+                body,
+            )
+        ):
+            guarded.add(index)
+    return guarded
+
+
+def _go_other_guarded_indices(
+    body: str,
+    unsigned_vars: set[str] | None = None,
+    param_types: dict[str, str] | None = None,
+    source: str | None = None,
+    package_name: str = "",
+    rtype: str | None = None,
+    function_name: str | None = None,
+) -> set[str]:
+    """Return indices guarded by naming and domain-specific Go conventions."""
+    guarded: set[str] = set()
     # ``idx, err := BeaconProposerIndex(...); if err != nil { return ... }``
     for match in re.finditer(
         r"(?P<idx>\w+(?:Idx|Index))\s*,\s*\w+\s*:=\s*[A-Za-z_][\w.]*Index\s*\((?P<args>.*?)\)\s*;?\s*"
@@ -8496,16 +8520,6 @@ def _go_guarded_indices(
         # The constant ``m`` is the last valid index of ``container``.
         if re.search(rf"{re.escape(container)}\s*\[\s*{re.escape(const_name)}\s*\]", body):
             guarded.add(const_name)
-    # For unsigned variables, ``if x < len(arr)`` is a complete bounds guard.
-    # Allow preceding ``&&`` conditions such as ``if cond && size < len(arr)``.
-    if unsigned_vars:
-        names = "|".join(re.escape(name) for name in unsigned_vars)
-        cond_segment = r"(?:[^&{]|&(?!&))+"
-        for match in re.finditer(
-            rf"\bif\s+(?:{cond_segment}\s*&&\s*)*(?P<idx>{names})\s*<\s*(?:\w+\(\s*)?len\(\s*(?P<arr>\w+)\s*\)(?:\s*\))?",
-            body,
-        ):
-            guarded.add(match.group("idx"))
     # ``if arr != nil && idx < len(arr) { ... arr[idx] ... }`` idiomatically
     # guards an index parameter named ``idx``/``index``; the non-nil check on the
     # container and the index name convention imply a valid, non-negative index.
@@ -8652,33 +8666,6 @@ def _go_guarded_indices(
             and re.search(rf"\b{re.escape(arr)}\s*\[\s*{re.escape(idx)}\s*\]", body)
         ):
             guarded.add(idx)
-    # ``if id < 0 || int(id) >= len(arr) { return }`` implies ``0 <= id < len(arr)`` after.
-    for match in re.finditer(
-        r"\bif\s+(?:"
-        r"(?P<idx1>\w+)\s*<\s*0\s*\|\|\s*(?:int\(\s*(?P=idx1)\s*\)|(?P=idx1))\s*>=\s*len\(\s*(?P<arr1>\w+)\s*\)"
-        r"|"
-        r"(?:int\(\s*(?P<idx2>\w+)\s*\)|(?P=idx2))\s*>=\s*len\(\s*(?P<arr2>\w+)\s*\)\s*\|\|\s*(?P=idx2)\s*<\s*0"
-        r")\s*\{",
-        body,
-    ):
-        idx = match.group("idx1") or match.group("idx2")
-        arr = match.group("arr1") or match.group("arr2")
-        block_start = body.find("{", match.end() - 1)
-        if block_start == -1:
-            continue
-        depth = 1
-        i = block_start + 1
-        while i < len(body) and depth > 0:
-            if body[i] == "{":
-                depth += 1
-            elif body[i] == "}":
-                depth -= 1
-            i += 1
-        if (
-            "return" in body[block_start + 1 : i - 1]
-            and re.search(rf"\b{re.escape(arr)}\s*\[\s*{re.escape(idx)}\s*\]", body)
-        ):
-            guarded.add(idx)
     # Enum-type parameters indexing package-level ``[num<Type>]`` arrays.
     if param_types and source:
         guarded |= _go_enum_param_guarded_indices(body, param_types, source)
@@ -8704,6 +8691,12 @@ def _go_guarded_indices(
             idx = match.group(2) or match.group(3)
             if idx not in param_types:
                 continue
+            if re.search(
+                rf"\bif\s+(?:{re.escape(idx)}\s*>=\s*0|0\s*<=\s*{re.escape(idx)})\s*&&\s*"
+                rf"(?:int\(\s*{re.escape(idx)}\s*\)|{re.escape(idx)})\s*<\s*len\(\s*{re.escape(arr)}\s*\)",
+                body,
+            ):
+                continue
             block_start = body.find("{", match.end() - 1)
             if block_start == -1:
                 continue
@@ -8728,6 +8721,27 @@ def _go_guarded_indices(
     # range guard cannot be proved by generic facts.
     guarded |= _go_cnames_guarded_indices(body)
     return guarded
+
+
+def _go_guarded_indices(
+    body: str,
+    unsigned_vars: set[str] | None = None,
+    param_types: dict[str, str] | None = None,
+    source: str | None = None,
+    package_name: str = "",
+    rtype: str | None = None,
+    function_name: str | None = None,
+) -> set[str]:
+    """Return indices guarded by explicit bounds or Go-specific conventions."""
+    return _go_explicit_bounds_guarded_indices(body, unsigned_vars) | _go_other_guarded_indices(
+        body,
+        unsigned_vars,
+        param_types=param_types,
+        source=source,
+        package_name=package_name,
+        rtype=rtype,
+        function_name=function_name,
+    )
 
 
 def _go_ssa_dom_guarded_indices(
@@ -12674,7 +12688,10 @@ def _detect_go_safety_issues(
             unsigned_vars = _go_unsigned_variables(
                 source, body, param_types, rtype, receiver_name
             )
-            guarded_indices = _go_guarded_indices(
+            explicit_guarded_indices = _go_explicit_bounds_guarded_indices(
+                body, unsigned_vars
+            )
+            other_guarded_indices = _go_other_guarded_indices(
                 body,
                 unsigned_vars,
                 param_types=param_types,
@@ -12682,9 +12699,24 @@ def _detect_go_safety_issues(
                 package_name=package_name,
                 rtype=rtype,
                 function_name=fn.name,
-            ) | _go_accessor_index_guarded_indices(body, fn.params_text, source) | _go_fixed_array_param_guarded_indices(body, fn.params_text, source) | _go_bitmask_guarded_indices(body, fn.params_text, source) | _go_runtime_level_guarded_indices(
+            )
+            other_guarded_indices |= _go_accessor_index_guarded_indices(
+                body, fn.params_text, source
+            ) | _go_fixed_array_param_guarded_indices(
+                body, fn.params_text, source
+            ) | _go_bitmask_guarded_indices(
+                body, fn.params_text, source
+            ) | _go_runtime_level_guarded_indices(
                 body, package_name, set(param_types.keys())
-            ) | _go_enum_string_guarded_indices(body, fn.name, receiver_name) | _go_enum_string_array_guarded_indices(body, fn.name, receiver_name, original_source or source)
+            ) | _go_enum_string_guarded_indices(
+                body, fn.name, receiver_name
+            ) | _go_enum_string_array_guarded_indices(
+                body, fn.name, receiver_name, original_source or source
+            )
+            guarded_indices = explicit_guarded_indices | other_guarded_indices
+            explicit_only_guarded_indices = (
+                explicit_guarded_indices - other_guarded_indices
+            )
             lower_guarded_indices, upper_guarded_indices = (
                 _go_early_exit_index_bound_guards(body)
             )
@@ -12775,6 +12807,7 @@ def _detect_go_safety_issues(
                 sequence_names=sequence_names,
                 contract_results=contract_results,
                 contract_outputs=contract_outputs,
+                type_conversions=known_types,
             )
             assignment_flow = flow
             if return_divisor_nonzero:
@@ -12793,6 +12826,7 @@ def _detect_go_safety_issues(
                     sequence_names=sequence_names,
                     contract_results=contract_results,
                     contract_outputs=contract_outputs,
+                    type_conversions=known_types,
                 )
             for index, expression in enumerate(expressions):
                 facts = flow.facts_for_expression(expression) if flow is not None else None
@@ -12805,9 +12839,9 @@ def _detect_go_safety_issues(
                 if facts is not None:
                     expr_constants.update(facts.consts)
                     expr_nonzero = guaranteed_nonzero | facts.nonzero
-                    expr_guarded = guarded_indices | facts.bounded_indices(
-                        _go_index_accesses(expression)
-                    )
+                    expr_guarded = (
+                        guarded_indices - explicit_only_guarded_indices
+                    ) | facts.bounded_indices(_go_index_accesses(expression))
                     expr_dereference = expr_dereference - facts.nonnil
                 expr_issues = _issues_for_expression(
                     fn.name,
@@ -13016,6 +13050,76 @@ def _detect_go_safety_issues(
                         if provably_nonzero_fixed_length_expression(contract):
                             continue
                     existing_division_messages.add(issue.message)
+                    issues.append(issue)
+            existing_index_messages = {
+                issue.message
+                for issue in issues[fn_issues_start:]
+                if "without a bounds contract" in issue.message
+            }
+            for expression, _shadowed_at_use, expression_position in (
+                _go_assignment_index_expressions(body)
+            ):
+                facts = (
+                    assignment_flow.facts_for_assignment_expression(
+                        expression, expression_position
+                    )
+                    if assignment_flow is not None
+                    else None
+                )
+                expr_constants = dict(known_constants or {})
+                if assignment_flow is not None:
+                    expr_constants.update(assignment_flow.constants)
+                if facts is not None:
+                    expr_constants.update(facts.consts)
+                expr_guarded = guarded_indices
+                if facts is not None:
+                    expr_guarded = (
+                        guarded_indices - explicit_only_guarded_indices
+                    ) | facts.bounded_indices(_go_index_accesses(expression))
+                expr_issues = _issues_for_expression(
+                    fn.name,
+                    expression,
+                    "Go",
+                    dereference_values=set(),
+                    local_names=local_names,
+                    param_types=param_types,
+                    mapping_names=go_map_names,
+                    known_constants=expr_constants,
+                    parallel_slicing=parallel_slicing,
+                    guaranteed_nonzero=guaranteed_nonzero,
+                    float_variables=float_variables,
+                    known_strings=known_strings,
+                    known_array_keys=global_array_keys,
+                    known_types=known_types,
+                    float_arrays=go_float_arrays,
+                    guarded_indices=expr_guarded,
+                    lower_guarded_indices=lower_guarded_indices,
+                    upper_guarded_indices=upper_guarded_indices,
+                    unsigned_locals=unsigned_vars,
+                    source=source,
+                    params_text=fn.params_text,
+                )
+                expr_issues = [
+                    issue
+                    for issue in expr_issues
+                    if "without a bounds contract" in issue.message
+                ]
+                if suppress_bounds:
+                    expr_issues = [
+                        issue
+                        for issue in expr_issues
+                        if "without a bounds contract" not in issue.message
+                    ]
+                if fn.name in {"Less", "Swap", "Stack"}:
+                    expr_issues = [
+                        issue
+                        for issue in expr_issues
+                        if not _is_sort_interface_index_issue(issue)
+                    ]
+                for issue in expr_issues:
+                    if issue.message in existing_index_messages:
+                        continue
+                    existing_index_messages.add(issue.message)
                     issues.append(issue)
             if flow is not None:
                 issues.extend(_dataflow_safety_issues(fn.name, flow))
@@ -14023,6 +14127,66 @@ def _go_assignment_division_expressions(
                     findings = tree_sitter_extract.analyze_expression(scan_value, "go")
                     if findings is not None:
                         expressions.append((scan_value, frozenset(shadowed), (statement.start, value_index)))
+            nested_shadowed = frozenset(shadowed)
+            if statement.kind in {"if", "for", "switch"}:
+                init_defined = {
+                    target
+                    for init in statement.init
+                    if init.kind in {"define", "var"}
+                    for target in init.targets
+                    if re.fullmatch(r"[A-Za-z_]\w*", target)
+                }
+                nested_shadowed = frozenset(shadowed | init_defined)
+            elif statement.kind == "range" and statement.operator == ":=":
+                range_defined = {
+                    target
+                    for target in statement.targets
+                    if re.fullmatch(r"[A-Za-z_]\w*", target)
+                }
+                nested_shadowed = frozenset(shadowed | range_defined)
+            visit(statement.init, frozenset(shadowed))
+            visit(statement.body, nested_shadowed)
+            visit(statement.orelse, nested_shadowed)
+            visit(statement.post, nested_shadowed)
+            if statement.kind in {"define", "var"}:
+                shadowed.update(
+                    target
+                    for target in statement.targets
+                    if re.fullmatch(r"[A-Za-z_]\w*", target)
+                )
+
+    visit(tree.statements, frozenset())
+    return tuple(dict.fromkeys(expressions))
+
+
+def _go_assignment_index_expressions(
+    body: str,
+) -> tuple[tuple[str, frozenset[str], tuple[int, int]], ...]:
+    """Return Go assignment RHSs with dynamic index accesses and their positions."""
+    tree = tree_sitter_extract.extract_statements(body, "go")
+    if tree is None:
+        return ()
+    expressions: list[tuple[str, frozenset[str], tuple[int, int]]] = []
+
+    def visit(
+        statements: tuple[tree_sitter_extract.Statement, ...],
+        inherited_shadowed: frozenset[str],
+    ) -> None:
+        shadowed = set(inherited_shadowed)
+        for statement in statements:
+            if statement.kind in {"define", "assign", "var"}:
+                for value_index, value in enumerate(statement.values):
+                    if re.search(r"\bfunc\b", value):
+                        continue
+                    findings = tree_sitter_extract.analyze_expression(value, "go")
+                    if findings is None or not any(
+                        not re.fullmatch(r"-?\d+", index.strip())
+                        for _, index in findings.index_accesses
+                    ):
+                        continue
+                    expressions.append(
+                        (value, frozenset(shadowed), (statement.start, value_index))
+                    )
             nested_shadowed = frozenset(shadowed)
             if statement.kind in {"if", "for", "switch"}:
                 init_defined = {
