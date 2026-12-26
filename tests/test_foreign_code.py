@@ -7900,6 +7900,41 @@ func nth(values []int, i {index_type}) int {{
         assert not issues
 
 
+def test_go_length_conversion_type_shadowed_by_parameter_or_local_is_not_used() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    parameter_shadow = """package p
+
+type size int
+
+func nth(values []int, i int, size func(int) int) int {
+    if i >= 0 && i < size(len(values)) {
+        return values[i]
+    }
+    return 0
+}
+"""
+    local_shadow = """package p
+
+type size int
+
+func nth(values []int, i int) int {
+    size := func(int) int { return -1 }
+    if i >= 0 && i < size(len(values)) {
+        return values[i]
+    }
+    return 0
+}
+"""
+    for source in (parameter_shadow, local_shadow):
+        issues = [
+            issue
+            for issue in _detect_safety_issues(source, "go")
+            if "can index" in issue.message
+        ]
+        assert issues
+
+
 def test_go_value_preserving_int64_cast_of_uint32_index_is_safe() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
 

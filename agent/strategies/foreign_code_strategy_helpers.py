@@ -9570,6 +9570,35 @@ def _go_nontruncating_length_types(source: str) -> set[str]:
     return names
 
 
+def _go_declared_body_names(body: str) -> set[str]:
+    """Return Go variable names declared anywhere in a function body."""
+    stripped = _strip_go_rust_literals_and_comments(body)
+    names = _local_variable_names(stripped, "go")
+    for match in re.finditer(r"\bfor\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*:=\s*range\b", stripped):
+        names.update(re.findall(r"[A-Za-z_]\w*", match.group(1)))
+    for match in re.finditer(r"\bvar\s*\(", stripped):
+        open_paren = match.end() - 1
+        depth = 1
+        cursor = open_paren + 1
+        while cursor < len(stripped) and depth:
+            if stripped[cursor] == "(":
+                depth += 1
+            elif stripped[cursor] == ")":
+                depth -= 1
+            cursor += 1
+        if depth:
+            continue
+        block = stripped[open_paren + 1 : cursor - 1]
+        for spec in re.split(r"[;\n]", block):
+            declaration = re.match(
+                r"\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s+",
+                spec,
+            )
+            if declaration:
+                names.update(re.findall(r"[A-Za-z_]\w*", declaration.group(1)))
+    return names
+
+
 def _go_string_variables(source: str) -> set[str]:
     """Return top-level Go identifiers declared with a string type or literal."""
     strings: set[str] = set()
@@ -12707,6 +12736,12 @@ def _detect_go_safety_issues(
             go_map_names = file_map_names | _go_local_map_names(body, file_map_names) | _go_map_receiver_names(fn.params_text, map_type_names)
             param_names = _go_nillable_param_names(fn.params_text)
             param_types = _go_param_types(fn.params_text)
+            body_declared_names = _go_declared_body_names(body)
+            function_length_conversions = (
+                length_conversion_types
+                - set(param_types)
+                - body_declared_names
+            )
             builtin_integer_types = {
                 "int",
                 "int8",
@@ -12872,7 +12907,7 @@ def _detect_go_safety_issues(
                 sequence_names=sequence_names,
                 contract_results=contract_results,
                 contract_outputs=contract_outputs,
-                length_conversions=length_conversion_types,
+                length_conversions=function_length_conversions,
                 index_types=index_types,
             )
             assignment_flow = flow
@@ -12892,7 +12927,7 @@ def _detect_go_safety_issues(
                     sequence_names=sequence_names,
                     contract_results=contract_results,
                     contract_outputs=contract_outputs,
-                    length_conversions=length_conversion_types,
+                    length_conversions=function_length_conversions,
                     index_types=index_types,
                 )
             for index, expression in enumerate(expressions):
