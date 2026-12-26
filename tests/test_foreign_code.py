@@ -7800,6 +7800,42 @@ func index(s []int, i uint) int {
     assert not any("can index" in issue.message for issue in issues)
 
 
+def test_go_unsigned_inverted_guard_is_order_aware() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    after_access = """package p
+
+func nth(values []int, i uint) int {
+    v := values[i]
+    if i >= uint(len(values)) { return 0 }
+    return v
+}
+"""
+    guard_first = """package p
+
+func nth(values []int, i uint) int {
+    if i >= uint(len(values)) { return 0 }
+    return values[i]
+}
+"""
+
+    issues = [
+        issue
+        for issue in _detect_safety_issues(after_access, "go")
+        if "can index" in issue.message
+    ]
+    assert len(issues) == 1
+    assert issues[0].counterexample == {"i": 0, "len_values": 0}
+    assert issues[0].required_contracts == ("i < len_values",)
+
+    guard_first_issues = [
+        issue
+        for issue in _detect_safety_issues(guard_first, "go")
+        if "can index" in issue.message
+    ]
+    assert not guard_first_issues
+
+
 def test_go_inverted_len_guard_unsigned_conversion_is_guarded() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
 

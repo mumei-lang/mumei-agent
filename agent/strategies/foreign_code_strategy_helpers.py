@@ -8412,7 +8412,9 @@ def _go_binary_search_guarded_indices(body: str, source: str) -> set[str]:
 
 
 def _go_explicit_bounds_guarded_indices(
-    body: str, unsigned_vars: set[str] | None = None
+    body: str,
+    unsigned_vars: set[str] | None = None,
+    param_types: dict[str, str] | None = None,
 ) -> set[str]:
     """Return indices covered by generic explicit length-bound conditions."""
     guarded: set[str] = set()
@@ -8473,6 +8475,84 @@ def _go_explicit_bounds_guarded_indices(
             )
         ):
             guarded.add(index)
+    unsigned_index_conversions = {"uint", "uint64", "uintptr"}
+    signed_index_conversions = {"int", "int64"}
+
+    def has_nonnegative_index_value(
+        index_conversion: str | None,
+        idx: str,
+    ) -> bool:
+        if index_conversion in unsigned_index_conversions:
+            return True
+        if index_conversion in {"uint8", "uint16", "uint32", "byte"}:
+            declared_type = (param_types or {}).get(idx, "").replace("*", "").strip()
+            if index_conversion in {"uint8", "byte"}:
+                return declared_type in {"uint8", "byte"}
+            return declared_type == index_conversion
+        return (
+            idx in (unsigned_vars or set())
+            and (
+                index_conversion is None
+                or index_conversion in signed_index_conversions
+            )
+        )
+
+    for match in re.finditer(
+        r"\bif\s+"
+        r"(?:(?P<index_conversion>\w+)\s*\(\s*(?P<converted_index>\w+)\s*\)"
+        r"|(?P<plain_index>\w+))\s*>=\s*"
+        r"(?:(?P<length_conversion>(?:uint|int)(?:ptr|8|16|32|64)?)\s*\(\s*)?"
+        r"len\(\s*(?P<array>\w+)\s*\)(?:\s*\))?\s*\{",
+        body,
+    ):
+        idx = match.group("converted_index") or match.group("plain_index")
+        arr = match.group("array")
+        if not has_nonnegative_index_value(match.group("index_conversion"), idx):
+            continue
+        block_start = body.find("{", match.end() - 1)
+        if block_start == -1:
+            continue
+        depth = 1
+        i = block_start + 1
+        while i < len(body) and depth > 0:
+            if body[i] == "{":
+                depth += 1
+            elif body[i] == "}":
+                depth -= 1
+            i += 1
+        if (
+            "return" in body[block_start + 1 : i - 1]
+            and re.search(rf"\b{re.escape(arr)}\s*\[\s*{re.escape(idx)}\s*\]", body)
+        ):
+            guarded.add(idx)
+    for match in re.finditer(
+        r"\bif\s+"
+        r"(?:(?P<length_conversion>(?:uint|int)(?:ptr|8|16|32|64)?)\s*\(\s*)?"
+        r"len\(\s*(?P<array>\w+)\s*\)(?:\s*\))?\s*<=\s*"
+        r"(?:(?P<index_conversion>\w+)\s*\(\s*(?P<converted_index>\w+)\s*\)"
+        r"|(?P<plain_index>\w+))\s*\{",
+        body,
+    ):
+        arr = match.group("array")
+        idx = match.group("converted_index") or match.group("plain_index")
+        if not has_nonnegative_index_value(match.group("index_conversion"), idx):
+            continue
+        block_start = body.find("{", match.end() - 1)
+        if block_start == -1:
+            continue
+        depth = 1
+        i = block_start + 1
+        while i < len(body) and depth > 0:
+            if body[i] == "{":
+                depth += 1
+            elif body[i] == "}":
+                depth -= 1
+            i += 1
+        if (
+            "return" in body[block_start + 1 : i - 1]
+            and re.search(rf"\b{re.escape(arr)}\s*\[\s*{re.escape(idx)}\s*\]", body)
+        ):
+            guarded.add(idx)
     return guarded
 
 
@@ -8582,90 +8662,6 @@ def _go_other_guarded_indices(
     # ``mapassign`` / ``mapdelete`` tables in ``cmd/compile/internal/walk``. Kept: the
     # ``mapfast`` result range (``< nmapfast``) is a domain invariant of the callee.
     guarded |= _go_mapfast_guarded_indices(body)
-    # Inverted guard for an unsigned index: ``if idx >= len(arr) { return }``.
-    unsigned_index_conversions = {"uint", "uint64", "uintptr"}
-    # A uint64 above MaxInt64 is not modelled.
-    signed_index_conversions = {"int", "int64"}
-
-    def has_nonnegative_index_value(
-        index_conversion: str | None,
-        idx: str,
-        param_types: dict[str, str] | None,
-    ) -> bool:
-        if index_conversion in unsigned_index_conversions:
-            return True
-        if index_conversion in {"uint8", "uint16", "uint32", "byte"}:
-            declared_type = (param_types or {}).get(idx, "").replace("*", "").strip()
-            if index_conversion in {"uint8", "byte"}:
-                return declared_type in {"uint8", "byte"}
-            return declared_type == index_conversion
-        return (
-            idx in (unsigned_vars or set())
-            and (
-                index_conversion is None
-                or index_conversion in signed_index_conversions
-            )
-        )
-
-    for match in re.finditer(
-        r"\bif\s+"
-        r"(?:(?P<index_conversion>\w+)\s*\(\s*(?P<converted_index>\w+)\s*\)"
-        r"|(?P<plain_index>\w+))\s*>=\s*"
-        r"(?:(?P<length_conversion>(?:uint|int)(?:ptr|8|16|32|64)?)\s*\(\s*)?"
-        r"len\(\s*(?P<array>\w+)\s*\)(?:\s*\))?\s*\{",
-        body,
-    ):
-        idx = match.group("converted_index") or match.group("plain_index")
-        arr = match.group("array")
-        index_conversion = match.group("index_conversion")
-        if not has_nonnegative_index_value(index_conversion, idx, param_types):
-            continue
-        block_start = body.find("{", match.end() - 1)
-        if block_start == -1:
-            continue
-        depth = 1
-        i = block_start + 1
-        while i < len(body) and depth > 0:
-            if body[i] == "{":
-                depth += 1
-            elif body[i] == "}":
-                depth -= 1
-            i += 1
-        if (
-            "return" in body[block_start + 1 : i - 1]
-            and re.search(rf"\b{re.escape(arr)}\s*\[\s*{re.escape(idx)}\s*\]", body)
-        ):
-            guarded.add(idx)
-    # The symmetric inverted guard also requires an unsigned index value.
-    for match in re.finditer(
-        r"\bif\s+"
-        r"(?:(?P<length_conversion>(?:uint|int)(?:ptr|8|16|32|64)?)\s*\(\s*)?"
-        r"len\(\s*(?P<array>\w+)\s*\)(?:\s*\))?\s*<=\s*"
-        r"(?:(?P<index_conversion>\w+)\s*\(\s*(?P<converted_index>\w+)\s*\)"
-        r"|(?P<plain_index>\w+))\s*\{",
-        body,
-    ):
-        arr = match.group("array")
-        idx = match.group("converted_index") or match.group("plain_index")
-        index_conversion = match.group("index_conversion")
-        if not has_nonnegative_index_value(index_conversion, idx, param_types):
-            continue
-        block_start = body.find("{", match.end() - 1)
-        if block_start == -1:
-            continue
-        depth = 1
-        i = block_start + 1
-        while i < len(body) and depth > 0:
-            if body[i] == "{":
-                depth += 1
-            elif body[i] == "}":
-                depth -= 1
-            i += 1
-        if (
-            "return" in body[block_start + 1 : i - 1]
-            and re.search(rf"\b{re.escape(arr)}\s*\[\s*{re.escape(idx)}\s*\]", body)
-        ):
-            guarded.add(idx)
     # Enum-type parameters indexing package-level ``[num<Type>]`` arrays.
     if param_types and source:
         guarded |= _go_enum_param_guarded_indices(body, param_types, source)
@@ -8733,7 +8729,9 @@ def _go_guarded_indices(
     function_name: str | None = None,
 ) -> set[str]:
     """Return indices guarded by explicit bounds or Go-specific conventions."""
-    return _go_explicit_bounds_guarded_indices(body, unsigned_vars) | _go_other_guarded_indices(
+    return _go_explicit_bounds_guarded_indices(
+        body, unsigned_vars, param_types
+    ) | _go_other_guarded_indices(
         body,
         unsigned_vars,
         param_types=param_types,
@@ -12689,7 +12687,7 @@ def _detect_go_safety_issues(
                 source, body, param_types, rtype, receiver_name
             )
             explicit_guarded_indices = _go_explicit_bounds_guarded_indices(
-                body, unsigned_vars
+                body, unsigned_vars, param_types
             )
             other_guarded_indices = _go_other_guarded_indices(
                 body,
