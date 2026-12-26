@@ -7429,6 +7429,111 @@ def test_go_partial_early_exit_bounds_fallback_reports_original_contracts() -> N
     assert issue.required_contracts == ("idx >= 0", "idx < len_values")
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        """package lists
+
+func nth(values []int, idx int) int {
+    v := values[idx]
+    return v
+}
+""",
+        """package lists
+
+func nth(values []int, idx int) int {
+    v := values[idx]
+    if idx < 0 || idx >= len(values) {
+        return 0
+    }
+    return v
+}
+""",
+        """package lists
+
+func nth(values []int, idx int) int {
+    r := values[idx] + 1
+    if idx < 0 || idx >= len(values) {
+        return 0
+    }
+    return r + values[idx]
+}
+""",
+        """package lists
+
+func nth(values []int, idx int, flag bool) int {
+    if flag {
+        return values[idx]
+    }
+    if idx < 0 || idx >= len(values) {
+        return 0
+    }
+    return values[idx]
+}
+""",
+        """package lists
+
+func nth(values []int, idx int, flag bool) int {
+    if flag {
+        return values[idx]
+    }
+    if idx >= 0 && idx < len(values) {
+        return values[idx]
+    }
+    return 0
+}
+""",
+    ],
+    ids=["assignment", "assignment-before-invalid-guard", "assignment-and-return", "order-or", "order-and"],
+)
+def test_go_assignment_and_ordered_index_accesses_report_bounds(source: str) -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if issue.function_name == "nth" and "can index" in issue.message
+    ]
+
+    assert issues
+    assert issues[0].counterexample == {"idx": -1, "len_values": 0}
+    assert issues[0].required_contracts == ("idx >= 0", "idx < len_values")
+
+
+def test_go_assignment_index_findings_are_deduplicated_by_message() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package lists
+
+func nth(values []int, idx int) int {
+    v := values[idx]
+    return values[idx] + v
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if issue.function_name == "nth" and "can index" in issue.message
+    ]
+
+    assert len(issues) == 1
+    assert issues[0].counterexample == {"idx": -1, "len_values": 0}
+    assert issues[0].required_contracts == ("idx >= 0", "idx < len_values")
+
+
+def test_go_assignment_index_scanner_skips_closures_and_constant_indices() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import (
+        _go_assignment_index_expressions,
+    )
+
+    assert _go_assignment_index_expressions(
+        "f := func() int { return values[idx] }\n_ = f"
+    ) == ()
+    assert _go_assignment_index_expressions(
+        "v := values[0]\nreturn v"
+    ) == ()
+
+
 def test_go_nested_lower_guard_does_not_change_upper_only_issue() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
 
@@ -7693,6 +7798,211 @@ func index(s []int, i uint) int {
 """
     issues = _detect_safety_issues(source, "go")
     assert not any("can index" in issue.message for issue in issues)
+
+
+def test_go_unsigned_inverted_guard_is_order_aware() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    after_access = """package p
+
+func nth(values []int, i uint) int {
+    v := values[i]
+    if i >= uint(len(values)) { return 0 }
+    return v
+}
+"""
+    guard_first = """package p
+
+func nth(values []int, i uint) int {
+    if i >= uint(len(values)) { return 0 }
+    return values[i]
+}
+"""
+
+    issues = [
+        issue
+        for issue in _detect_safety_issues(after_access, "go")
+        if "can index" in issue.message
+    ]
+    assert len(issues) == 1
+    assert issues[0].counterexample == {"i": 0, "len_values": 0}
+    assert issues[0].required_contracts == ("i < len_values",)
+
+    guard_first_issues = [
+        issue
+        for issue in _detect_safety_issues(guard_first, "go")
+        if "can index" in issue.message
+    ]
+    assert not guard_first_issues
+
+
+def test_go_int64_cast_of_unsigned_index_does_not_prove_bounds() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package p
+
+func nth(values []int, i uint64) int {
+    if int64(i) < int64(len(values)) {
+        return values[i]
+    }
+    return 0
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert issues
+
+
+def test_go_converted_length_with_subtraction_does_not_prove_bounds() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package p
+
+func nth(values []int, i uint8) int {
+    if i <= uint8(len(values)-1) {
+        return values[i]
+    }
+    return 0
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert issues
+
+
+def test_go_mirrored_converted_length_guard_is_safe() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    for index_type in ("int", "uint"):
+        source = f"""package p
+
+func nth(values []int, i {index_type}) int {{
+    if uint(len(values)) <= uint(i) {{
+        return 0
+    }}
+    return values[i]
+}}
+"""
+        issues = [
+            issue
+            for issue in _detect_safety_issues(source, "go")
+            if "can index" in issue.message
+        ]
+
+        assert not issues
+
+
+def test_go_length_conversion_type_shadowed_by_parameter_or_local_is_not_used() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    parameter_shadow = """package p
+
+type size int
+
+func nth(values []int, i int, size func(int) int) int {
+    if i >= 0 && i < size(len(values)) {
+        return values[i]
+    }
+    return 0
+}
+"""
+    local_shadow = """package p
+
+type size int
+
+func nth(values []int, i int) int {
+    size := func(int) int { return -1 }
+    if i >= 0 && i < size(len(values)) {
+        return values[i]
+    }
+    return 0
+}
+"""
+    for source in (parameter_shadow, local_shadow):
+        issues = [
+            issue
+            for issue in _detect_safety_issues(source, "go")
+            if "can index" in issue.message
+        ]
+        assert issues
+
+
+def test_go_redeclared_index_parameter_drops_its_original_type_fact() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    for declaration in (
+        "var i uint16 = raw",
+        "i := uint16(raw)",
+    ):
+        source = f"""package p
+
+func nth(values []int, i uint8, raw uint16) int {{
+    {{
+        {declaration}
+        if int(uint8(i)) < int(len(values)) {{
+            return values[i]
+        }}
+    }}
+    return 0
+}}
+"""
+        issues = [
+            issue
+            for issue in _detect_safety_issues(source, "go")
+            if "can index" in issue.message
+        ]
+
+        assert issues
+
+
+def test_go_value_preserving_int64_cast_of_uint32_index_is_safe() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package p
+
+func nth(values []int, i uint32) int {
+    if int64(i) < int64(len(values)) {
+        return values[i]
+    }
+    return 0
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert not issues
+
+
+def test_go_signed_int64_converted_len_minus_one_guard_is_safe() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package p
+
+func nth(values []int, i int64) int {
+    if i >= 0 && i <= int64(len(values)-1) {
+        return values[i]
+    }
+    return 0
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert not issues
 
 
 def test_go_inverted_len_guard_unsigned_conversion_is_guarded() -> None:
@@ -8965,6 +9275,33 @@ def test_go_division_by_a_cast_length_respects_the_length_guard() -> None:
     ]
     assert errors(guarded) == []
     assert errors(unguarded)
+
+
+def test_go_narrow_named_length_conversion_keeps_division_finding() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    for declaration, length_conversion in (
+        ("", "uint8(len(records))"),
+        ("type Count uint8\n\n", "Count(len(records))"),
+    ):
+        source = f"""package main
+
+{declaration}func average(records []int) int {{
+    count := {length_conversion}
+    if len(records) > 0 {{
+        return 1 / int(count)
+    }}
+    return 0
+}}
+"""
+        issues = [
+            issue
+            for issue in _detect_safety_issues(source, "go")
+            if "can divide by" in issue.message
+        ]
+
+        assert issues
+        assert "int(count)" in issues[0].message
 
 
 def test_go_division_in_assignment_uses_collection_length_guard_facts() -> None:
