@@ -1582,8 +1582,16 @@ means the two records carry the same claims, never that the claims
 are true, current or authentic: the full six-entry
 `checks_not_performed` vocabulary stays named. C02 stays partial.
 
+Optionally pass `--dual-checker-report PATH` with the `claimbook.json`
+written by `mumei claims ... --require-dual-checker LEAN_CERT SHA256 --format json`.
+The descriptor copies Core's `dual_checker_release` section, including rejected
+reports and their stage trust table (whose guarantees apply only on acceptance).
+An omitted, missing, malformed, or unrecognized report is shown as
+`"unavailable"`. This does not affect the record comparison: the report is a
+declared input, not bound to either record or re-evaluated by the agent.
+
 The route is also reachable as the `evidence_compare` MCP tool: it
-validates both declared paths, calls
+accepts an optional `dual_checker_report_path`, validates the declared paths, calls
 `compute_comparison_descriptor` in-process and returns
 `{status, comparison}`; declared failures surface as `_err` with
 checkout-local paths basename-redacted, like the other consume

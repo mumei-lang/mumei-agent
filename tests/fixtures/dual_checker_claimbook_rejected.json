@@ -1,0 +1,75 @@
+{
+  "schema": "mumei.claimbook/v1",
+  "dual_checker_release": {
+    "accepted": false,
+    "agreement": 0,
+    "atoms": [
+      {
+        "atom": "double_increment",
+        "comparison": "incomparable",
+        "reason": "unbound_evidence"
+      },
+      {
+        "atom": "increment",
+        "comparison": "incomparable",
+        "reason": "unbound_evidence"
+      },
+      {
+        "atom": "safe_add_one",
+        "comparison": "incomparable",
+        "reason": "unbound_evidence"
+      }
+    ],
+    "blockers": [
+      "unsupported_source",
+      "atom_set_mismatch"
+    ],
+    "comparable": 0,
+    "incomparable": 3,
+    "profile": "closed-integer-contracts/v1",
+    "stages": [
+      {
+        "added_trust": "Source author and specification adequacy.",
+        "guarantee": "Both paths start from the same contract and body.",
+        "recheck": "Review the source; agreement does not check intent.",
+        "relationship": "shared",
+        "stage": "specification"
+      },
+      {
+        "added_trust": "Core parser, lowering and content identity.",
+        "guarantee": "The current source matches the recorded atom content.",
+        "recheck": "Re-derive atom content from the current source.",
+        "relationship": "shared",
+        "stage": "normalization"
+      },
+      {
+        "added_trust": "Core encoding, exported IR, theorem translation and bridge lemmas.",
+        "guarantee": "The solver query and translated theorem target the recorded obligation.",
+        "recheck": "Compare certificate inputs; no independent reconstruction of the source obligation.",
+        "relationship": "shared_input",
+        "stage": "obligation"
+      },
+      {
+        "added_trust": "Certificate writer, both readers, and caller-pinned bridge output.",
+        "guarantee": "The bridge copy retains the original typed certificate payload.",
+        "recheck": "Check the original integrity, bridge output digest and normalized payload identity.",
+        "relationship": "shared_input",
+        "stage": "serialization"
+      },
+      {
+        "added_trust": "Solver, Lean kernel, and audited axioms; translation is not independently validated here.",
+        "guarantee": "A Z3 discharge is backed by a Lean kernel-checked proof.",
+        "recheck": "Run both checkers and audit the Lean theorem's axioms.",
+        "relationship": "distinct_checkers",
+        "stage": "checker"
+      },
+      {
+        "added_trust": "The trusted producer job and this consumer gate.",
+        "guarantee": "Every in-scope atom must agree under one opt-in policy.",
+        "recheck": "Recheck source, identity, typed acceptance path and audit; rerun the producer job for fresh execution.",
+        "relationship": "shared",
+        "stage": "acceptance"
+      }
+    ]
+  }
+}

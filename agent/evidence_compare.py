@@ -13,7 +13,8 @@ same claims without running Core at all. A match never means the
 claims are true, fresh-at-acceptance or authentic — the full
 `checks_not_performed` vocabulary stays named. The route performs no
 Core call and no I/O beyond its declared inputs; a malformed record
-is a static error, not an answer.
+is a static error, not an answer. An optional Core Claim Book carries
+separate declared release evidence, not an input to the comparison.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import json
 import sys
 from pathlib import Path
 
+from agent.dual_checker_release import read_dual_checker_release
 from agent.evidence_identity import (
     EVIDENCE_SCHEMA,
     MAX_INPUT_BYTES,
@@ -51,6 +53,11 @@ def build_compare_parser(parser: argparse.ArgumentParser) -> None:
             "Second declared verification-evidence record "
             "(mumei.verification-evidence/v1 JSON)."
         ),
+    )
+    parser.add_argument(
+        "--dual-checker-report",
+        metavar="PATH",
+        help="Read the declared dual-checker release section from a Core Claim Book JSON.",
     )
     parser.add_argument(
         "--output",
@@ -90,7 +97,12 @@ def _read_evidence(path: str) -> dict:
     return value
 
 
-def compute_comparison_descriptor(evidence_a_path: str, evidence_b_path: str) -> dict:
+def compute_comparison_descriptor(
+    evidence_a_path: str,
+    evidence_b_path: str,
+    *,
+    dual_checker_report_path: str | None = None,
+) -> dict:
     """Compare two declared evidence records' claim surfaces.
 
     Reads both records under the bounded read and the strict v1 shape
@@ -100,7 +112,7 @@ def compute_comparison_descriptor(evidence_a_path: str, evidence_b_path: str) ->
     verbatim, and `claims_match` holds only when both match. Raises
     `ValueError`/`OSError` on any malformed or unreadable declared
     input; callers treat those as static errors, never as a mismatch
-    answer.
+    answer. The optional release section is independent of these matches.
     """
     record_a = _read_evidence(evidence_a_path)
     record_b = _read_evidence(evidence_b_path)
@@ -112,6 +124,7 @@ def compute_comparison_descriptor(evidence_a_path: str, evidence_b_path: str) ->
         "subject_match": subject_match,
         "specification_match": specification_match,
         "claims_match": subject_match and specification_match,
+        "dual_checker_release": read_dual_checker_release(dual_checker_report_path),
         "checks_not_performed": [
             "claim_truth",
             "file_identity",
@@ -126,19 +139,26 @@ def compute_comparison_descriptor(evidence_a_path: str, evidence_b_path: str) ->
 def main_compare(args: argparse.Namespace | None = None) -> int:
     try:
         output_path = getattr(args, "output", None)
+        release_path = getattr(args, "dual_checker_report", None)
         if output_path is not None:
             out_path = Path(output_path)
-            for declared in (Path(args.evidence_a), Path(args.evidence_b)):
+            inputs = [args.evidence_a, args.evidence_b]
+            if release_path is not None:
+                inputs.append(release_path)
+            for declared in inputs:
                 try:
-                    if declared.samefile(out_path):
+                    if Path(declared).samefile(out_path):
                         raise ValueError(
                             "--output may not overwrite a declared "
                             "input document"
                         )
                 except FileNotFoundError:
                     continue
+                except NotADirectoryError:
+                    if declared != release_path:
+                        raise
         descriptor = compute_comparison_descriptor(
-            args.evidence_a, args.evidence_b
+            args.evidence_a, args.evidence_b, dual_checker_report_path=release_path
         )
         text = json.dumps(descriptor, indent=2) + "\n"
         if output_path is None:
