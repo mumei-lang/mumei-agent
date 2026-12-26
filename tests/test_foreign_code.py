@@ -7086,8 +7086,7 @@ func isTerminatingList(list []Stmt) bool {
 
 
 
-def test_go_unsigned_variable_guarded_index() -> None:
-    """Unsigned variables with ``x < len(arr)`` are fully bounds-guarded."""
+def test_go_unsigned_variable_custom_length_conversion_reports_bounds() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
 
     source = '''package ssa
@@ -7104,7 +7103,7 @@ func (r relation) String() string {
 }
 '''
     issues = _detect_safety_issues(source, "go")
-    assert not any("bounds" in issue.message for issue in issues)
+    assert any("bounds" in issue.message for issue in issues)
 
 
 def test_go_unsigned_addition_no_overflow() -> None:
@@ -7843,6 +7842,27 @@ def test_go_int64_cast_of_unsigned_index_does_not_prove_bounds() -> None:
 
 func nth(values []int, i uint64) int {
     if int64(i) < int64(len(values)) {
+        return values[i]
+    }
+    return 0
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert issues
+
+
+def test_go_converted_length_with_subtraction_does_not_prove_bounds() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package p
+
+func nth(values []int, i uint8) int {
+    if i <= uint8(len(values)-1) {
         return values[i]
     }
     return 0

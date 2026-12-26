@@ -946,14 +946,12 @@ class _Facts:
         self,
         env: _Env,
         constants: dict[str, int],
-        type_conversions: set[str] | None = None,
     ):
         self.env = env
         self.constants = constants
-        self.type_conversions = set(type_conversions or ())
 
     def _is_integer_conversion(self, name: str) -> bool:
-        return name in _GO_INT_TYPES | {"uintptr", "byte", "rune"} | self.type_conversions
+        return name in _GO_INT_TYPES | {"uintptr", "byte", "rune"}
 
     def _unwrap_index_conversion(self, text: str) -> str:
         text = _strip_parens(text)
@@ -1114,10 +1112,12 @@ class _Facts:
         """Return ``(container, delta)`` when ``text`` == ``len(container) + delta``."""
         text = _strip_parens(text)
         conversion = re.fullmatch(r"([A-Za-z_]\w*)\s*\((.*)\)", text)
-        if conversion and self._is_integer_conversion(conversion.group(1)):
-            converted_length = self._length_of(conversion.group(2))
-            if converted_length is not None:
-                return converted_length
+        if (
+            conversion
+            and self._is_integer_conversion(conversion.group(1))
+            and _LEN_EXPR.fullmatch(_strip_parens(conversion.group(2)))
+        ):
+            return self._length_of(conversion.group(2))
         match = _LEN_EXPR.match(text)
         if match:
             return match.group(1), 0
@@ -1552,7 +1552,6 @@ class _Walker:
         body: str,
         contract_results: set[str] | None = None,
         contract_outputs: set[str] | None = None,
-        type_conversions: set[str] | None = None,
         backward_regions: dict[
             str, tuple[tree_sitter_extract.Statement, ...]
         ] | None = None,
@@ -1562,7 +1561,6 @@ class _Walker:
         self.constants = dict(constants)
         self.param_names = param_names
         self.body = body
-        self.type_conversions = set(type_conversions or ())
         self.unreliable = set(tree.closure_assigned) | set(tree.address_taken)
         self.return_facts: dict[str, list[_Env]] = {}
         self.return_site_facts: dict[int, list[_Env]] = {}
@@ -1637,7 +1635,7 @@ class _Walker:
         return root not in self.unreliable
 
     def _facts(self, env: _Env) -> _Facts:
-        return _Facts(env, self.constants, self.type_conversions)
+        return _Facts(env, self.constants)
 
     def _apply_condition(self, env: _Env, condition: str, truth: bool) -> _Env:
         result = env.copy()
@@ -3489,7 +3487,6 @@ def analyze_function(
     sequence_names: set[str] | None = None,
     contract_results: set[str] | None = None,
     contract_outputs: set[str] | None = None,
-    type_conversions: set[str] | None = None,
 ) -> FunctionDataflow | None:
     """Return function-local dataflow facts for ``body`` or ``None`` to fall back.
 
@@ -3513,7 +3510,6 @@ def analyze_function(
         body,
         contract_results=contract_results,
         contract_outputs=contract_outputs,
-        type_conversions=type_conversions,
         backward_regions=backward_regions,
         backward_gotos=backward_gotos,
     )

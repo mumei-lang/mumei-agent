@@ -12805,7 +12805,6 @@ def _detect_go_safety_issues(
                 sequence_names=sequence_names,
                 contract_results=contract_results,
                 contract_outputs=contract_outputs,
-                type_conversions=known_types,
             )
             assignment_flow = flow
             if return_divisor_nonzero:
@@ -12824,7 +12823,6 @@ def _detect_go_safety_issues(
                     sequence_names=sequence_names,
                     contract_results=contract_results,
                     contract_outputs=contract_outputs,
-                    type_conversions=known_types,
                 )
             for index, expression in enumerate(expressions):
                 facts = flow.facts_for_expression(expression) if flow is not None else None
