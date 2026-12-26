@@ -57,6 +57,7 @@ from agent.llm_provider import (
 )
 from agent.nlae_pipeline import NLAEPipeline
 from agent.prompts.spec_guide import SPEC_GUIDE_DECIDABLE_FRAGMENT
+from agent.target_signature import SignatureMismatchError, parse_target_signature
 from agent.unknown_triage import (
     attach_unknown_triage,
     contradiction_override,
@@ -6981,6 +6982,7 @@ def extract_spec_from_code(
     generate: bool = False,
     mumei_repo: str = "",
     ctx: Context | None = None,
+    target_signature: str = "",
 ) -> str:
     """Extract a Mumei forge task spec from an existing source-code path.
 
@@ -6992,6 +6994,8 @@ def extract_spec_from_code(
         generate: When true, also generate and verify Mumei code.
         mumei_repo: Path to mumei repo, used to prefer repo-local mumei
             binaries when generate=true.
+        target_signature: Optional exact atom signature, e.g.
+            "foo(a: i64) -> i64". Requires generate=true.
 
     Returns:
         JSON string with the extracted natural-language spec, detected
@@ -7001,6 +7005,14 @@ def extract_spec_from_code(
         "extract_spec_from_code", carrier=_carrier_from_ctx(ctx),
         **{"mcp.tool.generate": generate},
     ):
+        signature = None
+        if target_signature:
+            if not generate:
+                return _err("target_signature requires generate=true")
+            try:
+                signature = parse_target_signature(target_signature)
+            except ValueError as exc:
+                return _err(f"invalid target signature: {exc}")
         if not code_file:
             return _err("code_file must be a non-empty path")
         source_path = Path(code_file).expanduser().resolve()
@@ -7137,10 +7149,13 @@ def extract_spec_from_code(
                     max_refinements=3,
                     config_max_retries=config.max_retries,
                     mumei_client=mumei,
+                    **({"target_signature": signature} if signature is not None else {}),
                 )
                 payload.update(
                     {"code": code, "verified": verified, "final_spec": final_spec}
                 )
+            except SignatureMismatchError as exc:
+                return _err(str(exc), **exc.report)
             except Exception as exc:
                 return _err(
                     f"generation failed after code-to-spec extraction: "

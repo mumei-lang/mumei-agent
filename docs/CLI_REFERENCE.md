@@ -26,7 +26,7 @@ A bare `python -m agent <file>` invocation uses `heal` mode. The `mumei-heal`,
 | `health` | 3 | Measure proof health metrics for the mumei std library (SI-5 Phase 3-A). |
 | `audit` | 45 | Audit existing code by extracting specs, verifying contracts, emitting cross_validation_gaps, and optionally producing migration_hints. |
 | `validate-audit-tiers` | 2 | Validate evidence-tier metadata consistency in a mumei audit JSON artifact. |
-| `extract-spec` | 22 | Extract Mumei specifications from natural language text. Optionally generate and verify code in one step. |
+| `extract-spec` | 24 | Extract Mumei specifications from natural language text. Optionally generate and verify code in one step. |
 | `mine-requirements` | 2 | Mine atomic requirement candidates from Markdown/plain text. Output is discovery input for human review, not approved specification. |
 | `discover-spec` | 16 | Run the Specification Discovery pipeline: mine requirement candidates, acquire a spec, emit the traceability artifact. Output is discovery evidence requiring human review, not approved specification. |
 | `refine-review` | 7 | Diff two requirement traceability revisions into a specification refinement review artifact. Report-only: review evidence, not approval. |
@@ -370,6 +370,8 @@ Exactly one of `--text`, `--text-file`, `--code-file` is required.
 | `--generate` | — | no | — | Generate and verify .mm code after extracting the spec |
 | `--check-contradiction-only` | — | no | — | Extract specs and run only direct contradiction detection; skip code generation |
 | `--generate-output` | `<GENERATE_OUTPUT>` | no | — | Output path for generated .mm code when --generate is set |
+| `--target-signature` | `<TARGET_SIGNATURE>` | no | — | Require this atom signature (e.g. 'foo(a: i64) -> i64') with --generate |
+| `--target-signature-file` | `<TARGET_SIGNATURE_FILE>` | no | — | Read the required atom signature from a UTF-8 file; requires --generate |
 | `--max-retries` | `<MAX_RETRIES>` | no | 3 | Maximum spec extraction retry attempts |
 | `--max-generation-retries` | `<MAX_GENERATION_RETRIES>` | no | — | Maximum code generation/self-healing retry attempts |
 | `--max-refinements` | `<MAX_REFINEMENTS>` | no | 3 | Maximum spec refinement attempts when --generate is set |
