@@ -1059,14 +1059,17 @@ class _Facts:
     def _comparison(self, left: str, op: str, right: str, out: _Env) -> None:
         left = _norm(left)
         right = _norm(right)
+        left_length, _ = self._comparison_length_of(left)
+        right_length, _ = self._comparison_length_of(right)
         if (
             op in {"<", "<=", ">", ">="}
-            and self._length_of(left) is not None
-            and self._length_of(right) is None
+            and left_length is not None
+            and right_length is None
             and self.env.value_of(right, self.constants) is None
         ):
             left, right, op = right, left, _FLIP_OP[op]
-        if self._length_of(right) is not None:
+        right_length, _ = self._comparison_length_of(right)
+        if right_length is not None:
             converted_unsigned_index = re.fullmatch(
                 r"(?:uint|uint64|uintptr)\((\w+)\)", left
             )
@@ -1079,8 +1082,10 @@ class _Facts:
             # ``0 < hi`` where ``hi`` is ``len(c)`` still bounds the constant
             # left side — record ``lt_len(left, c)`` before flipping to
             # ``hi > 0`` (the flipped form only yields ``nonneg``).
-            length = self._length_of(right)
+            length, truncated_length = self._comparison_length_of(right)
             if length is not None:
+                if truncated_length:
+                    return
                 container, delta = length
                 if op == "<" and delta <= 0:
                     out.add_lt_len(left, container)
@@ -1097,9 +1102,14 @@ class _Facts:
             self._against_constant(left, op, right_value, out)
             return
         # ``x < len(a)`` and friends.
-        length = self._length_of(right)
+        length, truncated_length = self._comparison_length_of(right)
         if length is not None:
             container, delta = length
+            if truncated_length:
+                if op == "<" and delta <= 0:
+                    out.add_lt_len(left, container)
+                    self._mirror_alias_bounds(out, left, container)
+                return
             if op == "<" and delta <= 0:
                 out.add_lt_len(left, container)
                 self._mirror_alias_bounds(out, left, container)
@@ -1186,6 +1196,24 @@ class _Facts:
         if text in self.env.len_values:
             return self.env.len_values[text]
         return None
+
+    def _comparison_length_of(
+        self, text: str
+    ) -> tuple[tuple[str, int] | None, bool]:
+        """Recognize truncating casts of exact lengths for upper bounds only."""
+        length = self._length_of(text)
+        if length is not None:
+            return length, False
+        conversion = re.fullmatch(r"([A-Za-z_]\w*)\s*\((.*)\)", _strip_parens(text))
+        if conversion is None or conversion.group(1) not in _GO_INT_TYPES:
+            return None, False
+        inner = _strip_parens(conversion.group(2))
+        if conversion.group(1) in {"int", "int64", "uint", "uint64", "uintptr"}:
+            return None, False
+        length_match = _LEN_EXPR.fullmatch(inner)
+        if length_match is None:
+            return None, False
+        return (length_match.group(1), 0), True
 
     def _against_constant(self, left: str, op: str, value: int, out: _Env) -> None:
         length = self._length_of(left)
