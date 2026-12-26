@@ -142,11 +142,12 @@ def test_release_unavailable_does_not_break_record_comparison(
         {"agreement": True},
         {"incomparable": -1},
         {"blockers": ["missing_original", 2]},
+        {"blockers": ["\ud800"]},
         {"atoms": [{"atom": "increment", "comparison": "agreement"}]},
         {"stages": [{"stage": "checker", "new_field": True}]},
     ],
     ids=["profile", "extra-field", "verdict-type", "count-type", "negative-count",
-         "blocker-type", "atom-shape", "stage-shape"],
+         "blocker-type", "lone-surrogate", "atom-shape", "stage-shape"],
 )
 def test_release_unrecognized_shape(
     tmp_path: Path, capsys: pytest.CaptureFixture, override: dict,

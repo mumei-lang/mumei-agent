@@ -34,10 +34,20 @@ def _open_nonblocking(path: str, flags: int) -> int:
     return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
 
 
+def _utf8_text(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _string_rows(value: object, keys: set[str]) -> bool:
     return isinstance(value, list) and all(
         isinstance(row, dict) and row.keys() == keys
-        and all(isinstance(field, str) for field in row.values())
+        and all(_utf8_text(field) for field in row.values())
         for row in value
     )
 
@@ -73,7 +83,7 @@ def read_dual_checker_release(path: str | None) -> dict | Literal["unavailable"]
             for key in ("agreement", "comparable", "incomparable")
         )
         or not isinstance(report["blockers"], list)
-        or not all(isinstance(blocker, str) for blocker in report["blockers"])
+        or not all(_utf8_text(blocker) for blocker in report["blockers"])
         or not _string_rows(report["atoms"], _ATOM_KEYS)
         or not _string_rows(report["stages"], _STAGE_KEYS)
     ):
