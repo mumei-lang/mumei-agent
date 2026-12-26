@@ -71,6 +71,10 @@ Both approaches are **complementary** — choose based on your use case, or comb
 server over stdio.  Any MCP-compatible client (Claude Code, Devin,
 Codex, ...) can drive the same forge loop that the CLI exposes.
 
+`extract_spec_from_code` can extract a source-derived specification from a single
+supported file without an LLM. Natural-language extraction, directory spec
+merging, and code generation require an LLM API key or usable MCP sampling.
+
 Exported tools:
 
 | Tool | Description |

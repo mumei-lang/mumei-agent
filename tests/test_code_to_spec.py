@@ -6,7 +6,9 @@ import typing
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from agent.code_to_spec import CodeToSpecConverter, CodeToSpecExtractor, Language, _spec_cache_key
+from agent.code_to_spec import (
+    CodeToSpecConverter, CodeToSpecExtractor, Language, _spec_cache_key, _write_spec_cache,
+)
 from agent.config import AgentConfig
 
 
@@ -683,6 +685,30 @@ def test_extract_from_file_without_llm_key_keeps_deterministic_mode(tmp_path: Pa
     assert result.success is True
     assert result.forge_task_spec is not None
     assert any("LLM extraction skipped" in warning for warning in result.warnings)
+
+
+def test_no_key_does_not_consume_llm_cache_when_deterministic_extraction_is_unavailable(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "lib.c"
+    code = "int identity(int x) { return x; }"
+    source.write_text(code, encoding="utf-8")
+    config = AgentConfig(api_key="", spec_cache_dir=str(tmp_path))
+    cache_key = _spec_cache_key(code, "c", config.model, "", config.llm_temperature)
+    cached_spec = {"atoms": [{"name": "identity"}]}
+    _write_spec_cache(config.spec_cache_dir, cache_key, "Returns the input", cached_spec)
+
+    offline = CodeToSpecExtractor(config).extract_from_file(source)
+    assert not offline.success
+    assert offline.forge_task_spec is None
+    assert "Deterministic extraction unavailable" in offline.errors[0]
+
+    config.api_key = "sentinel-test-only"
+    client = MagicMock()
+    online = CodeToSpecExtractor(config, client=client).extract_from_file(source)
+    assert online.success
+    assert online.forge_task_spec == cached_spec
+    client.chat.completions.create.assert_not_called()
 
 
 def test_extract_from_file_non_provider_llm_failure_still_uses_deterministic_fallback(tmp_path: Path) -> None:

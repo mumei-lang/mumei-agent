@@ -51,6 +51,9 @@ from agent.llm_provider import (
     _client_supports_basic_sampling,
     _client_supports_sampling_tools,
     _field_value,
+    _sampling_era_closed,
+    llm_provider_error_detail,
+    openai_client_adapter,
 )
 from agent.nlae_pipeline import NLAEPipeline
 from agent.prompts.spec_guide import SPEC_GUIDE_DECIDABLE_FRAGMENT
@@ -1466,12 +1469,8 @@ def extract_spec(
 
     try:
         config = AgentConfig()
-        client = _llm_client_for_context(config, ctx)
     except Exception as exc:
-        return _err(
-            f"AgentConfig is unavailable: {exc}",
-            hint="set LLM_API_KEY / OPENAI_API_KEY or enable USE_MCP_SAMPLING from an MCP client",
-        )
+        return _err(f"AgentConfig is unavailable: {exc}")
 
     mumei_bin = config.mumei_bin
     if (generate or check_contradiction_only) and mumei_repo:
@@ -1487,6 +1486,7 @@ def extract_spec(
 
     mumei = create_mumei_client(mumei_bin)
     try:
+        client = _llm_client_for_context(config, ctx)
         if generate:
             code, verified, spec = extract_and_generate_impl(
                 client,
@@ -1524,7 +1524,10 @@ def extract_spec(
             }
         )
     except Exception as exc:
-        return _err(f"extract_spec failed: {exc}")
+        return _err(
+            f"extract_spec failed: {llm_provider_error_detail(exc) or exc}",
+            hint="set LLM_API_KEY / OPENAI_API_KEY or enable USE_MCP_SAMPLING from an MCP client",
+        )
 
 @mcp.tool()
 def check_spec_contradiction(
@@ -6998,6 +7001,8 @@ def extract_spec_from_code(
         "extract_spec_from_code", carrier=_carrier_from_ctx(ctx),
         **{"mcp.tool.generate": generate},
     ):
+        if not code_file:
+            return _err("code_file must be a non-empty path")
         source_path = Path(code_file).expanduser().resolve()
         if not source_path.exists():
             return _err(f"code_file does not exist: {source_path}")
@@ -7027,8 +7032,18 @@ def extract_spec_from_code(
 
         try:
             config = AgentConfig()
-            llm_provider = _llm_provider_for_context(config, ctx)
-            llm_client = None if llm_provider is not None else _llm_client_for_context(config, ctx)
+            llm_provider = None
+            if config.api_key or (
+                ctx is not None
+                and _sampling_enabled(config)
+                and not _sampling_era_closed(ctx)
+                and _client_supports_basic_sampling(ctx)
+            ):
+                llm_provider = _llm_provider_for_context(config, ctx)
+            llm_client = (
+                config.create_client() if llm_provider is None and config.api_key else None
+            )
+            deterministic_only = llm_provider is None and llm_client is None
             mumei_bin = config.mumei_bin
             if generate and mumei_repo:
                 repo = _resolve_repo(mumei_repo)
@@ -7087,7 +7102,7 @@ def extract_spec_from_code(
                         ]
         except Exception as exc:
             return _err(
-                f"extract_spec_from_code failed: {exc}",
+                f"extract_spec_from_code failed: {llm_provider_error_detail(exc) or exc}",
                 hint="set LLM_API_KEY / OPENAI_API_KEY or enable USE_MCP_SAMPLING from an MCP client",
             )
 
@@ -7100,14 +7115,22 @@ def extract_spec_from_code(
                 errors=result.errors,
             )
 
+        if deterministic_only and not forge_task_spec.get("atoms"):
+            return _err("no function contracts could be extracted without an LLM")
+
         if generate:
+            if deterministic_only:
+                return _err(
+                    "generation requires an LLM",
+                    hint="set LLM_API_KEY / OPENAI_API_KEY or enable USE_MCP_SAMPLING from an MCP client",
+                )
             try:
                 from agent.generate import _normalize_forge_task_spec
                 from agent.strategies.generate_strategy import generate_code
                 from agent.strategies.spec_refinement import run_refinement_loop
 
                 code, verified, final_spec = run_refinement_loop(
-                    llm_client,
+                    openai_client_adapter(llm_provider) if llm_provider is not None else llm_client,
                     config.model,
                     _normalize_forge_task_spec(forge_task_spec),
                     generate_code,
@@ -7120,7 +7143,8 @@ def extract_spec_from_code(
                 )
             except Exception as exc:
                 return _err(
-                    f"generation failed after code-to-spec extraction: {exc}",
+                    f"generation failed after code-to-spec extraction: "
+                    f"{llm_provider_error_detail(exc) or exc}",
                     **payload,
                 )
 

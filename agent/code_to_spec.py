@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 import chardet
-from openai import APIConnectionError, APIError, OpenAI
+from openai import OpenAI
 
 from agent import telemetry
 from agent.config import AgentConfig
-from agent.llm_provider import LLMProvider
+from agent.llm_provider import LLMProvider, llm_provider_error_detail
 from agent.mumei_client import MumeiClient
 from agent.prompts.code_to_spec import (
     CODE_TO_SPEC_SYSTEM_PROMPT,
@@ -488,16 +488,6 @@ def _align_llm_spec_with_source(
     return forge_task_spec
 
 
-def _llm_provider_error_detail(exc: Exception) -> str | None:
-    """Stable, secret-free provider-error description for fail-closed extraction."""
-    status_code = getattr(exc, "status_code", None)
-    is_status_error = isinstance(status_code, int) and 400 <= status_code < 600
-    if not isinstance(exc, (APIError, APIConnectionError)) and not is_status_error:
-        return None
-    status = f"status {status_code}" if is_status_error else type(exc).__name__
-    return f"LLM provider error ({status}); requested LLM extraction did not run"
-
-
 class CodeToSpecExtractor:
     """Extract natural language specifications from existing code."""
 
@@ -698,8 +688,21 @@ class CodeToSpecExtractor:
                 errors=[],
             )
 
-        if deterministic.success and not self.config.api_key and self._injected_client is None:
+        if not self.config.api_key and self._injected_client is None:
             warnings.extend(deterministic.warnings)
+            if not deterministic.success:
+                return CodeToSpecResult(
+                    success=False,
+                    natural_language_spec="",
+                    forge_task_spec=None,
+                    detected_language=detected_language,
+                    warnings=warnings,
+                    errors=[
+                        "Deterministic extraction unavailable; "
+                        "LLM_API_KEY (or OPENAI_API_KEY) is not set.",
+                        *deterministic.errors,
+                    ],
+                )
             warnings.append("LLM extraction skipped because LLM_API_KEY/OPENAI_API_KEY is not set.")
             return CodeToSpecResult(
                 success=True,
@@ -760,7 +763,7 @@ class CodeToSpecExtractor:
                             client, chunk, detected_language
                         ).strip()
                     except Exception as exc:  # keep other chunks' results
-                        if _llm_provider_error_detail(exc) is not None:
+                        if llm_provider_error_detail(exc) is not None:
                             raise
                         logger.debug("spec split chunk extraction failed: %s", exc)
                         return "", None
@@ -780,7 +783,7 @@ class CodeToSpecExtractor:
                             else None
                         )
                     except Exception as exc:
-                        if _llm_provider_error_detail(exc) is not None:
+                        if llm_provider_error_detail(exc) is not None:
                             raise
                         logger.debug("spec split chunk forge extraction failed: %s", exc)
                         spec = None
@@ -847,7 +850,7 @@ class CodeToSpecExtractor:
                 errors=[],
             )
         except Exception as exc:
-            provider_error = _llm_provider_error_detail(exc)
+            provider_error = llm_provider_error_detail(exc)
             if provider_error is not None:
                 return CodeToSpecResult(
                     success=False,

@@ -261,10 +261,10 @@ class TestBasicSamplingMonitoringContract:
         # tools are also soft-gated and must not leak into the basic text path.
         assert "tools" not in recorded["kwargs"]
 
-    def test_basic_sampling_falls_back_to_openai_on_failure(self) -> None:
+    def test_basic_sampling_falls_back_to_openai_on_failure(self, caplog) -> None:
         """Sampling failure must delegate to the OpenAI-compatible fallback unchanged."""
         async def create_message(messages, **kwargs):
-            raise RuntimeError("sampling unsupported")
+            raise RuntimeError("sampling failed with sentinel-test-only")
 
         session = SimpleNamespace(
             create_message=create_message,
@@ -275,6 +275,7 @@ class TestBasicSamplingMonitoringContract:
 
         messages = [{"role": "user", "content": "hi"}]
         assert provider.complete(messages, "gpt-4o") == "openai-fallback"
+        assert "sentinel-test-only" not in caplog.text
         assert len(fallback.calls) == 1
         assert fallback.calls[0][1] == "gpt-4o"
 

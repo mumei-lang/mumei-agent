@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from openai import AuthenticationError
 
 from agent.forge import (
     ForgeResult,
@@ -555,6 +556,25 @@ class TestForgeOneModule:
         with patch("agent.forge.generate_code", return_value=("", False)):
             result = forge.forge_one(task)
         assert result.status == "failed"
+
+    def test_provider_failure_omits_credentials_from_result_and_log(self, tmp_path, caplog):
+        forge = _make_forge(tmp_path)
+        sentinel = "sentinel-test-only"
+        task = {
+            "task_id": "new-mod",
+            "target_file": "std/x.mm",
+            "mode": "create",
+            "atoms": [{"name": "f"}],
+        }
+        error = AuthenticationError(
+            f"Rejected {sentinel}", response=MagicMock(status_code=401), body=None,
+        )
+        with patch("agent.forge.generate_code", side_effect=error):
+            result = forge.forge_one(task)
+
+        assert result.status == "failed"
+        assert "status 401" in result.error
+        assert sentinel not in result.error + caplog.text
 
 
 # --- run() / dry_run / logging ---------------------------------------------

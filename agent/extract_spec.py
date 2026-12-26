@@ -24,7 +24,7 @@ from agent.extract_spec_helpers import (
     _spec_to_contradiction_check_module,
     _write_forge_task_spec,
 )
-from agent.llm_provider import LLMProvider
+from agent.llm_provider import LLMProvider, llm_provider_error_detail
 from agent.metrics import Metrics
 from agent.mumei_client import create_mumei_client
 from agent.spec_extractor import extract_spec
@@ -374,7 +374,7 @@ def main(args=None):
             sys.exit(1)
 
     config = AgentConfig()
-    client = config.create_client()
+    client = None
     mumei = create_mumei_client(config.mumei_bin)
     domain_hint = "" if args.domain == "general" else args.domain
     directory_result: dict[str, Any] | None = None
@@ -460,9 +460,11 @@ def main(args=None):
 
     pending_observation_errors: list[str] = []
     try:
-        if args.code_file:
+        if args.code_file is not None:
             from agent.code_to_spec import CodeToSpecExtractor
 
+            if not args.code_file:
+                raise ValueError("--code-file must be a non-empty path")
             source_path = Path(args.code_file).expanduser()
             if source_path.is_dir():
                 metrics = Metrics()
@@ -518,10 +520,15 @@ def main(args=None):
                 )
                 natural_language = code_result.natural_language_spec
                 forge_spec = code_result.forge_task_spec
+                if not config.api_key and not forge_spec.get("atoms"):
+                    raise ValueError("no function contracts could be extracted without an LLM")
                 pending_observation_errors = check_final_spec_if_needed(forge_spec)
                 metrics = Metrics()
         else:
             natural_language = _read_text(args)
+            if not natural_language.strip():
+                raise ValueError("natural_language must be non-empty")
+            client = config.create_client()
             metrics = Metrics()
             forge_spec = extract_spec(
                 client,
@@ -581,6 +588,9 @@ def main(args=None):
                 sys.exit(1)
             return
 
+        if (args.generate or (args.forge and not args.forge_dry_run)) and client is None:
+            client = config.create_client()
+
         if args.generate:
             from agent.generate import _normalize_forge_task_spec
             from agent.strategies.generate_strategy import generate_code
@@ -612,8 +622,11 @@ def main(args=None):
     except ObservationCheckError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
-    except ValueError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+    except Exception as exc:
+        detail = llm_provider_error_detail(exc)
+        if detail is None and not isinstance(exc, ValueError):
+            raise
+        print(f"Error: {detail or exc}", file=sys.stderr)
         sys.exit(1)
 
     output_payload: dict[str, Any] | None = None

@@ -34,7 +34,7 @@ from agent.mumei_client import MumeiClient, create_mumei_client
 from agent.benchmark_feedback import BenchmarkFeedback, load_benchmark_feedback
 from agent.forge_discovery import discover_tasks, filter_completed_tasks
 from agent.harness_metrics import HarnessMetrics, harness_profile_names
-from agent.llm_provider import LLMProvider, complete_text
+from agent.llm_provider import LLMProvider, complete_text, llm_provider_error_detail
 from agent.metrics import (
     Metrics,
     decidable_fragment_tags_from_verify_result,
@@ -261,11 +261,15 @@ class MumeiForge:
                         attempts=attempts, error=outcome.summary,
                     )
         except Exception as exc:
-            _logger.exception("Forge task %s raised", task_id)
+            detail = llm_provider_error_detail(exc)
+            if detail is None:
+                _logger.exception("Forge task %s raised", task_id)
+            else:
+                _logger.error("Forge task %s failed: %s", task_id, detail)
             _restore_target()
             return ForgeResult(
                 task_id=task_id, status="failed", target_file=target_rel,
-                error=f"{type(exc).__name__}: {exc}",
+                error=detail or f"{type(exc).__name__}: {exc}",
             )
         finally:
             if edit_guard is not None:
