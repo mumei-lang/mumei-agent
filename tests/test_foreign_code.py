@@ -7939,12 +7939,12 @@ def test_go_redeclared_index_parameter_drops_its_original_type_fact() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
 
     for declaration in (
-        "var i uint16 = 256",
-        "i := uint16(256)",
+        "var i uint16 = raw",
+        "i := uint16(raw)",
     ):
         source = f"""package p
 
-func nth(values []int, i uint8) int {{
+func nth(values []int, i uint8, raw uint16) int {{
     {{
         {declaration}
         if int(uint8(i)) < int(len(values)) {{
