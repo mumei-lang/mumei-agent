@@ -50,7 +50,11 @@ directory. No LLM is required to replay saved extraction artifacts.
 First prove that the frozen domain implies the extracted requirements. A
 refuted implication is overstrict, not permission to test on a narrower domain.
 Then check the same postcondition and domain against both bodies. Core's
-vacuity check and negative controls run separately on the fixed projection:
+certificates must report the same integer encoding for the domain check and
+both bodies. A bitwise operator can select `bv64` instead of `int`; missing
+or mismatched encodings cannot establish discrimination.
+
+Core's vacuity check and negative controls run separately on the fixed projection:
 running the health check as part of the paired verdict could mask a genuine
 refutation when a mutant of the buggy body satisfies the contract.
 

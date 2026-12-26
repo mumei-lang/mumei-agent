@@ -52,7 +52,7 @@ def _rel(path: Path) -> str:
 # line and writing its classification here explicitly.
 REVIEWED_ALLOWLIST = {
     'verified|and cert.get("all_verified") is True and row.get("status") == "verified"': 'operational_verifier_verdict',
-    'vacuous|return outcome, bool(report and report.get("outcome_class") == "vacuous") or any(': 'operational_verifier_verdict',
+    'vacuous|vacuity_found = bool(report and report.get("outcome_class") == "vacuous") or any(': 'operational_verifier_verdict',
     'review|if required - value.keys() or value.keys() - required - {"review", "human_edit_count"}:': 'evidence_data_key',
     'review|for field in ("generated", "review"):': 'evidence_data_key',
     'review|if case.get("review") is not None:': 'evidence_data_key',

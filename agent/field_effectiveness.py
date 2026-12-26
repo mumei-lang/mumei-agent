@@ -123,6 +123,15 @@ def verification_outcome(
     return "unknown"
 
 
+def _integer_encoding(cert: dict | None, atom: str) -> str | None:
+    atoms = (cert or {}).get("atoms")
+    if not isinstance(atoms, list) or len(atoms) != 1 or not isinstance(atoms[0], dict):
+        return None
+    row = atoms[0]
+    encoding = row.get("encoding")
+    return encoding if row.get("name") == atom and encoding in ("int", "bv64") else None
+
+
 class CoreProbe:
     def __init__(self, binary: Path, log: ArtifactLog, timeout: float, corpus: Path):
         self.binary, self.log, self.timeout = binary, log, timeout
@@ -171,7 +180,7 @@ class CoreProbe:
 
     def verify(
         self, directory: Path, source: str, atom: str, *, literal_true: bool, vacuity: bool = False,
-    ) -> tuple[str, bool]:
+    ) -> tuple[str, bool, str | None]:
         self.log.record(directory / "input.mm", source.encode())
         cert_path = directory / "proof.json"
         flags = ("--enable-vacuity-check",) if vacuity else ()
@@ -183,9 +192,10 @@ class CoreProbe:
             cert = _json(cert_path.read_bytes())
         outcome = verification_outcome(code, report, cert, atom, literal_true=literal_true)
         diagnostics = _structured_vacuity_diagnostics(report or {}, atom)
-        return outcome, bool(report and report.get("outcome_class") == "vacuous") or any(
+        vacuity_found = bool(report and report.get("outcome_class") == "vacuous") or any(
             entry.atom == atom for entry in diagnostics
         )
+        return outcome, vacuity_found, _integer_encoding(cert, atom) if report is not None else None
 
     def mutation(self, directory: Path, source: str, atom: str) -> dict:
         self.log.record(directory / "input.mm", source.encode())
@@ -316,12 +326,13 @@ def _measure_case(case: dict, root: Path, directory: Path, probe: CoreProbe) -> 
 
     neutral = "0" if expected.return_type == "i64" else "false"
     # Check that generated requirements cannot hide cases inside the frozen domain.
-    domain_result, _ = probe.verify(
+    domain_result, _, domain_encoding = probe.verify(
         directory / "domain", render(domain, pre, neutral), expected.name, literal_true=pre == "true",
     )
     for index in range(2):
         attempt_dir = directory / f"attempt-{index}"
         outcomes = {key: "not_run" for key in bodies}
+        encodings = dict.fromkeys(bodies)
         mutation = {"status": "not_run"}
         health = "not_run"
         literal_true = post == "true"
@@ -329,9 +340,11 @@ def _measure_case(case: dict, root: Path, directory: Path, probe: CoreProbe) -> 
         if domain_result == "proof":
             for key, body in bodies.items():
                 source = render(domain, post, body)
-                outcomes[key], _ = probe.verify(attempt_dir / key, source, expected.name, literal_true=literal_true)
+                outcomes[key], _, encodings[key] = probe.verify(
+                    attempt_dir / key, source, expected.name, literal_true=literal_true,
+                )
                 if key == "fixed" and outcomes[key] == "proof":
-                    health, vacuity = probe.verify(
+                    health, vacuity, _ = probe.verify(
                         attempt_dir / "vacuity", source, expected.name, literal_true=literal_true, vacuity=True,
                     )
                     weak |= vacuity
@@ -339,8 +352,12 @@ def _measure_case(case: dict, root: Path, directory: Path, probe: CoreProbe) -> 
                     if not weak and health != "proof":
                         mutation = {**mutation, "status": "inconclusive"}
         label, non_vacuity = classify(domain_result, outcomes["fixed"], outcomes["buggy"], weak, mutation)
+        comparable = domain_encoding is not None and domain_encoding == encodings["fixed"] == encodings["buggy"]
+        if domain_result == "proof" and not comparable and label != "unsupported":
+            label, non_vacuity = "inconclusive", None
         row["attempts"].append({"classification": label, "non_vacuity": non_vacuity,
                                 "verification": outcomes, "mutation": mutation,
+                                "integer_encodings": encodings,
                                 "vacuity_check": health, "vacuity_signal": weak})
         if index != 0 or label not in {"vacuous_or_weak", "non_discriminating"}:
             break
@@ -349,7 +366,7 @@ def _measure_case(case: dict, root: Path, directory: Path, probe: CoreProbe) -> 
             break
         row["applied_reviewed_clauses"] = 1
         post = proposed if post == "true" else f"({post}) && ({proposed})"
-    return {**row, "generation": "provided", "domain_check": domain_result,
+    return {**row, "generation": "provided", "domain_check": domain_result, "domain_integer_encoding": domain_encoding,
             "classification": label, "non_vacuity": non_vacuity}
 
 

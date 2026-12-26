@@ -42,6 +42,7 @@ def evidence(*, refuted=False):
         "diagnostics": [],
         "ensures_outcomes": [{"outcome": "fails_on_some_inputs" if refuted else "proved"}],
     }, {"all_verified": not refuted, "atoms": [{"name": "increment", "status": status,
+                                                "encoding": "int",
                                                 "acceptance_path": "not_accepted" if refuted else "fresh_z3",
                                                 "z3_check_result": z3, "z3_result_class": z3}]}
 
@@ -174,6 +175,39 @@ def test_unreviewed_weakness_returns_intent_candidate(tmp_path, fake_core):
     assert not report["passed"]
     assert report["rows"][0]["refinement_candidate"] == "underspecified_intent"
     assert len(report["rows"][0]["attempts"]) == 1
+
+
+@pytest.mark.parametrize("fixed,buggy", [("int", "bv64"), ("bv64", "bv64"), ("int", None)])
+def test_incompatible_or_missing_integer_encodings_do_not_discriminate(tmp_path, fake_core, monkeypatch, fixed, buggy):
+    case = _cases(tmp_path)
+    (tmp_path / "generated.mm").write_text(
+        "atom increment(x: i64) -> i64 ensures: result == x + 1; body: x;"
+    )
+    run = subprocess.run
+
+    def with_encodings(command, *, cwd, **kwargs):
+        result = run(command, cwd=cwd, **kwargs)
+        source = (cwd / "input.mm").read_text()
+        if command[1] == "verify" and "ensures: result == x + 1;" in source:
+            certificate = cwd / "proof.json"
+            data = json.loads(certificate.read_bytes())
+            row = data["atoms"][0]
+            encoding = buggy if "body: x - 1;" in source else fixed
+            if encoding is None:
+                del row["encoding"]
+            else:
+                row["encoding"] = encoding
+            certificate.write_text(json.dumps(data))
+        return result
+
+    monkeypatch.setattr("agent.field_effectiveness.subprocess.run", with_encodings)
+    report = measure(_manifest(tmp_path, [case]), tmp_path / "out", Path(sys.executable), 1)
+    row = report["rows"][0]
+    assert row["domain_integer_encoding"] == "int"
+    assert row["attempts"][0]["integer_encodings"] == {"fixed": fixed, "buggy": buggy}
+    assert row["attempts"][0]["verification"] == {"fixed": "proof", "buggy": "refutation"}
+    assert row["classification"] == "inconclusive"
+    assert not report["passed"]
 
 
 def test_surviving_mutant_drives_reviewed_strengthening(tmp_path, fake_core):
