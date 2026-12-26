@@ -8233,6 +8233,10 @@ def _go_early_exit_index_bound_guards(
     lower_guarded: set[str] = set()
     upper_guarded: set[tuple[str, str]] = set()
     stripped = _strip_go_rust_literals_and_comments(body)
+    body_start = stripped.lstrip()
+    top_level_depth = int(
+        body_start.startswith("{") or re.match(r"func\b", body_start) is not None
+    )
 
     def strip_outer_parentheses(condition: str) -> str:
         condition = condition.strip()
@@ -8276,16 +8280,30 @@ def _go_early_exit_index_bound_guards(
                 return match.group("container"), match.group("index")
         return None
 
+    brace_depth = 0
+    scan_position = 0
     for match in re.finditer(
         r"\bif\s+(?P<condition>[^{}]+?)\s*\{(?P<block>[^{}]*)\}",
         stripped,
         re.DOTALL,
     ):
+        for char in stripped[scan_position : match.start()]:
+            if char == "{":
+                brace_depth += 1
+            elif char == "}":
+                brace_depth -= 1
+        scan_position = match.start()
+        if brace_depth != top_level_depth:
+            continue
+        if re.search(r"\belse\s*$", stripped[: match.start()]) is not None:
+            continue
         if re.match(r"\s*(?:return\b|panic\s*\()", match.group("block")) is None:
             continue
+        condition = strip_outer_parentheses(match.group("condition"))
+        if "&&" in condition or condition.startswith("!"):
+            continue
         conditions = [
-            strip_outer_parentheses(condition)
-            for condition in re.split(r"\|\|", match.group("condition"))
+            strip_outer_parentheses(part) for part in re.split(r"\|\|", condition)
         ]
         for condition in conditions:
             index = lower_index(condition)
