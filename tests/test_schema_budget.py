@@ -104,30 +104,57 @@ def test_rejects_unknown_status_with_index_and_file(tmp_path: Path) -> None:
 
 def test_rejects_active_count_over_budget(tmp_path: Path) -> None:
     repo_root, inventory = _temporary_repo(tmp_path)
-    inventory["max_active"] += 1
-    inventory["budget_history"][-1]["max_active"] += 1
+    active_count = sum(schema["status"] == "active" for schema in inventory["schemas"])
+    expected_max_active = active_count + 1
+    last_history_index = len(inventory["budget_history"]) - 1
+    inventory["max_active"] = expected_max_active
+    inventory["budget_history"][last_history_index]["max_active"] = expected_max_active
 
     errors = check_schema_budget(repo_root, inventory)
 
-    assert "active schema count 14 does not equal max_active 15" in errors
+    assert (
+        f"active schema count {active_count} does not equal "
+        f"max_active {expected_max_active}"
+    ) in errors
+
+
+def test_legitimate_schema_budget_raise_passes(tmp_path: Path) -> None:
+    repo_root, inventory = _temporary_repo(tmp_path)
+    extra_schema = "schema/extra.schema.json"
+    (repo_root / extra_schema).write_text("{}", encoding="utf-8")
+    inventory["schemas"].append(
+        {"file": extra_schema, "family": "extra", "status": "active"}
+    )
+    inventory["max_active"] = 15
+    inventory["budget_history"].append(
+        {"max_active": 15, "reason": "test raise"}
+    )
+
+    assert check_schema_budget(repo_root, inventory) == []
 
 
 def test_rejects_empty_history_reason(tmp_path: Path) -> None:
     repo_root, inventory = _temporary_repo(tmp_path)
-    inventory["budget_history"][-1]["reason"] = ""
+    last_history_index = len(inventory["budget_history"]) - 1
+    inventory["budget_history"][last_history_index]["reason"] = ""
 
     errors = check_schema_budget(repo_root, inventory)
 
-    assert "budget_history[0].reason must be a non-empty string" in errors
+    assert (
+        f"budget_history[{last_history_index}].reason must be a non-empty string"
+    ) in errors
 
 
 def test_rejects_missing_history_reason(tmp_path: Path) -> None:
     repo_root, inventory = _temporary_repo(tmp_path)
-    inventory["budget_history"][-1].pop("reason")
+    last_history_index = len(inventory["budget_history"]) - 1
+    inventory["budget_history"][last_history_index].pop("reason")
 
     errors = check_schema_budget(repo_root, inventory)
 
-    assert "budget_history[0].reason must be a non-empty string" in errors
+    assert (
+        f"budget_history[{last_history_index}].reason must be a non-empty string"
+    ) in errors
 
 
 def test_rejects_last_history_budget_mismatch(tmp_path: Path) -> None:
