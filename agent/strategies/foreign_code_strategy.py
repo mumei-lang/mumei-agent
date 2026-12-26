@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import argparse
 import ast
-from dataclasses import asdict, dataclass, field
+from collections import Counter
+from dataclasses import asdict, dataclass, field, replace
 import json
 from pathlib import Path
 import re
@@ -21,6 +22,12 @@ from agent.cross_validation import (
     _infer_go_contracts,
     _is_go_test_name,
 )
+from agent.cross_validation_foreign import (
+    _infer_foreign_contracts_with_patterns,
+    _python_function_contract,
+    _python_mumei_return_type,
+)
+from agent.deterministic_postconditions import python_shadowed_names
 from agent.mumei_client import create_mumei_client
 
 from agent.language_patterns import language_pattern_issues
@@ -172,7 +179,10 @@ def _extract_go_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
     functions = tree_sitter_extract.extract_functions(source, "go", _safe_identifier)
     if functions is None:
         return None
-    inferred_atoms = {atom.name: atom for atom in _infer_go_contracts(source)}
+    atoms = _infer_go_contracts(source)
+    inferred_atoms = {atom.name: atom for atom in atoms}
+    atom_counts = Counter(atom.name for atom in atoms)
+    function_counts = Counter(fn.name for fn in functions)
     pattern = re.compile(
         r"(?P<comment>(?:\s*//[^\n]*\n)*)\s*"
         r"func\s+(?:\([^)]*\)\s*)?(?P<name>[^\W\d][^\W]*)"
@@ -219,7 +229,10 @@ def _extract_go_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | None:
                 req = req.strip()
                 if req and "!= nil" in req and req not in preconditions:
                     preconditions.append(req)
-        if inferred is not None and inferred.ensures != "true":
+        if (
+            inferred is not None and inferred.ensures != "true"
+            and atom_counts[function_name] == function_counts[function_name] == 1
+        ):
             postconditions = _dedupe_strings([*postconditions, inferred.ensures])
         specs.append(
             ForeignCodeSpec(
@@ -343,6 +356,40 @@ def _extract_solidity_with_tree_sitter(source: str) -> list[ForeignCodeSpec] | N
     return specs
 
 
+def _merge_postcondition(
+    spec: ForeignCodeSpec, clause: str, return_type: str, *, infer_type: bool = False,
+) -> ForeignCodeSpec:
+    if clause in {"", "true"} or any(value != "true" for value in spec.postconditions):
+        return spec
+    if not infer_type and spec.return_type != return_type and {spec.return_type, return_type} != {"i64", "u64"}:
+        return spec
+    return replace(spec, postconditions=[clause], return_type=return_type if infer_type else spec.return_type)
+
+
+def _merge_foreign_postconditions(
+    source: str, language: str, specs: list[ForeignCodeSpec],
+) -> list[ForeignCodeSpec]:
+    if not any(all(clause == "true" for clause in spec.postconditions) for spec in specs):
+        return specs
+    # A bare name does not identify overloaded functions, methods or members
+    # of different containers. Leave those specs as extracted.
+    atoms = _infer_foreign_contracts_with_patterns(source, language)
+    atom_counts = Counter(atom.name for atom in atoms)
+    spec_counts = Counter(spec.function_name for spec in specs)
+    unique = {atom.name: atom for atom in atoms if atom_counts[atom.name] == 1}
+    for index, spec in enumerate(specs):
+        atom = unique.get(spec.function_name)
+        if (
+            atom is not None and spec_counts[spec.function_name] == 1
+            and (set(spec.params) == {param.name for param in atom.params})
+        ):
+            specs[index] = _merge_postcondition(
+                spec, atom.ensures, atom.return_type,
+                infer_type=language == "typescript" and spec.return_type == "()",
+            )
+    return specs
+
+
 class ForeignCodeExtractor:
     """Extract function signatures and comment contracts from foreign code."""
 
@@ -374,6 +421,7 @@ class ForeignCodeExtractor:
 
         specs: list[ForeignCodeSpec] = []
         typing_only_functions = _python_type_checking_function_ids(tree)
+        shadowed_names = python_shadowed_names(tree)
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
@@ -435,18 +483,22 @@ class ForeignCodeExtractor:
                         # human-written contract wins.
                         continue
                     inferred_preconditions.append(clause)
-            specs.append(
-                ForeignCodeSpec(
-                    function_name=node.name,
-                    params=params,
-                    return_type=_python_type(node.returns),
-                    preconditions=preconditions,
-                    postconditions=postconditions,
-                    source_line=node.lineno,
-                    inferred_preconditions=inferred_preconditions,
-                    memory_footprint=_extract_memory_footprint(node.name, raw_types, "python", doc),
-                )
+            spec = ForeignCodeSpec(
+                function_name=node.name,
+                params=params,
+                return_type=_python_type(node.returns),
+                preconditions=preconditions,
+                postconditions=postconditions,
+                source_line=node.lineno,
+                inferred_preconditions=inferred_preconditions,
+                memory_footprint=_extract_memory_footprint(node.name, raw_types, "python", doc),
             )
+            if all(value == "true" for value in postconditions):
+                clause, _ = _python_function_contract(node, shadowed_names=shadowed_names)
+                spec = _merge_postcondition(
+                    spec, clause, _python_mumei_return_type(node), infer_type=node.returns is None,
+                )
+            specs.append(spec)
         return specs
 
     def extract_go(self, source: str) -> list[ForeignCodeSpec]:
@@ -519,9 +571,9 @@ class ForeignCodeExtractor:
     def extract_typescript(self, source: str) -> list[ForeignCodeSpec]:
         """Extract TypeScript function declarations and JSDoc contracts."""
         specs = _extract_typescript_with_tree_sitter(source)
-        if specs is not None:
-            return specs
-        return self._extract_typescript_regex(source)
+        if specs is None:
+            specs = self._extract_typescript_regex(source)
+        return _merge_foreign_postconditions(source, "typescript", specs)
 
     def _extract_typescript_regex(self, source: str) -> list[ForeignCodeSpec]:
         """Regex fallback for TypeScript function extraction."""
@@ -569,9 +621,9 @@ class ForeignCodeExtractor:
     def extract_rust(self, source: str) -> list[ForeignCodeSpec]:
         """Extract Rust ``fn`` declarations and preceding ``///`` contracts."""
         specs = _extract_rust_with_tree_sitter(source)
-        if specs is not None:
-            return specs
-        return self._extract_rust_regex(source)
+        if specs is None:
+            specs = self._extract_rust_regex(source)
+        return _merge_foreign_postconditions(source, "rust", specs)
 
     def _extract_rust_regex(self, source: str) -> list[ForeignCodeSpec]:
         """Regex fallback for Rust ``fn`` extraction."""
@@ -609,9 +661,9 @@ class ForeignCodeExtractor:
     def extract_solidity(self, source: str) -> list[ForeignCodeSpec]:
         """Extract Solidity ``function`` declarations and preceding ``///`` NatSpec."""
         specs = _extract_solidity_with_tree_sitter(source)
-        if specs is not None:
-            return specs
-        return self._extract_solidity_regex(source)
+        if specs is None:
+            specs = self._extract_solidity_regex(source)
+        return _merge_foreign_postconditions(source, "solidity", specs)
 
     def _extract_solidity_regex(self, source: str) -> list[ForeignCodeSpec]:
         """Regex fallback for Solidity ``function`` extraction."""

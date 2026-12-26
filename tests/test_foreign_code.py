@@ -1613,15 +1613,14 @@ def test_cli_verify_foreign_writes_json_report(tmp_path: Path) -> None:
 
 
 def test_rust_contract_inference_preserves_bool_return_and_balanced_braces() -> None:
-    """Boolean Rust returns must keep ``bool`` and not be coerced to ``i64``."""
+    """Retain the boolean type without equating distinct returns."""
     from agent.cross_validation_foreign import _infer_rust_contracts
 
     source = "pub fn flag(cond: bool) -> bool {\n    if cond { return true; }\n    false\n}\n"
     atoms = _infer_rust_contracts(source)
     assert len(atoms) == 1
     assert atoms[0].return_type == "bool"
-    # Body extraction must reach the tail expression, not stop at the inner ``}``.
-    assert "result == false" in atoms[0].ensures
+    assert atoms[0].ensures == "true"
 
 
 def test_rust_contract_inference_skips_trailing_punctuation_in_tail_expression() -> None:
@@ -3056,8 +3055,8 @@ def test_python_string_identity_clause_is_vacuous() -> None:
     assert stage.ensures == "true"
 
 
-def test_python_receiver_state_len_clause_is_vacuous() -> None:
-    """``len(self._connections)`` receiver state is unrepresentable in the atom vocabulary and must not emit."""
+def test_python_receiver_state_len_clause_omits_receiver() -> None:
+    """State is unrepresentable, but the builtin length still bounds the result."""
     from agent.cross_validation_foreign import _infer_python_contracts
 
     source = (
@@ -3067,7 +3066,7 @@ def test_python_receiver_state_len_clause_is_vacuous() -> None:
     )
     atoms = _infer_python_contracts(source)
     count = [atom for atom in atoms if atom.name == "open_count"][0]
-    assert count.ensures == "true"
+    assert count.ensures == "result >= 0"
 
 
 def test_is_expression_lowerable_rejects_receiver_references() -> None:

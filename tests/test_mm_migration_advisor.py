@@ -27,7 +27,7 @@ def test_suggest_migration_python_generates_skeleton() -> None:
     assert hint.skeleton == (
         "atom add(a: i64, b: i64) -> i64 {\n"
         "    requires: true;\n"
-        "    ensures: true;\n"
+        "    ensures: result == a + b;\n"
         "    body: {\n"
         "        0\n"
         "    }\n"
