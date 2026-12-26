@@ -153,8 +153,19 @@ def _integer_encoding(cert: dict | None, atom: str) -> str | None:
     if not isinstance(atoms, list) or len(atoms) != 1 or not isinstance(atoms[0], dict):
         return None
     row = atoms[0]
+    if row.get("name") != atom:
+        return None
     encoding = row.get("encoding")
-    return encoding if row.get("name") == atom and encoding in ("int", "bv64") else None
+    if encoding in ("int", "bv64"):
+        return encoding
+    for container in (row.get("semantics"), (cert or {}).get("semantics"), row):
+        if isinstance(container, dict):
+            model = container.get("integer_model")
+            if model in ("int", "mathematical_integer"):
+                return "int"
+            if model in ("bv64", "wrapping_i64"):
+                return "bv64"
+    return None
 
 
 class CoreProbe:
@@ -174,7 +185,11 @@ class CoreProbe:
                 result = subprocess.run(
                     [str(self.binary), *args], cwd=work, stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL, timeout=self.timeout, check=False,
-                    env={key: os.environ[key] for key in ("SystemRoot",) if key in os.environ},
+                    env={
+                        key: os.environ[key]
+                        for key in ("SystemRoot", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH")
+                        if key in os.environ
+                    },
                 )
                 returncode, stdout = result.returncode, result.stdout
             except subprocess.TimeoutExpired as exc:
@@ -376,7 +391,10 @@ def _measure_case(case: dict, root: Path, directory: Path, probe: CoreProbe) -> 
                         mutation = {**mutation, "status": "inconclusive"}
         label, non_vacuity = classify(domain_result, outcomes["fixed"], outcomes["buggy"], weak, mutation)
         comparable = domain_encoding is not None and domain_encoding == encodings["fixed"] == encodings["buggy"]
-        if domain_result == "proof" and not comparable and label != "unsupported":
+        fixed_comparable = domain_encoding is not None and domain_encoding == encodings["fixed"]
+        if domain_result == "proof" and label != "unsupported" and not (
+            comparable or (label == "overstrict" and fixed_comparable)
+        ):
             label, non_vacuity = "inconclusive", None
         row["attempts"].append({"classification": label, "non_vacuity": non_vacuity,
                                 "verification": outcomes, "mutation": mutation,
