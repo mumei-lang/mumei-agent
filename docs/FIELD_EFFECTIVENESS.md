@@ -1,0 +1,95 @@
+# Field-effectiveness gate
+
+Run the gate on generated or migrated `.mm` contracts, after extraction with
+[`--target-signature`](CLI_REFERENCE.md). This is opt-in: it does not change the
+ordinary extraction, verification, certificate, or heal verdicts.
+
+```sh
+python -m agent.field_effectiveness benchmarks/field_effectiveness/corpus.json \
+  --mumei-bin /absolute/path/to/mumei --output-dir field-evidence
+```
+
+Use a trusted Core binary, a trusted corpus, and a new output directory. Exit
+codes: **0** all in-profile cases discriminate (at least one required), **1**
+measurement completed but the gate did not pass, **2** invalid input or I/O.
+Do not include sensitive raw artifacts in a corpus or publish its output.
+
+## Corpus selection
+
+Freeze paired known-bad and known-good projections, their shared signature and
+domain, and independent pre-fix intent **before** inspecting generated results.
+If there is no defensible pair, record the exclusion and why. Use practical
+deterministic arithmetic, validators, and decision guards. The initial pilot
+admits only one pure `i64`/`bool` atom with scalar expressions and expression
+bodies; the generated body is never run. No imports, calls, multi-statement
+bodies, mutable state, storage, FFI, UI, aliasing, or dynamic dispatch.
+
+The checked-in pilot uses generated, intent-origin contracts and three
+expression-only pairs from [Lane D at 02c1495a](https://github.com/mumei-lang/mumei-demo/tree/02c1495a269d413148e6575a51d2ed0ce467d15e/lane_d/cases).
+It retains the original exclusions (Go slices clone and Python dedent) and
+lists Python calendar separately as outside this runner's expression-body
+surface. This is a small pilot, not statistical evidence, coverage of all five
+audit languages, an evaluation of LLM generation cost, or proof of the
+original host-language implementations. Projection correspondence is unchecked.
+
+## Manifest and refinement
+
+The manifest has `schema: "mumei-agent.field-corpus/v1"` and a `cases` array.
+An excluded row contains only `id` and `exclusion`. An admitted row has
+`id`, `target_signature`, `domain`, `buggy_body`, `fixed_body` and
+`generated` (relative path or null for missing output). Optional fields are
+`human_edit_count` (observed manual edits, null if unmeasured) and `review`
+(relative JSON path). A review contains `source` (independent intent reference)
+and `ensures` (one explicitly reviewed clause); the runner cannot verify that
+the source really is independent. Keep these references inside the corpus
+directory. No LLM is required to replay saved extraction artifacts.
+
+First prove that the frozen domain implies the extracted requirements. A
+refuted implication is overstrict, not permission to test on a narrower domain.
+Then check the same postcondition and domain against both bodies. Core's
+vacuity check and negative controls run separately on the fixed projection:
+running the health check as part of the paired verdict could mask a genuine
+refutation when a mutant of the buggy body satisfies the contract.
+
+- `discriminating`: fixed proof, buggy refutation, no detected vacuity, and
+  completed controls (a zero-mutant result does not count as a killed mutant).
+- `vacuous_or_weak`: the fixed proof has a vacuity signal or only surviving
+  controls where the contract also proves the known-bad pair.
+- `non_discriminating`: both bodies prove and the available evidence does not
+  establish vacuity; the contract may still reject some other mutants.
+- `overstrict`: the generated requirements exclude some frozen-domain inputs,
+  or the fixed body's postcondition is refuted.
+- `unsupported`: excluded, unsupported, or incompatible with the gate.
+- `inconclusive`: missing or indeterminate proof/control evidence.
+
+On a weak or non-discriminating attempt, conjoin the reviewed clause (or replace
+literal `true`) and rerun both bodies and controls once. Without a useful
+reviewed clause, emit `underspecified_intent` for human review rather than
+inferring intent from the fixed body. The original and refined attempts are
+preserved independently.
+
+## Report and next steps
+
+`report.json` contains admission, initial and final paired verdict distributions
+(proof, refutation, unknown, timeout, unsupported, out-of-profile, and not run),
+classifications, per-case/run wall time, provided human-edit totals and their
+coverage, and SHA-256 pins for exact input and Core output artifacts. Shape and
+generation status are reported separately from solver verdicts. Rates give
+numerators and denominators: checked signatures; determined non-vacuity;
+classifiable in-profile cases for overstrictness; and analyzed final mutants
+for mutation discrimination. Unknown denominators produce null rates.
+
+A proof or refutation requires agreeing live Core process, structured report,
+and solver certificate. An unknown, timeout, unsupported fragment, skipped
+clause, or missing certificate is not a proof. Pinning is for replay and
+integrity, not an independent certificate acceptance decision.
+
+Follow-ups:
+1. Add held-out Rust and Solidity scalar pairs with independently sourced intent;
+   extend to Python's calendar projection only with structured body support.
+2. Validate host/projection correspondence separately and blind intent authoring
+   to the fixed implementation; test controls on a larger held-out corpus.
+3. Capture generation latency and editing events directly in a live extraction
+   run, and wire reviewed intent proposals and paired results into the existing
+   interactive refinement workflow. Do not automatically use fixed-body details
+   as intent.
