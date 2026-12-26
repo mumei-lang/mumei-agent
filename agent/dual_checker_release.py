@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from typing import Literal
 
 CLAIMBOOK_SCHEMA = "mumei.claimbook/v1"
@@ -28,6 +30,10 @@ def _reject_constant(_: str) -> None:
     raise ValueError("non-finite JSON number")
 
 
+def _open_nonblocking(path: str, flags: int) -> int:
+    return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
+
+
 def _string_rows(value: object, keys: set[str]) -> bool:
     return isinstance(value, list) and all(
         isinstance(row, dict) and row.keys() == keys
@@ -41,7 +47,9 @@ def read_dual_checker_release(path: str | None) -> dict | Literal["unavailable"]
     if path is None:
         return "unavailable"
     try:
-        with open(path, "rb") as handle:
+        with open(path, "rb", opener=_open_nonblocking) as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return "unavailable"
             data = handle.read(MAX_CLAIMBOOK_BYTES + 1)
         if len(data) > MAX_CLAIMBOOK_BYTES:
             return "unavailable"

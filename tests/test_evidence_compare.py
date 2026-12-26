@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from argparse import Namespace
@@ -165,6 +166,22 @@ def test_release_unknown_claimbook_schema(
     path = Path(_write(tmp_path, "claimbook.json", json.dumps(book)))
     assert main_compare(_release_args(tmp_path, path)) == 0
     assert json.loads(capsys.readouterr().out)["dual_checker_release"] == "unavailable"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires Unix named pipes")
+def test_release_fifo_is_unavailable_without_blocking(tmp_path: Path) -> None:
+    pipe = tmp_path / "claimbook.json"
+    os.mkfifo(pipe)
+    args = _release_args(tmp_path, pipe)
+    result = subprocess.run(
+        [
+            sys.executable, "-m", "agent", "evidence-compare",
+            "--evidence-a", args.evidence_a, "--evidence-b", args.evidence_b,
+            "--dual-checker-report", str(pipe),
+        ],
+        capture_output=True, text=True, check=True, timeout=15,
+    )
+    assert json.loads(result.stdout)["dual_checker_release"] == "unavailable"
 
 
 def test_output_does_not_overwrite_release_report(
