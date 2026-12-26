@@ -57,7 +57,7 @@ REVIEWED_ALLOWLIST = {
     'review|for field in ("generated", "review"):': 'evidence_data_key',
     'review|if case.get("review") is not None:': 'evidence_data_key',
     'review|review_raw = _load_artifact(root, case["review"])': 'evidence_data_key',
-    'vacuity|health, vacuity = probe.verify(attempt_dir / "vacuity", source, expected.name, vacuity=True)': 'control_or_mutation_context',
+    'vacuity|attempt_dir / "vacuity", source, expected.name, literal_true=literal_true, vacuity=True,': 'control_or_mutation_context',
     'valid|"valid": not problems,': 'structural_validity_flag',
     'adoption|"adoption",  # prohibited claim — never assertable by iteration evidence': 'prohibited_claims_list',
     'correctness|"correctness",  # prohibited claim — never assertable by iteration evidence': 'prohibited_claims_list',

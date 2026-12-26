@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import re
 import subprocess
 from collections import Counter
@@ -73,7 +74,9 @@ class ArtifactLog:
         self.record(path, (json.dumps(data, indent=2, sort_keys=True) + "\n").encode())
 
 
-def verification_outcome(returncode: int | None, report: dict | None, cert: dict | None, atom: str) -> str:
+def verification_outcome(
+    returncode: int | None, report: dict | None, cert: dict | None, atom: str, *, literal_true: bool = False,
+) -> str:
     """Read only agreeing Core report/certificate evidence; never infer proof from an exit code."""
     if returncode is None:
         return "timeout"
@@ -103,7 +106,9 @@ def verification_outcome(returncode: int | None, report: dict | None, cert: dict
         returncode == 0 and report.get("status") == "success" and outcome == "passed"
         and isinstance(report.get("diagnostics"), list) and not report["diagnostics"]
         and cert.get("all_verified") is True and row.get("status") == "verified"
+        and row.get("acceptance_path") == "fresh_z3"
         and row.get("z3_check_result") == row.get("z3_result_class") == "unsat"
+        and (bool(results) or (literal_true and row.get("ensures") == "true"))
         and all(r == "proved" for r in results)
     ):
         return "proof"
@@ -119,13 +124,15 @@ def verification_outcome(returncode: int | None, report: dict | None, cert: dict
 
 
 class CoreProbe:
-    def __init__(self, binary: Path, log: ArtifactLog, timeout: float):
+    def __init__(self, binary: Path, log: ArtifactLog, timeout: float, corpus: Path):
         self.binary, self.log, self.timeout = binary, log, timeout
+        self.local_paths = {Path.home(), Path.cwd(), binary.resolve().parent, log.root, corpus}
 
     def _run(self, directory: Path, *args: str) -> tuple[int | None, dict | None]:
         start = monotonic()
         stdout = b""
         error = None
+        cert = None
         with TemporaryDirectory() as temp:
             work = Path(temp)
             (work / "input.mm").write_bytes((directory / "input.mm").read_bytes())
@@ -133,6 +140,7 @@ class CoreProbe:
                 result = subprocess.run(
                     [str(self.binary), *args], cwd=work, stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL, timeout=self.timeout, check=False,
+                    env={key: os.environ[key] for key in ("SystemRoot",) if key in os.environ},
                 )
                 returncode, stdout = result.returncode, result.stdout
             except subprocess.TimeoutExpired as exc:
@@ -141,14 +149,29 @@ class CoreProbe:
                 returncode, error = -1, "startup_error"
             cert_path = work / "proof.json"
             if cert_path.is_file():
-                self.log.record(directory / cert_path.name, cert_path.read_bytes())
-        self.log.record(directory / "stdout.json", stdout)
+                cert = cert_path.read_bytes()
+            artifacts = {"stdout.json": stdout}
+            if cert is not None:
+                artifacts["proof.json"] = cert
+            withheld = []
+            for name, raw in artifacts.items():
+                if any(
+                    json.dumps(str(path), ensure_ascii=True)[1:-1].encode() in raw
+                    or os.fsencode(path) in raw
+                    for path in self.local_paths | {work} if path != Path(path.anchor)
+                ):
+                    withheld.append(name)
+                else:
+                    self.log.record(directory / name, raw)
         self.log.json(directory / "run.json", {
             "exit_code": returncode, "error": error, "wall_seconds": monotonic() - start,
+            "withheld_artifacts": withheld,
         })
-        return returncode, _json(stdout)
+        return returncode, None if withheld else _json(stdout)
 
-    def verify(self, directory: Path, source: str, atom: str, *, vacuity: bool = False) -> tuple[str, bool]:
+    def verify(
+        self, directory: Path, source: str, atom: str, *, literal_true: bool, vacuity: bool = False,
+    ) -> tuple[str, bool]:
         self.log.record(directory / "input.mm", source.encode())
         cert_path = directory / "proof.json"
         flags = ("--enable-vacuity-check",) if vacuity else ()
@@ -158,7 +181,7 @@ class CoreProbe:
         cert = None
         if cert_path.is_file():
             cert = _json(cert_path.read_bytes())
-        outcome = verification_outcome(code, report, cert, atom)
+        outcome = verification_outcome(code, report, cert, atom, literal_true=literal_true)
         diagnostics = _structured_vacuity_diagnostics(report or {}, atom)
         return outcome, bool(report and report.get("outcome_class") == "vacuous") or any(
             entry.atom == atom for entry in diagnostics
@@ -293,19 +316,24 @@ def _measure_case(case: dict, root: Path, directory: Path, probe: CoreProbe) -> 
 
     neutral = "0" if expected.return_type == "i64" else "false"
     # Check that generated requirements cannot hide cases inside the frozen domain.
-    domain_result, _ = probe.verify(directory / "domain", render(domain, pre, neutral), expected.name)
+    domain_result, _ = probe.verify(
+        directory / "domain", render(domain, pre, neutral), expected.name, literal_true=pre == "true",
+    )
     for index in range(2):
         attempt_dir = directory / f"attempt-{index}"
         outcomes = {key: "not_run" for key in bodies}
         mutation = {"status": "not_run"}
         health = "not_run"
-        weak = post == "true"
+        literal_true = post == "true"
+        weak = literal_true
         if domain_result == "proof":
             for key, body in bodies.items():
                 source = render(domain, post, body)
-                outcomes[key], _ = probe.verify(attempt_dir / key, source, expected.name)
+                outcomes[key], _ = probe.verify(attempt_dir / key, source, expected.name, literal_true=literal_true)
                 if key == "fixed" and outcomes[key] == "proof":
-                    health, vacuity = probe.verify(attempt_dir / "vacuity", source, expected.name, vacuity=True)
+                    health, vacuity = probe.verify(
+                        attempt_dir / "vacuity", source, expected.name, literal_true=literal_true, vacuity=True,
+                    )
                     weak |= vacuity
                     mutation = probe.mutation(attempt_dir / "mutation", source, expected.name)
                     if not weak and health != "proof":
@@ -341,10 +369,10 @@ def measure(manifest: Path, output: Path, binary: Path, timeout: float) -> dict:
         tool_digest = hashlib.file_digest(file, "sha256").hexdigest()
     start = monotonic()
     output = output.resolve()
-    output.mkdir(parents=True, exist_ok=False)
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
     log = ArtifactLog(output)
     log.record(output / "manifest.json", manifest_raw)
-    probe = CoreProbe(binary, log, timeout)
+    probe = CoreProbe(binary, log, timeout, root)
     rows = []
     for index, case in enumerate(cases):
         case_start = monotonic()

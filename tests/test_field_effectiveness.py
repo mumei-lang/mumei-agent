@@ -42,6 +42,7 @@ def evidence(*, refuted=False):
         "diagnostics": [],
         "ensures_outcomes": [{"outcome": "fails_on_some_inputs" if refuted else "proved"}],
     }, {"all_verified": not refuted, "atoms": [{"name": "increment", "status": status,
+                                                "acceptance_path": "not_accepted" if refuted else "fresh_z3",
                                                 "z3_check_result": z3, "z3_result_class": z3}]}
 
 
@@ -64,12 +65,15 @@ def test_always_false_is_a_refutation():
         ("report", {"outcome_class": "unsupported_fragment"}, "unsupported"),
         ("report", {"skipped_clauses": 1}, "unknown"),
         ("report", {"ensures_outcomes": [{"outcome": "unknown"}]}, "unknown"),
+        ("report", {"ensures_outcomes": []}, "unknown"),
         ("report", {"context_reachability": "unreachable"}, "unknown"),
         ("report", {"diagnostics": [{"tags": ["z3_unknown"]}]}, "unknown"),
         ("cert", {"atoms": []}, "unknown"),
         ("atom", {"z3_check_result": "unknown"}, "unknown"),
         ("atom", {"z3_result_class": "timeout"}, "unknown"),
         ("atom", {"z3_check_result": "skipped"}, "unknown"),
+        ("atom", {"acceptance_path": "trusted"}, "unknown"),
+        ("atom", {"acceptance_path": "project_cache_reuse"}, "unknown"),
         ("atom", {"name": "different"}, "unknown"),
     ],
 )
@@ -83,6 +87,14 @@ def test_timeout_and_missing_certificate_never_prove():
     code, report, cert = evidence()
     assert verification_outcome(None, report, cert, "increment") == "timeout"
     assert verification_outcome(code, report, None, "increment") == "unknown"
+
+
+def test_empty_clause_evidence_requires_actual_literal_true():
+    code, report, cert = evidence()
+    report["ensures_outcomes"] = []
+    cert["atoms"][0]["ensures"] = "true"
+    assert verification_outcome(code, report, cert, "increment") == "unknown"
+    assert verification_outcome(code, report, cert, "increment", literal_true=True) == "proof"
 
 
 def _cases(tmp_path):
@@ -210,3 +222,31 @@ def test_empty_and_invalid_corpus(tmp_path, fake_core):
         case = _cases(tmp_path)
         measure(_manifest(tmp_path, [case, case]), tmp_path / "out2", Path(sys.executable), 1)
     assert not fake_core
+
+
+@pytest.mark.parametrize("artifact", ["stdout.json", "proof.json"])
+def test_private_core_output_is_withheld_and_never_used(tmp_path, monkeypatch, artifact):
+    sentinel = "not-a-real-key-sentinel"
+    monkeypatch.setenv("LLM_API_KEY", sentinel)
+
+    def run(command, *, cwd, env, **kwargs):
+        assert "LLM_API_KEY" not in env
+        code, report, cert = evidence()
+        leaking = report if artifact == "stdout.json" else cert
+        leaking["location"] = str(tmp_path / "private-file")
+        (cwd / "proof.json").write_text(json.dumps(cert))
+        return subprocess.CompletedProcess(command, code, json.dumps(report).encode())
+
+    monkeypatch.setattr("agent.field_effectiveness.subprocess.run", run)
+    output = tmp_path / "out"
+    report = measure(_manifest(tmp_path, [_cases(tmp_path)]), output, Path(sys.executable), 1)
+    assert report["rows"][0]["domain_check"] == "unknown"
+    assert not report["passed"]
+    directory = output / "case-0000" / "domain"
+    assert not (directory / artifact).exists()
+    assert json.loads((directory / "run.json").read_bytes())["withheld_artifacts"] == [artifact]
+    for path in output.rglob("*"):
+        if path.is_file():
+            data = path.read_bytes()
+            assert str(tmp_path).encode() not in data
+            assert sentinel.encode() not in data

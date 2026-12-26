@@ -5,14 +5,17 @@ Run the gate on generated or migrated `.mm` contracts, after extraction with
 ordinary extraction, verification, certificate, or heal verdicts.
 
 ```sh
-python -m agent.field_effectiveness benchmarks/field_effectiveness/corpus.json \
+python -m agent.field_effectiveness tests/fixtures/field_effectiveness/corpus.json \
   --mumei-bin /absolute/path/to/mumei --output-dir field-evidence
 ```
 
 Use a trusted Core binary, a trusted corpus, and a new output directory. Exit
 codes: **0** all in-profile cases discriminate (at least one required), **1**
 measurement completed but the gate did not pass, **2** invalid input or I/O.
-Do not include sensitive raw artifacts in a corpus or publish its output.
+Do not include secrets or local paths in corpus inputs. Core runs without
+inheriting the caller's environment (apart from Windows `SystemRoot`).
+Core artifacts containing known local paths are withheld, not rewritten or
+used as evidence. Do not publish a bundle without reviewing its raw inputs.
 
 ## Corpus selection
 
@@ -80,7 +83,9 @@ classifiable in-profile cases for overstrictness; and analyzed final mutants
 for mutation discrimination. Unknown denominators produce null rates.
 
 A proof or refutation requires agreeing live Core process, structured report,
-and solver certificate. An unknown, timeout, unsupported fragment, skipped
+and solver certificate; proofs must come from fresh Z3 evidence. An empty
+clause-result list is accepted only for a literal `true` postcondition. An
+unknown, timeout, unsupported fragment, skipped
 clause, or missing certificate is not a proof. Pinning is for replay and
 integrity, not an independent certificate acceptance decision.
 
