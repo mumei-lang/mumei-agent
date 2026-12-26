@@ -1,32 +1,20 @@
 # Mumei Agent
 
-> Mumei Agent is an AI-driven autonomous verification and self-healing loop for the Mumei proof-driven programming language. It combines LLM inference (Ollama/OpenAI/DashScope) with Z3 formal verification to automatically detect and fix code issues.
+> Mumei Agent connects source-code and specification workflows to the Mumei verifier. LLMs and adapters propose candidates or observations; Mumei Core, Z3, Lean, and explicit evidence-acceptance rules decide what is accepted.
 
-## What Mumei Agent does
+## Capabilities
 
-- Validates existing Python/Rust/Go code by inferring and verifying contracts
-- Detects spec↔code drift between natural-language requirements and implementations
-- Finds contradictions in natural-language specifications
-- Self-heals `.mm` files using an LLM + Z3 retry loop
-- Escalates Z3 `unknown` obligations to Lean 4 via mumei-lean, and (opt-in, `--enable-lean-ai-proof`) lets an LLM write Lean tactic scripts that only count as `lean_verified` after a real `lake build`
-- Runs as an MCP server for integration with Claude Code, Devin, and other AI agents
+- Audit Python, Rust, TypeScript, Go, and Solidity with stable report fields.
+- Extract source-derived specifications deterministically when supported contracts are available; LLM-backed text extraction is a separate path.
+- Generate and repair `.mm` candidates with verification and contract-erosion checks.
+- Escalate selected Z3 `unknown` obligations to Lean; AI-written tactics require a successful `lake build` and axiom audit.
+- Compare declared evidence records and run external verifier adapters whose outputs remain observations.
 
-## Key links
+## Documentation
 
-- [GitHub Repository](https://github.com/mumei-lang/mumei-agent)
-- [Verification Workflow Guide](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/VERIFICATION_WORKFLOW_GUIDE.md)
-- [Mumei Compiler](https://github.com/mumei-lang/mumei)
-
-## Quick start
-
-```bash
-git clone https://github.com/mumei-lang/mumei-agent
-cd mumei-agent
-cp .env.example .env
-uv sync
-uv run mumei-agent validate-code --input src/payment.py --language python
-```
-
-## License
-
-Apache-2.0
+- [Documentation hub](https://mumei-lang.github.io/mumei-agent/docs/README)
+- [CLI guide](https://mumei-lang.github.io/mumei-agent/docs/CLI_GUIDE)
+- [Audit contract](https://mumei-lang.github.io/mumei-agent/docs/AUDIT_CONTRACT)
+- [Verification workflow](https://mumei-lang.github.io/mumei-agent/docs/VERIFICATION_WORKFLOW_GUIDE)
+- [Lean fallback](https://mumei-lang.github.io/mumei-agent/docs/LEAN_FALLBACK)
+- [Roadmap](https://mumei-lang.github.io/mumei-agent/docs/ROADMAP)

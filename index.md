@@ -1,8 +1,8 @@
 ---
 layout: default
-title: "Mumei Agent"
-description: "AI-driven autonomous verification and self-healing loop for the Mumei proof-driven programming language."
-keywords: "mumei-agent, AI agent, self-healing, LLM, natural-language specifications, code verification"
+title: "Mumei Agent — Verification Workflows"
+description: "Source-code audit, specification extraction, repair, and evidence workflows connected to the Mumei verifier."
+keywords: "Mumei Agent, source audit, specification extraction, Z3 verification, Lean bridge, evidence adapters"
 ---
 
 {% include_relative README.md %}
