@@ -12661,6 +12661,27 @@ def _detect_go_safety_issues(
             go_map_names = file_map_names | _go_local_map_names(body, file_map_names) | _go_map_receiver_names(fn.params_text, map_type_names)
             param_names = _go_nillable_param_names(fn.params_text)
             param_types = _go_param_types(fn.params_text)
+            builtin_integer_types = {
+                "int",
+                "int8",
+                "int16",
+                "int32",
+                "int64",
+                "uint",
+                "uint8",
+                "uint16",
+                "uint32",
+                "uint64",
+                "uintptr",
+                "byte",
+                "rune",
+            }
+            integer_type_aliases = {"byte": "uint8", "rune": "int32"}
+            index_types = {
+                name: integer_type_aliases.get(raw_type.strip(), raw_type.strip())
+                for name, raw_type in param_types.items()
+                if raw_type.strip() in builtin_integer_types
+            }
             nonnil_param_names = (
                 _go_nonnil_param_names(param_types, source)
                 | _go_actor_nonnil_params(
@@ -12805,6 +12826,8 @@ def _detect_go_safety_issues(
                 sequence_names=sequence_names,
                 contract_results=contract_results,
                 contract_outputs=contract_outputs,
+                length_conversions=known_types,
+                index_types=index_types,
             )
             assignment_flow = flow
             if return_divisor_nonzero:
@@ -12823,6 +12846,8 @@ def _detect_go_safety_issues(
                     sequence_names=sequence_names,
                     contract_results=contract_results,
                     contract_outputs=contract_outputs,
+                    length_conversions=known_types,
+                    index_types=index_types,
                 )
             for index, expression in enumerate(expressions):
                 facts = flow.facts_for_expression(expression) if flow is not None else None
