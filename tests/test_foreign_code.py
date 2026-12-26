@@ -7360,6 +7360,186 @@ func index(s []int, i int) int {
     assert any("can index" in issue.message for issue in issues)
 
 
+def test_go_lower_only_early_exit_preserves_upper_bound_counterexample() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package lists
+
+func nth(values []int, idx int) int {
+    if idx < 0 {
+        return 0
+    }
+    return values[idx]
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if issue.function_name == "nth" and "can index" in issue.message
+    ]
+
+    assert len(issues) == 1
+    issue = issues[0]
+    assert issue.counterexample is not None
+    assert issue.counterexample["idx"] >= 0
+    assert issue.counterexample["idx"] >= issue.counterexample["len_values"]
+    assert issue.required_contracts == ("idx < len_values",)
+
+
+def test_go_upper_only_early_exit_preserves_lower_bound_counterexample() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package lists
+
+func nth(values []int, idx int) int {
+    if idx >= len(values) {
+        return 0
+    }
+    return values[idx]
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if issue.function_name == "nth" and "can index" in issue.message
+    ]
+
+    assert len(issues) == 1
+    issue = issues[0]
+    assert issue.counterexample is not None
+    assert issue.counterexample["idx"] < 0
+    assert issue.required_contracts == ("idx >= 0",)
+
+
+@pytest.mark.parametrize(
+    ("condition", "expected_lower", "expected_upper"),
+    [
+        ("idx < 0", {"idx"}, set()),
+        ("0 > idx", {"idx"}, set()),
+        ("idx <= -1", {"idx"}, set()),
+        ("idx >= len(values)", set(), {("values", "idx")}),
+        ("len(values) <= idx", set(), {("values", "idx")}),
+        ("idx > len(values) - 1", set(), {("values", "idx")}),
+    ],
+)
+def test_go_early_exit_index_bound_guard_forms(
+    condition: str,
+    expected_lower: set[str],
+    expected_upper: set[tuple[str, str]],
+) -> None:
+    from agent.strategies.foreign_code_strategy_helpers import (
+        _go_early_exit_index_bound_guards,
+    )
+
+    lower, upper = _go_early_exit_index_bound_guards(
+        f"if {condition} {{ return 0 }}"
+    )
+
+    assert lower == expected_lower
+    assert upper == expected_upper
+
+
+def test_go_panic_early_exit_counts_as_index_bound_guard() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import (
+        _go_early_exit_index_bound_guards,
+    )
+
+    assert _go_early_exit_index_bound_guards(
+        'if idx < 0 { panic("negative index") }'
+    ) == ({"idx"}, set())
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "if idx < 0 || idx >= len(values) { return 0 }",
+        "if idx < 0 { return 0 }; if idx >= len(values) { return 0 }",
+    ],
+)
+def test_go_separate_early_exit_guards_cover_both_index_bounds(body: str) -> None:
+    from agent.strategies.foreign_code_strategy_helpers import (
+        _detect_safety_issues,
+        _go_early_exit_index_bound_guards,
+    )
+
+    lower, upper = _go_early_exit_index_bound_guards(body)
+    assert lower == {"idx"}
+    assert upper == {("values", "idx")}
+
+    source = f"""package lists
+
+func nth(values []int, idx int) int {{
+    {body}
+    return values[idx]
+}}
+"""
+    assert not any(
+        issue.function_name == "nth" and "can index" in issue.message
+        for issue in _detect_safety_issues(source, "go")
+    )
+
+
+def test_go_non_exit_index_guard_does_not_bound_index() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import (
+        _detect_safety_issues,
+        _go_early_exit_index_bound_guards,
+    )
+
+    body = "if idx < 0 { noop(); return 0 }"
+    assert _go_early_exit_index_bound_guards(body) == (set(), set())
+
+    source = """package lists
+
+func noop() {}
+
+func nth(values []int, idx int) int {
+    if idx < 0 {
+        noop()
+        return 0
+    }
+    return values[idx]
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if issue.function_name == "nth" and "can index" in issue.message
+    ]
+
+    assert len(issues) == 1
+    assert issues[0].message.endswith(
+        "(Z3 counterexample: idx=-1, len_values=0)"
+    )
+    assert issues[0].required_contracts == ("idx >= 0", "idx < len_values")
+
+
+def test_go_unguarded_nth_and_last_counterexamples_remain_stable() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package lists
+
+func nth(values []int, idx int) int {
+    return values[idx]
+}
+
+func last(values []int) int {
+    return values[len(values)-1]
+}
+"""
+    issues = [
+        issue.message
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert issues == [
+        "Go function `nth` can index `values[idx]` without a bounds contract "
+        "(Z3 counterexample: idx=-1, len_values=0)",
+        "Go function `last` can index `values[len(values)-1]` without a bounds "
+        "contract (Z3 counterexample: len_values=0)",
+    ]
+
+
 def test_go_inverted_len_guard_unsigned_index_is_guarded() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
 
