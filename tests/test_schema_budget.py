@@ -125,9 +125,12 @@ def test_legitimate_schema_budget_raise_passes(tmp_path: Path) -> None:
     inventory["schemas"].append(
         {"file": extra_schema, "family": "extra", "status": "active"}
     )
-    inventory["max_active"] = 15
+    raised_max_active = sum(
+        schema["status"] == "active" for schema in inventory["schemas"]
+    )
+    inventory["max_active"] = raised_max_active
     inventory["budget_history"].append(
-        {"max_active": 15, "reason": "test raise"}
+        {"max_active": raised_max_active, "reason": "test raise"}
     )
 
     assert check_schema_budget(repo_root, inventory) == []
