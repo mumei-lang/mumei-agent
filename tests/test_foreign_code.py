@@ -9214,6 +9214,31 @@ def test_go_division_by_a_cast_length_respects_the_length_guard() -> None:
     assert errors(unguarded)
 
 
+def test_go_narrow_named_length_conversion_keeps_division_finding() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package main
+
+type Count uint8
+
+func average(records []int) int {
+    count := Count(len(records))
+    if len(records) > 0 {
+        return 1 / int(count)
+    }
+    return 0
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can divide by" in issue.message
+    ]
+
+    assert issues
+    assert "int(count)" in issues[0].message
+
+
 def test_go_division_in_assignment_uses_collection_length_guard_facts() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
 

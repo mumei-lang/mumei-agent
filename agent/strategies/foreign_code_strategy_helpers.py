@@ -9525,6 +9525,51 @@ def _go_type_names(source: str) -> set[str]:
     return types
 
 
+def _go_nontruncating_length_types(source: str) -> set[str]:
+    """Return Go named integer types that can hold any non-negative ``len``."""
+    stripped = _strip_go_rust_literals_and_comments(source)
+    safe_underlying = {"int", "int64", "uint", "uint64", "uintptr"}
+    names: set[str] = set()
+
+    def add_spec(spec: str) -> None:
+        match = re.fullmatch(
+            r"\s*([A-Za-z_]\w*)\s+(?:=\s*)?([A-Za-z_]\w*)\s*",
+            spec,
+        )
+        if match and match.group(2) in safe_underlying:
+            names.add(match.group(1))
+
+    for match in re.finditer(r"\btype\s+([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\b", stripped):
+        if match.group(2) in safe_underlying:
+            names.add(match.group(1))
+
+    for group_match in re.finditer(r"\btype\s*\(", stripped):
+        open_paren = group_match.end() - 1
+        depth = 1
+        cursor = open_paren + 1
+        while cursor < len(stripped) and depth:
+            if stripped[cursor] == "(":
+                depth += 1
+            elif stripped[cursor] == ")":
+                depth -= 1
+            cursor += 1
+        if depth:
+            continue
+        block = stripped[open_paren + 1 : cursor - 1]
+        start = 0
+        nested = 0
+        for offset, char in enumerate(block):
+            if char in "([{":
+                nested += 1
+            elif char in ")]}":
+                nested -= 1
+            elif nested == 0 and char in ";\n":
+                add_spec(block[start:offset])
+                start = offset + 1
+        add_spec(block[start:])
+    return names
+
+
 def _go_string_variables(source: str) -> set[str]:
     """Return top-level Go identifiers declared with a string type or literal."""
     strings: set[str] = set()
@@ -12636,6 +12681,7 @@ def _detect_go_safety_issues(
         map_type_names = _go_map_type_names(source)
         global_array_keys = _go_global_array_keys(package_source)
         known_types = _go_type_names(package_source)
+        length_conversion_types = _go_nontruncating_length_types(package_source)
         go_float_arrays = _go_float_array_names(original_source or source)
         package_name = re.search(r"^\s*package\s+(\w+)", source, re.MULTILINE)
         package_name = package_name.group(1) if package_name else ""
@@ -12826,7 +12872,7 @@ def _detect_go_safety_issues(
                 sequence_names=sequence_names,
                 contract_results=contract_results,
                 contract_outputs=contract_outputs,
-                length_conversions=known_types,
+                length_conversions=length_conversion_types,
                 index_types=index_types,
             )
             assignment_flow = flow
@@ -12846,7 +12892,7 @@ def _detect_go_safety_issues(
                     sequence_names=sequence_names,
                     contract_results=contract_results,
                     contract_outputs=contract_outputs,
-                    length_conversions=known_types,
+                    length_conversions=length_conversion_types,
                     index_types=index_types,
                 )
             for index, expression in enumerate(expressions):

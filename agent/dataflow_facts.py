@@ -973,7 +973,7 @@ class _Facts:
 
     def _is_integer_conversion(self, name: str) -> bool:
         return (
-            name in _GO_INT_TYPES | {"uintptr", "byte", "rune"}
+            name in {"int", "int64", "uint", "uint64", "uintptr"}
             or name in self.length_conversions
         )
 
