@@ -36,6 +36,55 @@ and shared acceptance rules, not external-tool orchestration. Do not run Z3
 and all installed plugins in parallel by default: comparisons require a stated
 purpose, permitted user policy, budget and result-reconciliation rules.
 
+### Strategic field-effectiveness priority (2026-12-26)
+
+The canonical cross-project roadmap now positions Mumei as a verification-native
+assurance substrate rather than a general-purpose application platform. For this
+repository, the immediate consequence is that specification discovery, extraction,
+migration and repair quality outrank broader adapter or language-surface expansion.
+
+The first field loop to improve is:
+
+`discover -> extract -> validate -> refine -> verify -> heal -> measure`
+
+A generated or migrated contract is useful only when it preserves the intended
+signature and interface, is non-vacuous, avoids avoidable overstrictness, rejects
+known-bad behavior, accepts known-good behavior, and leaves a small explicit
+human-review delta. Verification-pass count alone is not success. Solver
+`unknown`, unsupported constructs and out-of-profile shapes remain explicit and
+must not be counted as either proof or disproof.
+
+The initial beachhead is security-sensitive deterministic logic in existing
+codebases: financial/accounting arithmetic, authorization and access decisions,
+state-transition guards, bounds/overflow/indexing checks, small validators, and
+pure or mostly pure protocol decision logic. Go and Rust pure or mostly pure
+functions are the preferred first implementation corpus. Python remains useful
+for specification-discovery demonstrations but must not overclaim dynamic
+behavior. Smart-contract logic requires a dedicated semantic profile before it
+can become a primary beachhead.
+
+Agent work therefore prioritizes the field-effectiveness gate tracked in
+[#1790](https://github.com/mumei-lang/mumei-agent/issues/1790):
+
+1. signature-anchored generation as a normal expectation rather than an optional
+   diagnostic;
+2. vacuity, mutation and discrimination feedback inside extraction/generation;
+3. explicit contract-quality classifications (`vacuous_or_weak`, `overstrict`,
+   non-discriminating, unsupported, inconclusive) in evidence artifacts;
+4. reviewable specification-refinement candidates that minimize human edits
+   without hiding the remaining delta;
+5. digest-pinned field measurement over practical corpora, including failures,
+   out-of-profile cases and cost; and
+6. one end-to-end reference flow from existing code through reviewable
+   specification refinement, verification, proof-certificate production and
+   independent consumer rechecking.
+
+Expansion into additional languages, backend adapters, system-level intent
+governance or protocol/state-machine projections is subordinate to this
+effectiveness gate. External verifier scheduling and output collection remain
+orchestration evidence only; Mumei Core owns specification meaning, evidence
+acceptance and proof-grade authority.
+
 ### External verifier layer status
 
 The canonical
