@@ -122,18 +122,18 @@ Invoke every CLI subcommand as `uv run python -m agent <subcommand>`.
 
 ## MCP
 
-Install the optional extra with `uv sync --extra mcp`; the `mumei-agent-mcp` entry point starts the agent MCP server. It works with MCP clients such as Claude Code, Devin, and Codex; see the [MCP server guide](docs/MCP_SERVER.md).
+Install the optional extra with `uv sync --extra mcp`; the `mumei-agent-mcp` entry point starts the agent MCP server. It works with MCP clients such as Claude Code, Devin, and Codex; see the [MCP server guide](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/MCP_SERVER.md).
 
 ## Documentation
 
-- **Start:** [CLI guide](docs/CLI_GUIDE.md) · [Configuration](docs/CONFIGURATION.md)
-- **Use:** [Audit contract](docs/AUDIT_CONTRACT.md) · [MCP server](docs/MCP_SERVER.md)
-- **Reference:** [CLI options](docs/CLI_REFERENCE.md) · [Environment variables](docs/ENV_REFERENCE.md)
-- **Trust & design:** [Verification workflow](docs/VERIFICATION_WORKFLOW_GUIDE.md) · [Lean fallback](docs/LEAN_FALLBACK.md)
-- **Project:** [Roadmap](docs/ROADMAP.md) · [Changelog](docs/CHANGELOG.md)
+- **Start:** [CLI guide](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/CLI_GUIDE.md) · [Configuration](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/CONFIGURATION.md)
+- **Use:** [Audit contract](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/AUDIT_CONTRACT.md) · [MCP server](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/MCP_SERVER.md)
+- **Reference:** [CLI options](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/CLI_REFERENCE.md) · [Environment variables](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/ENV_REFERENCE.md)
+- **Trust & design:** [Verification workflow](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/VERIFICATION_WORKFLOW_GUIDE.md) · [Lean fallback](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/LEAN_FALLBACK.md)
+- **Project:** [Roadmap](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/ROADMAP.md) · [Changelog](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/CHANGELOG.md)
 
-The complete categorized guide is in [docs/README.md](docs/README.md).
+The complete categorized guide is in [docs/README.md](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/README.md).
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](https://github.com/mumei-lang/mumei-agent/blob/develop/LICENSE)
