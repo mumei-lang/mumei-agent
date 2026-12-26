@@ -12762,6 +12762,7 @@ def _detect_go_safety_issues(
                 name: integer_type_aliases.get(raw_type.strip(), raw_type.strip())
                 for name, raw_type in param_types.items()
                 if raw_type.strip() in builtin_integer_types
+                and name not in body_declared_names
             }
             nonnil_param_names = (
                 _go_nonnil_param_names(param_types, source)

@@ -7935,6 +7935,34 @@ func nth(values []int, i int) int {
         assert issues
 
 
+def test_go_redeclared_index_parameter_drops_its_original_type_fact() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    for declaration in (
+        "var i uint16 = 256",
+        "i := uint16(256)",
+    ):
+        source = f"""package p
+
+func nth(values []int, i uint8) int {{
+    {{
+        {declaration}
+        if int(uint8(i)) < int(len(values)) {{
+            return values[i]
+        }}
+    }}
+    return 0
+}}
+"""
+        issues = [
+            issue
+            for issue in _detect_safety_issues(source, "go")
+            if "can index" in issue.message
+        ]
+
+        assert issues
+
+
 def test_go_value_preserving_int64_cast_of_uint32_index_is_safe() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
 
