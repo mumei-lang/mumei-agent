@@ -42,6 +42,8 @@ The canonical cross-project roadmap now positions Mumei as a verification-native
 assurance substrate rather than a general-purpose application platform. For this
 repository, the immediate consequence is that specification discovery, extraction,
 migration and repair quality outrank broader adapter or language-surface expansion.
+This does not reorder the canonical C01–C14 implementation sequence; it sets the
+field-quality expectation for work that touches specification discovery or repair.
 
 The first field loop to improve is:
 
@@ -77,7 +79,8 @@ Agent work therefore prioritizes the field-effectiveness gate tracked in
    out-of-profile cases and cost; and
 6. one end-to-end reference flow from existing code through reviewable
    specification refinement, verification, proof-certificate production and
-   independent consumer rechecking.
+   independent consumer rechecking
+   ([mumei-demo#997](https://github.com/mumei-lang/mumei-demo/issues/997)).
 
 Expansion into additional languages, backend adapters, system-level intent
 governance or protocol/state-machine projections is subordinate to this
