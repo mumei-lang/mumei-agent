@@ -8233,10 +8233,18 @@ def _go_early_exit_index_bound_guards(
     lower_guarded: set[str] = set()
     upper_guarded: set[tuple[str, str]] = set()
     stripped = _strip_go_rust_literals_and_comments(body)
-    body_start = stripped.lstrip()
-    top_level_depth = int(
-        body_start.startswith("{") or re.match(r"func\b", body_start) is not None
-    )
+    stripped_body = stripped.strip()
+    top_level_depth = 0
+    if stripped_body.startswith("{"):
+        depth = 0
+        for position, char in enumerate(stripped_body):
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    top_level_depth = int(position == len(stripped_body) - 1)
+                    break
 
     def strip_outer_parentheses(condition: str) -> str:
         condition = condition.strip()

@@ -7543,7 +7543,7 @@ def test_go_panic_early_exit_counts_as_index_bound_guard() -> None:
     ) == ({"idx"}, set())
 
 
-def test_go_early_exit_index_bound_guard_ignores_wrapped_conditions() -> None:
+def test_go_early_exit_index_bound_guard_handles_wrapped_body_and_complex_conditions() -> None:
     from agent.strategies.foreign_code_strategy_helpers import (
         _go_early_exit_index_bound_guards,
     )
@@ -7557,6 +7557,37 @@ def test_go_early_exit_index_bound_guard_ignores_wrapped_conditions() -> None:
     assert _go_early_exit_index_bound_guards(
         "if !flag || idx < 0 { return 0 }"
     ) == (set(), set())
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    ["{ x := 1; _ = x }", "func() { }()"],
+    ids=["bare-block", "iife"],
+)
+def test_go_top_level_index_guard_after_leading_block_is_preserved(
+    prefix: str,
+) -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = f"""package lists
+
+func nth(values []int, idx int) int {{
+    {prefix}
+    if idx < 0 {{
+        return 0
+    }}
+    return values[idx]
+}}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if issue.function_name == "nth" and "can index" in issue.message
+    ]
+
+    assert len(issues) == 1
+    assert issues[0].counterexample == {"idx": 0, "len_values": 0}
+    assert issues[0].required_contracts == ("idx < len_values",)
 
 
 @pytest.mark.parametrize(
