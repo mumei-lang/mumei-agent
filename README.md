@@ -29,22 +29,25 @@ Agent outputs are proposals and observations. Mumei Core, Z3, Lean, and explicit
 
 ## Try it
 
-Run the linked Go audit without an LLM:
+Save this as `nth.go` and audit it without an LLM (needs `mumei` and [`uv`](https://docs.astral.sh/uv/)):
 
-```bash
-uv sync
+```go
+// nth.go
+package lists
+
+func nth(values []int, idx int) int {
+	return values[idx]
+}
 ```
 
-Save the [Go `nth` fixture](https://github.com/mumei-lang/mumei-demo/blob/main/scenarios/no_mm_audit/buggy_nth.go) as `nth.go`, then:
-
 ```bash
-MUMEI_BIN="$(command -v mumei)" uv run python -m agent audit --code-file nth.go --language go --format json --output report.json
-jq -r '.verification_status, .verification_violations[]' report.json
+uv tool install git+https://github.com/mumei-lang/mumei-agent   # once
+mumei-agent audit --code-file nth.go --format text
 ```
 
 ```text
-refuted
-Go function `nth` can index `values[idx]` without a bounds contract (Z3 counterexample: idx=-1, len_values=0)
+verification_status: refuted
+verification_violations: ['Go function `nth` can index `values[idx]` without a bounds contract (Z3 counterexample: idx=-1, len_values=0)']
 ```
 
 **Next steps:**
