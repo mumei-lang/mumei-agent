@@ -31,6 +31,13 @@ Optional flags:
   warnings only — the spec payload is unchanged).
 - Existing `extract-spec` flags such as `--generate`, `--forge`, and
   `--max-retries` continue to work.
+- With `--generate`, pass `--target-signature 'identity(value: i64) -> i64'`
+  or `--target-signature-file PATH` to require the exact top-level atom header.
+  Use explicitly typed parameters and return type. Named refinement types and
+  generic type arguments are supported; atom-level type parameter declarations
+  (such as `identity<T>`) are not. If no candidate matches within the generation
+  retry budget, the CLI exits with code 1 and emits a JSON `signature_mismatch`
+  line on stderr without writing the generated code.
 
 ## MCP
 

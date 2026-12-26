@@ -1245,6 +1245,60 @@ def test_spec_mcp_provider_error_omits_credentials(tmp_path, monkeypatch, capsys
 
 
 class TestExtractSpecFromCode:
+    @pytest.mark.parametrize("mismatch", [False, True])
+    def test_generation_passes_target_signature(self, tmp_path, monkeypatch, mismatch):
+        from agent.config import AgentConfig
+        from agent.target_signature import SignatureMismatchError, check_target_signature, parse_target_signature
+
+        monkeypatch.setenv("LLM_API_KEY", "test-only")
+        monkeypatch.setattr(AgentConfig, "create_client", lambda self: MagicMock())
+        monkeypatch.setattr("agent.mumei_client.create_mumei_client", MagicMock())
+        source = tmp_path / "lib.py"
+        source.write_text("def identity(x): return x\n", encoding="utf-8")
+        spec = {"task_id": "identity", "atoms": [{"name": "identity"}]}
+        extractor = MagicMock()
+        extractor.extract_from_file.return_value = SimpleNamespace(
+            success=True, forge_task_spec=spec, natural_language_spec="identity",
+            detected_language="python", warnings=[],
+        )
+        monkeypatch.setattr("agent.code_to_spec.CodeToSpecExtractor", lambda *args, **kwargs: extractor)
+        expected = parse_target_signature("identity(x: i64) -> i64")
+        code = "atom identity(x: i64) -> i64 body: x;"
+        refine = MagicMock(return_value=(code, True, spec))
+        if mismatch:
+            refine.side_effect = SignatureMismatchError(check_target_signature("", expected))
+        monkeypatch.setattr("agent.strategies.spec_refinement.run_refinement_loop", refine)
+
+        result = _payload(mcp_server.extract_spec_from_code(
+            str(source), generate=True, target_signature="atom identity(x: i64) -> i64",
+        ))
+
+        assert refine.call_args.kwargs["target_signature"] == expected
+        if mismatch:
+            assert result["status"] == "error"
+            assert result["error"] == "signature_mismatch"
+            assert result["expected"]["name"] == "identity"
+            assert "code" not in result
+        else:
+            assert result["status"] == "ok"
+            assert result["code"] == code
+            assert result["verified"] is True
+
+    @pytest.mark.parametrize(
+        ("generate", "signature", "message"),
+        [
+            (False, "identity()", "requires generate=true"),
+            (True, "identity()", "invalid target signature"),
+            (True, "", "invalid target signature"),
+        ],
+    )
+    def test_invalid_target_signature(self, generate, signature, message):
+        result = _payload(mcp_server.extract_spec_from_code(
+            "unused.py", generate=generate, target_signature=signature,
+        ))
+        assert result["status"] == "error"
+        assert message in result["error"]
+
     def test_missing_file_returns_error(self) -> None:
         result = _payload(mcp_server.extract_spec_from_code("/no/such/file.rs"))
 

@@ -22,6 +22,7 @@ from agent.prompts.report_formatter import (
     is_contextual_suggestion,
 )
 from agent.spec_code_mapper import SpecCodeMapper
+from agent.target_signature import SignatureMismatchError, TargetSignature, check_target_signature
 from agent.thought_log import (
     ThoughtProcess,
     describe_fix,
@@ -267,6 +268,64 @@ def _regenerate_unhealthy_code(
 
 
 
+def _request_generated_code(client: OpenAI, model: str, prompt: str, system_content: str) -> str:
+    content = complete_text(
+        client,
+        [
+            {"role": "system", "content": system_content},
+            {"role": "user", "content": prompt},
+        ],
+        model,
+    )
+    return _normalize_clause_syntax(_extract_code(content))
+
+
+def _target_signature_error(code: str, target: TargetSignature | None) -> SignatureMismatchError | None:
+    if target is not None:
+        result = check_target_signature(code, target)
+        if not result.matches:
+            return SignatureMismatchError(result)
+    return None
+
+
+def _regenerate_for_signature(
+    client: OpenAI, model: str, prompt: str, system_content: str,
+    mismatch: SignatureMismatchError, metrics: Metrics,
+) -> str:
+    metrics.record_attempt("signature_mismatch")
+    return _request_generated_code(
+        client,
+        model,
+        f"{prompt}\n\n# Target signature mismatch in the previous attempt\n"
+        f"{json.dumps(mismatch.report)}\nRegenerate the complete .mm file.",
+        system_content,
+    )
+
+
+def _require_target_signature(code: str, target: TargetSignature | None) -> None:
+    if mismatch := _target_signature_error(code, target):
+        raise mismatch
+
+
+def _target_signature_health_spec(spec_json: str, target: TargetSignature | None) -> str:
+    if target is None:
+        return spec_json
+    return json.dumps({**json.loads(spec_json), "target_signature": {"name": target.name}})
+
+
+def _regenerate_without_verifier(
+    client: OpenAI, model: str, prompt: str, system_content: str, code: str,
+    target: TargetSignature | None, max_retries: int, metrics: Metrics,
+) -> str:
+    if target is not None:
+        for _ in range(max_retries):
+            if not (mismatch := _target_signature_error(code, target)):
+                return code
+            code = _regenerate_for_signature(client, model, prompt, system_content, mismatch, metrics)
+        _require_target_signature(code, target)
+    return code
+
+
 def generate_multi_atom(
     client: OpenAI,
     model: str,
@@ -279,6 +338,7 @@ def generate_multi_atom(
     enable_spec_code_mapping: bool | None = None,
     prompt_report_truncate_chars: int | None = None,
     verify_dir: str | Path | None = None,
+    target_signature: TargetSignature | None = None,
 ) -> tuple[str, bool]:
     """Generate a multi-atom Mumei module from a specification.
 
@@ -298,6 +358,7 @@ def generate_multi_atom(
             initial code generation.
         enable_spec_code_mapping: When true, attach spec-to-code mapping
             metadata to verification reports.
+        target_signature: Optional exact signature required of the target atom.
 
     Returns:
         A tuple of (code, verified).
@@ -318,6 +379,7 @@ def generate_multi_atom(
             enable_spec_code_mapping=enable_spec_code_mapping,
             prompt_report_truncate_chars=prompt_report_truncate_chars,
             verify_dir=verify_dir,
+            target_signature=target_signature,
         )
 
 
@@ -334,6 +396,7 @@ def _generate_multi_atom_inner(
     enable_spec_code_mapping: bool | None = None,
     prompt_report_truncate_chars: int | None = None,
     verify_dir: str | Path | None = None,
+    target_signature: TargetSignature | None = None,
 ) -> tuple[str, bool]:
     if metrics is None:
         metrics = Metrics()
@@ -408,22 +471,15 @@ def _generate_multi_atom_inner(
         "in the Mumei language with its effect system and Z3 formal verification. "
         "Generate a complete module with multiple atoms."
     )
-    content = complete_text(
-        client,
-        [
-            {"role": "system", "content": system_content},
-            {"role": "user", "content": prompt},
-        ],
-        model,
-    )
-
-    generated_code = _normalize_clause_syntax(_extract_code(content))
-    if not generated_code:
+    if target_signature is not None:
+        prompt += target_signature.prompt_constraint()
+    generated_code = _request_generated_code(client, model, prompt, system_content)
+    if not generated_code and target_signature is None:
         _logger.warning("LLM returned empty multi-atom generation result")
         return "", False
 
     dense_properties_applied = False
-    if enable_dense_properties:
+    if enable_dense_properties and _target_signature_error(generated_code, target_signature) is None:
         original_code = generated_code
         generated_code = _try_apply_dense_properties(
             generated_code,
@@ -437,19 +493,17 @@ def _generate_multi_atom_inner(
         )
         dense_properties_applied = generated_code != original_code
 
+    health_spec_json = _target_signature_health_spec(spec_json, target_signature)
     if mumei_client is None:
-        generated_code = _regenerate_unhealthy_code(
-            client,
-            model,
-            prompt,
-            system_content,
-            spec_json,
-            generated_code,
-            generation_config,
-            past_code_examples,
-            spec_for_json,
-            bool(enable_dense_properties),
-            metrics,
+        if _target_signature_error(generated_code, target_signature) is None:
+            generated_code = _regenerate_unhealthy_code(
+                client, model, prompt, system_content, health_spec_json, generated_code,
+                generation_config, past_code_examples, spec_for_json,
+                bool(enable_dense_properties), metrics,
+            )
+        generated_code = _regenerate_without_verifier(
+            client, model, prompt, system_content, generated_code, target_signature,
+            config_max_retries, metrics,
         )
         metrics.record_success("generation")
         if thought_process is not None:
@@ -472,6 +526,12 @@ def _generate_multi_atom_inner(
         # Repair the colon-less clause syntax LLMs sometimes regress to
         # before paying for a parse round-trip.
         current_code = _normalize_clause_syntax(current_code)
+        if mismatch := _target_signature_error(current_code, target_signature):
+            last_violation_type = "signature_mismatch"
+            current_code = _regenerate_for_signature(
+                client, model, prompt, system_content, mismatch, metrics,
+            )
+            continue
         tmp_path = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -501,11 +561,12 @@ def _generate_multi_atom_inner(
                     enable_spec_code_mapping=bool(enable_spec_code_mapping),
                     prompt_report_truncate_chars=prompt_report_truncate_chars,
                     cross_file_context=cross_file_context,
+                    target_signature=target_signature,
                 )
                 continue
 
             if attempt == 0 and not _health_check_generated_code(
-                spec_json, current_code, model, generation_config, past_code_examples,
+                health_spec_json, current_code, model, generation_config, past_code_examples,
             ):
                 # Only the initial generation is health-checked: diversity is
                 # meaningful between independent generations, while fix
@@ -592,6 +653,7 @@ def _generate_multi_atom_inner(
                 enable_spec_code_mapping=bool(enable_spec_code_mapping),
                 prompt_report_truncate_chars=prompt_report_truncate_chars,
                 cross_file_context=cross_file_context,
+                target_signature=target_signature,
             )
             if thought_process is not None:
                 try:
@@ -615,6 +677,7 @@ def _generate_multi_atom_inner(
                 pass
 
     # Final check after all retries
+    _require_target_signature(current_code, target_signature)
     verified = False
     tmp_path = None
     try:
@@ -691,6 +754,7 @@ def _attempt_multi_atom_fix(
     enable_spec_code_mapping: bool = True,
     prompt_report_truncate_chars: int | None = None,
     cross_file_context: str | None = None,
+    target_signature: TargetSignature | None = None,
 ) -> str:
     """Attempt to fix specific failing atoms in a multi-atom module."""
     failing_str = ", ".join(failing_atoms)
@@ -715,6 +779,9 @@ def _attempt_multi_atom_fix(
     )
     if cross_file_context:
         fix_prompt += f"\n\n{cross_file_context}"
+
+    if target_signature is not None:
+        fix_prompt += target_signature.prompt_constraint()
 
     fix_content = complete_text(
         client,
@@ -754,6 +821,7 @@ def generate_code(
     enable_spec_code_mapping: bool | None = None,
     prompt_report_truncate_chars: int | None = None,
     verify_dir: str | Path | None = None,
+    target_signature: TargetSignature | None = None,
 ) -> tuple[str, bool]:
     """Generate Mumei code from a specification, verify, and fix if needed.
 
@@ -779,6 +847,7 @@ def generate_code(
             initial code generation.
         enable_spec_code_mapping: When true, attach spec-to-code mapping
             metadata to verification reports.
+        target_signature: Optional exact signature required of the target atom.
 
     Returns:
         A tuple of (code, verified) where *code* is the generated (and
@@ -797,6 +866,7 @@ def generate_code(
             enable_spec_code_mapping=enable_spec_code_mapping,
             prompt_report_truncate_chars=prompt_report_truncate_chars,
             verify_dir=verify_dir,
+            target_signature=target_signature,
         )
 
     with telemetry.start_loop_span(
@@ -815,6 +885,7 @@ def generate_code(
             enable_spec_code_mapping=enable_spec_code_mapping,
             prompt_report_truncate_chars=prompt_report_truncate_chars,
             verify_dir=verify_dir,
+            target_signature=target_signature,
         )
 
 
@@ -831,6 +902,7 @@ def _generate_code_inner(
     enable_spec_code_mapping: bool | None = None,
     prompt_report_truncate_chars: int | None = None,
     verify_dir: str | Path | None = None,
+    target_signature: TargetSignature | None = None,
 ) -> tuple[str, bool]:
     if metrics is None:
         metrics = Metrics()
@@ -901,22 +973,15 @@ def _generate_code_inner(
         "You are a helpful programming assistant specializing "
         "in the Mumei language with its effect system and Z3 formal verification."
     )
-    content = complete_text(
-        client,
-        [
-            {"role": "system", "content": system_content},
-            {"role": "user", "content": prompt},
-        ],
-        model,
-    )
-
-    generated_code = _normalize_clause_syntax(_extract_code(content))
-    if not generated_code:
+    if target_signature is not None:
+        prompt += target_signature.prompt_constraint()
+    generated_code = _request_generated_code(client, model, prompt, system_content)
+    if not generated_code and target_signature is None:
         _logger.warning("LLM returned empty generation result")
         return "", False
 
     dense_properties_applied = False
-    if enable_dense_properties:
+    if enable_dense_properties and _target_signature_error(generated_code, target_signature) is None:
         original_code = generated_code
         generated_code = _try_apply_dense_properties(
             generated_code,
@@ -930,19 +995,17 @@ def _generate_code_inner(
         )
         dense_properties_applied = generated_code != original_code
 
+    health_spec_json = _target_signature_health_spec(spec_json, target_signature)
     if mumei_client is None:
-        generated_code = _regenerate_unhealthy_code(
-            client,
-            model,
-            prompt,
-            system_content,
-            spec_json,
-            generated_code,
-            generation_config,
-            past_code_examples,
-            spec_for_json,
-            bool(enable_dense_properties),
-            metrics,
+        if _target_signature_error(generated_code, target_signature) is None:
+            generated_code = _regenerate_unhealthy_code(
+                client, model, prompt, system_content, health_spec_json, generated_code,
+                generation_config, past_code_examples, spec_for_json,
+                bool(enable_dense_properties), metrics,
+            )
+        generated_code = _regenerate_without_verifier(
+            client, model, prompt, system_content, generated_code, target_signature,
+            config_max_retries, metrics,
         )
         metrics.record_success("generation")
         if thought_process is not None:
@@ -966,6 +1029,12 @@ def _generate_code_inner(
         # Repair the colon-less clause syntax LLMs sometimes regress to
         # before paying for a parse round-trip.
         current_code = _normalize_clause_syntax(current_code)
+        if mismatch := _target_signature_error(current_code, target_signature):
+            last_violation_type = "signature_mismatch"
+            current_code = _regenerate_for_signature(
+                client, model, prompt, system_content, mismatch, metrics,
+            )
+            continue
         tmp_path = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -996,11 +1065,12 @@ def _generate_code_inner(
                     enable_spec_code_mapping=bool(enable_spec_code_mapping),
                     prompt_report_truncate_chars=prompt_report_truncate_chars,
                     cross_file_context=cross_file_context,
+                    target_signature=target_signature,
                 )
                 continue
 
             if attempt == 0 and not _health_check_generated_code(
-                spec_json, current_code, model, generation_config, past_code_examples,
+                health_spec_json, current_code, model, generation_config, past_code_examples,
             ):
                 # Only the initial generation is health-checked: diversity is
                 # meaningful between independent generations, while fix
@@ -1084,6 +1154,7 @@ def _generate_code_inner(
                 enable_spec_code_mapping=bool(enable_spec_code_mapping),
                 prompt_report_truncate_chars=prompt_report_truncate_chars,
                 cross_file_context=cross_file_context,
+                target_signature=target_signature,
             )
             if thought_process is not None:
                 try:
@@ -1108,6 +1179,7 @@ def _generate_code_inner(
                 pass
 
     # Final check after all retries
+    _require_target_signature(current_code, target_signature)
     verified = False
     tmp_path = None
     try:
@@ -1370,6 +1442,7 @@ def _attempt_fix(
     enable_spec_code_mapping: bool = True,
     prompt_report_truncate_chars: int | None = None,
     cross_file_context: str | None = None,
+    target_signature: TargetSignature | None = None,
 ) -> str:
     """Attempt to fix generated code using the LLM."""
     fix_prompt = _build_retry_prompt(
@@ -1379,6 +1452,9 @@ def _attempt_fix(
     )
     if cross_file_context:
         fix_prompt += f"\n\n{cross_file_context}"
+
+    if target_signature is not None:
+        fix_prompt += target_signature.prompt_constraint()
 
     fix_content = complete_text(
         client,

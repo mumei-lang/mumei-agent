@@ -26,6 +26,7 @@ from agent.config import AgentConfig
 from agent.intent_tracker import IntentDriftResult, IntentTracker
 from agent import telemetry
 from agent.metrics import Metrics
+from agent.target_signature import TargetSignature
 
 _logger = logging.getLogger(__name__)
 
@@ -153,6 +154,7 @@ def run_refinement_loop(
     metrics: Metrics | None = None,
     enable_intent_tracking: bool | None = None,
     config: AgentConfig | None = None,
+    target_signature: TargetSignature | None = None,
 ) -> tuple[str, bool, dict]:
     """Run a specification refinement loop around code generation.
 
@@ -180,6 +182,9 @@ def run_refinement_loop(
         config_max_retries: Max fix retries per generation attempt.
         mumei_client: MumeiClient instance.
         metrics: Optional Metrics instance.
+        target_signature: Required atom signature passed to generation on every
+            spec refinement. A generation that exhausts its signature retries
+            raises instead of refining the spec to accept the wrong signature.
 
     Returns:
         A tuple of ``(code, verified, final_spec)`` where *final_spec* is
@@ -193,6 +198,7 @@ def run_refinement_loop(
 
     current_spec = spec
     last_code = ""
+    signature_options = {"target_signature": target_signature} if target_signature is not None else {}
 
     for refinement in range(max_refinements + 1):
         if refinement > 0:
@@ -207,6 +213,7 @@ def run_refinement_loop(
             config_max_retries=config_max_retries,
             mumei_client=mumei_client,
             metrics=metrics,
+            **signature_options,
         )
 
         # generate_fn may return (code, verified) or (code, verified, report)

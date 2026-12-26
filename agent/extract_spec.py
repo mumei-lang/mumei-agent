@@ -28,6 +28,7 @@ from agent.llm_provider import LLMProvider, llm_provider_error_detail
 from agent.metrics import Metrics
 from agent.mumei_client import create_mumei_client
 from agent.spec_extractor import extract_spec
+from agent.target_signature import SignatureMismatchError, parse_target_signature, read_target_signature_file
 from agent.test_harvest import HarvestInputError, harvest_tests
 from agent.test_observations import (
     ObservationCheckError,
@@ -274,6 +275,15 @@ def build_parser(parser=None):
         "--generate-output",
         help="Output path for generated .mm code when --generate is set",
     )
+    signature_group = parser.add_mutually_exclusive_group()
+    signature_group.add_argument(
+        "--target-signature",
+        help="Require this atom signature (e.g. 'foo(a: i64) -> i64') with --generate",
+    )
+    signature_group.add_argument(
+        "--target-signature-file",
+        help="Read the required atom signature from a regular UTF-8 file (max 64 KiB); requires --generate",
+    )
     parser.add_argument(
         "--max-retries",
         type=int,
@@ -338,6 +348,24 @@ def main(args=None):
     if args.generate and not args.generate_output:
         print("Error: --generate-output is required when --generate is set.", file=sys.stderr)
         sys.exit(1)
+    target_signature = None
+    raw_signature = getattr(args, "target_signature", None)
+    signature_file = getattr(args, "target_signature_file", None)
+    if raw_signature is not None or signature_file is not None:
+        if not args.generate:
+            print("Error: target signature options require --generate.", file=sys.stderr)
+            sys.exit(1)
+        try:
+            if signature_file is not None:
+                raw_signature = read_target_signature_file(signature_file)
+        except (OSError, ValueError):
+            print("Error: cannot read target signature file as UTF-8 (regular file, max 64 KiB).", file=sys.stderr)
+            sys.exit(1)
+        try:
+            target_signature = parse_target_signature(raw_signature)
+        except ValueError as exc:
+            print(f"Error: invalid target signature: {exc}.", file=sys.stderr)
+            sys.exit(1)
     if args.requirements_file and not args.traceability_output:
         print("Error: --requirements-file has no effect without --traceability-output.", file=sys.stderr)
         sys.exit(1)
@@ -610,6 +638,7 @@ def main(args=None):
                 config_max_retries=max_generation_retries,
                 mumei_client=mumei,
                 metrics=metrics,
+                **({"target_signature": target_signature} if target_signature is not None else {}),
             )
             pending_observation_errors = (
                 spec_checker(spec)[0] if spec_checker is not None else []
@@ -619,6 +648,9 @@ def main(args=None):
             verified = False
             spec = forge_spec
             pending_observation_errors = check_final_spec_if_needed(spec)
+    except SignatureMismatchError as exc:
+        print(json.dumps(exc.report), file=sys.stderr)
+        sys.exit(1)
     except ObservationCheckError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
