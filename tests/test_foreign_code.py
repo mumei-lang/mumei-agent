@@ -7836,6 +7836,27 @@ func nth(values []int, i uint) int {
     assert not guard_first_issues
 
 
+def test_go_int64_cast_of_unsigned_index_does_not_prove_bounds() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package p
+
+func nth(values []int, i uint64) int {
+    if int64(i) < int64(len(values)) {
+        return values[i]
+    }
+    return 0
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert issues
+
+
 def test_go_inverted_len_guard_unsigned_conversion_is_guarded() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
 
@@ -7892,7 +7913,7 @@ func index(s []int, i int) int {
     assert not any("can index" in issue.message for issue in issues)
 
 
-def test_go_inverted_len_guard_same_typed_uint32_conversion_is_guarded() -> None:
+def test_go_inverted_len_guard_uint32_conversion_reports_bounds() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
 
     source = """package p
@@ -7903,7 +7924,7 @@ func index(s []int, i uint32) int {
 }
 """
     issues = _detect_safety_issues(source, "go")
-    assert not any("can index" in issue.message for issue in issues)
+    assert any("can index" in issue.message for issue in issues)
 
 
 def test_go_inverted_len_guard_narrower_than_unsigned_index_reports_bounds() -> None:

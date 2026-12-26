@@ -958,10 +958,8 @@ class _Facts:
     def _unwrap_index_conversion(self, text: str) -> str:
         text = _strip_parens(text)
         match = re.fullmatch(r"([A-Za-z_]\w*)\s*\((.*)\)", text)
-        if match is None or not self._is_integer_conversion(match.group(1)):
-            return text
-        if match.group(1) in {
-            "int8", "uint8", "byte", "int16", "uint16", "int32", "uint32", "rune"
+        if match is None or match.group(1) not in {
+            "int", "uint", "uint64", "uintptr"
         }:
             return text
         inner = self._unwrap_index_conversion(match.group(2))
@@ -1017,6 +1015,11 @@ class _Facts:
         left = _norm(left)
         right = _norm(right)
         if self._length_of(right) is not None:
+            converted_unsigned_index = re.fullmatch(
+                r"(?:uint|uint64|uintptr)\((\w+)\)", left
+            )
+            if converted_unsigned_index and op in {"<", "<="}:
+                out.nonneg.add(converted_unsigned_index.group(1))
             left = self._unwrap_index_conversion(left)
         if (
             op in {"<", "<=", ">", ">="}
