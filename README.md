@@ -1,200 +1,139 @@
 # Mumei Agent
 
-AI orchestration layer for the verification-native [Mumei](https://github.com/mumei-lang/mumei) platform. It connects LLMs (Qwen/Ollama/OpenAI) and MCP clients to specification extraction, existing-code audit, `.mm` generation and repair, migration suggestions, evidence collection, and replaceable verifier adapters. LLMs propose candidates and transformations; Mumei Core, Z3, Lean 4, and explicit evidence-acceptance policy decide what counts as proof.
+Mumei Agent connects existing source code and specifications to Mumei verification workflows. It proposes candidate contracts, code repairs, and observations; it is not a proof authority.
 
-> **Note:** 本ドキュメントのコマンドは uv 管理のプロジェクト環境で実行することを前提とし、`uv run` を付けて表記している。仮想環境をアクティベート済み（`source .venv/bin/activate`）の場合は `uv run` を省略できる。
+## Ecosystem
 
-## Architecture
+Across the ecosystem, LLMs, agents, and adapters propose; Mumei Core + Z3, the Lean kernel, and explicit acceptance rules decide; the demo measures results and never strengthens evidence. See the canonical [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md).
 
-```mermaid
-flowchart TD
-    Code["existing code"] --> Audit["audit / MCP scan_and_fix"]
-    NL["natural-language requirements"] --> Extract["extract-spec / MCP extract_spec"]
-    MM[".mm source or forge spec"] --> Work["generate / heal_file"]
-    Audit -->|contracts and validation inputs| Core["mumei CLI + Z3"]
-    Extract -->|candidate specs| Work
-    LLM["optional LLM provider"] -->|untrusted extraction candidates| Extract
-    LLM -->|untrusted specs and ports| Audit
-    LLM -->|untrusted code and repairs| Work
-    Work -->|subprocess: check + verify --json| Core
-    Core -->|counterexamples + diagnostics| Work
-    Proliferate["proliferate / forge fallback"] -->|Z3 unknown atoms| Lean["mumei-lean escalation"]
-    Audit -->|CLI-only Solidity guard-trace bridge| Lean
-    Core --> Evidence["audit JSON / proof evidence"]
-    Lean --> Evidence
-    Schedule["verify-schedule / explicit CLI audit schedules"] --> Adapters["external verifier adapters"]
-    Adapters -->|normalized observations, not proof| Evidence
-```
+| Repository | Role | Authority | Start here when |
+| --- | --- | --- | --- |
+| [`mumei`](https://github.com/mumei-lang/mumei) | Language, Z3 verifier, compiler, proof certificates and evidence checks | Decides: Core + Z3 and explicit acceptance rules | you write or verify `.mm` contracts |
+| **[`mumei-agent`](https://github.com/mumei-lang/mumei-agent)** | Audit, specification extraction, generation, repair and verifier orchestration (CLI and MCP) | Proposes: candidates and observations only | you start from existing code or a natural-language spec |
+| [`mumei-lean`](https://github.com/mumei-lang/mumei-lean) | Lean 4 backend for obligations Z3 leaves `unknown` | Decides selected obligations: Lean kernel, then Mumei acceptance | Z3 returns `unknown`, or you want a dual check |
+| [`mumei-demo`](https://github.com/mumei-lang/mumei-demo) | Reproducible scenarios, benchmark lanes and negative controls | Measures: never strengthens evidence | you want evidence of what works and what does not |
 
-The LLM and verifier adapters propose candidates or produce observations; they do not accept proofs. Mumei Core, Z3, Lean 4, and the explicit evidence-acceptance policy decide what becomes verified evidence. The cross-repository ownership boundary is defined in [mumei's verification-native architecture](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md).
+## Trust boundary
 
-The detailed generate flow, MCP relationships, and harness vocabulary are in [`docs/CLI_GUIDE.md`](docs/CLI_GUIDE.md) and [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md).
+Agent outputs are proposals and observations. Mumei Core, Z3, Lean, and explicit consumer acceptance rules decide which evidence can support a claim.
 
-Generated exhaustive references: [CLI options](docs/CLI_REFERENCE.md) and
-[environment variables and defaults](docs/ENV_REFERENCE.md).
+`--enable-body-port` checks an LLM-translated port, not the original foreign code. `--enable-native-replay` is a finite observation of selected executions, not semantic equivalence.
 
-## Background
-
-This repository was extracted from the [mumei](https://github.com/mumei-lang/mumei)
-compiler repository. The self-healing agent and Streamlit visualizer were originally
-developed in-tree and moved here as a standalone project
-(see [mumei-lang/mumei#90](https://github.com/mumei-lang/mumei/pull/90)).
-
-## Prerequisites
-
-- Python 3.10+ and [uv](https://docs.astral.sh/uv/)
-- On Intel macOS, a Rust toolchain for the `cryptography` source build (upstream no longer publishes Intel macOS wheels)
-- A running Mumei checkout/binary for verification
-- Ollama (default) or another OpenAI-compatible LLM provider
-
-## Quick Start
+## Quick start
 
 ```bash
 uv sync
-uv run mumei-agent examples/effect_test.mm
-uv run mumei-agent audit --code-file src/example.py --auto-migrate --auto-heal
+uv run python -m agent audit --help
+uv run python -m agent extract-spec --help
 ```
 
-Use `uv run mumei-agent --help` for the full command-line help. Configuration, provider setup, retry budgets, and observability are in [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).
+## Start from existing code
 
-## No-.mm audit
-
-`audit` is the single contract for auditing existing Python, Rust, TypeScript, Go, or Solidity code before a `.mm` file exists. It reports stable audit fields, migration hints, and healing evidence; the vocabulary and layer details are in [`docs/AUDIT_CONTRACT.md`](docs/AUDIT_CONTRACT.md).
-
-The stable audit keys are `spec_health_issues`, `verification_violations`,
-`verification_status`, `cross_validation_gaps`, `next_steps`, `migration_hints`,
-`healed_files`, `heal_errors`, and `trusted_atoms`.
+No `.mm` file is required to begin: run `audit`, review its findings, then use `migrate-suggest` and `heal` to create and repair a candidate. Plain `audit` does not create migration or healed `.mm` files; request `--auto-migrate` / `--auto-heal` or run the explicit subcommands.
 
 ```bash
-uv run mumei-agent audit --code-file src/example.py --auto-migrate --auto-heal
+uv run python -m agent audit --code-file path/to/source.py --language python --auto-migrate --auto-heal
 ```
 
-Plain `audit` performs the audit/validation stage only; it does not run migration or healing. Those stages are opt-in through `--auto-migrate` / `--auto-heal` or explicit `migrate-suggest` / `heal`. MCP `scan_and_fix` enables migration but runs healing only when its `auto_heal` argument is true. By default, extracted contracts are checked against trusted atoms with empty bodies; `--enable-body-port` verifies an LLM-translated port, not the original foreign body, and `--enable-native-replay` is a finite behavioral observation rather than semantic-equivalence proof.
+`extract-spec` can deterministically extract supported source contracts without a provider key. LLM-backed natural-language extraction, generation, and healing use `LLM_API_KEY` or its `OPENAI_API_KEY` fallback; `LLM_BASE_URL`, `LLM_MODEL`, and `MUMEI_LLM_PROFILE` configure the provider when needed.
 
-## External verifier orchestration
+Audit reports retain the stable keys `spec_health_issues`, `verification_violations`, `verification_status`, `cross_validation_gaps`, `next_steps`, `migration_hints`, `healed_files`, `heal_errors`, and `trusted_atoms`.
 
-The verification-native C04/C11 planner/plugin contract supports declarative adapter registration, selection, configuration, budgets, permission checks, bounded execution records, and normalized outputs. Adapter self-reports remain dispatch observations; evidence meaning, acceptance, and grade promotion stay with Mumei Core and the relevant trusted checker. The current Z3 CLI pilot is non-promotable and only checks the pre-dispatch input-contract boundary. See [`docs/ROADMAP.md`](docs/ROADMAP.md) and [`docs/EXTERNAL_VERIFIER_PILOT.md`](docs/EXTERNAL_VERIFIER_PILOT.md).
+## Commands
 
-## Lean fallback and AI-generated Lean proofs (Task 2-C / 2-D)
+Invoke every CLI subcommand as `uv run python -m agent <subcommand>`.
 
-`proliferate` escalates Z3 `unknown` atoms to a `mumei-lang/mumei-lean` checkout
-(`MUMEI_LEAN_REPO`): the generated-module path and known witness modules run
-first (Task 2-C). With `--enable-lean-ai-proof` / `ENABLE_LEAN_AI_PROOF=1`
-(Task 2-D, opt-in) the atoms still `unknown` afterwards are handed to an LLM that
-writes only the tactic script for a translator-generated theorem statement; the
-atom is promoted to `lean_verified` solely when `lake build` succeeds (no
-`sorry`, axiom audit clean), and the lean-cert records `ai_proof_used` /
-`ai_proof_attempts` with `lean_fallback_strategy = "ai_generated_proof"`.
-Anything the AI stage cannot discharge stays `unknown` and is the only input to
-the human witness path. See [`docs/LEAN_FALLBACK.md`](docs/LEAN_FALLBACK.md).
+<table>
+<thead><tr><th>Purpose</th><th>Subcommands and descriptions</th></tr></thead>
+<tbody>
+<tr><th scope="row">Audit &amp; validation</th><td>
+<code>audit</code> — Audit existing code; optional migration/healing.<br><code>check-spec-health</code> — Find contradictions, overconstraints, and vacuity.<br>
+<code>classify-failure</code> — Emit report-only failure classification.<br><code>cross-validate</code> — Compare a `.mm` spec with implementation code.<br>
+<code>harvest-tests</code> — Harvest deterministic Python/Rust test observations.<br><code>observe-tests</code> — Check harvested observations against atoms.<br>
+<code>validate-audit-tiers</code> — Check audit evidence-tier metadata.<br><code>validate-code</code> — Infer and verify contracts from foreign code.<br>
+<code>validate-code-to-spec</code> — Detect code/spec drift.<br><code>validate-contract-fidelity</code> — Assess whether contracts represent intent.<br>
+<code>validate-spec</code> — Check natural-language specification health.<br><code>validate-spec-artifact</code> — Check spec consistency and vacuity boundaries.<br>
+<code>validate-spec-to-code</code> — Report missing implementation constraints.<br><code>verify-conformance</code> — Report natural-language spec-to-code conformance.<br>
+<code>verify-traceability</code> — Report bidirectional spec/code traceability.
+</td></tr>
+<tr><th scope="row">Specification</th><td>
+<code>discover-spec</code> — Mine requirements, acquire a spec, and emit traceability.<br><code>extract-spec</code> — Extract a spec from natural language; optionally generate and verify code.<br>
+<code>migrate-suggest</code> — Generate `.mm` migration skeletons.<br><code>mine-requirements</code> — Find atomic requirement candidates in text.<br>
+<code>refine-review</code> — Diff requirement revisions for human review.<br><code>refine-spec</code> — Refine a spec with guards and acceptance checks.
+</td></tr>
+<tr><th scope="row">Generation &amp; repair</th><td>
+<code>forge</code> — Generate verified standard-library atoms from task specs.<br><code>generate</code> — Generate Mumei code from a JSON spec.<br>
+<code>heal</code> — Run the repair pipeline on `.mm` source.<br><code>proliferate</code> — Coordinate gap analysis, generation, checks, and repair.<br>
+<code>propose</code> — Turn standard-library gaps into forge tasks.<br><code>publish</code> — Run the autonomous generate/verify/delivery workflow.<br>
+<code>self-correct</code> — Iteratively repair `.mm` using verification feedback.
+</td></tr>
+<tr><th scope="row">Lean escalation &amp; MCP</th><td>
+<code>mcp-server</code> — Expose agent tools over MCP stdio.
+</td></tr>
+<tr><th scope="row">Evidence &amp; conformance</th><td>
+<code>binding-eval</code> — Bind a subject document to declared record bytes.<br><code>evidence-accept-list</code> — Normalize requirements for a saved evidence list.<br>
+<code>evidence-acceptance-eval</code> — Evaluate a Core acceptance descriptor.<br><code>evidence-check</code> — Check a declared Core Evidence representation.<br>
+<code>evidence-check-accept</code> — Evaluate a check against its saved attempt sequence.<br><code>evidence-check-adapter</code> — Check adapter-manifest representation and consistency.<br>
+<code>evidence-check-attempt-acceptance</code> — Check saved acceptance representation and producer consistency.<br><code>evidence-check-consistency</code> — Check cross-record list consistency.<br>
+<code>evidence-check-list</code> — Check an Evidence list envelope.<br><code>evidence-check-schedule</code> — Check attempt-schedule representation.<br>
+<code>evidence-compare</code> — Compare bound subject/spec claims across records.<br><code>evidence-identity-check</code> — Check source binding to a declared file.<br>
+<code>evidence-producer-check</code> — Check provenance against producer expectations.<br><code>freshness-eval</code> — Evaluate freshness against a declared reference time.<br>
+<code>recovery-eval</code> — Evaluate performed checks across supporting records.<br><code>signature-eval</code> — Evaluate a producer-signature envelope.<br>
+<code>signature-sign</code> — Sign a record digest in a detached envelope.<br><code>signature-verify</code> — Verify a detached signature.<br>
+<code>verify-accept</code> — Evaluate source-evidence acceptance.<br><code>verify-attempt</code> — Produce source evidence as a declared attempt.<br>
+<code>verify-distribution</code> — Verify a distribution through declared consumer routes.<br><code>verify-plan</code> — Plan a route through the verifier registry.<br>
+<code>verify-recheck</code> — Recheck source evidence against current inputs.<br><code>verify-schedule</code> — Run a declared adapter schedule.
+</td></tr>
+<tr><th scope="row">Native artifacts</th><td>
+<code>external-artifact-recheck</code> — Validate a captured artifact under consumer policy.<br><code>external-evidence-composite-gate</code> — Require correspondence, artifact recheck, and Core acceptance.<br>
+<code>native-accept</code> — Evaluate native artifact acceptance.<br><code>native-artifact-recheck</code> — Reproduce a pinned object and executable.<br>
+<code>native-attempt</code> — Produce a native bundle as a declared attempt.<br><code>native-check</code> — Check bundle snapshot identities against a build ID.<br>
+<code>native-evidence-accept</code> — Accept saved native Evidence after fresh checks.<br><code>native-evidence-recheck</code> — Replay saved native Evidence through a fresh recheck.<br>
+<code>native-exit-status-accept</code> — Accept after the exit-status pin check.<br><code>native-exit-status-recheck</code> — Compare execution exit status with its pin.<br>
+<code>native-machine-tv-recheck</code> — Recheck the bounded machine-code TV profile.<br><code>native-object-accept</code> — Accept bounded object-stage evidence.<br>
+<code>native-object-acceptance-recheck</code> — Replay a saved object-acceptance descriptor.<br><code>native-object-recheck</code> — Recheck bounded object correspondence.<br>
+<code>native-observations-accept</code> — Accept pinned exit/stdout/stderr observations.<br><code>native-observations-recheck</code> — Recheck combined runtime observations.<br>
+<code>native-recheck</code> — Recheck native consumer evidence.<br><code>native-source-recheck</code> — Recheck the source snapshot and postcondition.<br>
+<code>native-stderr-accept</code> — Accept after the stderr pin matches.<br><code>native-stderr-recheck</code> — Compare stderr digest with its pin.<br>
+<code>native-stdout-accept</code> — Accept after the stdout pin matches.<br><code>native-stdout-recheck</code> — Compare stdout digest with its pin.<br>
+<code>semantic-correspondence-recheck</code> — Recheck correspondence without running a solver.
+</td></tr>
+<tr><th scope="row">Summary adapters &amp; utilities</th><td>
+<code>analyze-std-gaps</code> — Analyze standard-library roadmap gaps.<br><code>config</code> — Show effective settings and their sources.<br>
+<code>harness-ablation</code> — Compare harness metrics across profiles.<br><code>health</code> — Measure standard-library proof health.<br>
+<code>scale-report</code> — Report composability and trust-surface measurements.<br><code>summaries-plan</code> — Plan a declared summary-derivation route.<br>
+<code>go-summaries</code> — Derive Go dependency summaries.<br><code>go-summaries-accept</code> — Accept one Go summary under a whole-context check.<br>
+<code>go-summaries-attempt</code> — Run Go summary derivation as a declared attempt.<br><code>go-summaries-check</code> — Check a Go manifest against fresh derivation.<br>
+<code>go-summaries-reuse</code> — Reuse unchanged Go summaries.<br><code>go-summaries-reuse-attempt</code> — Run declared Go summary reuse as an attempt.<br>
+<code>rust-bindings</code> — Emit conservative Rust lexical bindings.<br><code>rust-summaries</code> — Emit conservative Rust dependency summaries.<br>
+<code>rust-summaries-accept</code> — Accept one Rust summary under a whole-context check.<br><code>rust-summaries-attempt</code> — Run Rust summary derivation as a declared attempt.<br>
+<code>rust-summaries-check</code> — Check a Rust manifest against fresh derivation.<br><code>rust-summaries-reuse</code> — Reuse unchanged Rust summaries.<br>
+<code>rust-summaries-reuse-attempt</code> — Run declared Rust summary reuse as an attempt.<br><code>sol-bindings</code> — Emit conservative Solidity lexical bindings.<br>
+<code>sol-summaries</code> — Emit conservative Solidity dependency summaries.<br><code>sol-summaries-accept</code> — Accept one Solidity summary under a whole-context check.<br>
+<code>sol-summaries-attempt</code> — Run Solidity summary derivation as a declared attempt.<br><code>sol-summaries-check</code> — Check a Solidity manifest against fresh derivation.<br>
+<code>sol-summaries-reuse</code> — Reuse unchanged Solidity summaries.<br><code>sol-summaries-reuse-attempt</code> — Run declared Solidity summary reuse as an attempt.<br>
+<code>ts-bindings</code> — Emit conservative TypeScript lexical bindings.<br><code>ts-summaries</code> — Emit conservative TypeScript dependency summaries.<br>
+<code>ts-summaries-accept</code> — Accept one TypeScript summary under a whole-context check.<br><code>ts-summaries-attempt</code> — Run TypeScript summary derivation as a declared attempt.<br>
+<code>ts-summaries-check</code> — Check a TypeScript manifest against fresh derivation.<br><code>ts-summaries-reuse</code> — Reuse unchanged TypeScript summaries.<br>
+<code>ts-summaries-reuse-attempt</code> — Run declared TypeScript summary reuse as an attempt.
+</td></tr>
+</tbody>
+</table>
 
-## P9 NLAE Integration
+## MCP
 
-P9 NLAE connects loss-vector self-correction with the mumei-lean fidelity checker. Run `uv run mumei-agent self-correct ...` or the integrated pipeline; details are in [`docs/NLAE_INTEGRATION.md`](docs/NLAE_INTEGRATION.md).
-
-## Examples and Generate Mode
-
-Generate verified `.mm` code from a JSON specification with `uv run mumei-agent generate --spec-file spec.json`. The E2E demo and P11 natural-language extraction recordings are documented in [`docs/CLI_GUIDE.md`](docs/CLI_GUIDE.md); video: [`docs/e2e_demo.mp4`](docs/e2e_demo.mp4).
-
-## Subcommands
-
-| Command | Purpose | Example |
-|---|---|---|
-| `heal` | Iteratively repair a `.mm` file | `uv run mumei-agent heal examples/effect_test.mm` |
-| `generate` | Generate and verify code from a spec | `uv run mumei-agent generate --spec-file spec.json` |
-| `audit` | Audit foreign code, optionally migrate and heal | `uv run mumei-agent audit --code-file src/foo.py --auto-migrate` |
-| `migrate-suggest` | Generate `.mm` migration skeletons | `uv run mumei-agent migrate-suggest --code-file src/foo.py` |
-| `validate-spec` | Check natural-language specs | `uv run mumei-agent validate-spec --input spec.txt --format nl` |
-| `validate-code` | Infer and verify contracts from code | `uv run mumei-agent validate-code --input code.ts` |
-| `validate-spec-to-code` | Compare specs to implementation | `uv run mumei-agent validate-spec-to-code --spec spec.txt --code src/foo.py --language python` |
-| `validate-code-to-spec` | Detect spec drift | `uv run mumei-agent validate-code-to-spec --code src/foo.py --spec spec.txt --language python` |
-| `verify-conformance` | Produce a spec-to-code conformance matrix | `uv run mumei-agent verify-conformance --spec spec.txt --code src/foo.py --language python --format human` |
-| `verify-traceability` | Combine conformance and drift summaries | `uv run mumei-agent verify-traceability --code src/foo.py --spec spec.txt --language python --format human` |
-| `extract-spec` | Extract a forge specification | `uv run mumei-agent extract-spec --code-file src/foo.py` |
-| `harvest-tests` | Extract examples, relations, property predicates, and expected failures | `uv run mumei-agent harvest-tests tests/ --target add` |
-| `check-spec-health` | Check contradictions, over-constraints, and vacuity | `uv run mumei-agent check-spec-health spec.mm` |
-| `cross-validate` | Cross-validate specs and code | `uv run mumei-agent cross-validate spec.mm src/foo.py --language python` |
-| `proliferate` | Analyze gaps, generate, heal, and deliver | `uv run mumei-agent proliferate --mumei-repo ../mumei --max-proposals 3` |
-| `propose` | Generate forge task specs | `uv run mumei-agent propose --gaps-json gaps.json` (from `analyze-std-gaps --output-json gaps.json`; `--auto` needs the mumei `mcp_server` module on `PYTHONPATH`) |
-| `analyze-std-gaps` | Identify standard-library gaps | `uv run mumei-agent analyze-std-gaps --std-dir ../mumei/std` |
-| `health` | Show provider and binary health | `uv run mumei-agent health` |
-| `mcp-server` | Run the MCP server | `uv run mumei-agent mcp-server` |
-
-Pass `--clause-labels` to label existing `requires` clauses from issues whose JSON includes `required_contracts`; auto-detected issues do not carry these labels yet. This option needs a Mumei build with clause-label support (v0.6.21 or later).
-
-```sh
-uv run mumei-agent migrate-suggest --code-file src/divide.py --language python --issues-json '[{"kind":"postcondition_violated","location":"safe_divide","message":"divisor must be nonzero","required_contracts":["b != 0"]}]' --clause-labels
-```
-
-## Test Harvest
-
-`harvest-tests` statically extracts test examples, relations, property-test
-predicates, and expected failures from Python and Rust source. It supports
-Hypothesis `@given` strategies and Rust `proptest!` ranges without importing or
-running tests. See the [CLI guide](docs/CLI_GUIDE.md#test-harvest) for the
-`mumei.test-harvest/v1` observation schema and supported forms. Property
-observations can also be checked with `observe-tests` or
-`extract-spec --from-tests`.
-
-```bash
-uv run mumei-agent harvest-tests tests/ --target add --output observations.json
-```
-
-## MCP Server
-
-`uv run mumei-agent mcp-server` exposes forge, heal, audit, health, and verification tools over stdio for Claude Code, Devin, Codex, and other MCP clients. The exported-tools table, `.mcp.json`, proof-friendly guidance, and fallback diagnostics are in [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md).
-
-## Forge Mode
-
-Forge extends the mumei standard library with verified atoms from `forge_tasks/`:
-
-```bash
-uv run mumei-agent forge --tasks-dir forge_tasks/ --mumei-repo ../mumei --max-tasks 1
-```
-
-See [`forge_tasks/README.md`](forge_tasks/README.md) for the task schema.
-
-## CI and Reports
-
-The `report.json` schema is documented in [mumei's REPORT_SCHEMA.md](https://github.com/mumei-lang/mumei/blob/develop/docs/REPORT_SCHEMA.md). The reusable CI verification gate, existing-code audit composite action, timing publication, and standalone script are in [`docs/CI_WORKFLOWS.md`](docs/CI_WORKFLOWS.md).
-
-### Distributed proof artifacts
-
-mumei release and Homebrew distributions include per-module proof certificates
-under `std/certs/` and the corresponding proof bundle. A consumer can verify a
-distribution without the source checkout that produced it by running
-`mumei verify-cert --strict` against each packaged certificate and its packaged
-source. The locations are exposed through the existing `MUMEI_PROOF_CERTS` and
-`MUMEI_PROOF_BUNDLE` settings; proof artifact paths are reported under the
-existing `artifact_paths` key. Consumers handling Lean provenance should inspect
-`lean_provenance` and use `--allow-lean-verified` only on the acceptance path
-that explicitly permits `lean_verified`.
-
-## Roadmap
-
-See [`docs/ROADMAP.md`](docs/ROADMAP.md) and the [cross-project roadmap](https://github.com/mumei-lang/mumei/blob/develop/docs/CROSS_PROJECT_ROADMAP.md).
+Install the optional extra with `uv sync --extra mcp`; the `mumei-agent-mcp` entry point starts the agent MCP server. It works with MCP clients such as Claude Code, Devin, and Codex; see the [MCP server guide](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/MCP_SERVER.md).
 
 ## Documentation
 
-| Document | Contents |
-|---|---|
-| [`docs/AUDIT_CONTRACT.md`](docs/AUDIT_CONTRACT.md) | No-.mm audit contract, vocabulary, layers, and review flow |
-| [Cross-Repo Adoption Guide](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTION_GUIDE.md) | Minimal safe defaults, CI maturity, and option-risk boundaries across mumei/mumei-agent/mumei-lean |
-| [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) | Environment variables, retry budgets, OTel, and Ollama tuning |
-| [`docs/ENV_REFERENCE.md`](docs/ENV_REFERENCE.md) | Generated list of environment variables and defaults |
-| [`docs/CLI_GUIDE.md`](docs/CLI_GUIDE.md) | Examples, generate mode, E2E demos, and P11 extraction |
-| [`docs/CLI_REFERENCE.md`](docs/CLI_REFERENCE.md) | Generated exhaustive command and option reference |
-| [`docs/EVIDENCE_GENERATION_CONSUMPTION.md`](docs/EVIDENCE_GENERATION_CONSUMPTION.md) | Proof-certificate evidence-generation consumer gates and pin semantics |
-| [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md) | MCP tools, configuration, diagnostics, and verification |
-| [`docs/CI_WORKFLOWS.md`](docs/CI_WORKFLOWS.md) | CI verification gate, audit action, and standalone usage |
-| [`docs/NLAE_INTEGRATION.md`](docs/NLAE_INTEGRATION.md) | P9 NLAE integration |
-| [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md) | OpenTelemetry spans, metrics, and SLO alerts |
-| [`docs/OLLAMA_TUNING.md`](docs/OLLAMA_TUNING.md) | Ollama KV-cache and long-context tuning |
-| [`docs/AGENT_HARNESS_SPEC.md`](docs/AGENT_HARNESS_SPEC.md) | Harness and MCP sampling contract |
-| [`docs/VERIFICATION_WORKFLOW_GUIDE.md`](docs/VERIFICATION_WORKFLOW_GUIDE.md) | Verification workflows |
-| [`docs/LEAN_FALLBACK.md`](docs/LEAN_FALLBACK.md) | Lean fallback stages (generated module → known witness → AI proof → human), error codes, provenance |
-| [`docs/ROADMAP.md`](docs/ROADMAP.md) | Agent roadmap |
+- **Start:** [CLI guide](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/CLI_GUIDE.md) · [Configuration](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/CONFIGURATION.md)
+- **Use:** [Audit contract](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/AUDIT_CONTRACT.md) · [MCP server](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/MCP_SERVER.md)
+- **Reference:** [CLI options](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/CLI_REFERENCE.md) · [Environment variables](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/ENV_REFERENCE.md)
+- **Trust & design:** [Verification workflow](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/VERIFICATION_WORKFLOW_GUIDE.md) · [Lean fallback](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/LEAN_FALLBACK.md)
+- **Project:** [Roadmap](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/ROADMAP.md) · [Changelog](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/CHANGELOG.md)
+
+The complete categorized guide is in [docs/README.md](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/README.md).
 
 ## License
 
-[Apache-2.0 license](LICENSE)
+[Apache-2.0](https://github.com/mumei-lang/mumei-agent/blob/develop/LICENSE)
