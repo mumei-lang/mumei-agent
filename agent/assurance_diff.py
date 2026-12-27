@@ -22,7 +22,12 @@ from agent.report_formatter_core import (
 )
 
 _STATES = ("unknown", "unsupported", "unverifiable", "stale", "unchecked", "llm_hypothesis")
-_STATE_ALIASES = {"unsupported_fragment": "unsupported", "unsupported_extraction": "unsupported"}
+_STATE_ALIASES = {
+    "blocked": "unchecked",
+    "inconclusive": "unknown",
+    "unsupported_fragment": "unsupported",
+    "unsupported_extraction": "unsupported",
+}
 _STATUS_FIELDS = (
     "status", "verification_status", "epistemic_status", "evidence_tier",
     "outcome", "outcome_class", "verdict", "category", "failure_type",

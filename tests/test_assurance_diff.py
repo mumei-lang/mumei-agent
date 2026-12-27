@@ -101,6 +101,20 @@ def test_real_hypothesis_only_audit_does_not_introduce_defect_evidence():
     assert "withdraw postcondition counterexample" in markdown
 
 
+def test_blocked_atoms_and_inconclusive_ports_increase_not_established_counts():
+    head = {
+        "function_verification": {"deposit": "blocked"},
+        "body_ports": [{"function": "withdraw", "outcome": "inconclusive"}],
+    }
+    diff = diff_assurance_reports({}, head)
+    assert diff["status_counts"]["unchecked"]["by_source"]["function_verification"]["delta"] == 1
+    assert diff["status_counts"]["unknown"]["by_source"]["body_ports"]["delta"] == 1
+    assert diff["refutations"]["introduced"] == []
+    markdown = format_assurance_diff_markdown(diff)
+    assert "`unchecked`: 0 → 1 (+1)" in markdown
+    assert "`unknown`: 0 → 1 (+1)" in markdown
+
+
 def test_native_witness_remains_distinct_from_a_model_hypothesis_in_the_same_file():
     head = {
         "source_file": "balance.py",
