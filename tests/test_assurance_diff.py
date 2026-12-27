@@ -9,7 +9,8 @@ from agent.assurance_diff import (
     format_assurance_diff_markdown,
 )
 from agent.audit_models import AuditDirectoryResult, AuditResult
-from agent.audit_reporting import _aggregate_directory_fixed_keys, _finalize_audit_result
+from agent.audit_reporting import _aggregate_directory_fixed_keys, _finalize_audit_result, _generate_directory_next_steps
+from agent.spec_ambiguity import SpecAmbiguity
 
 
 def test_regression_and_improvement_compare_recorded_refutation_sources():
@@ -268,6 +269,25 @@ def test_review_flags_route_and_count_new_resolved_and_persisting_observations()
     assert "human_review_routed`: 2 → 2 (introduced: 1, resolved: 1, persisting: 1)" in format_assurance_diff(
         baseline, head,
     )
+
+
+def test_live_audit_next_steps_route_underspecified_intent_to_review_once_per_file():
+    ambiguity = SpecAmbiguity(
+        classification="underspecified_intent", subject="deposit.requires",
+        evidence="stated but trivial", clarification="state the lower bound",
+    )
+    file = _finalize_audit_result(
+        AuditResult(success=True, source_file="src/ledger.py", language="python", spec_extracted=True),
+        [ambiguity],
+    )
+    directory = AuditDirectoryResult(success=True, source_dir="src", language="python", file_results=[file])
+    directory.next_steps = _generate_directory_next_steps(directory)
+
+    for report in (file, directory, {"next_steps": directory.next_steps}):
+        flags = diff_assurance_reports({}, report)["review_flags"]
+        assert flags["human_review_routed"]["introduced"] == 1
+        assert flags["requires_human_review"]["introduced"] == 1
+        assert flags["weakening_warning"]["head"] == 0
 
 
 @pytest.mark.parametrize("report", [{}, {"source_file": "a.py", "verification_status": "verified"}])

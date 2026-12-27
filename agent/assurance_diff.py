@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 from typing import Literal
 
 from agent.audit_findings import _redact_message, _stable_source_key, _violation_tier
+from agent.audit_reporting import _underspecified_subject_count
 from agent.failure_triage import triage_summary
 from agent.report_formatter_core import (
     ReportLang,
@@ -95,7 +96,11 @@ def _feedback(holder: dict) -> list[dict]:
     return entries
 
 
-def _review_counts(holder: dict, feedback: list[dict]) -> dict[str, int]:
+def _has_review_steps(holder: dict) -> bool:
+    return any(_underspecified_subject_count(step) for step in _dict_list(holder.get("next_steps")))
+
+
+def _review_counts(holder: dict, feedback: list[dict], *, include_next_steps: bool) -> dict[str, int]:
     summary = _mapping(holder.get("triage_summary"))
     containers = [holder, summary]
     for item in (holder, summary):
@@ -117,16 +122,17 @@ def _review_counts(holder: dict, feedback: list[dict]) -> dict[str, int]:
         ],
     })
     metrics = [_mapping(item.get("repair_candidate_metrics")) for item in (*containers, derived)]
+    review_step = include_next_steps and _has_review_steps(holder)
+    flags = (*containers, *feedback, *triages, *feedback_triages, *metrics)
     return {
         "contract_weakening_candidates": max(_count(item.get("contract_weakening_candidates")) for item in metrics),
         "human_review_routed": max(
             *(_count(item.get("human_review_routed")) for item in metrics),
             int(any(item.get("manual_review_required") for item in (*containers, derived))),
+            int(review_step),
         ),
-        **{
-            flag: int(any(item.get(flag) is True for item in (*containers, *feedback, *triages, *feedback_triages, *metrics)))
-            for flag in ("weakening_warning", "requires_human_review")
-        },
+        "weakening_warning": int(any(item.get("weakening_warning") is True for item in flags)),
+        "requires_human_review": int(review_step or any(item.get("requires_human_review") is True for item in flags)),
     }
 
 
@@ -179,6 +185,7 @@ def _snapshot(payload: dict) -> dict:
     restricted: set[tuple[str, str, str, str]] = set()
     projections: set[tuple[str, str, str]] = set()
     reviews: dict[str, Counter] = defaultdict(Counter)
+    file_review_steps = any(_has_review_steps(row) for _, row in file_contexts)
 
     def observe(channel: str, value: object, identity: tuple) -> None:
         for state in _row_states(value):
@@ -191,7 +198,9 @@ def _snapshot(payload: dict) -> dict:
     for file, holder in contexts:
         local_lane = lanes.get(file, lane)
         feedback = _feedback(holder)
-        reviews[file] |= Counter(_review_counts(holder, feedback))
+        reviews[file] |= Counter(_review_counts(
+            holder, feedback, include_next_steps=bool(file) or not file_review_steps,
+        ))
         for field in ("status", "verification_status", "epistemic_status", "failure_type"):
             observe(field, holder.get(field), (file,))
         if holder.get("verification_status") == "refuted":
