@@ -54,15 +54,70 @@ python scripts/ci_verify.py src/*.mm --proof-cert
 
 ## Existing-code audit composite action
 
-`.github/actions/mumei-audit` is the adoption-oriented composite action for repositories that do not yet use `.mm`. It installs the mumei binary, sets up Python/uv with a dependency cache keyed by this repository's `uv.lock`, runs `python -m agent audit`, writes SARIF and JSON evidence, uploads SARIF to code scanning when present, and appends a concise audit summary plus timing to `GITHUB_STEP_SUMMARY`. The uploaded evidence artifact keeps audit evidence at the top level (`audit.json`, `audit.sarif`, audit logs, timing files, and `generated-baseline.json` when `--write-baseline` is used). Opt-in migration execution evidence is role-separated under `migration-execution/`: the upstream `migration_execution.json`, a machine-readable `status.json`, and copied generated artifacts. Generated `.mm` proof artifacts are not relabeled as audit proof certificates or host semantic-equivalence evidence.
+`.github/actions/mumei-audit` is a composite action for repositories that do
+not yet use `.mm`. It:
 
-Minimal caller workflow:
+1. Installs the mumei binary and sets up Python/uv, with a dependency cache
+   keyed by this repository's `uv.lock`.
+2. Runs `python -m agent audit` and writes JSON and SARIF evidence.
+3. Uploads SARIF to code scanning when present.
+4. Appends a concise audit summary and timing to `GITHUB_STEP_SUMMARY`.
 
-For a copyable payment/ledger starting point, use the validated repo-root starter in [`mumei-demo/templates/payment-ledger-starter`](https://github.com/mumei-lang/mumei-demo/tree/main/templates/payment-ledger-starter). It includes the canonical payment fixture, an empty audit baseline, a two-job audit/download-verification workflow, reviewer checklist, and migration evidence boundaries.  Its offline verification job is fixture-smoke-only; real repositories with zero migration candidates are outside the current artifact verifier contract. The composite action also emits an `evidence_verifier_ref` output: the full lowercase 40-hex commit SHA of the running action revision when the action is pinned to an immutable commit, or empty otherwise (local-path invocation, tag, or branch ref). Downstream verification jobs can use it to fetch the evidence verifier script from the same revision as the action that produced the artifact, which removes the manual two-pin synchronization otherwise required in consumer workflows. This output is operational assistance against accidental action/verifier revision skew only: it is not a trust anchor for artifact producer authenticity or malicious tamper, because a compromised or misreferenced action could report any value. Treat the artifact verifier's own fail-closed checks as the integrity boundary.
+The uploaded artifact keeps audit evidence at the top level: `audit.json`,
+`audit.sarif`, audit logs, timing files, and `generated-baseline.json` when
+`--write-baseline` is used.
 
-The artifact verifier (`verify_audit_evidence_artifact.py`) validates layout, metadata, counts and companion hashes by default; passing `--mumei-bin <trusted mumei binary>` additionally runs `mumei verify-cert --strict` on every validated generated-`.mm`/proof-certificate pair in the downloaded artifact. This strict mode is certificate/source correspondence verification only: it is not a Z3 re-proof, not host semantic-equivalence proof, and it does not assess contract vacuity. Strict mode fails closed when any candidate lacks a validated pair, when no pair exists, when the binary is missing/non-executable/resolves inside the untrusted artifact, or when `verify-cert` exits nonzero or times out.
+Opt-in migration evidence is separate under `migration-execution/`. It
+contains the upstream `migration_execution.json`, a machine-readable
+`status.json`, and copies of generated artifacts. Generated `.mm` proof
+artifacts are not audit proof certificates or evidence of host semantic
+equivalence.
 
-The minimal example below uses `@develop` only as a bootstrap illustration. Before production use, review the action and replace that mutable ref with a full immutable commit SHA or immutable release ref, as the starter does. Do not treat a moving branch pin as reproducible supply-chain policy.
+### Minimal caller workflow
+
+For a copyable payment/ledger starting point, use the validated repo-root
+starter in [`mumei-demo/templates/payment-ledger-starter`](https://github.com/mumei-lang/mumei-demo/tree/main/templates/payment-ledger-starter).
+It includes the canonical payment fixture, an empty audit baseline, a two-job
+audit/download-verification workflow, a reviewer checklist, and migration
+evidence boundaries.
+
+The starter's offline verification job is a fixture smoke test only.
+Real repositories with zero migration candidates are outside the current
+artifact verifier contract.
+
+The action also emits `evidence_verifier_ref`:
+
+- For an action pinned to an immutable commit, it is the full lowercase
+  40-hex SHA of the running revision.
+- For a local-path invocation, tag, or branch ref, it is empty.
+
+Downstream verification jobs can use this output to fetch the evidence
+verifier script from the same revision that produced the artifact. This avoids
+maintaining two pins by hand.
+
+This output only helps prevent accidental revision skew. It is not a trust
+anchor for artifact producer authenticity or malicious tamper: a compromised
+or misreferenced action can report any value. The verifier's own fail-closed
+checks are the integrity boundary.
+
+The artifact verifier (`verify_audit_evidence_artifact.py`) checks layout,
+metadata, counts, and companion hashes by default. Passing
+`--mumei-bin <trusted mumei binary>` also runs `mumei verify-cert --strict` on
+every validated generated-`.mm`/proof-certificate pair in the artifact.
+
+Strict mode verifies certificate/source correspondence only. It does not
+re-prove with Z3, establish host semantic equivalence, or assess contract
+vacuity. It fails closed if:
+
+- Any candidate lacks a validated pair, or there are no pairs.
+- The binary is missing, is not executable, or resolves inside the untrusted
+  artifact.
+- `verify-cert` exits nonzero or times out.
+
+The example uses `@develop` only to illustrate bootstrap setup. Before
+production use, review the action and pin it to a full immutable commit SHA
+or immutable release ref, as the starter does. A moving branch pin is not
+reproducible supply-chain policy.
 
 ```yaml
 name: Mumei audit
@@ -86,7 +141,16 @@ jobs:
           migration-execution-output: .mumei-audit/migration_execution.json
 ```
 
-The `audit-args` example uses the merged baseline contract directly: `audit-baseline.json` is a copyable `mumei.audit-baseline/v1` file such as `{"version":"mumei.audit-baseline/v1","fingerprints":[]}`, `--write-baseline` refreshes the fingerprint set for review, and `--fail-on high-confidence` keeps informational/model-limitation evidence visible without failing the job on lower-confidence findings. Keep `audit-args` on one line because the composite action treats it as a space-separated argument list.
+The `audit-args` example uses the merged baseline contract:
+
+- `audit-baseline.json` is a copyable `mumei.audit-baseline/v1` file, such as
+  `{"version":"mumei.audit-baseline/v1","fingerprints":[]}`.
+- `--write-baseline` refreshes the fingerprint set for review.
+- `--fail-on high-confidence` keeps informational and model-limitation
+  evidence visible without failing the job on lower-confidence findings.
+
+Keep `audit-args` on one line. The action treats it as a space-separated
+argument list.
 
 Relevant inputs:
 
@@ -100,16 +164,89 @@ Relevant inputs:
 | `sarif-output` | `.mumei-audit/audit.sarif` | SARIF artifact for code scanning |
 | `migration-execution-output` | empty (disabled) | Workspace-contained migration execution JSON path; enables collection |
 | `upload-sarif` | `true` | Upload SARIF when produced |
-| `upload-sarif-required` | `false` | Fail the action when the SARIF upload fails; default false emits a `warning` annotation instead so the audit verdict lane stays independent of the information lane |
-| `sarif-category` | empty | Category passed through to the code scanning upload. Code scanning allows only one upload per job per tool/category, so a job that invokes the action more than once can give each invocation a distinct category (for example `initial` / `baselined`) to upload both runs as separate analysis streams; leaving it empty preserves the single-category behavior |
+| `upload-sarif-required` | `false` | Fail the action on upload failure instead of warning |
+| `sarif-category` | empty | Category passed through to the code scanning upload |
 
-When the SARIF upload to code scanning does not succeed — commonly a missing `security-events: write` permission or a private repository without GitHub Advanced Security — the action emits a `warning` annotation and continues: the upload is an information lane and never changes the audit verdict. Consumers with a compliance requirement to publish can set `upload-sarif-required: true` to turn upload failure into a hard failure instead. The SARIF file remains in the evidence artifact either way.
+### SARIF upload and annotations
 
-The action emits GitHub Actions `notice` annotations for active findings (`baseline` other than `suppressed`); baseline-suppressed findings are never annotated, and annotations are a review signal only — they are not a proof or verification verdict, never use `warning`/`error` severity, and do not affect the audit exit classification or `--fail-on` policy. File annotations are attached only when `source_file` resolves to a workspace-relative path, so runner absolute paths never appear. The action preserves the audit CLI exit classification as the `audit_exit_code` output (`0` no failing code findings, `1` code evidence, `2` operational/extraction error) and fails the step for nonzero classifications after artifacts and the summary are written. LLM keys are never required: without `LLM_API_KEY`/`OPENAI_API_KEY`, audit uses the deterministic extraction path and records that limitation in the existing audit keys. If a caller opts into LLM-backed extraction, configure secrets at the job or environment level; do not pass secret values through action inputs.
+Code scanning allows one upload per job per tool/category. If a job invokes
+the action more than once, give each run a distinct `sarif-category` (for
+example, `initial` and `baselined`) to upload separate analysis streams.
+Leaving it empty preserves single-category behavior.
 
-When `migration-execution-output` is set, the action resolves the path inside the caller workspace, rejects traversal, symlinked output directories, and pre-existing output paths rather than deleting caller-controlled files, adds `--auto-migrate` automatically when the caller did not supply it, and passes `--migration-execution-output` only after probing the bundled audit CLI. Missing, malformed, schema-inconsistent, escaping, or unsupported migration output is an operational error rather than silently absent evidence. The action copies the upstream JSON plus non-symlink files from its generated-artifact directory into `migration-execution/` and exposes `migration_execution_status`, `migration_execution_ready_count`, and `migration_execution_operational_error_count`. Because the caller explicitly requested this evidence, candidate-level `operational_error` states also fail the action after artifacts are copied; `blocked` and `ready_for_human_review` remain human-review evidence and do not fail the action. The step summary reports `ready_for_human_review` / `blocked` / `operational_error` counts, `review_required`, and that consumer policy. This evidence means only that generated `.mm` artifacts were accepted or blocked as written; it is not proof that the host-language implementation is semantically equivalent, and it does not change audit exit-code, baseline, fail-on, or formal verdict semantics.
+Common reasons for an upload failure include missing `security-events: write`
+permission or a private repository without GitHub Advanced Security.
 
-Timing outputs are `setup_seconds`, `audit_seconds`, and `total_seconds`. The repository self-test workflow `.github/workflows/mumei-audit-selftest.yml` runs the action against `examples/ci-small-repo` and publishes those values in each job summary. Initial local measurement for that small fixture on the validation VM was `0.01s` dependency setup with a warm uv cache, `1.23s` audit execution, and `1.24s` dependency-setup-plus-audit total; the composite action's own `setup_seconds` additionally includes Python setup and mumei installation on GitHub-hosted runners.
+- **Default:** The action emits a `warning` annotation and continues.
+  Upload is an information lane and does not change the audit verdict.
+- **Required upload:** Set `upload-sarif-required: true` if publication is
+  mandatory. An upload failure then fails the action.
+
+The SARIF file remains in the evidence artifact either way.
+
+The action emits `notice` annotations for active findings (a `baseline`
+other than `suppressed`). It never annotates baseline-suppressed findings.
+It only attaches a file location when `source_file` resolves to a path
+relative to the workspace, so runner absolute paths never appear.
+
+Finding annotations are review signals, not proof or verification verdicts.
+They never use `warning` or `error` severity and do not affect audit exit
+classification or `--fail-on` policy.
+
+The `audit_exit_code` output preserves the audit CLI classification:
+
+- `0`: No failing code findings.
+- `1`: Code evidence.
+- `2`: Operational or extraction error.
+
+The step fails on nonzero classification after writing artifacts and the
+summary.
+
+LLM keys are optional. Without `LLM_API_KEY` or `OPENAI_API_KEY`, audit uses
+deterministic extraction and records that limitation in the existing audit
+keys. To opt into LLM-backed extraction, configure secrets at the job or
+environment level. Do not pass secret values through action inputs.
+
+### Opt-in migration execution
+
+When `migration-execution-output` is set, the action:
+
+1. Resolves the output inside the caller workspace. It rejects traversal,
+   symlinked output directories, and pre-existing output paths rather than
+   deleting caller-controlled files.
+2. Adds `--auto-migrate` if the caller did not supply it. It passes
+   `--migration-execution-output` only after probing the bundled audit CLI.
+3. Copies the upstream JSON and non-symlink files from the generated-artifact
+   directory into `migration-execution/`.
+4. Exposes `migration_execution_status`, `migration_execution_ready_count`,
+   and `migration_execution_operational_error_count`.
+
+Missing, malformed, schema-inconsistent, escaping, or unsupported migration
+output is an operational error, not silently absent evidence. Because the
+caller requested this evidence, candidate-level `operational_error` states
+also fail the action after artifacts are copied. `blocked` and
+`ready_for_human_review` are review evidence and do not fail the action.
+The step summary reports counts for all three states, `review_required`,
+and this consumer policy.
+
+The evidence describes only whether generated `.mm` artifacts were accepted
+or blocked as written. It does not prove host-language semantic equivalence
+or change the audit exit-code, baseline, fail-on, or formal verdict semantics.
+
+### Timing
+
+The self-test workflow `.github/workflows/mumei-audit-selftest.yml` runs the
+action against `examples/ci-small-repo` and publishes `setup_seconds`,
+`audit_seconds`, and `total_seconds` in each job summary.
+
+Initial local timings for that small fixture on the validation VM:
+
+- `0.01s` dependency setup with a warm uv cache.
+- `1.23s` audit execution.
+- `1.24s` dependency setup plus audit.
+
+On GitHub-hosted runners, the action's `setup_seconds` also includes Python
+setup and mumei installation.
 
 ## 外部コード dogfooding 集計層
 
@@ -117,20 +254,27 @@ Timing outputs are `setup_seconds`, `audit_seconds`, and `total_seconds`. The re
 > `.github/workflows/dogfood-triage.yml`。受け入れ条件は
 > [`docs/ROADMAP.md`](./ROADMAP.md) の「外部コード dogfooding 堅牢性拡張」項目2を参照。
 
-ディレクトリ / コーパス dogfood の出力を既存 verdict（`verified` / `refuted` / `unverifiable`）で
-バケット分けする集計 / ゲート層。`refuted`（実バグ候補）のみを既存の human review 入口
-（`next_steps` と `verification_violations`）に浮かせ、`unverifiable` は原因サブカテゴリ
-（`skipped_rate_limited` / `timeout` / `no_function_declarations` / `encoding_gap` / `other`）へ
-畳み込む。集計は 8 固定キー契約（`AUDIT_SCHEMA_KEYS`）と既存 verdict の上に載せ、新規分類や
-別名 alias は導入しない。
+ディレクトリ / コーパス dogfood の出力を、既存の verdict
+（`verified` / `refuted` / `unverifiable`）で集計する。
+
+- `refuted`（実バグ候補）のみを、既存の人手レビューの入口
+  （`next_steps` と `verification_violations`）に出す。
+- `unverifiable` は、原因別に集計する。`skipped_rate_limited`、`timeout`、
+  `no_function_declarations`、`encoding_gap`、`other` のいずれかに分類する。
+
+集計は 8 固定キー契約（`AUDIT_SCHEMA_KEYS`）と既存の verdict を使用する。
+新規分類や別名は導入しない。
 
 ### スケジュール実行ワークフロー
 
-`.github/workflows/dogfood-triage.yml` は `proliferate.yml` と同型の構成
-（mumei-agent / mumei の checkout → mumei compiler build → `uv sync` → LLM provisioning）で、
-毎週水曜 02:00 UTC の cron と `workflow_dispatch` で起動する。既定プロファイルは `ollama-local`
-（ローカル Ollama サーバ）で外部依存・シークレットはゼロ。`llm_profile: remote` を選んだ場合のみ
-`LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL` を参照する。
+`.github/workflows/dogfood-triage.yml` は `proliferate.yml` と同じ構成で実行する。
+mumei-agent と mumei をチェックアウトし、mumei コンパイラのビルド、
+`uv sync`、LLM の準備の順で進める。
+
+- **起動:** 毎週水曜 02:00 UTC の cron、または `workflow_dispatch`。
+- **既定:** `ollama-local`（ローカル Ollama サーバ）。外部依存やシークレットは不要。
+- **リモート:** `llm_profile: remote` を選んだときだけ
+  `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL` を参照する。
 
 `workflow_dispatch` 入力:
 
@@ -147,11 +291,14 @@ Timing outputs are `setup_seconds`, `audit_seconds`, and `total_seconds`. The re
 
 ### per-file timeout 監視
 
-`--per-file-timeout` を指定すると、ディレクトリ監査はファイル単位の子プロセス（`agent/dogfood_timeout.py`）で
-実行され、予算を超えたファイルのみを強制終了して残りのコーパスを守る。打ち切ったファイルは
-既存語彙のまま `unverifiable` の `timeout` サブカテゴリに入り、新規分類は作らない。job summary には
-遅いファイルの秒数と構造的 risk marker（`large_function` / `inline_assembly` / `complex_generics`）が
-出力されるので、コーパス拡大時にどの形が高いのかを再実行なしで判定できる。
+`--per-file-timeout` を指定すると、ファイルごとに子プロセス
+（`agent/dogfood_timeout.py`）で監査する。予算を超えたファイルだけを強制終了し、
+残りの監査は続行する。打ち切ったファイルは、既存の `unverifiable` の
+`timeout` に分類する。
+
+job summary には、遅いファイルの秒数と構造上のリスクの目印
+（`large_function` / `inline_assembly` / `complex_generics`）を表示する。
+コーパスを拡大するとき、どの構造に時間がかかるかを再実行せずに確認できる。
 
 ### verdict バケットの時系列
 
