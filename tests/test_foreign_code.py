@@ -7921,6 +7921,29 @@ func first(values []int) int {
     assert not issues
 
 
+def test_go_nonliteral_truncated_length_comparand_does_not_prove_nonempty() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package p
+
+func first(values []int) int {
+    k := 256
+    if uint8(k) == uint8(len(values)) {
+        return values[0]
+    }
+    return 0
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert issues
+    assert issues[0].counterexample == {"len_values": 0}
+
+
 def test_go_top_level_short_declaration_preserves_parameter_index_type() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
 

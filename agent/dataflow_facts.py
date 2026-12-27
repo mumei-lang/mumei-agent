@@ -1076,6 +1076,8 @@ class _Facts:
             left, right, op = right, left, _FLIP_OP[op]
         left_length, left_truncated = self._comparison_length_of(left)
         right_length, right_truncated = self._comparison_length_of(right)
+        left_literal = re.fullmatch(r"-?\d+", _strip_parens(left)) is not None
+        right_literal = re.fullmatch(r"-?\d+", _strip_parens(right)) is not None
         if right_length is not None:
             converted_unsigned_index = re.fullmatch(
                 r"(?:uint|uint64|uintptr)\((\w+)\)", left
@@ -1086,12 +1088,17 @@ class _Facts:
         left_value = self.env.value_of(left, self.constants)
         right_value = self.env.value_of(right, self.constants)
         if left_truncated and right_value is not None:
-            if self._comparison_implies_nonzero(op, right_value) and left_length:
+            if (
+                right_literal
+                and self._comparison_implies_nonzero(op, right_value)
+                and left_length
+            ):
                 out.set_len_ge(left_length[0], 1)
             return
         if right_truncated and left_value is not None:
             if (
-                self._comparison_implies_nonzero(_FLIP_OP[op], left_value)
+                left_literal
+                and self._comparison_implies_nonzero(_FLIP_OP[op], left_value)
                 and right_length
             ):
                 out.set_len_ge(right_length[0], 1)
