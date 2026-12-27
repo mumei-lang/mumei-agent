@@ -8142,6 +8142,30 @@ func nth(values []int, i uint8, raw uint16) int {{
         assert issues
 
 
+def test_go_single_braced_body_block_drops_shadowed_parameter_type() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package p
+
+func nth(values []int, i uint32, raw uint64) int {
+    {
+        i := raw
+        if uint32(i) < uint32(len(values)) {
+            return values[i]
+        }
+        return 0
+    }
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert [issue.function_name for issue in issues] == ["nth"]
+
+
 def test_go_value_preserving_int64_cast_of_uint32_index_is_safe() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
 

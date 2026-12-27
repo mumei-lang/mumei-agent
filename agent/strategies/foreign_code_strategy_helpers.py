@@ -9722,21 +9722,6 @@ def _go_shadowed_body_names(body: str) -> set[str]:
                 if depth == 0:
                     outer_braces = offset == len(stripped) - 1
                     break
-    body_depth = 1 if outer_braces else 0
-    brace_depths: list[int] = []
-    depth = 0
-    for char in stripped:
-        brace_depths.append(depth - body_depth)
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-
-    names: set[str] = set()
-
-    def add_names(text: str) -> None:
-        names.update(name for name in re.findall(r"[A-Za-z_]\w*", text) if name != "_")
-
     def in_control_clause(position: int) -> bool:
         prefix = stripped[:position]
         boundary = max(
@@ -9750,41 +9735,60 @@ def _go_shadowed_body_names(body: str) -> set[str]:
     short_declaration = re.compile(
         r"\b([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*:="
     )
-    for match in short_declaration.finditer(stripped):
-        if brace_depths[match.start()] > 0 or in_control_clause(match.start()):
-            add_names(match.group(1))
-
     variable_declaration = re.compile(
         r"\b(?:var|const)\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
         r"\s+(?=[A-Za-z_*\[{(]|=)"
     )
-    for match in variable_declaration.finditer(stripped):
-        if brace_depths[match.start()] > 0:
-            add_names(match.group(1))
-
-    for group_match in re.finditer(r"\b(?:var|const)\s*\(", stripped):
-        if brace_depths[group_match.start()] <= 0:
-            continue
-        open_paren = group_match.end() - 1
-        depth = 1
-        cursor = open_paren + 1
-        while cursor < len(stripped) and depth:
-            if stripped[cursor] == "(":
+    shadowed_names: set[str] = set()
+    for body_depth in ((1, 0) if outer_braces else (0,)):
+        brace_depths: list[int] = []
+        depth = 0
+        for char in stripped:
+            brace_depths.append(depth - body_depth)
+            if char == "{":
                 depth += 1
-            elif stripped[cursor] == ")":
+            elif char == "}":
                 depth -= 1
-            cursor += 1
-        if depth:
-            continue
-        block = stripped[open_paren + 1 : cursor - 1]
-        for spec in re.split(r"[;\n]", block):
-            declaration = re.match(
-                r"\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s+",
-                spec,
+
+        names: set[str] = set()
+
+        def add_names(text: str) -> None:
+            names.update(
+                name for name in re.findall(r"[A-Za-z_]\w*", text) if name != "_"
             )
-            if declaration:
-                add_names(declaration.group(1))
-    return names
+
+        for match in short_declaration.finditer(stripped):
+            if brace_depths[match.start()] > 0 or in_control_clause(match.start()):
+                add_names(match.group(1))
+
+        for match in variable_declaration.finditer(stripped):
+            if brace_depths[match.start()] > 0:
+                add_names(match.group(1))
+
+        for group_match in re.finditer(r"\b(?:var|const)\s*\(", stripped):
+            if brace_depths[group_match.start()] <= 0:
+                continue
+            open_paren = group_match.end() - 1
+            depth = 1
+            cursor = open_paren + 1
+            while cursor < len(stripped) and depth:
+                if stripped[cursor] == "(":
+                    depth += 1
+                elif stripped[cursor] == ")":
+                    depth -= 1
+                cursor += 1
+            if depth:
+                continue
+            block = stripped[open_paren + 1 : cursor - 1]
+            for spec in re.split(r"[;\n]", block):
+                declaration = re.match(
+                    r"\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s+",
+                    spec,
+                )
+                if declaration:
+                    add_names(declaration.group(1))
+        shadowed_names.update(names)
+    return shadowed_names
 
 
 def _go_string_variables(source: str) -> set[str]:
