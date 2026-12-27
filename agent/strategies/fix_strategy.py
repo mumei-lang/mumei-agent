@@ -14,6 +14,7 @@ from agent.budget_policy import BudgetPolicy, evaluate_budget
 from agent.charter_guard import CharterGuard
 from agent.config import AgentConfig
 from agent.erosion_guard import ErosionGuard, structured_feedback as erosion_feedback
+from agent.failure_triage import triage_stop_reason, triage_summary
 from agent.llm_provider import LLMProvider, complete_response
 from agent.metrics import Metrics
 from agent.mumei_client import MumeiClient
@@ -70,9 +71,12 @@ class SelfCorrectionResult:
     history: list[dict[str, object]] = field(default_factory=list)
     #: Candidate fixes written to the source; ``iterations`` counts verifier calls.
     repair_attempts: int = 0
+    triage_summary: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
-        return asdict(self)
+        payload = asdict(self)
+        payload.update(payload.pop("triage_summary"))
+        return payload
 
 
 # Mapping from failure_type to prompt module
@@ -117,6 +121,7 @@ class SelfCorrectionLoop:
         repair_attempts = 0
         last_charter_failure = False
         last_erosion_failure = False
+        triage_metrics = Metrics()
 
         def restore_source() -> None:
             if original_source is not None:
@@ -155,6 +160,7 @@ class SelfCorrectionLoop:
             ):
                 restore_source()
                 print(f"Final candidate failed charter check; source restored from {path}")
+            result.triage_summary = triage_metrics.repair_triage_summary()
             return result
 
         for iteration in range(1, self.max_iterations + 1):
@@ -171,6 +177,17 @@ class SelfCorrectionLoop:
             all_verified = self._all_verified(verify_result)
             last_charter_failure = False
             last_erosion_failure = False
+            report = verify_result.get("report")
+            if not all_verified and isinstance(report, dict):
+                triage_stop = triage_stop_reason(triage_metrics.record_repair_triage(report))
+                if triage_stop:
+                    return finish(SelfCorrectionResult(
+                        success=False,
+                        iterations=iteration,
+                        stop_reason=triage_stop,
+                        history=history,
+                        repair_attempts=repair_attempts,
+                    ))
             if all_verified and guard is not None:
                 outcome = guard.check(mumei_client, str(path))
                 if stop_if_charter_tampered():
@@ -468,6 +485,11 @@ def get_fix(
         budget_policy: Optional retry budget policy.
         action_class: Optional action class selected by the caller.
     """
+    summary = metrics.record_repair_triage(report_data) if metrics else triage_summary(report_data)
+    report_data.update(summary)
+    if triage_stop_reason(summary):
+        return ""
+
     if enable_latent_debug is None:
         try:
             from agent.config import AgentConfig

@@ -718,6 +718,9 @@ def main(args=None):
         _run_forge(args, config, client, mumei, forge_spec_path)
 
     if args.generate:
+        repair_summary = metrics.repair_triage_summary()
+        if repair_summary:
+            print(json.dumps(repair_summary, ensure_ascii=False), file=sys.stderr)
         if not code:
             print("Error: Generation failed — no code produced.", file=sys.stderr)
             sys.exit(1)

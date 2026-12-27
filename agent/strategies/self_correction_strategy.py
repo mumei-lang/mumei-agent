@@ -14,6 +14,7 @@ from agent.budget_policy import BudgetPolicy, classify_action_class, compute_pol
 from agent.charter_guard import CharterGuard, discover_guard_or_exit
 from agent.config import AgentConfig
 from agent.erosion_guard import ErosionGuard, create_guard, structured_feedback as erosion_feedback
+from agent.failure_triage import triage_stop_reason
 from agent.metrics import Metrics
 from agent.mumei_client import MumeiClient, create_mumei_client
 from agent.proofcert import Z3CheckResult
@@ -54,9 +55,11 @@ class SelfCorrectionResult:
     iterations: list[SelfCorrectionIteration] = field(default_factory=list)
     final_error: str | None = None
     stop_reason: str | None = None
+    triage_summary: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         payload = asdict(self)
+        payload.update(payload.pop("triage_summary"))
         payload["self_correction_metadata"] = {
             "repair_attempts": self.repair_attempts,
             "converged": self.converged,
@@ -192,6 +195,7 @@ class SelfCorrectionStrategy:
         loop_result: SelfCorrectionResult | None = None
         last_charter_failure = False
         last_erosion_failure = False
+        triage_metrics = Metrics()
 
         for iteration in range(1, self.max_repairs + self.required_successes + 1):
             if stop_if_charter_tampered():
@@ -321,6 +325,20 @@ class SelfCorrectionStrategy:
                     erosion_report=erosion_report,
                 )
             )
+            if not success:
+                triage_stop = triage_stop_reason(triage_metrics.record_repair_triage(report))
+                if triage_stop:
+                    iterations[-1].stop_reason = triage_stop
+                    loop_result = SelfCorrectionResult(
+                        converged=False,
+                        repair_attempts=len(history.attempts),
+                        consecutive_successes=consecutive_successes,
+                        total_tokens=total_tokens,
+                        iterations=iterations,
+                        final_error=triage_stop,
+                        stop_reason=triage_stop,
+                    )
+                    break
             if consecutive_successes >= self.required_successes:
                 iterations[-1].stop_reason = "converged"
                 loop_result = SelfCorrectionResult(
@@ -454,6 +472,7 @@ class SelfCorrectionStrategy:
             _loop_span.set_attribute("mumei.loop.attempt", loop_result.repair_attempts)  # type: ignore[union-attr]
         except Exception:
             pass
+        loop_result.triage_summary = triage_metrics.repair_triage_summary()
         return loop_result
 
     @staticmethod

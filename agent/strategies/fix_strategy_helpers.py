@@ -5,9 +5,11 @@ import json
 import logging
 import re
 import warnings
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from agent.failure_triage import RepairCandidateMetrics
 from agent.pattern_library import PatternLibrary
 from agent.spec_code_mapper import SpecCodeMapper
 
@@ -139,6 +141,7 @@ def _aggregate_heal_results(results: list[dict]) -> dict:
     succeeded = 0
     failed = 0
     manual_review: list[object] = []
+    candidate_metrics: RepairCandidateMetrics | None = None
 
     for result in results:
         success = bool(result.get("success"))
@@ -167,6 +170,13 @@ def _aggregate_heal_results(results: list[dict]) -> dict:
         if result.get("manual_review_required"):
             entry["manual_review_required"] = result["manual_review_required"]
             manual_review.append(result["manual_review_required"])
+        for key in ("failure_triage_summary", "repair_guidance", "repair_candidate_metrics"):
+            if key in result:
+                entry[key] = result[key]
+        if "repair_candidate_metrics" in result:
+            if candidate_metrics is None:
+                candidate_metrics = RepairCandidateMetrics()
+            candidate_metrics.add(RepairCandidateMetrics(**result["repair_candidate_metrics"]))
         files.append(entry)
 
     payload: dict[str, object] = {
@@ -183,6 +193,8 @@ def _aggregate_heal_results(results: list[dict]) -> dict:
             payload["spec_failure"] = results[0]["spec_failure"]
     if manual_review:
         payload["manual_review_required"] = manual_review
+    if candidate_metrics is not None:
+        payload["repair_candidate_metrics"] = asdict(candidate_metrics)
     return payload
 
 

@@ -155,6 +155,9 @@ def _verify_with_metrics(
     )
     if metrics is not None:
         metrics.record_verification_time(time.perf_counter() - start, dense_properties)
+        report = verify_result.get("report")
+        if not verify_result.get("success") and isinstance(report, dict):
+            report.update(metrics.record_repair_triage(report))
     return verify_result
 
 
@@ -638,6 +641,10 @@ def _generate_multi_atom_inner(
             )
             error_log = verify_result["stdout"] + verify_result["stderr"]
             report = verify_result["report"] or {}
+            if "failure_triage_summary" in report and (
+                "manual_review_required" in report or "repair_guidance" in report
+            ):
+                return current_code, False
             violation_type = report.get(
                 "violation_type", report.get("failure_type", "unknown"),
             )
@@ -1142,6 +1149,10 @@ def _generate_code_inner(
             )
             error_log = verify_result["stdout"] + verify_result["stderr"]
             report = verify_result["report"] or {}
+            if "failure_triage_summary" in report and (
+                "manual_review_required" in report or "repair_guidance" in report
+            ):
+                return current_code, False
             violation_type = report.get("violation_type", report.get("failure_type", "unknown"))
             last_violation_type = violation_type
             metrics.record_attempt(violation_type)

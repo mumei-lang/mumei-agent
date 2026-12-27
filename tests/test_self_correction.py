@@ -34,6 +34,32 @@ class FakeLossVectorLLM:
         return self.fixes[min(len(self.calls) - 1, len(self.fixes) - 1)]
 
 
+def test_structured_feedback_loop_stops_before_repair(tmp_path):
+    path = tmp_path / "input.mm"
+    original = "atom f() -> i64 body: 0;\n"
+    path.write_text(original, encoding="utf-8")
+    triage = {
+        "category": "underspecified_intent",
+        "outcome_class": "refuted",
+        "guidance": ["Confirm the intended behavior."],
+    }
+    verify = FakeMumeiClient([{
+        "success": False, "report": {"structured_feedback": [{"failure_triage": triage}]},
+    }])
+
+    def unexpected_repair(*args):
+        pytest.fail("human review triage must not invoke repair")
+
+    result = StructuredFeedbackSelfCorrectionLoop(
+        SimpleNamespace(), "test", verify, repair_fn=unexpected_repair,
+    ).run(path, {})
+    assert result.stop_reason == "manual_review_required"
+    assert result.repair_attempts == 0
+    assert result.to_dict()["repair_candidate_metrics"]["human_review_routed"] == 1
+    assert result.to_dict()["manual_review_required"]["guidance"] == triage["guidance"]
+    assert path.read_text(encoding="utf-8") == original
+
+
 def loss_vector_result(case_id: int = 0) -> dict[str, object]:
     return {
         "all_verified": False,
