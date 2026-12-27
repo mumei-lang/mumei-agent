@@ -232,34 +232,43 @@ def _audit_nested_list(payload: dict[str, object], key: str) -> list[dict[str, o
     return deduped
 
 
+def _file_extraction_lane(file_result: dict[str, object]) -> bool | Literal["failed"] | None:
+    if file_result.get("spec_extracted") is False or file_result.get("extraction_status") == "failed":
+        return "failed"
+    value = file_result.get("spec_extraction_llm")
+    return value if isinstance(value, bool) else None
+
+
 def _audit_extraction_lane(payload: dict[str, object]) -> tuple[bool | str | None, str]:
     file_items = _audit_file_result_items(payload)
     if file_items:
-        values = [
-            file_result["spec_extraction_llm"]
-            for _, file_result in file_items
-            if isinstance(file_result.get("spec_extraction_llm"), bool)
-        ]
-        total = len(file_items)
-        missing = total - len(values)
-        llm = sum(1 for value in values if value)
-        deterministic = sum(1 for value in values if not value)
+        counts = Counter(_file_extraction_lane(file_result) for _, file_result in file_items)
+        llm = counts[True]
+        deterministic = counts[False]
+        failed = counts["failed"]
+        missing = counts[None]
         if llm and deterministic:
             key: bool | str | None = "mixed"
         elif llm:
             key = True
         elif deterministic:
             key = False
+        elif failed and not missing:
+            key = "failed"
         else:
             key = None
         detail = ""
-        if total > 1 or missing or key == "mixed":
+        if len(file_items) > 1 or missing:
             detail = f"LLM-influenced={llm}, deterministic={deterministic}, unrecorded={missing}"
+            if failed:
+                detail += f", failed={failed}"
         return key, detail
 
     direct_values: set[bool] = set()
     for holder in (payload, _source_payload(payload)):
-        value = holder.get("spec_extraction_llm")
+        value = _file_extraction_lane(holder)
+        if value == "failed":
+            return "failed", ""
         if isinstance(value, bool):
             direct_values.add(value)
     if not direct_values:
@@ -362,9 +371,12 @@ def _audit_scope_lines(payload: dict[str, object], lang: Literal["en", "ja"]) ->
         extraction_labels = {
             True: "LLM-influenced（model fidelityは未検証）",
             False: "deterministic（決定論的抽出レーン）",
+            "failed": "抽出失敗",
             None: "未記録",
         }
         mixed_extraction_label = "mixed（LLM-influenced/deterministic混在）"
+        function_projection_label = "関数ごとの統合監査プロジェクション"
+        function_projection_note = "最終監査ステータスであり、host本体の証明ではありません"
         field_heading = "### field effectivenessの証拠範囲"
         trusted_boundary = (
             "trusted/empty-body境界: 既定の抽出契約チェックは空bodyのtrusted atomを使うため、"
@@ -388,9 +400,12 @@ def _audit_scope_lines(payload: dict[str, object], lang: Literal["en", "ja"]) ->
         extraction_labels = {
             True: "LLM-influenced (model fidelity unverified)",
             False: "deterministic extraction lane",
+            "failed": "extraction failed",
             None: "unrecorded",
         }
         mixed_extraction_label = "mixed LLM-influenced/deterministic lanes"
+        function_projection_label = "per-function combined audit projection"
+        function_projection_note = "final audit status, not host-body proof"
         field_heading = "### Field effectiveness evidence scope"
         trusted_boundary = (
             "trusted/empty-body boundary: the default extracted-contract check uses trusted atoms with empty bodies, "
@@ -456,10 +471,7 @@ def _audit_scope_lines(payload: dict[str, object], lang: Literal["en", "ja"]) ->
             list(function_statuses.values()),
             ["verified", "refuted", "unverifiable", "blocked"],
         )
-        lines.append(
-            "- per-function extracted-contract projection: "
-            f"`{counts}` (projection status, not host-body proof)"
-        )
+        lines.append(f"- {function_projection_label}: `{counts}` ({function_projection_note})")
 
     body_ports = _audit_nested_list(payload, "body_ports")
     if body_ports:

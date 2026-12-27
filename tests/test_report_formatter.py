@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from dataclasses import asdict
 
+import pytest
+
 from agent.audit import (
     AUDIT_CONTRACT_TERMS,
     AUDIT_SCHEMA_KEYS,
@@ -828,7 +830,7 @@ def test_scoped_summary_verified_fixed_function_does_not_claim_host_body_verific
     assert "not whole-host-function verification" in report
     assert "trusted/empty-body boundary" in report
     assert "does not verify host bodies" in report
-    assert "per-function extracted-contract projection: `verified=1`" in report
+    assert "per-function combined audit projection: `verified=1`" in report
     assert "optional body-port evidence: none recorded" in report
     assert "host/projection correspondence: semantic equivalence remains unchecked" in report
 
@@ -848,6 +850,8 @@ def test_scoped_summary_no_runtime_atoms_is_not_success_evidence() -> None:
     assert "no runtime atoms were available to verify" in report
     assert "absence of findings is not proof" in report
     assert "trusted/empty-body boundary" in report
+    assert "extraction lane: `unrecorded`" in report
+    assert "combined audit projection" not in report
 
 
 def test_scoped_summary_unverifiable_surfaces_causes_as_not_established() -> None:
@@ -881,6 +885,54 @@ def test_scoped_summary_llm_hypothesis_stays_report_only() -> None:
     assert "**LLM hypothesis lane (report-only)**: `1`" in report
     assert "`refuted` rests only on LLM hypothesis rows" in report
     assert "not whole-host-function verification" not in report
+
+
+@pytest.mark.parametrize("spec_extracted,extraction_status", [(False, None), (True, "failed")])
+@pytest.mark.parametrize("lang,label", [("en", "extraction failed"), ("ja", "抽出失敗")])
+def test_scoped_summary_single_file_extraction_failed(
+    spec_extracted: bool, extraction_status: str | None, lang: str, label: str
+) -> None:
+    result = AuditResult(
+        success=False,
+        source_file="src/failed.py",
+        language="python",
+        spec_extracted=spec_extracted,
+        extraction_status=extraction_status,
+        verification_status="unverifiable",
+    )
+
+    report = format_result_report(result, "human", lang=lang)
+
+    assert f"- extraction lane: `{label}`" in report.splitlines()
+    machine = json.loads(_format_result(result, "json"))
+    assert machine["spec_extracted"] is spec_extracted
+    assert machine.get("extraction_status") == extraction_status
+    assert machine["spec_extraction_llm"] is False
+
+
+@pytest.mark.parametrize(
+    "lang,label,note",
+    [
+        ("en", "per-function combined audit projection", "final audit status, not host-body proof"),
+        ("ja", "関数ごとの統合監査プロジェクション", "最終監査ステータスであり、host本体の証明ではありません"),
+    ],
+)
+def test_scoped_summary_function_refuted_by_native_replay(lang: str, label: str, note: str) -> None:
+    payload = {
+        "success": False,
+        "source_file": "payment.py",
+        "language": "python",
+        "verification_status": "refuted",
+        "verification_violations": [],
+        "function_verification": {"withdraw": "refuted"},
+        "native_replays": [{"function": "withdraw", "verdict": "violates"}],
+    }
+
+    report = format_result_report(payload, "human", lang=lang)
+
+    assert f"- {label}: `refuted=1` ({note})" in report.splitlines()
+    assert "native replay evidence: `violates=1`" in report
+    assert "per-function extracted-contract projection" not in report
 
 
 def test_scoped_summary_body_port_and_native_replay_are_bounded_not_host_equivalence() -> None:
@@ -990,7 +1042,7 @@ def test_scoped_summary_directory_dedupes_nested_rows_and_uses_japanese_boundary
     assert report.count("optional body-port evidence") == 1
     assert "optional body-port evidence: `refuted=1`" in report
     assert "trusted atom declarations: `1`" in report
-    assert "per-function extracted-contract projection: `refuted=1`" in report
+    assert "関数ごとの統合監査プロジェクション: `refuted=1`" in report
     assert "trusted/empty-body境界" in report
     assert "host/projection対応" in report
 
@@ -1090,6 +1142,40 @@ def test_scoped_summary_directory_preserves_same_rows_across_files_and_mixed_ext
     assert "LLM-influenced=1, deterministic=1, unrecorded=0" in report
     assert "optional body-port evidence: `refuted=2`" in report
     assert "native replay evidence: `violates=2`" in report
+
+
+@pytest.mark.parametrize(
+    "success_lane,en_label,ja_label,llm,deterministic",
+    [
+        (True, "LLM-influenced (model fidelity unverified)", "LLM-influenced（model fidelityは未検証）", 1, 0),
+        (False, "deterministic extraction lane", "deterministic（決定論的抽出レーン）", 0, 1),
+        (None, "extraction failed", "抽出失敗", 0, 0),
+    ],
+    ids=["llm-and-failed", "deterministic-and-failed", "all-failed"],
+)
+def test_scoped_summary_directory_excludes_failed_extractions_from_lanes(
+    success_lane: bool | None, en_label: str, ja_label: str, llm: int, deterministic: int
+) -> None:
+    file_results = [
+        {"source_file": "src/a.py", "spec_extracted": False, "spec_extraction_llm": False},
+        {"source_file": "src/b.py", "extraction_status": "failed", "spec_extraction_llm": True},
+    ]
+    if success_lane is not None:
+        file_results.append(
+            {"source_file": "src/c.py", "spec_extracted": True, "spec_extraction_llm": success_lane}
+        )
+    payload = {
+        "success": False,
+        "source_dir": "src",
+        "language": "python",
+        "verification_status": "unverifiable",
+        "verification_violations": [],
+        "file_results": file_results,
+    }
+
+    detail = f"LLM-influenced={llm}, deterministic={deterministic}, unrecorded=0, failed=2"
+    assert f"- extraction lane: `{en_label}` ({detail})" in format_result_report(payload, lang="en").splitlines()
+    assert f"- extraction lane: `{ja_label}` ({detail})" in format_result_report(payload, lang="ja").splitlines()
 
 
 def test_scan_and_fix_nested_audit_shape_renders_scope_and_extraction_lane() -> None:
