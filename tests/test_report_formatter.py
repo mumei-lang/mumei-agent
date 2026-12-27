@@ -786,3 +786,221 @@ def test_entrypoint_tags_only_the_three_rendered_entries_and_large_inputs_stay_f
     assert "f3.py: violation 3" not in entrypoint
     assert _finding_section(report).count(_HYPOTHESIS_TAG) == 10
     assert elapsed < 10
+
+
+# --- U4 scoped audit summary -----------------------------------------------
+
+
+def test_scoped_summary_deterministic_refutation_keeps_counterexample_visible() -> None:
+    result = _finalized(
+        llm=False,
+        counterexample_values=[
+            {"function_name": "split_cents", "counterexample": {"recipients": 0}}
+        ],
+    )
+
+    report = _human(result)
+
+    assert "### Audit evidence scope" in report
+    assert "audit verdict scope (`refuted`)" in report
+    assert "defect evidence is limited to the lanes and evidence tiers" in report
+    assert "extraction lane: `deterministic extraction lane`" in report
+    assert "**verified defect evidence lane (default CI gate)**: `1`" in report
+    assert "recipients=0" in report
+
+
+def test_scoped_summary_verified_fixed_function_does_not_claim_host_body_verification() -> None:
+    payload = {
+        "success": True,
+        "source_file": "fixed.py",
+        "language": "python",
+        "verification_status": "verified",
+        "verification_violations": [],
+        "spec_extraction_llm": False,
+        "function_verification": {"fixed_last": "verified"},
+        "body_ports": [],
+        "native_replays": [],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+
+    assert "- Status: **Passed** (within recorded audit scope)" in report
+    assert "not whole-host-function verification" in report
+    assert "trusted/empty-body boundary" in report
+    assert "does not verify host bodies" in report
+    assert "per-function extracted-contract projection: `verified=1`" in report
+    assert "optional body-port evidence: none recorded" in report
+    assert "host/projection correspondence: semantic equivalence remains unchecked" in report
+
+
+def test_scoped_summary_no_runtime_atoms_is_not_success_evidence() -> None:
+    payload = {
+        "success": True,
+        "source_file": "constants.py",
+        "language": "python",
+        "verification_status": "no_runtime_atoms",
+        "verification_violations": [],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+
+    assert "audit verdict scope (`no_runtime_atoms`)" in report
+    assert "no runtime atoms were available to verify" in report
+    assert "absence of findings is not proof" in report
+    assert "trusted/empty-body boundary" in report
+
+
+def test_scoped_summary_unverifiable_surfaces_causes_as_not_established() -> None:
+    payload = {
+        "success": False,
+        "source_file": "wide.py",
+        "language": "python",
+        "verification_status": "unverifiable",
+        "verification_violations": [],
+        "triage": {
+            "unverifiable": {"encoding_gap": ["wide.py"], "timeout": [], "other": []},
+        },
+        "finding_summary": {"not_established_files": 1},
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+
+    assert "audit verdict scope (`unverifiable`)" in report
+    assert "neither proof nor counterexample evidence" in report
+    assert "unverifiable causes: `encoding_gap=1`" in report
+    assert "not-established files: `1`" in report
+    assert "not defect evidence" in report
+
+
+def test_scoped_summary_llm_hypothesis_stays_report_only() -> None:
+    result = _finalized(llm=True)
+
+    report = _human(result)
+
+    assert "extraction lane: `LLM-influenced (model fidelity unverified)`" in report
+    assert "**LLM hypothesis lane (report-only)**: `1`" in report
+    assert "`refuted` rests only on LLM hypothesis rows" in report
+    assert "not whole-host-function verification" not in report
+
+
+def test_scoped_summary_body_port_and_native_replay_are_bounded_not_host_equivalence() -> None:
+    payload = {
+        "success": False,
+        "source_file": "payment.py",
+        "language": "python",
+        "verification_status": "refuted",
+        "verification_violations": ["body-port: withdraw — status=refuted counterexample {'x': 1}"],
+        "body_ports": [
+            {"function": "withdraw", "outcome": "refuted", "counterexample": {"x": 1}},
+            {"function": "deposit", "outcome": "proven"},
+        ],
+        "native_replays": [
+            {"function": "withdraw", "verdict": "violates"},
+            {"function": "deposit", "verdict": "meets"},
+        ],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+
+    assert "optional body-port evidence: `proven=1, refuted=1`" in report
+    assert "ported-translation evidence, not direct host proof" in report
+    assert "native replay evidence: `violates=1, meets=1`" in report
+    assert "bounded input executions" in report
+    assert "never whole-body equivalence proof" in report
+
+
+def test_scoped_summary_field_effectiveness_is_measurement_not_host_semantics_proof() -> None:
+    payload = {
+        "success": True,
+        "source_file": "fixed.py",
+        "language": "python",
+        "verification_status": "verified",
+        "verification_violations": [],
+        "field_effectiveness": {
+            "schema": "mumei-agent.field-effectiveness/v1",
+            "summary": {
+                "classification": {
+                    "discriminating": 2,
+                    "vacuous_or_weak": 1,
+                    "overstrict": 0,
+                    "non_discriminating": 0,
+                    "unsupported": 0,
+                    "inconclusive": 0,
+                }
+            },
+        },
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+
+    assert "field effectiveness: `discriminating=2, vacuous_or_weak=1`" in report
+    assert "measurement on frozen paired projections" in report
+    assert "not proof of host-language semantics" in report
+
+
+def test_scoped_summary_is_human_only_and_machine_json_keys_stay_stable() -> None:
+    result = AuditResult(
+        success=True,
+        source_file="fixed.py",
+        language="python",
+        spec_extracted=True,
+        verification_status="verified",
+        verification_violations=[],
+        body_ports=[],
+    )
+
+    machine = _format_result(result, "json")
+    human = _format_result(result, "human")
+    payload = json.loads(machine)
+
+    assert list(k for k in AUDIT_SCHEMA_KEYS if k in payload) == AUDIT_SCHEMA_KEYS
+    assert payload["verification_status"] == "verified"
+    assert "Audit evidence scope" not in machine
+    assert "trusted/empty-body boundary" not in machine
+    assert "Audit evidence scope" in human
+    assert "trusted/empty-body boundary" in human
+
+
+def test_scoped_summary_directory_dedupes_nested_rows_and_uses_japanese_boundary() -> None:
+    row = {"function": "withdraw", "outcome": "refuted"}
+    trusted = {"atom": "legacy", "line": 1}
+    payload = {
+        "success": False,
+        "source_dir": "src",
+        "language": "python",
+        "verification_status": "refuted",
+        "verification_violations": ["a.py: body-port failure"],
+        "trusted_atoms": [trusted],
+        "function_verification": {"src/a.py": {"withdraw": "refuted"}},
+        "file_results": [
+            {
+                "source_file": "src/a.py",
+                "body_ports": [row],
+                "trusted_atoms": [trusted],
+                "function_verification": {"withdraw": "refuted"},
+            }
+        ],
+    }
+
+    report = format_result_report(payload, "human", lang="ja")
+
+    assert "### 監査証拠の範囲" in report
+    assert report.count("optional body-port evidence") == 1
+    assert "optional body-port evidence: `refuted=1`" in report
+    assert "trusted atom declarations: `1`" in report
+    assert "per-function extracted-contract projection: `refuted=1`" in report
+    assert "trusted/empty-body境界" in report
+    assert "host/projection対応" in report
+
+
+def test_scan_and_fix_without_audit_payload_omits_audit_scope_section() -> None:
+    payload = {
+        "success": True,
+        "contract_terms": AUDIT_CONTRACT_TERMS,
+        "audit_schema": AUDIT_SCHEMA_KEYS,
+        "next_steps": [],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+
+    assert "### Audit evidence scope" not in report
