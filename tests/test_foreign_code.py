@@ -8044,6 +8044,41 @@ func widened(values []int, i uint32) int {
     assert not issues
 
 
+def test_go_function_local_integer_type_shadows_package_type() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package p
+
+type Slot uint64
+type GroupedSlot uint64
+
+func single(values []int, i uint64) int {
+    type Slot uint8
+    if Slot(i) < Slot(len(values)) {
+        return values[i]
+    }
+    return 0
+}
+
+func grouped(values []int, i uint64) int {
+    type (
+        GroupedSlot uint8
+    )
+    if GroupedSlot(i) < GroupedSlot(len(values)) {
+        return values[i]
+    }
+    return 0
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert {issue.function_name for issue in issues} == {"single", "grouped"}
+
+
 def test_go_length_conversion_type_shadowed_by_parameter_or_local_is_not_used() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
 

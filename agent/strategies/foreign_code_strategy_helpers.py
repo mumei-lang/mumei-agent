@@ -9659,6 +9659,52 @@ def _go_declared_body_names(body: str) -> set[str]:
     return names
 
 
+def _go_declared_body_type_names(body: str) -> set[str]:
+    """Return names declared by local Go type specs in a function body."""
+    stripped = _strip_go_rust_literals_and_comments(body)
+    names: set[str] = set()
+
+    def add_group(block: str) -> None:
+        start = 0
+        nested = 0
+        for offset, char in enumerate(block):
+            if char in "([{":
+                nested += 1
+            elif char in ")]}":
+                nested -= 1
+            elif nested == 0 and char in ";\n":
+                spec = re.match(r"\s*([A-Za-z_]\w*)\b", block[start:offset])
+                if spec:
+                    names.add(spec.group(1))
+                start = offset + 1
+        spec = re.match(r"\s*([A-Za-z_]\w*)\b", block[start:])
+        if spec:
+            names.add(spec.group(1))
+
+    for declaration in re.finditer(r"\btype\b", stripped):
+        cursor = declaration.end()
+        while cursor < len(stripped) and stripped[cursor].isspace():
+            cursor += 1
+        if cursor >= len(stripped):
+            continue
+        if stripped[cursor] == "(":
+            depth = 1
+            end = cursor + 1
+            while end < len(stripped) and depth:
+                if stripped[end] == "(":
+                    depth += 1
+                elif stripped[end] == ")":
+                    depth -= 1
+                end += 1
+            if depth == 0:
+                add_group(stripped[cursor + 1 : end - 1])
+            continue
+        spec = re.match(r"([A-Za-z_]\w*)\b", stripped[cursor:])
+        if spec:
+            names.add(spec.group(1))
+    return names
+
+
 def _go_shadowed_body_names(body: str) -> set[str]:
     """Return names redeclared in a scope nested under the function body."""
     stripped = _strip_go_rust_literals_and_comments(body).strip()
@@ -12879,10 +12925,13 @@ def _detect_go_safety_issues(
             param_names = _go_nillable_param_names(fn.params_text)
             param_types = _go_param_types(fn.params_text)
             body_declared_names = _go_declared_body_names(body)
+            body_declared_type_names = _go_declared_body_type_names(body)
             function_named_integer_types = {
                 name: underlying
                 for name, underlying in named_integer_types.items()
-                if name not in param_types and name not in body_declared_names
+                if name not in param_types
+                and name not in body_declared_names
+                and name not in body_declared_type_names
             }
             shadowed_body_names = _go_shadowed_body_names(body)
             builtin_integer_types = {
