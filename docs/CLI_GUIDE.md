@@ -4,6 +4,33 @@ For the generated exhaustive command and option list, see the
 [CLI option reference](CLI_REFERENCE.md). This page retains examples and
 narrative workflow guidance.
 
+## Audit, repair, and review
+
+Start with `mumei-agent audit --code-file last.go` (or use an existing source
+file). The default human report shows the audit verdict, evidence scope, findings,
+and any suggested next steps. Plain audit does not write a `.mm` candidate.
+
+For the README's Go example, the bounds finding identifies `len_values=0`:
+the last-element expression indexes an empty slice. Decide the intended
+behavior for empty input, add a guard in the source, and rerun the same audit.
+Confirm that the original finding is gone within the recorded scope.
+
+If you want a Mumei migration candidate for the original finding, use the
+optional migration and healing workflow. LLM-backed generation and repair
+require a [configured provider](CONFIGURATION.md).
+
+```sh
+mumei-agent audit --code-file last.go --auto-migrate --auto-heal --heal-output-dir generated/mm
+```
+
+Check the migration hints, healed files, and any heal errors in the report.
+Review the proposed change and rerun Core verification on any resulting
+`.mm` candidate. This evidence does not prove equivalence to the original
+source.
+See the [audit contract](AUDIT_CONTRACT.md) for report keys and evidence tiers,
+and the [verification workflow](VERIFICATION_WORKFLOW_GUIDE.md#0-no-mm-entry-one-audit-contract)
+for the optional automated path.
+
 ## Configuration Report
 
 ```bash
@@ -175,6 +202,55 @@ This extracts the forge-task spec, builds temporary trusted atoms from the extra
 https://github.com/user-attachments/assets/7426e5e0-c9ac-4c30-a267-012ad8b0ffdd
 
 A live OpenAI extraction E2E recording is available at [`docs/p11_live_extraction_e2e.mp4`](./p11_live_extraction_e2e.mp4).
+
+## Ecosystem
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 240}}}%%
+flowchart TB
+  dev["<b>Developer or AI coding agent</b><br/>[Person]"]
+  subgraph eco["Mumei ecosystem [Software System]"]
+    agent["<b>mumei-agent</b><br/>[Container: Python CLI, MCP]<br/>Proposes: audit, extract-spec, migrate, heal"]
+    core["<b>mumei</b><br/>[Container: Rust CLI, Z3]<br/>Decides .mm contracts"]
+    lean["<b>mumei-lean</b><br/>[Container: Python, Lean 4]<br/>Decides selected Z3 unknowns"]
+    demo["<b>mumei-demo</b><br/>[Container: scenarios, benchmarks]<br/>Measures; never strengthens evidence"]
+  end
+  llm["<b>LLM provider</b><br/>[External System, optional]"]
+  ci["<b>Consumer or CI</b><br/>[External System]<br/>verify-cert, claims"]
+  dev -- "existing code or spec" --> agent
+  dev -- ".mm contracts" --> core
+  agent -- "candidate .mm" --> core
+  agent -. "generation, repair" .-> llm
+  core -- "unknown obligations" --> lean
+  lean -- "lean_verified" --> core
+  core -- "counterexample → heal" --> agent
+  core -- "proof certificate" --> ci
+  demo -. "measures" .-> core
+  classDef person fill:#08427b,stroke:#073b6f,color:#fff
+  classDef container fill:#438dd5,stroke:#3c7fc0,color:#fff
+  classDef ext fill:#999999,stroke:#8a8a8a,color:#fff
+  class dev person
+  class agent,core,lean,demo container
+  class llm,ci ext
+  style eco fill:none,stroke:#444,stroke-dasharray:5 5
+```
+
+Zoom in or out: [C4 context, container and component views](https://github.com/mumei-lang/mumei/blob/develop/docs/ARCHITECTURE.md#c4-views).
+
+Across the ecosystem, LLMs, agents, and adapters propose; Mumei Core + Z3, the Lean kernel, and explicit acceptance rules decide; the demo measures results and never strengthens evidence. See the canonical [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md).
+
+| Repository | Role | Authority | Start here when |
+| --- | --- | --- | --- |
+| [`mumei`](https://github.com/mumei-lang/mumei) | Language, Z3 verifier, compiler, proof certificates and evidence checks | Decides: Core + Z3 and explicit acceptance rules | you write or verify `.mm` contracts |
+| **[`mumei-agent`](https://github.com/mumei-lang/mumei-agent)** | Audit, specification extraction, generation, repair and verifier orchestration (CLI and MCP) | Proposes: candidates and observations only | you start from existing code or a natural-language spec |
+| [`mumei-lean`](https://github.com/mumei-lang/mumei-lean) | Lean 4 backend for obligations Z3 leaves `unknown` | Decides selected obligations: Lean kernel, then Mumei acceptance | Z3 returns `unknown`, or you want a dual check |
+| [`mumei-demo`](https://github.com/mumei-lang/mumei-demo) | Reproducible scenarios, benchmark lanes and negative controls | Measures: never strengthens evidence | you want evidence of what works and what does not |
+
+### Trust boundary
+
+Agent outputs are proposals and observations. Mumei Core, Z3, Lean, and explicit consumer acceptance rules decide which evidence can support a claim.
+
+`--enable-body-port` checks an LLM-translated port, not the original foreign code. `--enable-native-replay` is a finite observation of selected executions, not semantic equivalence.
 
 ## LLM Provider Support
 

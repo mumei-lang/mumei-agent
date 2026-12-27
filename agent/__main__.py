@@ -1,5 +1,6 @@
 """Allow running as `python -m agent` with subcommands."""
 import sys
+from textwrap import fill
 
 _SUBCOMMANDS = {
     "heal",
@@ -114,8 +115,41 @@ _SUBCOMMANDS = {
 }
 
 
+def _print_workflow_help(aliases: dict[str, str]) -> None:
+    core = {
+        "audit": "Audit existing source and inspect its evidence scope.",
+        "heal": "Repair an existing Mumei file or directory.",
+        "extract-spec": "Extract a candidate specification from source or intent.",
+        "health": "Measure proof health for the Mumei standard library.",
+    }
+    automation = ("generate", "forge", "propose", "proliferate", "publish", "mcp-server")
+    maintenance = ("config", "analyze-std-gaps", "harness-ablation", "scale-report")
+    advanced = sorted(_SUBCOMMANDS.difference(core, automation, maintenance))
+
+    print("Usage: mumei-agent <command> [options]")
+    print("       mumei-agent [path] [heal options]")
+    print("\nCore workflow:")
+    for name, description in core.items():
+        print(f"  {name:<14} {description}")
+    for heading, commands in (
+        ("Automation", automation),
+        ("Maintenance", maintenance),
+        ("Advanced verification and evidence", advanced),
+    ):
+        print(f"\n{heading}:")
+        print(fill(
+            ", ".join(commands), width=79, initial_indent="  ", subsequent_indent="  ",
+            break_long_words=False, break_on_hyphens=False,
+        ))
+    print("\nAliases:")
+    for alias, command in aliases.items():
+        print(f"  {alias} -> {command}")
+    print("\nUse 'mumei-agent <command> --help' for command options.")
+    print("Use 'mumei-agent heal --help' for options in legacy bare-path mode.")
+
+
 def main() -> None:
-    """Route to heal or generate subcommand."""
+    """Route to the requested workflow, or heal in legacy mode."""
     # Determine the subcommand by inspecting the first positional arg
     # *before* argparse runs, so that unknown positional args (e.g.
     # `python -m agent examples/sword_test.mm`) fall through to heal
@@ -124,6 +158,9 @@ def main() -> None:
     aliases = {
         "verify-foreign": "validate-code",
     }
+    if argv and argv[0] in {"-h", "--help"}:
+        _print_workflow_help(aliases)
+        return
     command = None
     if argv:
         if argv[0] in _SUBCOMMANDS or argv[0] in aliases:
