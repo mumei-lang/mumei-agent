@@ -12,7 +12,7 @@ from agent.audit import (
     _format_result,
 )
 from agent.prompts.report_formatter import format_actionable_fix_hint
-from agent.report_formatter import format_result_report
+from agent.report_formatter import format_result_report, format_scan_and_fix_report
 
 
 def test_actionable_fix_hint_formats_labeled_failed_clause_with_escaped_quotes() -> None:
@@ -963,7 +963,7 @@ def test_scoped_summary_is_human_only_and_machine_json_keys_stay_stable() -> Non
 
 def test_scoped_summary_directory_dedupes_nested_rows_and_uses_japanese_boundary() -> None:
     row = {"function": "withdraw", "outcome": "refuted"}
-    trusted = {"atom": "legacy", "line": 1}
+    trusted = {"file": "src/a.py", "atom": "legacy", "line": 1}
     payload = {
         "success": False,
         "source_dir": "src",
@@ -975,6 +975,7 @@ def test_scoped_summary_directory_dedupes_nested_rows_and_uses_japanese_boundary
         "file_results": [
             {
                 "source_file": "src/a.py",
+                "spec_extraction_llm": False,
                 "body_ports": [row],
                 "trusted_atoms": [trusted],
                 "function_verification": {"withdraw": "refuted"},
@@ -985,6 +986,7 @@ def test_scoped_summary_directory_dedupes_nested_rows_and_uses_japanese_boundary
     report = format_result_report(payload, "human", lang="ja")
 
     assert "### 監査証拠の範囲" in report
+    assert "extraction lane: `deterministic（決定論的抽出レーン）`" in report
     assert report.count("optional body-port evidence") == 1
     assert "optional body-port evidence: `refuted=1`" in report
     assert "trusted atom declarations: `1`" in report
@@ -996,6 +998,7 @@ def test_scoped_summary_directory_dedupes_nested_rows_and_uses_japanese_boundary
 def test_scan_and_fix_without_audit_payload_omits_audit_scope_section() -> None:
     payload = {
         "success": True,
+        "audit": None,
         "contract_terms": AUDIT_CONTRACT_TERMS,
         "audit_schema": AUDIT_SCHEMA_KEYS,
         "next_steps": [],
@@ -1004,3 +1007,101 @@ def test_scan_and_fix_without_audit_payload_omits_audit_scope_section() -> None:
     report = format_result_report(payload, "human", lang="en")
 
     assert "### Audit evidence scope" not in report
+    assert "- Status: **Passed**\n" in report
+    assert "within recorded audit scope" not in report
+
+
+def test_scoped_summary_standalone_field_effectiveness_report_avoids_audit_boundaries() -> None:
+    payload = {
+        "schema": "mumei-agent.field-effectiveness/v1",
+        "passed": True,
+        "rows": [],
+        "summary": {
+            "classification": {
+                "discriminating": 2,
+                "vacuous_or_weak": 0,
+                "overstrict": 0,
+                "non_discriminating": 0,
+                "unsupported": 0,
+                "inconclusive": 0,
+            }
+        },
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+
+    assert "- Status: **Passed**" in report
+    assert "### Field effectiveness evidence scope" in report
+    assert "field effectiveness: `discriminating=2`" in report
+    assert "not proof of host-language semantics" in report
+    assert "audit verdict scope" not in report
+    assert "trusted/empty-body boundary" not in report
+    assert "optional body-port evidence" not in report
+    assert "- Summary:" not in report
+
+
+def test_scoped_summary_directory_preserves_same_rows_across_files_and_mixed_extraction() -> None:
+    port = {"function": "withdraw", "outcome": "refuted"}
+    replay = {"function": "withdraw", "verdict": "violates"}
+    payload = {
+        "success": False,
+        "source_dir": "src",
+        "language": "python",
+        "verification_status": "refuted",
+        "verification_violations": ["a.py: body-port failure", "b.py: body-port failure"],
+        "file_results": [
+            {
+                "source_file": "src/a.py",
+                "spec_extraction_llm": True,
+                "body_ports": [dict(port)],
+                "native_replays": [dict(replay)],
+            },
+            {
+                "source_file": "src/b.py",
+                "spec_extraction_llm": False,
+                "body_ports": [dict(port)],
+                "native_replays": [dict(replay)],
+            },
+        ],
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+
+    assert "extraction lane: `mixed LLM-influenced/deterministic lanes`" in report
+    assert "LLM-influenced=1, deterministic=1, unrecorded=0" in report
+    assert "optional body-port evidence: `refuted=2`" in report
+    assert "native replay evidence: `violates=2`" in report
+
+
+def test_scan_and_fix_nested_audit_shape_renders_scope_and_extraction_lane() -> None:
+    audit = {
+        "success": True,
+        "source_dir": "src",
+        "language": "python",
+        "verification_status": "verified",
+        "verification_violations": [],
+        "file_results": [
+            {"source_file": "src/a.py", "spec_extraction_llm": True},
+            {"source_file": "src/b.py", "spec_extraction_llm": True},
+        ],
+        "next_steps": [],
+    }
+    payload = {
+        "audit": audit,
+        "success": True,
+        "source_dir": "src",
+        "language": "python",
+        "verification_status": "verified",
+        "verification_violations": [],
+        "contract_terms": AUDIT_CONTRACT_TERMS,
+        "audit_schema": AUDIT_SCHEMA_KEYS,
+        "next_steps": [],
+    }
+
+    report = format_scan_and_fix_report(payload, lang="en")
+
+    assert "- Status: **Passed** (within recorded audit scope)" in report
+    assert "### Audit evidence scope" in report
+    assert "audit verdict scope (`verified`)" in report
+    assert "extraction lane: `LLM-influenced (model fidelity unverified)`" in report
+    assert "LLM-influenced=2, deterministic=0, unrecorded=0" in report

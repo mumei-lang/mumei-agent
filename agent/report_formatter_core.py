@@ -182,21 +182,114 @@ def _kind(payload: dict[str, object]) -> str:
     return "generic"
 
 
+def _has_audit_payload(payload: dict[str, object]) -> bool:
+    return bool(
+        _source_payload(payload)
+        or payload.get("source_file")
+        or payload.get("source_dir")
+        or payload.get("verification_status")
+    )
+
+
+def _audit_file_result_items(payload: dict[str, object]) -> list[tuple[str, dict[str, object]]]:
+    merged: dict[str, dict[str, object]] = {}
+    for holder_index, holder in enumerate((payload, _source_payload(payload))):
+        for index, file_result in enumerate(_dict_list(holder.get("file_results"))):
+            label = str(
+                file_result.get("source_file")
+                or file_result.get("file")
+                or file_result.get("path")
+                or f"file_{holder_index}_{index}"
+            )
+            existing = merged.get(label)
+            if existing is None or (
+                not isinstance(existing.get("spec_extraction_llm"), bool)
+                and isinstance(file_result.get("spec_extraction_llm"), bool)
+            ):
+                merged[label] = file_result
+    return list(merged.items())
+
+
 def _audit_nested_list(payload: dict[str, object], key: str) -> list[dict[str, object]]:
-    rows = _dict_list(payload.get(key))
-    rows.extend(_dict_list(_source_payload(payload).get(key)))
+    entries: list[tuple[object, dict[str, object]]] = []
     for holder in (payload, _source_payload(payload)):
-        for file_result in _dict_list(holder.get("file_results")):
-            rows.extend(_dict_list(file_result.get(key)))
+        for row in _dict_list(holder.get(key)):
+            entries.append((None, row))
+    for label, file_result in _audit_file_result_items(payload):
+        for row in _dict_list(file_result.get(key)):
+            entries.append((label, row))
+
     deduped: list[dict[str, object]] = []
-    seen: set[str] = set()
-    for row in rows:
-        marker = json.dumps(row, sort_keys=True, default=str)
+    seen: set[tuple[object, str]] = set()
+    for file_label, row in entries:
+        embedded_label = row.get("file") or row.get("source_file")
+        context = embedded_label if embedded_label is not None else file_label
+        marker = (context, json.dumps(row, sort_keys=True, default=str))
         if marker in seen:
             continue
         seen.add(marker)
         deduped.append(row)
     return deduped
+
+
+def _audit_extraction_lane(payload: dict[str, object]) -> tuple[bool | str | None, str]:
+    file_items = _audit_file_result_items(payload)
+    if file_items:
+        values = [
+            file_result["spec_extraction_llm"]
+            for _, file_result in file_items
+            if isinstance(file_result.get("spec_extraction_llm"), bool)
+        ]
+        total = len(file_items)
+        missing = total - len(values)
+        llm = sum(1 for value in values if value)
+        deterministic = sum(1 for value in values if not value)
+        if llm and deterministic:
+            key: bool | str | None = "mixed"
+        elif llm:
+            key = True
+        elif deterministic:
+            key = False
+        else:
+            key = None
+        detail = ""
+        if total > 1 or missing or key == "mixed":
+            detail = f"LLM-influenced={llm}, deterministic={deterministic}, unrecorded={missing}"
+        return key, detail
+
+    direct_values: set[bool] = set()
+    for holder in (payload, _source_payload(payload)):
+        value = holder.get("spec_extraction_llm")
+        if isinstance(value, bool):
+            direct_values.add(value)
+    if not direct_values:
+        return None, ""
+    if len(direct_values) > 1:
+        return "mixed", "LLM-influenced=1, deterministic=1, unrecorded=0"
+    return next(iter(direct_values)), ""
+
+
+def _field_effectiveness_counts(field_report: dict[str, object]) -> str:
+    summary = field_report.get("summary")
+    classification = summary.get("classification") if isinstance(summary, dict) else None
+    if isinstance(classification, dict):
+        return ", ".join(
+            f"{name}={count}"
+            for name, count in sorted(classification.items())
+            if type(count) is int and count
+        ) or "no classified rows"
+    rows = field_report.get("rows")
+    return _count_strings(
+        [str(row.get("classification", "unknown")) for row in _dict_list(rows)],
+        ["discriminating", "vacuous_or_weak", "overstrict", "non_discriminating", "unsupported", "inconclusive"],
+    )
+
+
+def _is_standalone_field_effectiveness(payload: dict[str, object]) -> bool:
+    return (
+        payload.get("schema") == "mumei-agent.field-effectiveness/v1"
+        and not _has_audit_payload(payload)
+    )
 
 
 def _audit_function_verification(payload: dict[str, object]) -> dict[str, str]:
@@ -220,14 +313,12 @@ def _audit_function_verification(payload: dict[str, object]) -> dict[str, str]:
             if nested:
                 return nested
     merged: dict[str, str] = {}
-    for holder in (payload, _source_payload(payload)):
-        for index, file_result in enumerate(_dict_list(holder.get("file_results"))):
-            value = file_result.get("function_verification")
-            if isinstance(value, dict):
-                label = str(file_result.get("source_file") or f"file_{index}")
-                for name, status in value.items():
-                    if isinstance(status, str):
-                        merged[f"{label}:{name}"] = status
+    for label, file_result in _audit_file_result_items(payload):
+        value = file_result.get("function_verification")
+        if isinstance(value, dict):
+            for name, status in value.items():
+                if isinstance(status, str):
+                    merged[f"{label}:{name}"] = status
     return merged
 
 
@@ -259,12 +350,7 @@ def _audit_scope_lines(payload: dict[str, object], lang: Literal["en", "ja"]) ->
     field_report = _field_effectiveness_report(payload)
     if kind not in {"audit", "audit_directory", "scan_and_fix"} and field_report is None:
         return []
-    has_audit_payload = bool(
-        _source_payload(payload)
-        or payload.get("source_file")
-        or payload.get("source_dir")
-        or payload.get("verification_status")
-    )
+    has_audit_payload = _has_audit_payload(payload)
     if kind == "scan_and_fix" and not has_audit_payload and field_report is None:
         return []
 
@@ -281,6 +367,8 @@ def _audit_scope_lines(payload: dict[str, object], lang: Literal["en", "ja"]) ->
             False: "deterministic（決定論的抽出レーン）",
             None: "未記録",
         }
+        mixed_extraction_label = "mixed（LLM-influenced/deterministic混在）"
+        field_heading = "### field effectivenessの証拠範囲"
         trusted_boundary = (
             "trusted/empty-body境界: 既定の抽出契約チェックは空bodyのtrusted atomを使うため、"
             "そのレーンではhost本体を検証しません"
@@ -305,6 +393,8 @@ def _audit_scope_lines(payload: dict[str, object], lang: Literal["en", "ja"]) ->
             False: "deterministic extraction lane",
             None: "unrecorded",
         }
+        mixed_extraction_label = "mixed LLM-influenced/deterministic lanes"
+        field_heading = "### Field effectiveness evidence scope"
         trusted_boundary = (
             "trusted/empty-body boundary: the default extracted-contract check uses trusted atoms with empty bodies, "
             "so that lane does not verify host bodies"
@@ -317,6 +407,10 @@ def _audit_scope_lines(payload: dict[str, object], lang: Literal["en", "ja"]) ->
         unverifiable_note = "causes of not-established evidence, not defect evidence"
         field_note = "a measurement on frozen paired projections, not proof of host-language semantics"
 
+    if _is_standalone_field_effectiveness(payload):
+        counts = _field_effectiveness_counts(field_report) if field_report is not None else "none"
+        return [field_heading, f"- field effectiveness: `{counts}` — {field_note}"]
+
     status = payload.get("verification_status")
     if status is None:
         status = _source_payload(payload).get("verification_status")
@@ -326,11 +420,14 @@ def _audit_scope_lines(payload: dict[str, object], lang: Literal["en", "ja"]) ->
         f"- audit verdict scope (`{status}`): {verdict_scopes.get(status, verdict_scopes['unverifiable'])}",
     ]
 
-    extraction_llm = payload.get("spec_extraction_llm")
-    if extraction_llm is None:
-        extraction_llm = _source_payload(payload).get("spec_extraction_llm")
-    extraction_key = extraction_llm if isinstance(extraction_llm, bool) else None
-    lines.append(f"- extraction lane: `{extraction_labels[extraction_key]}`")
+    extraction_key, extraction_detail = _audit_extraction_lane(payload)
+    extraction_label = (
+        mixed_extraction_label if extraction_key == "mixed" else extraction_labels[extraction_key]
+    )
+    extraction_line = f"- extraction lane: `{extraction_label}`"
+    if extraction_detail:
+        extraction_line += f" ({extraction_detail})"
+    lines.append(extraction_line)
 
     triage = payload.get("triage")
     if not isinstance(triage, dict):
@@ -352,7 +449,7 @@ def _audit_scope_lines(payload: dict[str, object], lang: Literal["en", "ja"]) ->
     not_established = (
         finding_summary.get("not_established_files") if isinstance(finding_summary, dict) else None
     )
-    if isinstance(not_established, int) and not_established:
+    if type(not_established) is int and not_established:
         lines.append(f"- not-established files: `{not_established}` ({unverifiable_note})")
     lines.append(f"- {trusted_boundary}")
 
@@ -384,7 +481,7 @@ def _audit_scope_lines(payload: dict[str, object], lang: Literal["en", "ja"]) ->
     if native_replays:
         verdicts = _count_strings(
             [str(replay.get("verdict", "unknown")) for replay in native_replays],
-            ["violates", "meets", "outside_requires", "inconclusive", "unsupported", "unexpressible"],
+            ["violates", "meets", "outside_requires", "raised", "inconclusive", "unsupported", "unexpressible"],
         )
         lines.append(f"- native replay evidence: `{verdicts}` (bounded input executions)")
     lines.append(f"- {host_boundary}")
@@ -396,20 +493,7 @@ def _audit_scope_lines(payload: dict[str, object], lang: Literal["en", "ja"]) ->
         )
 
     if field_report is not None:
-        summary = field_report.get("summary")
-        classification = summary.get("classification") if isinstance(summary, dict) else None
-        if isinstance(classification, dict):
-            counts = ", ".join(
-                f"{name}={count}"
-                for name, count in sorted(classification.items())
-                if isinstance(count, int) and count
-            ) or "no classified rows"
-        else:
-            rows = field_report.get("rows")
-            counts = _count_strings(
-                [str(row.get("classification", "unknown")) for row in _dict_list(rows)],
-                ["discriminating", "vacuous_or_weak", "overstrict", "non_discriminating", "unsupported", "inconclusive"],
-            )
+        counts = _field_effectiveness_counts(field_report)
         lines.append(f"- field effectiveness: `{counts}` — {field_note}")
     return lines
 
@@ -418,7 +502,11 @@ def _status_lines(payload: dict[str, object], lang: Literal["en", "ja"]) -> list
     labels = _labels(lang)
     success = _payload_success(payload)
     status = labels["passed"] if success else labels["needs_review"]
-    if success and _kind(payload) in {"audit", "audit_directory", "scan_and_fix"}:
+    if (
+        success
+        and _kind(payload) in {"audit", "audit_directory", "scan_and_fix"}
+        and _has_audit_payload(payload)
+    ):
         qualifier = "記録された監査範囲内" if lang == "ja" else "within recorded audit scope"
         lines = [f"- {labels['status']}: **{labels['passed']}** ({qualifier})"]
     else:
@@ -457,7 +545,7 @@ def _status_lines(payload: dict[str, object], lang: Literal["en", "ja"]) -> list
             )
             break
     summary = payload.get("summary")
-    if summary:
+    if summary and not _is_standalone_field_effectiveness(payload):
         lines.append(f"- Summary: {_inline_value(summary)}")
     return lines
 
@@ -514,6 +602,8 @@ def _component_status(value: object, lang: Literal["en", "ja"]) -> str:
 
 
 def _payload_success(payload: dict[str, object]) -> bool:
+    if payload.get("schema") == "mumei-agent.field-effectiveness/v1" and "passed" in payload:
+        return bool(payload["passed"])
     if "success" in payload:
         return bool(payload["success"])
     nested_successes: list[bool] = []

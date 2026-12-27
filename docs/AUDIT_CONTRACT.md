@@ -137,7 +137,7 @@ Downloaded evidence-artifact verification may optionally add independent generat
 
 ## Human audit evidence scope
 
-Human/Markdown audit output includes an `Audit evidence scope` section. It is presentation-only and does not change the fixed machine keys: `Passed` means passed within the recorded audit scope, never whole-host-function verification. The section separates deterministic verified defect evidence from LLM hypotheses, states the trusted/empty-body projection boundary, summarizes per-function projection, optional body-port and native-replay evidence, unverifiable causes, and field-effectiveness measurements when present. Host/projection semantic correspondence remains unchecked unless independently established elsewhere.
+Human/Markdown audit output includes an `Audit evidence scope` section. It is presentation-only and does not change the fixed machine keys: `Passed` means passed within the recorded audit scope, never whole-host-function verification. The section separates deterministic verified defect evidence from LLM hypotheses, states the trusted/empty-body projection boundary, summarizes per-function projection, optional body-port and native-replay evidence, unverifiable causes, directory extraction provenance (including mixed LLM/deterministic lanes), and field-effectiveness measurements when present. Host/projection semantic correspondence remains unchecked unless independently established elsewhere. A standalone `mumei-agent.field-effectiveness/v1` report renders only its measurement scope; audit-only boundaries are not implied by that report.
 
 ## Finding metadata and triage projection
 
