@@ -116,6 +116,26 @@ def test_native_witness_remains_distinct_from_a_model_hypothesis_in_the_same_fil
     }
 
 
+def test_only_native_replays_of_port_witnesses_withdraw_body_port_refutations():
+    before = {"body_ports": [
+        {"function": name, "outcome": "refuted"}
+        for name in ("legacy", "marked", "unrelated", "reproduced")
+    ]}
+    after = deepcopy(before)
+    after["body_ports"][1]["native_replay"] = "not_reproduced"
+    after["native_replays"] = [
+        {"function": "legacy", "source": "body_port", "verdict": "meets"},
+        {"function": "unrelated", "source": "boundary", "verdict": "meets"},
+        {"function": "reproduced", "source": "body_port", "verdict": "meets"},
+        {"function": "reproduced", "source": "body_port", "verdict": "violates"},
+    ]
+
+    changes = diff_assurance_reports(before, after)["refutations"]
+    assert {row["subject"] for row in changes["resolved"]} == {"legacy", "marked"}
+    assert {row["subject"] for row in changes["persisting"]} == {"unrelated", "reproduced"}
+    assert [row["source"] for row in changes["introduced"]] == ["native_replays"]
+
+
 @pytest.mark.parametrize("state", ["unknown", "unsupported", "stale", "unchecked", "llm_hypothesis"])
 def test_conflicting_refutation_label_never_promotes_a_limitation(state):
     head = {

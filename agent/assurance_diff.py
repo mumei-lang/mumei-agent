@@ -163,10 +163,15 @@ def _snapshot(payload: dict) -> dict:
     lane = _overall_lane(set(lanes.values()) if file_contexts else direct_lanes)
 
     findings: dict[str, list[dict]] = defaultdict(list)
+    port_replay_verdicts: dict[tuple[str, str], set] = defaultdict(set)
     for file, holder in contexts:
         for row in _dict_list(holder.get("findings")):
             location = location_name(row.get("source_file")) or file
             findings[location].append(row)
+        for replay in _dict_list(holder.get("native_replays")):
+            if replay.get("source") == "body_port" and isinstance(replay.get("function"), str):
+                location = location_name(replay.get("source_file") or replay.get("file")) or file
+                port_replay_verdicts[location, replay["function"]].add(replay.get("verdict"))
     seen: dict[str, dict[str, set]] = defaultdict(lambda: defaultdict(set))
     reported: dict[str, dict[str, Counter]] = defaultdict(lambda: defaultdict(Counter))
     refutations: set[tuple[str, str, str, str]] = set()
@@ -242,6 +247,11 @@ def _snapshot(payload: dict) -> dict:
                             (row_lane == "failed" and not classified)
                         ))
                 elif channel == "body_ports" and row.get("outcome") == "refuted":
+                    if (
+                        row.get("native_replay") == "not_reproduced"
+                        or port_replay_verdicts.get((location, row.get("function"))) == {"meets"}
+                    ):
+                        continue
                     limited = uncertain or row_lane in {"llm_influenced", "mixed", "failed"}
                     if row_lane == "llm_influenced":
                         observe(channel, "llm_hypothesis", identity)
