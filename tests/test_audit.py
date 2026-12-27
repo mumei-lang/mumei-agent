@@ -2550,11 +2550,21 @@ def test_audit_directory_summary_table(tmp_path: Path) -> None:
 def test_scan_and_fix_handles_directory(tmp_path: Path) -> None:
     source_dir = tmp_path / "src"
     source_dir.mkdir()
+    file_result = AuditResult(
+        success=True,
+        source_file=str(source_dir / "payment.py"),
+        language="python",
+        spec_extracted=True,
+        verification_status="verified",
+        spec_extraction_llm=True,
+    )
     result = AuditDirectoryResult(
         success=True,
         source_dir=str(source_dir),
         language="python",
-        total_files=0,
+        file_results=[file_result],
+        total_files=1,
+        verification_status="verified",
         summary="Audit directory",
     )
 
@@ -2571,6 +2581,8 @@ def test_scan_and_fix_handles_directory(tmp_path: Path) -> None:
     assert payload["next_steps"] == []
     assert "- Status: **Passed**" in payload["formatted_report"]
     assert f"- Source: `{source_dir}`" in payload["formatted_report"]
+    assert "### Audit evidence scope" in payload["formatted_report"]
+    assert "extraction lane: `LLM-influenced" in payload["formatted_report"]
     pipeline_cls.return_value.audit_directory.assert_called_once_with(
         str(source_dir),
         "python",
