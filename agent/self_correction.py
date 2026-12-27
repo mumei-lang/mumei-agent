@@ -15,6 +15,8 @@ from agent import telemetry
 from agent.charter_guard import CharterGuard, discover_guard_or_exit
 from agent.config import AgentConfig
 from agent.erosion_guard import ErosionGuard, create_guard, structured_feedback as erosion_feedback
+from agent.failure_triage import triage_stop_reason, triage_summary
+from agent.metrics import Metrics
 from agent.mumei_client import MumeiClient, create_mumei_client
 from agent.strategies import fix_strategy
 from agent.unknown_triage import enrich_verification_result
@@ -56,9 +58,11 @@ class SelfCorrectionLoopResult:
     iterations: list[SelfCorrectionLoopIteration] = field(default_factory=list)
     stop_reason: str | None = None
     final_error: str | None = None
+    triage_summary: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         payload = asdict(self)
+        payload.update(payload.pop("triage_summary"))
         payload["self_correction_metadata"] = {
             "converged": self.converged,
             "repair_attempts": self.repair_attempts,
@@ -191,6 +195,7 @@ class StructuredFeedbackSelfCorrectionLoop:
         loop_result: SelfCorrectionLoopResult | None = None
         last_charter_failure = False
         last_erosion_failure = False
+        triage_metrics = Metrics()
 
         def stop_if_charter_tampered() -> list[str]:
             if self.guard is None:
@@ -328,6 +333,20 @@ class StructuredFeedbackSelfCorrectionLoop:
                 )
             )
 
+            if not success and not tampered_paths:
+                triage_input = (
+                    current_feedback
+                    if iteration == 1 and not triage_summary(report) else report
+                )
+                triage_stop = triage_stop_reason(triage_metrics.record_repair_triage(triage_input))
+                if triage_stop:
+                    iterations[-1].stop_reason = triage_stop
+                    loop_result = _finish(
+                        False, repair_attempts, consecutive_successes, token_cost,
+                        iterations, triage_stop, triage_stop,
+                    )
+                    break
+
             if tampered_paths:
                 iterations[-1].stop_reason = "charter_tampered"
                 loop_result = _finish(
@@ -454,6 +473,7 @@ class StructuredFeedbackSelfCorrectionLoop:
             _loop_span.set_attribute("mumei.loop.attempt", loop_result.repair_attempts)  # type: ignore[union-attr]
         except Exception:
             pass
+        loop_result.triage_summary = triage_metrics.repair_triage_summary()
         return loop_result
 
 

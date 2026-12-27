@@ -283,6 +283,28 @@ def test_generate_code_success_on_first_try():
     assert metrics.successes == 1
 
 
+def test_generation_exposes_triage_without_repairing_unresolved_intent():
+    client = _mock_client("```mumei\natom test() body: 1;\n```")
+    mumei = MagicMock()
+    mumei.check.return_value = {"success": True, "stdout": "", "stderr": ""}
+    mumei.verify.return_value = {
+        "success": False, "stdout": "", "stderr": "",
+        "report": {"structured_feedback": [{"failure_triage": {
+            "category": "underspecified_intent", "outcome_class": "refuted",
+            "guidance": ["Confirm the required result."],
+        }}]},
+    }
+    metrics = Metrics()
+    code, verified = generate_code(
+        client, "test-model", {"name": "test", "params": []},
+        mumei_client=mumei, metrics=metrics, enable_dense_properties=False,
+    )
+    assert "atom test()" in code
+    assert not verified
+    assert client.chat.completions.create.call_count == 1
+    assert metrics.repair_triage_summary()["repair_candidate_metrics"]["human_review_routed"] == 1
+
+
 def test_generate_code_attaches_mapping_to_verification():
     """Test generation passes mapping metadata to verification."""
     client = _mock_client(

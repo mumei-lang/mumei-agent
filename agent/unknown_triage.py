@@ -419,6 +419,11 @@ def apply_contradiction_override(result: dict[str, Any]) -> dict[str, Any]:
     merged = dict(report)
     merged.update(override)
     structured_feedback = merged.get("structured_feedback")
+    if isinstance(structured_feedback, list) and any(
+        isinstance(item, dict) and isinstance(item.get("failure_triage"), dict)
+        for item in structured_feedback
+    ):
+        merged.setdefault("atom_feedback", structured_feedback)
     if isinstance(structured_feedback, dict):
         updated_feedback = dict(structured_feedback)
     else:

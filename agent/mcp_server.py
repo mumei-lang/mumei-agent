@@ -47,6 +47,7 @@ from agent.cross_spec_artifacts import (
     session_protocol_missing_constraints,
     session_protocol_violations,
 )
+from agent.failure_triage import triage_stop_reason, triage_summary
 from agent.llm_provider import (
     _client_supports_basic_sampling,
     _client_supports_sampling_tools,
@@ -145,6 +146,9 @@ def _heal_single_file(
             }
 
     report_data = attach_unknown_triage(report_data, source_code)
+    summary = triage_summary(report_data)
+    if triage_stop_reason(summary):
+        return {"file": str(code_file), "success": False, "attempts": 0, **summary}
     contradiction = contradiction_override(report_data)
     if contradiction is not None:
         return {
@@ -178,6 +182,7 @@ def _heal_single_file(
             "attempts": 1,
             "error": "fix strategy returned an empty candidate",
             "manual_review_required": report_data.get("manual_review_required"),
+            **summary,
         }
 
     try:
@@ -192,6 +197,7 @@ def _heal_single_file(
         "success": True,
         "attempts": 1,
         "healed_code": healed,
+        **summary,
     }
 
 def _heal_directory(
@@ -657,6 +663,9 @@ def heal_file(
                         pass
 
         report_data = attach_unknown_triage(report_data, source_code)
+        summary = triage_summary(report_data)
+        if triage_stop_reason(summary):
+            return _ok({"healed_code": source_code, "attempts": 0, "success": False, **summary})
         contradiction = contradiction_override(report_data)
         if contradiction is not None:
             return _ok(
@@ -703,6 +712,7 @@ def heal_file(
                 "healed_code": healed or source_code,
                 "attempts": 1,
                 "success": bool(healed),
+                **summary,
             }
         )
 
@@ -7151,9 +7161,11 @@ def extract_spec_from_code(
                 )
             try:
                 from agent.generate import _normalize_forge_task_spec
+                from agent.metrics import Metrics
                 from agent.strategies.generate_strategy import generate_code
                 from agent.strategies.spec_refinement import run_refinement_loop
 
+                refinement_metrics = Metrics()
                 code, verified, final_spec = run_refinement_loop(
                     openai_client_adapter(llm_provider) if llm_provider is not None else llm_client,
                     config.model,
@@ -7162,11 +7174,13 @@ def extract_spec_from_code(
                     max_refinements=3,
                     config_max_retries=config.max_retries,
                     mumei_client=mumei,
+                    metrics=refinement_metrics,
                     **({"target_signature": signature} if signature is not None else {}),
                 )
                 payload.update(
                     {"code": code, "verified": verified, "final_spec": final_spec}
                 )
+                payload.update(refinement_metrics.repair_triage_summary())
             except SignatureMismatchError as exc:
                 return _err(str(exc), **exc.report)
             except Exception as exc:

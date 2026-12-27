@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from agent.failure_triage import parse_failure_triage, triage_stop_reason, triage_summary
 from agent.failure_classification import (
     BOUNDARY_TEXT,
     CLASSIFICATION_CATEGORIES,
@@ -16,8 +17,100 @@ from agent.failure_classification import (
     classify_outcome,
     validate_classification_artifact,
 )
+from agent.unknown_triage import enrich_verification_result
 
 REPO = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize(("category", "outcome"), [
+    ("contract_violation", "refuted"),
+    ("missing_precondition_or_guard", "refuted"),
+    ("contradictory_spec", "contradictory_spec"),
+    ("vacuous_spec", "vacuous"),
+    ("solver_inconclusive", "timeout"),
+    ("solver_inconclusive", "resource_limit"),
+    ("unsupported_fragment", "unsupported_fragment"),
+    ("encoding_or_type_error", "encoding_error"),
+    ("underspecified_intent", "unknown"),
+])
+def test_parse_verifier_triage(category, outcome):
+    triage = {
+        "category": category,
+        "outcome_class": outcome,
+        "requires_human_review": True,
+        "weakening_warning": True,
+        "guidance": ["Inspect the supported fragment."],
+        "repair_candidates": [
+            {"clause": "b != 0", "validation": "validated", "review_only": False},
+            {"clause": "x >= 0", "validation": "rejected"},
+            {
+                "kind": "postcondition_weakening_review", "review_only": True,
+                "weakens_contract": True, "original_clause": "result > 0",
+                "validation": "not_validated",
+            },
+        ],
+    }
+    assert parse_failure_triage(triage) == triage
+    report = {"structured_feedback": [{"failure_triage": triage}]}
+    summary = triage_summary(report)
+    assert summary["manual_review_required"]["failure_triage"] == [triage]
+    assert triage_stop_reason(summary) == "manual_review_required"
+
+
+def test_triage_absent_or_malformed_does_not_parse_prose():
+    assert triage_summary({"message": "underspecified_intent needs human review"}) == {}
+    assert triage_summary({"structured_feedback": [{"failure_triage": {"category": []}}]}) == {}
+    assert parse_failure_triage(None) is None
+
+
+def test_classification_scopes_additive_triage_to_diagnostic_atom():
+    report = {
+        "diagnostics": [{"atom": "f"}],
+        "structured_feedback": [{"failure_triage": {
+            "category": "underspecified_intent", "outcome_class": "refuted",
+        }}],
+    }
+    kwargs = dict(validation=None, validation_ref=None, verification=report, verification_ref=None)
+    assert classify_outcome("f", **kwargs)["manual_review_required"]["status"] == "manual_review_required"
+    assert "manual_review_required" not in classify_outcome("g", **kwargs)
+
+
+def test_candidate_dispositions_count_once_per_feedback_and_do_not_guess_overstrictness():
+    feedback = [{"failure_triage": {
+        "category": "missing_precondition_or_guard", "outcome_class": "refuted",
+        "repair_candidates": [
+            {"validation": "validated"},
+            {"validation": "rejected", "rationale": "overstrict (prose only)"},
+            {"validation": "rejected", "overstrict": True},
+            {"validation": "not_validated"},
+            {"validation": "validated", "weakens_contract": True, "review_only": True},
+        ],
+    }}]
+    report = {"structured_feedback": feedback, "atom_feedback": feedback}
+    assert triage_summary(report)["repair_candidate_metrics"] == {
+        "accepted_candidates": 1,
+        "rejected_candidates": 2,
+        "overstrict_candidates": 1,
+        "contract_weakening_candidates": 1,
+        "human_review_routed": 1,
+    }
+
+
+def test_contradiction_override_keeps_structured_triage_alongside_legacy_review():
+    triage = {
+        "category": "contradictory_spec", "outcome_class": "contradictory_spec",
+        "guidance": ["Reconcile the contradictory requirements."],
+        "requires_human_review": True,
+    }
+    result = enrich_verification_result({"success": False, "report": {
+        "failure_type": "requires_unsat",
+        "structured_feedback": [{"failure_triage": triage}],
+    }})
+    report = result["report"]
+    assert report["structured_feedback"]["error_type"] == "spec_contradiction"
+    summary = triage_summary(report)
+    assert summary["manual_review_required"]["reason"] == "spec_contradiction"
+    assert summary["manual_review_required"]["guidance"] == triage["guidance"]
 
 
 def _validation_file(tmp_path: Path, checks: dict, atom: str = "f") -> Path:

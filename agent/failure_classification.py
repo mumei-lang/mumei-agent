@@ -21,6 +21,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from agent.failure_triage import triage_summary
 from agent.unknown_triage import classify_unknown
 
 SCHEMA = "mumei-agent.failure-classification/v1"
@@ -306,6 +307,8 @@ def classify_outcome(
         "evidence_refs": [],
         "boundary": BOUNDARY_TEXT,
     }
+    if isinstance(verification, dict):
+        entry.update(triage_summary(verification, atom=atom_name))
     if validation is None or "_error" in (validation or {}):
         entry["rationale"] = "validation artifact missing, malformed, or atom absent — nothing is established"
         return entry

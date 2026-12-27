@@ -25,6 +25,7 @@ from openai import OpenAI
 from agent.config import AgentConfig
 from agent.intent_tracker import IntentDriftResult, IntentTracker
 from agent import telemetry
+from agent.failure_triage import triage_stop_reason, triage_summary
 from agent.metrics import Metrics
 from agent.target_signature import TargetSignature
 
@@ -63,6 +64,11 @@ def refine_spec(
         ``intent_drift_result`` is ``None`` when tracking is disabled or the
         LLM fails to produce a refined dict.
     """
+    summary = triage_summary(report)
+    report.update(summary)
+    if triage_stop_reason(summary):
+        return spec, None
+
     spec_json = json.dumps(spec, indent=2, ensure_ascii=False)
     report_json = json.dumps(report, indent=2, ensure_ascii=False)
 
@@ -200,6 +206,7 @@ def run_refinement_loop(
     last_code = ""
     signature_options = {"target_signature": target_signature} if target_signature is not None else {}
 
+    metrics.repair_triage_stop = {}
     for refinement in range(max_refinements + 1):
         if refinement > 0:
             _logger.info(
@@ -227,6 +234,13 @@ def run_refinement_loop(
             return code, True, current_spec
 
         last_code = code
+        if metrics.repair_triage_stop:
+            break
+        if isinstance(last_report, dict):
+            summary = metrics.record_repair_triage(last_report)
+            last_report.update(summary)
+            if triage_stop_reason(summary):
+                break
 
         # If we've exhausted refinements, return what we have
         if refinement >= max_refinements:

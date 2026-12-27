@@ -6,6 +6,7 @@ import pytest
 
 from agent.metrics import Metrics
 from agent.config import AgentConfig
+from agent.strategies.fix_strategy import get_fix
 from agent.strategies.spec_refinement import (
     _load_contract_manifest,
     check_contract_integrity,
@@ -50,6 +51,50 @@ REPORT = {
     "counterexample": {"a": "50", "b": "60"},
     "suggestion": "Weaken ensures or strengthen requires",
 }
+
+
+@pytest.mark.parametrize("fields", [
+    {"category": "underspecified_intent"},
+    {"requires_human_review": True},
+    {"repair_candidates": [{
+        "validation": "not_validated", "review_only": True, "weakens_contract": True,
+        "clause": "result >= 0", "original_clause": "result > 0",
+    }]},
+])
+def test_structured_triage_routes_without_editing_or_calling_llm(fields):
+    triage = {"category": "contract_violation", "outcome_class": "refuted", **fields}
+    report = {"structured_feedback": [{"failure_triage": triage}]}
+    client = MagicMock()
+    metrics = Metrics()
+    assert get_fix(client, "m", "unchanged", "", report, metrics=metrics) == ""
+    assert refine_spec(client, "m", ORIGINAL_SPEC, report) == (ORIGINAL_SPEC, None)
+    client.chat.completions.create.assert_not_called()
+    payload = metrics.to_dict()
+    assert payload["repair_candidate_metrics"]["human_review_routed"] == 1
+    assert payload["manual_review_required"]["failure_triage"][0]["repair_candidates"] == (
+        fields.get("repair_candidates", [])
+    )
+
+
+@pytest.mark.parametrize("outcome", ["timeout", "resource_limit", "unknown", "unsupported_fragment"])
+def test_inconclusive_triage_surfaces_guidance_without_repair(outcome):
+    report = {"structured_feedback": [{"failure_triage": {
+        "category": "solver_inconclusive", "outcome_class": outcome,
+        "guidance": ["Reduce the solver fragment."],
+        "repair_candidates": [{"validation": "validated", "clause": "x >= 0"}],
+    }}]}
+    client = MagicMock()
+    metrics = Metrics()
+    generate = MagicMock(return_value=("source", False, report))
+    assert run_refinement_loop(
+        client, "m", ORIGINAL_SPEC, generate, metrics=metrics,
+    ) == ("source", False, ORIGINAL_SPEC)
+    assert generate.call_count == 1
+    client.chat.completions.create.assert_not_called()
+    summary = metrics.repair_triage_summary()
+    assert summary["repair_guidance"] == ["Reduce the solver fragment."]
+    assert summary["repair_candidate_metrics"]["accepted_candidates"] == 0
+    assert summary["repair_candidate_metrics"]["human_review_routed"] == 0
 
 
 # ---------------------------------------------------------------------------

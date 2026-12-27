@@ -28,6 +28,7 @@ from agent.charter_guard import discover_guard_or_exit
 from agent.config import AgentConfig
 from agent.controls_gate import ControlsGate, ControlsOutcome
 from agent.erosion_guard import apply_checked_edit, create_guard, structured_feedback as erosion_feedback
+from agent.failure_triage import triage_stop_reason, triage_summary
 from agent.meta_architect import MetaArchitect
 from agent.metrics import Metrics
 from agent.mumei_client import create_mumei_client
@@ -463,6 +464,10 @@ def main() -> None:
                     "reconstruction_loss": initial_report.get("reconstruction_loss"),
                     "feedback_instruction": "Use the verifier report to repair the source.",
                 }
+                if triage_summary(initial_report):
+                    for key in ("structured_feedback", "atom_feedback", "diagnostics", "failure_triage"):
+                        if key in initial_report:
+                            initial_feedback[key] = initial_report[key]
             result = run_self_correction_loop(
                 source_file,
                 initial_feedback,
@@ -519,6 +524,7 @@ def main() -> None:
     success = False
     stop_reason: str | None = None
     applied_fixes = 0
+    triage_metrics = Metrics()
     last_erosion_failure = False
     controls_ranking: list[dict] = []
     weak_controls_candidates: list[dict] = []
@@ -750,6 +756,12 @@ def main() -> None:
                 except Exception:
                     pass
                 return
+
+            summary = triage_metrics.record_repair_triage(report)
+            triage_stop = triage_stop_reason(summary)
+            if triage_stop:
+                stop_reason = triage_stop
+                break
 
             print(f"Attempt {attempt + 1}: Flaw detected. Consulting AI...")
             logs = result["stdout"] + result["stderr"]
@@ -990,6 +1002,7 @@ def main() -> None:
             not success
             and controls_mode == "warn"
             and weak_controls_candidates
+            and not triage_metrics.repair_triage_stop
             and stop_reason
             in {"max_retries_exhausted", "budget_denied", "manual_review_required"}
         ):
@@ -1031,13 +1044,14 @@ def main() -> None:
             )
             thought_path = ROOT_DIR / "visualizer" / "thought_process.json"
             thought_path.parent.mkdir(exist_ok=True)
+            thought_payload = {**thought.to_dict(), **triage_metrics.repair_triage_summary()}
             thought_path.write_text(
-                json.dumps(thought.to_dict(), indent=2, ensure_ascii=False),
+                json.dumps(thought_payload, indent=2, ensure_ascii=False),
                 encoding="utf-8",
             )
             print(
                 "Thought process: "
-                + json.dumps(thought.to_dict(), ensure_ascii=False)
+                + json.dumps(thought_payload, ensure_ascii=False)
             )
         except Exception:
             pass

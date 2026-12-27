@@ -6,10 +6,11 @@ import datetime
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from agent import telemetry
+from agent.failure_triage import RepairCandidateMetrics, triage_stop_reason, triage_summary
 from agent.proofcert import Z3CheckResult
 
 
@@ -102,6 +103,26 @@ class Metrics:
     by_logic_fragment: dict[str, ViolationMetrics] = field(default_factory=dict)
     quarterly_new_spec_attempts: dict[str, int] = field(default_factory=dict)
     quarterly_outside_decidable_fragment_warnings: dict[str, int] = field(default_factory=dict)
+    repair_candidate_metrics: RepairCandidateMetrics | None = None
+    repair_triage_stop: dict = field(default_factory=dict)
+
+    def record_repair_triage(self, report: dict) -> dict:
+        summary = triage_summary(report)
+        if summary:
+            if self.repair_candidate_metrics is None:
+                self.repair_candidate_metrics = RepairCandidateMetrics()
+            self.repair_candidate_metrics.add(
+                RepairCandidateMetrics(**summary["repair_candidate_metrics"])
+            )
+            if triage_stop_reason(summary):
+                self.repair_triage_stop = summary
+        return summary
+
+    def repair_triage_summary(self) -> dict:
+        summary = dict(self.repair_triage_stop)
+        if self.repair_candidate_metrics is not None:
+            summary["repair_candidate_metrics"] = asdict(self.repair_candidate_metrics)
+        return summary
 
     def record_tokens(self, count: int) -> None:
         """Record LLM tokens consumed."""
@@ -402,6 +423,7 @@ class Metrics:
     def to_dict(self) -> dict:
         """Convert metrics to a JSON-serializable dict."""
         return {
+            **self.repair_triage_summary(),
             "total_attempts": self.total_attempts,
             "successes": self.successes,
             "rule_based_attempts": self.rule_based_attempts,
