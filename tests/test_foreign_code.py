@@ -7900,6 +7900,185 @@ func nth(values []int, i {index_type}) int {{
         assert not issues
 
 
+def test_go_nonzero_truncated_length_conversion_proves_nonempty() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package p
+
+func first(values []int) int {
+    if 0 < uint8(len(values)) {
+        return values[0]
+    }
+    return 0
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert not issues
+
+
+def test_go_nonliteral_truncated_length_comparand_does_not_prove_nonempty() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package p
+
+func first(values []int) int {
+    k := 256
+    if uint8(k) == uint8(len(values)) {
+        return values[0]
+    }
+    return 0
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert issues
+    assert issues[0].counterexample == {"len_values": 0}
+
+
+def test_go_top_level_short_declaration_preserves_parameter_index_type() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package p
+
+func normalize(i uint32) (uint32, bool) {
+    return i, true
+}
+
+func nth(values []int, i uint32) int {
+    i, ok := normalize(i)
+    if !ok {
+        return 0
+    }
+    if i < 0 {
+        return 0
+    }
+    if uint32(i) >= uint32(len(values)) {
+        return 0
+    }
+    return values[i]
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert not issues
+
+
+def test_go_named_integer_aliases_and_chains_resolve_length_casts() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package p
+
+type Size = int
+
+type (
+    Grouped int64
+    GroupedAlias = Grouped
+)
+
+type Chained GroupedAlias
+
+func withAlias(values []int, i int) int {
+    if i >= 0 && i < Size(len(values)) {
+        return values[i]
+    }
+    return 0
+}
+
+func withChain(values []int, i int) int {
+    if i >= 0 && i < Chained(len(values)) {
+        return values[i]
+    }
+    return 0
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert not issues
+
+
+def test_go_named_narrow_length_conversion_proves_upper_bound() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package p
+
+type Slot uint8
+type WideIndex uint64
+
+func nth(values []int, i Slot) int {
+    if i < Slot(len(values)) {
+        return values[i]
+    }
+    return 0
+}
+
+func widened(values []int, i uint32) int {
+    if WideIndex(i) < uint64(len(values)) {
+        return values[i]
+    }
+    return 0
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert not issues
+
+
+def test_go_function_local_integer_type_shadows_package_type() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package p
+
+type Slot uint64
+type GroupedSlot uint64
+
+func single(values []int, i uint64) int {
+    type Slot uint8
+    if Slot(i) < Slot(len(values)) {
+        return values[i]
+    }
+    return 0
+}
+
+func grouped(values []int, i uint64) int {
+    type (
+        GroupedSlot uint8
+    )
+    if GroupedSlot(i) < GroupedSlot(len(values)) {
+        return values[i]
+    }
+    return 0
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert {issue.function_name for issue in issues} == {"single", "grouped"}
+
+
 def test_go_length_conversion_type_shadowed_by_parameter_or_local_is_not_used() -> None:
     from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
 
@@ -7961,6 +8140,30 @@ func nth(values []int, i uint8, raw uint16) int {{
         ]
 
         assert issues
+
+
+def test_go_single_braced_body_block_drops_shadowed_parameter_type() -> None:
+    from agent.strategies.foreign_code_strategy_helpers import _detect_safety_issues
+
+    source = """package p
+
+func nth(values []int, i uint32, raw uint64) int {
+    {
+        i := raw
+        if uint32(i) < uint32(len(values)) {
+            return values[i]
+        }
+        return 0
+    }
+}
+"""
+    issues = [
+        issue
+        for issue in _detect_safety_issues(source, "go")
+        if "can index" in issue.message
+    ]
+
+    assert [issue.function_name for issue in issues] == ["nth"]
 
 
 def test_go_value_preserving_int64_cast_of_uint32_index_is_safe() -> None:
