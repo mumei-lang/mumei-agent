@@ -7,7 +7,7 @@ from html import escape
 from pathlib import PurePosixPath
 from typing import Literal
 
-from agent.audit_findings import _violation_tier
+from agent.audit_findings import _redact_message, _violation_tier
 from agent.failure_triage import triage_summary
 from agent.report_formatter_core import (
     ReportLang,
@@ -198,7 +198,9 @@ def _snapshot(payload: dict) -> dict:
                     prefix, _, rest = message.partition(": ")
                     if prefix in lanes or prefix in findings:
                         location, message = prefix, rest
-                subject = str(row.get("function") or row.get("atom") or row.get("function_name") or message)
+                subject = _redact_message(
+                    str(row.get("function") or row.get("atom") or row.get("function_name") or message), [location],
+                )
                 case = json.dumps(row["input"], sort_keys=True) if channel == "native_replays" and "input" in row else ""
                 identity = (location, subject, case)
                 status_value = message if isinstance(item, str) else row
@@ -299,7 +301,7 @@ def _snapshot(payload: dict) -> dict:
         limited = conflict or (not supported and (
             row_lane in {"llm_influenced", "mixed", "failed"} or limited_signals or limited_findings
         ))
-        record(channel, file, subject, limited=limited)
+        record(channel, file, _redact_message(subject, [file]), limited=limited)
 
     channels = sorted(seen.keys() | reported.keys())
     states = {

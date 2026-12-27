@@ -254,6 +254,19 @@ def test_markdown_does_not_render_untrusted_violation_text_as_markup():
     assert "[link](url)" not in markdown
 
 
+def test_failure_messages_redact_checkout_paths_in_both_formats():
+    binary = "/checkout/private/tools/mumei"
+    head = {"verification_violations": [f"mumei verify failed to start: no such file: '{binary}'"]}
+
+    output = format_assurance_diff({}, head, "json")
+    assert binary not in output
+    signal, = json.loads(output)["unconfirmed_refutations"]["introduced"]
+    assert signal["subject"] == "mumei verify failed to start: no such file: '<path>'"
+    markdown = format_assurance_diff({}, head)
+    assert binary not in markdown
+    assert "&lt;path&gt;" in markdown
+
+
 def test_invalid_inputs_fail_explicitly():
     with pytest.raises(TypeError, match="dataclass or dict"):
         diff_assurance_reports([], {})
