@@ -70,8 +70,10 @@ def test_bridge_constants_match_catalog() -> None:
     assert values["_SOLIDITY_GUARD_TRACE_BRIDGE_LEMMA_HASH"] == _bridge_hash(
         catalog["obligation_classes"]
     )
+README = REPO_ROOT / "README.md"
+AUDIT_CONTRACT = REPO_ROOT / "docs" / "AUDIT_CONTRACT.md"
 DOCS_UNDER_CONTRACT = [
-    REPO_ROOT / "README.md",
+    AUDIT_CONTRACT,
     REPO_ROOT / "docs" / "VERIFICATION_WORKFLOW_GUIDE.md",
     REPO_ROOT / "docs" / "ROADMAP.md",
 ]
@@ -125,11 +127,15 @@ _needs_agent = pytest.mark.skipif(
 
 def test_no_mm_docs_use_fixed_audit_keys_without_alias_keys() -> None:
     failures: list[str] = []
+    if f"]({AUDIT_CONTRACT.relative_to(REPO_ROOT).as_posix()})" not in README.read_text(encoding="utf-8"):
+        failures.append("README.md does not link to the audit contract")
     for path in DOCS_UNDER_CONTRACT:
         text = path.read_text(encoding="utf-8")
         for key in NO_MM_KEYS:
             if key not in text:
                 failures.append(f"{path.relative_to(REPO_ROOT)} does not mention `{key}`")
+    for path in [README, *DOCS_UNDER_CONTRACT]:
+        text = path.read_text(encoding="utf-8")
         for alias in FORBIDDEN_ALIASES:
             for pattern in _alias_key_patterns(alias):
                 match = pattern.search(text)
