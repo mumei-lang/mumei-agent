@@ -963,18 +963,19 @@ class _Facts:
         self,
         env: _Env,
         constants: dict[str, int],
-        length_conversions: set[str] | None = None,
+        named_integer_types: dict[str, str] | None = None,
         index_types: dict[str, str] | None = None,
     ):
         self.env = env
         self.constants = constants
-        self.length_conversions = set(length_conversions or ())
+        self.named_integer_types = dict(named_integer_types or {})
         self.index_types = dict(index_types or {})
 
     def _is_integer_conversion(self, name: str) -> bool:
+        nontruncating_types = {"int", "int64", "uint", "uint64", "uintptr"}
         return (
-            name in {"int", "int64", "uint", "uint64", "uintptr"}
-            or name in self.length_conversions
+            name in nontruncating_types
+            or self.named_integer_types.get(name) in nontruncating_types
         )
 
     def _unwrap_index_conversion(self, text: str) -> str:
@@ -988,9 +989,14 @@ class _Facts:
             inner = self._unwrap_index_conversion(inner_text)
             return inner if re.fullmatch(r"[A-Za-z_]\w*", inner) else text
         inner_name = re.fullmatch(r"[A-Za-z_]\w*", inner_text)
-        target_type = _GO_INTEGER_TYPE_ALIASES.get(conversion_type, conversion_type)
+        target_type = self.named_integer_types.get(conversion_type)
+        if target_type is None and conversion_type not in _GO_INTEGER_TYPE_ALIASES:
+            target_type = conversion_type
         source_type = self.index_types.get(inner_name.group()) if inner_name else None
-        source_type = _GO_INTEGER_TYPE_ALIASES.get(source_type, source_type)
+        source_type = self.named_integer_types.get(
+            source_type,
+            _GO_INTEGER_TYPE_ALIASES.get(source_type, source_type),
+        )
         target_bits = _GO_INTEGER_TYPE_BITS.get(target_type)
         source_bits = _GO_INTEGER_TYPE_BITS.get(source_type)
         target_signed = target_type in _GO_SIGNED_INTEGER_TYPES
@@ -1059,8 +1065,8 @@ class _Facts:
     def _comparison(self, left: str, op: str, right: str, out: _Env) -> None:
         left = _norm(left)
         right = _norm(right)
-        left_length, _ = self._comparison_length_of(left)
-        right_length, _ = self._comparison_length_of(right)
+        left_length, left_truncated = self._comparison_length_of(left)
+        right_length, right_truncated = self._comparison_length_of(right)
         if (
             op in {"<", "<=", ">", ">="}
             and left_length is not None
@@ -1068,7 +1074,8 @@ class _Facts:
             and self.env.value_of(right, self.constants) is None
         ):
             left, right, op = right, left, _FLIP_OP[op]
-        right_length, _ = self._comparison_length_of(right)
+        left_length, left_truncated = self._comparison_length_of(left)
+        right_length, right_truncated = self._comparison_length_of(right)
         if right_length is not None:
             converted_unsigned_index = re.fullmatch(
                 r"(?:uint|uint64|uintptr)\((\w+)\)", left
@@ -1078,6 +1085,17 @@ class _Facts:
             left = self._unwrap_index_conversion(left)
         left_value = self.env.value_of(left, self.constants)
         right_value = self.env.value_of(right, self.constants)
+        if left_truncated and right_value is not None:
+            if self._comparison_implies_nonzero(op, right_value) and left_length:
+                out.set_len_ge(left_length[0], 1)
+            return
+        if right_truncated and left_value is not None:
+            if (
+                self._comparison_implies_nonzero(_FLIP_OP[op], left_value)
+                and right_length
+            ):
+                out.set_len_ge(right_length[0], 1)
+            return
         if left_value is not None and right_value is None:
             # ``0 < hi`` where ``hi`` is ``len(c)`` still bounds the constant
             # left side — record ``lt_len(left, c)`` before flipping to
@@ -1149,6 +1167,17 @@ class _Facts:
         if op == "==":
             self.env_copy_relation(left, right, out)
 
+    @staticmethod
+    def _comparison_implies_nonzero(op: str, value: int) -> bool:
+        return (
+            (op == "==" and value != 0)
+            or (op == "!=" and value == 0)
+            or (op == "<" and value <= 0)
+            or (op == "<=" and value < 0)
+            or (op == ">" and value >= 0)
+            or (op == ">=" and value > 0)
+        )
+
     def env_copy_relation(self, left: str, right: str, out: _Env) -> None:
         for name in (right,):
             if name in self.env.nonzero:
@@ -1171,11 +1200,19 @@ class _Facts:
         conversion = re.fullmatch(r"([A-Za-z_]\w*)\s*\((.*)\)", text)
         conversion_type = conversion.group(1) if conversion else None
         converted_inner = _strip_parens(conversion.group(2)) if conversion else None
+        converted_underlying = (
+            self.named_integer_types.get(
+                conversion_type,
+                _GO_INTEGER_TYPE_ALIASES.get(conversion_type, conversion_type),
+            )
+            if conversion_type
+            else None
+        )
         converted_exact_len = bool(
             converted_inner and _LEN_EXPR.fullmatch(converted_inner)
         )
         converted_signed_len_arithmetic = (
-            conversion_type in {"int", "int64"}
+            converted_underlying in {"int", "int64"}
             and converted_inner is not None
             and _LEN_ARITH.fullmatch(converted_inner) is not None
         )
@@ -1205,11 +1242,15 @@ class _Facts:
         if length is not None:
             return length, False
         conversion = re.fullmatch(r"([A-Za-z_]\w*)\s*\((.*)\)", _strip_parens(text))
-        if conversion is None or conversion.group(1) not in _GO_INT_TYPES:
+        if conversion is None:
+            return None, False
+        conversion_type = conversion.group(1)
+        builtin_integer_type = conversion_type in _GO_INT_TYPES
+        if conversion_type in _GO_INTEGER_TYPE_ALIASES:
+            builtin_integer_type = conversion_type in self.named_integer_types
+        if not builtin_integer_type and conversion_type not in self.named_integer_types:
             return None, False
         inner = _strip_parens(conversion.group(2))
-        if conversion.group(1) in {"int", "int64", "uint", "uint64", "uintptr"}:
-            return None, False
         length_match = _LEN_EXPR.fullmatch(inner)
         if length_match is None:
             return None, False
@@ -1637,7 +1678,7 @@ class _Walker:
         body: str,
         contract_results: set[str] | None = None,
         contract_outputs: set[str] | None = None,
-        length_conversions: set[str] | None = None,
+        named_integer_types: dict[str, str] | None = None,
         index_types: dict[str, str] | None = None,
         backward_regions: dict[
             str, tuple[tree_sitter_extract.Statement, ...]
@@ -1648,7 +1689,7 @@ class _Walker:
         self.constants = dict(constants)
         self.param_names = param_names
         self.body = body
-        self.length_conversions = set(length_conversions or ())
+        self.named_integer_types = dict(named_integer_types or {})
         self.index_types = dict(index_types or {})
         self.unreliable = set(tree.closure_assigned) | set(tree.address_taken)
         self.return_facts: dict[str, list[_Env]] = {}
@@ -1725,7 +1766,7 @@ class _Walker:
 
     def _facts(self, env: _Env) -> _Facts:
         return _Facts(
-            env, self.constants, self.length_conversions, self.index_types
+            env, self.constants, self.named_integer_types, self.index_types
         )
 
     def _apply_condition(self, env: _Env, condition: str, truth: bool) -> _Env:
@@ -3152,7 +3193,7 @@ class _Walker:
         length = _Facts(
             env,
             self.constants,
-            self.length_conversions,
+            self.named_integer_types,
             self.index_types,
         )._length_of(text)
         if length is not None and self._reliable(length[0]):
@@ -3290,7 +3331,7 @@ class _Walker:
         length = _Facts(
             env,
             self.constants,
-            self.length_conversions,
+            self.named_integer_types,
             self.index_types,
         )._length_of(text)
         if length is not None:
@@ -3588,7 +3629,7 @@ def analyze_function(
     sequence_names: set[str] | None = None,
     contract_results: set[str] | None = None,
     contract_outputs: set[str] | None = None,
-    length_conversions: set[str] | None = None,
+    named_integer_types: dict[str, str] | None = None,
     index_types: dict[str, str] | None = None,
 ) -> FunctionDataflow | None:
     """Return function-local dataflow facts for ``body`` or ``None`` to fall back.
@@ -3613,7 +3654,7 @@ def analyze_function(
         body,
         contract_results=contract_results,
         contract_outputs=contract_outputs,
-        length_conversions=length_conversions,
+        named_integer_types=named_integer_types,
         index_types=index_types,
         backward_regions=backward_regions,
         backward_gotos=backward_gotos,

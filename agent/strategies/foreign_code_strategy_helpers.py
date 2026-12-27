@@ -9525,37 +9525,45 @@ def _go_type_names(source: str) -> set[str]:
     return types
 
 
-def _go_nontruncating_length_types(source: str) -> set[str]:
-    """Return Go named integer types that can hold any non-negative ``len``."""
+def _go_named_integer_types(source: str) -> dict[str, str]:
+    """Return Go named integer and alias types mapped to their builtin type."""
     stripped = _strip_go_rust_literals_and_comments(source)
-    safe_underlying = {"int", "int64", "uint", "uint64", "uintptr"}
-    names: set[str] = set()
+    builtin_integer_types = {
+        "int",
+        "int8",
+        "int16",
+        "int32",
+        "int64",
+        "uint",
+        "uint8",
+        "uint16",
+        "uint32",
+        "uint64",
+        "uintptr",
+        "byte",
+        "rune",
+    }
+    builtin_aliases = {"byte": "uint8", "rune": "int32"}
+    declarations: dict[str, str] = {}
+
+    brace_depths: list[int] = []
+    depth = 0
+    for char in stripped:
+        brace_depths.append(depth)
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth = max(0, depth - 1)
 
     def add_spec(spec: str) -> None:
         match = re.fullmatch(
-            r"\s*([A-Za-z_]\w*)\s+(?:=\s*)?([A-Za-z_]\w*)\s*",
+            r"\s*([A-Za-z_]\w*)(?:\s*=\s*|\s+)([A-Za-z_]\w*)\s*",
             spec,
         )
-        if match and match.group(2) in safe_underlying:
-            names.add(match.group(1))
+        if match:
+            declarations[match.group(1)] = match.group(2)
 
-    for match in re.finditer(r"\btype\s+([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\b", stripped):
-        if match.group(2) in safe_underlying:
-            names.add(match.group(1))
-
-    for group_match in re.finditer(r"\btype\s*\(", stripped):
-        open_paren = group_match.end() - 1
-        depth = 1
-        cursor = open_paren + 1
-        while cursor < len(stripped) and depth:
-            if stripped[cursor] == "(":
-                depth += 1
-            elif stripped[cursor] == ")":
-                depth -= 1
-            cursor += 1
-        if depth:
-            continue
-        block = stripped[open_paren + 1 : cursor - 1]
+    def add_group(block: str) -> None:
         start = 0
         nested = 0
         for offset, char in enumerate(block):
@@ -9567,7 +9575,59 @@ def _go_nontruncating_length_types(source: str) -> set[str]:
                 add_spec(block[start:offset])
                 start = offset + 1
         add_spec(block[start:])
-    return names
+
+    for declaration in re.finditer(r"\btype\b", stripped):
+        if brace_depths[declaration.start()] != 0:
+            continue
+        cursor = declaration.end()
+        while cursor < len(stripped) and stripped[cursor].isspace():
+            cursor += 1
+        if cursor >= len(stripped):
+            continue
+        if stripped[cursor] == "(":
+            depth = 1
+            end = cursor + 1
+            while end < len(stripped) and depth:
+                if stripped[end] == "(":
+                    depth += 1
+                elif stripped[end] == ")":
+                    depth -= 1
+                end += 1
+            if depth == 0:
+                add_group(stripped[cursor + 1 : end - 1])
+            continue
+        end = cursor
+        nested = 0
+        while end < len(stripped):
+            char = stripped[end]
+            if char in "([{":
+                nested += 1
+            elif char in ")]}":
+                nested -= 1
+            elif nested == 0 and char in ";\n":
+                break
+            end += 1
+        add_spec(stripped[cursor:end])
+
+    resolved = {
+        name: underlying
+        for name, underlying in builtin_aliases.items()
+        if name not in declarations
+    }
+    for _ in range(len(declarations)):
+        changed = False
+        for name, underlying in declarations.items():
+            if name in resolved:
+                continue
+            if underlying in builtin_integer_types:
+                resolved[name] = builtin_aliases.get(underlying, underlying)
+                changed = True
+            elif underlying in resolved:
+                resolved[name] = resolved[underlying]
+                changed = True
+        if not changed:
+            break
+    return resolved
 
 
 def _go_declared_body_names(body: str) -> set[str]:
@@ -9596,6 +9656,88 @@ def _go_declared_body_names(body: str) -> set[str]:
             )
             if declaration:
                 names.update(re.findall(r"[A-Za-z_]\w*", declaration.group(1)))
+    return names
+
+
+def _go_shadowed_body_names(body: str) -> set[str]:
+    """Return names redeclared in a scope nested under the function body."""
+    stripped = _strip_go_rust_literals_and_comments(body).strip()
+    if not stripped:
+        return set()
+
+    outer_braces = False
+    if stripped.startswith("{"):
+        depth = 0
+        for offset, char in enumerate(stripped):
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    outer_braces = offset == len(stripped) - 1
+                    break
+    body_depth = 1 if outer_braces else 0
+    brace_depths: list[int] = []
+    depth = 0
+    for char in stripped:
+        brace_depths.append(depth - body_depth)
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+
+    names: set[str] = set()
+
+    def add_names(text: str) -> None:
+        names.update(name for name in re.findall(r"[A-Za-z_]\w*", text) if name != "_")
+
+    def in_control_clause(position: int) -> bool:
+        prefix = stripped[:position]
+        boundary = max(
+            prefix.rfind("{"),
+            prefix.rfind("}"),
+            prefix.rfind(";"),
+        )
+        statement = prefix[boundary + 1 :]
+        return re.search(r"\b(?:if|for|switch)\s+[^{};]*$", statement) is not None
+
+    short_declaration = re.compile(
+        r"\b([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*:="
+    )
+    for match in short_declaration.finditer(stripped):
+        if brace_depths[match.start()] > 0 or in_control_clause(match.start()):
+            add_names(match.group(1))
+
+    variable_declaration = re.compile(
+        r"\b(?:var|const)\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)"
+        r"\s+(?=[A-Za-z_*\[{(]|=)"
+    )
+    for match in variable_declaration.finditer(stripped):
+        if brace_depths[match.start()] > 0:
+            add_names(match.group(1))
+
+    for group_match in re.finditer(r"\b(?:var|const)\s*\(", stripped):
+        if brace_depths[group_match.start()] <= 0:
+            continue
+        open_paren = group_match.end() - 1
+        depth = 1
+        cursor = open_paren + 1
+        while cursor < len(stripped) and depth:
+            if stripped[cursor] == "(":
+                depth += 1
+            elif stripped[cursor] == ")":
+                depth -= 1
+            cursor += 1
+        if depth:
+            continue
+        block = stripped[open_paren + 1 : cursor - 1]
+        for spec in re.split(r"[;\n]", block):
+            declaration = re.match(
+                r"\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s+",
+                spec,
+            )
+            if declaration:
+                add_names(declaration.group(1))
     return names
 
 
@@ -12710,7 +12852,7 @@ def _detect_go_safety_issues(
         map_type_names = _go_map_type_names(source)
         global_array_keys = _go_global_array_keys(package_source)
         known_types = _go_type_names(package_source)
-        length_conversion_types = _go_nontruncating_length_types(package_source)
+        named_integer_types = _go_named_integer_types(package_source)
         go_float_arrays = _go_float_array_names(original_source or source)
         package_name = re.search(r"^\s*package\s+(\w+)", source, re.MULTILINE)
         package_name = package_name.group(1) if package_name else ""
@@ -12737,11 +12879,12 @@ def _detect_go_safety_issues(
             param_names = _go_nillable_param_names(fn.params_text)
             param_types = _go_param_types(fn.params_text)
             body_declared_names = _go_declared_body_names(body)
-            function_length_conversions = (
-                length_conversion_types
-                - set(param_types)
-                - body_declared_names
-            )
+            function_named_integer_types = {
+                name: underlying
+                for name, underlying in named_integer_types.items()
+                if name not in param_types and name not in body_declared_names
+            }
+            shadowed_body_names = _go_shadowed_body_names(body)
             builtin_integer_types = {
                 "int",
                 "int8",
@@ -12762,7 +12905,7 @@ def _detect_go_safety_issues(
                 name: integer_type_aliases.get(raw_type.strip(), raw_type.strip())
                 for name, raw_type in param_types.items()
                 if raw_type.strip() in builtin_integer_types
-                and name not in body_declared_names
+                and name not in shadowed_body_names
             }
             nonnil_param_names = (
                 _go_nonnil_param_names(param_types, source)
@@ -12908,7 +13051,7 @@ def _detect_go_safety_issues(
                 sequence_names=sequence_names,
                 contract_results=contract_results,
                 contract_outputs=contract_outputs,
-                length_conversions=function_length_conversions,
+                named_integer_types=function_named_integer_types,
                 index_types=index_types,
             )
             assignment_flow = flow
@@ -12928,7 +13071,7 @@ def _detect_go_safety_issues(
                     sequence_names=sequence_names,
                     contract_results=contract_results,
                     contract_outputs=contract_outputs,
-                    length_conversions=function_length_conversions,
+                    named_integer_types=function_named_integer_types,
                     index_types=index_types,
                 )
             for index, expression in enumerate(expressions):
