@@ -1040,6 +1040,25 @@ def test_scoped_summary_standalone_field_effectiveness_report_avoids_audit_bound
     assert "- Summary:" not in report
 
 
+def test_scoped_summary_nested_field_effectiveness_without_audit_avoids_audit_boundaries() -> None:
+    payload = {
+        "field_effectiveness": {
+            "schema": "mumei-agent.field-effectiveness/v1",
+            "passed": True,
+            "rows": [],
+            "summary": {"classification": {"discriminating": 1}},
+        }
+    }
+
+    report = format_result_report(payload, "human", lang="en")
+
+    assert "- Status: **Passed**" in report
+    assert "### Field effectiveness evidence scope" in report
+    assert "field effectiveness: `discriminating=1`" in report
+    assert "audit verdict scope" not in report
+    assert "trusted/empty-body boundary" not in report
+
+
 def test_scoped_summary_directory_preserves_same_rows_across_files_and_mixed_extraction() -> None:
     port = {"function": "withdraw", "outcome": "refuted"}
     replay = {"function": "withdraw", "verdict": "violates"}

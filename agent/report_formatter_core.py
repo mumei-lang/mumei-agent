@@ -286,10 +286,7 @@ def _field_effectiveness_counts(field_report: dict[str, object]) -> str:
 
 
 def _is_standalone_field_effectiveness(payload: dict[str, object]) -> bool:
-    return (
-        payload.get("schema") == "mumei-agent.field-effectiveness/v1"
-        and not _has_audit_payload(payload)
-    )
+    return _field_effectiveness_report(payload) is not None and not _has_audit_payload(payload)
 
 
 def _audit_function_verification(payload: dict[str, object]) -> dict[str, str]:
@@ -602,10 +599,12 @@ def _component_status(value: object, lang: Literal["en", "ja"]) -> str:
 
 
 def _payload_success(payload: dict[str, object]) -> bool:
-    if payload.get("schema") == "mumei-agent.field-effectiveness/v1" and "passed" in payload:
-        return bool(payload["passed"])
     if "success" in payload:
         return bool(payload["success"])
+    if _is_standalone_field_effectiveness(payload):
+        field_report = _field_effectiveness_report(payload)
+        if field_report is not None and "passed" in field_report:
+            return bool(field_report["passed"])
     nested_successes: list[bool] = []
     for key in ("audit", "spec_alignment", "conformance_verification"):
         value = payload.get(key)
