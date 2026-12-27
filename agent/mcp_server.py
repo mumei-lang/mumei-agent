@@ -7178,9 +7178,9 @@ def extract_spec_from_code(
                     **({"target_signature": signature} if signature is not None else {}),
                 )
                 payload.update(
-                    {"code": code, "verified": verified, "final_spec": final_spec,
-                     **refinement_metrics.repair_triage_summary()}
+                    {"code": code, "verified": verified, "final_spec": final_spec}
                 )
+                payload.update(refinement_metrics.repair_triage_summary())
             except SignatureMismatchError as exc:
                 return _err(str(exc), **exc.report)
             except Exception as exc:
