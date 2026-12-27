@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import os
+import re
 import subprocess
 import sys
 import textwrap
@@ -267,6 +268,57 @@ def test_ast_subcommands_and_visible_parser_option_counts_are_documented() -> No
     generate = document[generate_start:generate_end]
     assert "| `--output` | `<OUTPUT>` | yes | — |" in generate
     assert "Exactly one of `--spec`, `--spec-file` is required." in generate
+
+
+@pytest.mark.parametrize("flag", ["-h", "--help"])
+def test_top_level_help_groups_workflows_and_lists_every_command(flag: str) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "agent", flag],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stderr == ""
+    sections = dict(
+        re.findall(
+            r"^(Core workflow|Automation|Maintenance|Advanced verification and evidence|Aliases):\n"
+            r"((?:  [^\n]*\n)+)",
+            result.stdout,
+            re.MULTILINE,
+        )
+    )
+    assert list(sections) == [
+        "Core workflow", "Automation", "Maintenance",
+        "Advanced verification and evidence", "Aliases",
+    ]
+    assert [line.split()[0] for line in sections["Core workflow"].splitlines()] == [
+        "audit", "heal", "extract-spec", "health",
+    ]
+    assert "forge" in sections["Automation"]
+    assert "mcp-server" in sections["Automation"]
+    assert "config" in sections["Maintenance"]
+    assert sections["Aliases"].strip() == "verify-foreign -> validate-code"
+    remaining = " ".join(list(sections.values())[1:-1])
+    commands = [
+        *(line.split()[0] for line in sections["Core workflow"].splitlines()),
+        *re.findall(r"[a-z][a-z0-9-]*", remaining),
+    ]
+    assert sorted(commands) == sorted(discover_subcommands())
+    assert "mumei-agent heal --help" in result.stdout
+
+
+def test_bare_path_help_still_routes_to_heal() -> None:
+    for args in [("heal", "--help"), ("example.mm", "--help")]:
+        result = subprocess.run(
+            [sys.executable, "-m", "agent", *args],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "--max-retries" in result.stdout
+        assert "Core workflow:" not in result.stdout
 
 
 def test_aliases_are_discovered_from_the_main_ast(tmp_path: Path) -> None:
