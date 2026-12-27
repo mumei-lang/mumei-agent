@@ -7,7 +7,7 @@ from html import escape
 from pathlib import PurePosixPath
 from typing import Literal
 
-from agent.audit_findings import _redact_message, _violation_tier
+from agent.audit_findings import _redact_message, _stable_source_key, _violation_tier
 from agent.failure_triage import triage_summary
 from agent.report_formatter_core import (
     ReportLang,
@@ -60,6 +60,14 @@ def _file_name(value: object, root: str) -> str:
     if root and path.is_relative_to(root):
         return path.relative_to(root).as_posix()
     return path.as_posix()
+
+
+def _single_file_name(source: str) -> str:
+    path = PurePosixPath(source)
+    if not path.is_absolute():
+        return source
+    relative = PurePosixPath(_stable_source_key(source))
+    return path.name if relative.is_absolute() else relative.as_posix()
 
 
 def _state(value: object) -> str | None:
@@ -126,7 +134,7 @@ def _snapshot(payload: dict) -> dict:
     audit = _source_payload(payload)
     roots = (audit, payload) if audit else (payload,)
     root = str(audit.get("source_dir") or payload.get("source_dir") or "").replace("\\", "/")
-    source = _file_name(audit.get("source_file") or payload.get("source_file"), root)
+    source_path = _file_name(audit.get("source_file") or payload.get("source_file"), root)
     file_contexts = [
         (
             _file_name(row.get("source_file") or row.get("file") or row.get("path"), root) or f"file_{index}",
@@ -135,6 +143,13 @@ def _snapshot(payload: dict) -> dict:
         for holder in roots
         for index, row in enumerate(_dict_list(holder.get("file_results")))
     ]
+    directory = bool(root or file_contexts)
+    source = source_path if directory else _single_file_name(source_path)
+
+    def location_name(value: object) -> str:
+        location = _file_name(value, root)
+        return source if location == source_path else location
+
     contexts = [(source, holder) for holder in roots] + file_contexts
     file_lanes: dict[str, set[str]] = defaultdict(set)
     for file, row in file_contexts:
@@ -146,12 +161,11 @@ def _snapshot(payload: dict) -> dict:
     if not file_contexts and source:
         lanes[source] = _overall_lane(direct_lanes)
     lane = _overall_lane(set(lanes.values()) if file_contexts else direct_lanes)
-    directory = bool(root or file_contexts)
 
     findings: dict[str, list[dict]] = defaultdict(list)
     for file, holder in contexts:
         for row in _dict_list(holder.get("findings")):
-            location = _file_name(row.get("source_file"), root) or file
+            location = location_name(row.get("source_file")) or file
             findings[location].append(row)
     seen: dict[str, dict[str, set]] = defaultdict(lambda: defaultdict(set))
     reported: dict[str, dict[str, Counter]] = defaultdict(lambda: defaultdict(Counter))
@@ -183,7 +197,7 @@ def _snapshot(payload: dict) -> dict:
                 (directory and not file) or not _row_states(value) and value.get("status") != "refuted"
             )
             entries = value.items() if nested else [(str(name), value)]
-            location = _file_name(name, root) if nested else file
+            location = location_name(name) if nested else file
             for function, status in entries:
                 observe("function_verification", status, (location, function))
                 if status == "refuted" or _mapping(status).get("status") == "refuted":
@@ -192,7 +206,7 @@ def _snapshot(payload: dict) -> dict:
         for channel in ("verification_violations", "body_ports", "native_replays"):
             for item in _object_list(holder.get(channel)):
                 row = _mapping(item)
-                location = _file_name(row.get("source_file") or row.get("file"), root) or file
+                location = location_name(row.get("source_file") or row.get("file")) or file
                 message = row.get("message") or (item if isinstance(item, str) else "")
                 if directory and not location and isinstance(message, str):
                     prefix, _, rest = message.partition(": ")
@@ -236,7 +250,7 @@ def _snapshot(payload: dict) -> dict:
                     record(channel, location, subject, case=case, limited=uncertain)
 
         for row in _dict_list(holder.get("findings")):
-            location = _file_name(row.get("source_file"), root) or file
+            location = location_name(row.get("source_file")) or file
             observe("findings", row, (location, row.get("message") or row.get("fingerprint")))
         for row in feedback + [item for item in _object_list(holder.get("diagnostics")) if isinstance(item, str)]:
             identity = (file, json.dumps(row, sort_keys=True))
@@ -255,7 +269,7 @@ def _snapshot(payload: dict) -> dict:
             unverifiable, dict
         ) else _object_list(unverifiable)
         for item in entries:
-            observe("triage.unverifiable", "unverifiable", (_file_name(item, root) or file,))
+            observe("triage.unverifiable", "unverifiable", (location_name(item) or file,))
         summary = _mapping(holder.get("finding_summary"))
         for channel, counts in (
             ("findings", _mapping(summary.get("by_tier"))),

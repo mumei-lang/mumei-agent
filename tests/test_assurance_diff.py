@@ -165,6 +165,26 @@ def test_failed_extraction_without_a_filename_is_not_unrecorded():
     assert diff["extraction"]["file_changes"] == []
 
 
+def test_same_single_file_refutations_persist_across_absolute_checkout_paths(tmp_path):
+    def report(checkout):
+        source = str(tmp_path / checkout / "src" / "ledger.py")
+        return {
+            "source_file": source,
+            "verification_status": "refuted",
+            "verification_violations": ["deposit counterexample"],
+            "native_replays": [{"source_file": source, "function": "deposit", "verdict": "violates"}],
+        }
+
+    diff = diff_assurance_reports(report("base"), report("head"))
+    refutations = diff["refutations"]
+    assert refutations["introduced"] == refutations["resolved"] == []
+    assert {row["source"] for row in refutations["persisting"]} == {
+        "verification_violations", "native_replays", "verification_status",
+    }
+    assert {row["file"] for row in refutations["persisting"]} == {"ledger.py"}
+    assert diff["extraction"]["file_changes"] == []
+
+
 def test_real_directory_rollups_do_not_duplicate_file_rows_or_lose_mixed_evidence():
     files = [
         _finalize_audit_result(AuditResult(
