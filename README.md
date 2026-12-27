@@ -34,6 +34,6 @@ mumei-agent audit --code-file last.go
 - [Repair and review](docs/CLI_GUIDE.md#audit-repair-and-review): healing uses structured `failure_triage` to route underspecified intent and contract-weakening suggestions to human review.
 - [PR assurance diff (Python API)](agent/assurance_diff.py): compare baseline and head audit reports for changes in recorded refutations, evidence statuses, and review flags.
 - [Full CLI reference](docs/CLI_REFERENCE.md) · [Configuration](docs/CONFIGURATION.md) · [MCP server](docs/MCP_SERVER.md)
-- [Audit contract](docs/AUDIT_CONTRACT.md) · [All documentation](docs/README.md)
+- [Audit contract](docs/AUDIT_CONTRACT.md) · [L0–L4 learning and documentation path](https://mumei-lang.github.io/mumei-agent/docs/README.html#learning-and-documentation-path)
 
 [Apache-2.0](https://github.com/mumei-lang/mumei-agent/blob/develop/LICENSE)

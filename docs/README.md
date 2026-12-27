@@ -6,6 +6,18 @@ description: "Categorized guide to Mumei Agent workflows, references, evidence b
 
 # Mumei Agent Documentation
 
+## Learning and documentation path
+
+Start with a small audit, then follow the guide for the task you need. The full reference and categorized index remain available below.
+
+| Layer | What you want to do | Start here |
+| --- | --- | --- |
+| **L0 Decision** | Decide whether to audit existing code and understand what a scoped result can establish. | [Mumei Adopter Decision Pack](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTER_DECISION_PACK.md) · [Audit contract](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/AUDIT_CONTRACT.md) |
+| **L1 Try** | Run one source audit, or try a `.mm` contract in the browser to see the underlying verifier's workflow. | [First audit](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md#start-with-an-audit) · [Mumei Browser Playground](https://mumei-lang.github.io/mumei/docs/playground/) (contract verification, not source audit) |
+| **L2 Task guide** | Audit a change, repair or review a finding, compare PR evidence, or set up CI. | [CI-checked audit tutorial: Go, Rust, Python, TypeScript, and Solidity](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/tutorials/multi-language-audit.md) · [Repair and review](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/CLI_GUIDE.md#audit-repair-and-review) · [Assurance diff (Python API)](https://github.com/mumei-lang/mumei-agent/blob/develop/agent/assurance_diff.py) · [CI workflows](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/CI_WORKFLOWS.md) |
+| **L3 Reference** | Look up commands, configuration, and MCP tools. | [CLI reference](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/CLI_REFERENCE.md) · [Configuration reference](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/CONFIGURATION.md) · [MCP server reference](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/MCP_SERVER.md) |
+| **L4 Architecture/research** | Understand the agent's control loop, verifier gates, and evidence limits. | [Agent harness specification](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/AGENT_HARNESS_SPEC.md) · [Verification workflow guide](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/VERIFICATION_WORKFLOW_GUIDE.md) · [Design notes and studies](#design-notes--studies) |
+
 This index assigns every top-level Markdown document in `docs/` to one category. The [analysis](https://github.com/mumei-lang/mumei-agent/tree/develop/docs/analysis) and [evidence](https://github.com/mumei-lang/mumei-agent/tree/develop/docs/evidence) directories contain dated investigations, measurements, and evidence records.
 
 ## Getting started
