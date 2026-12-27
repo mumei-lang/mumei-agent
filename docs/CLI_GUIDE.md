@@ -6,6 +6,9 @@ narrative workflow guidance.
 
 ## Audit, repair, and review
 
+Try the [multi-language audit tutorial](tutorials/multi-language-audit.md) for
+before/after examples in Go, Rust, Python, TypeScript and Solidity.
+
 Start with `mumei-agent audit --code-file last.go` (or use an existing source
 file). The default human report shows the audit verdict, evidence scope, findings,
 and any suggested next steps. Plain audit does not write a `.mm` candidate.
