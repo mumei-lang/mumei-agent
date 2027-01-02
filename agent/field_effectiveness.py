@@ -24,24 +24,137 @@ CLASSES = (
 )
 OUTCOMES = ("proof", "refutation", "unknown", "timeout", "unsupported", "out_of_profile", "not_run")
 GENERATION = ("provided", "missing", "signature_mismatch", "unsupported", "out_of_profile")
+FAILURE_STAGES = (
+    "none", "out_of_profile", "generation", "domain_overstrict", "postcondition_overstrict",
+    "underspecified_intent", "contract_weak", "inconclusive",
+)
 _CANDIDATE_HEADER = re.compile(r"\s*atom\s+(?P<signature>[^;{}:]+\([^;{}]*?\)\s*->\s*\w+)\s*")
 _CANDIDATE_CLAUSE = re.compile(r"(?P<kind>requires|ensures|effects)\s*:\s*(?P<value>[^;]+);\s*")
 _CANDIDATE_BODY = re.compile(r"body\s*:\s*\S")
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
-_EXPRESSION = re.compile(r"[A-Za-z_0-9\s()+*/%<>=!&|{},-]+", re.ASCII)
+_ASCII_WHITESPACE = " \t\n\r\f\v"
+_SCALAR_TOKEN = re.compile(
+    r"\s+|[A-Za-z_][A-Za-z_0-9]*|[0-9]+(?:[eE][+-]?[0-9]+)?"
+    r"|==|!=|<=|>=|=>|&&|\|\||<<|>>|\*\*|.",
+    re.ASCII | re.DOTALL,
+)
+_SCALAR_BINARY = frozenset("** * / % + - << >> < <= > >= == != & | && || =>".split())
+_RESERVED = frozenset("""
+    acquire as async atom atom_ref await body bool call cancel chan consume contract decreases
+    effect effects else ensures enum exclusive exists extern false fn for forall i64 if impl
+    import includes invariant law let loop match max_unroll mode mut parent perform priority recv
+    ref requires resource resources result return semantics send shared str_bound struct task
+    task_group trait true trusted type unverified where while
+""".split())
 _MUTATION_COUNTS = ("tested", "killed", "survived", "unanalyzable")
 
 
+class _ScalarParser:
+    def __init__(self, source: str, names: set[str], *, body: bool):
+        self.tokens = [token for token in _SCALAR_TOKEN.findall(source) if token[0] not in _ASCII_WHITESPACE] + [""]
+        self.index = 0
+        self.names = set(names)
+        self.body = body
+
+    @property
+    def token(self) -> str:
+        return self.tokens[self.index]
+
+    def accept(self, token: str) -> bool:
+        if self.token != token:
+            return False
+        self.index += 1
+        return True
+
+    def expect(self, token: str) -> None:
+        if not self.accept(token):
+            raise ValueError("unsupported scalar expression")
+
+    def scalar(self, depth: int = 0) -> None:
+        self.operand(depth)
+        while self.token in _SCALAR_BINARY:
+            self.expect(self.token)
+            self.operand(depth)
+
+    def operand(self, depth: int) -> None:
+        if depth >= 64:
+            raise ValueError("scalar expression is nested too deeply")
+        token = self.token
+        if self.accept("-") or self.accept("!"):
+            self.operand(depth + 1)
+        elif self.accept("("):
+            self.scalar(depth + 1)
+            self.expect(")")
+        elif self.body and token == "{":
+            self.scalar_block(depth + 1)
+        elif self.body and self.accept("if"):
+            self.scalar(depth + 1)
+            self.scalar_block(depth + 1)
+            self.expect("else")
+            if self.token == "if":
+                self.operand(depth + 1)
+            else:
+                self.scalar_block(depth + 1)
+        elif token in {"true", "false"} or token.isdecimal():
+            self.expect(token)
+        elif token in self.names and token not in {"if", "else"}:
+            self.expect(token)
+            if self.token == "(" or (self.token == "{" and token[0].isupper()) or self.type_application():
+                raise ValueError("unsupported scalar expression")
+        else:
+            raise ValueError("unsupported scalar expression")
+
+    def scalar_block(self, depth: int) -> None:
+        self.expect("{")
+        self.scalar(depth)
+        self.expect("}")
+
+    def type_application(self) -> bool:
+        # Core can read comparisons like `f < T > (x)` as a generic call.
+        if self.token != "<":
+            return False
+        i = self.index + 1
+        if _IDENTIFIER.fullmatch(self.tokens[i]):
+            i += 1
+        elif self.tokens[i] != "(":
+            return False
+        opener = self.tokens[i]
+        if opener in {"(", "<"}:
+            increments = {"(": 1, ")": -1} if opener == "(" else {"<": 1, "<<": 2, ">": -1, ">>": -2}
+            depth = 1
+            i += 1
+            while self.tokens[i] and depth > 0:
+                depth += increments.get(self.tokens[i], 0)
+                if depth < 0:
+                    return self.tokens[i + 1] in {"(", "{"}
+                i += 1
+        return self.tokens[i] == ">" and self.tokens[i + 1] in {"(", "{"}
+
+    def projection(self) -> None:
+        if self.body and self.accept("{"):
+            while self.accept("let"):
+                local = self.token
+                if not _IDENTIFIER.fullmatch(local) or local in self.names or local in _RESERVED:
+                    raise ValueError("unsupported scalar binding")
+                self.expect(local)
+                self.expect("=")
+                self.scalar()
+                self.expect(";")
+                self.names.add(local)
+            self.scalar()
+            self.expect("}")
+        else:
+            self.scalar()
+        self.expect("")
+
+
 def _expression(value: object, names: set[str], *, body: bool = False) -> str:
-    extra = {"true", "false"} | ({"if", "else"} if body else set())
     if (
         not isinstance(value, str) or not value.strip() or len(value) > 4096
-        or not _EXPRESSION.fullmatch(value) or "//" in value or "/*" in value
-        or (not body and any(char in value for char in "{}"))
-        or not set(_IDENTIFIER.findall(value)) <= names | extra
-        or any(name != "if" or not body for name in re.findall(r"\b(\w+)\s*\(", value))
+        or not value.isascii() or "//" in value or "/*" in value
     ):
         raise ValueError("unsupported scalar expression")
+    _ScalarParser(value, names, body=body).projection()
     return value.strip()
 
 
@@ -282,6 +395,25 @@ def _rate(yes: int, total: int) -> dict:
     return {"numerator": yes, "denominator": total, "rate": yes / total if total else None}
 
 
+def _failure_stage(row: dict) -> str:
+    classification = row["classification"]
+    if classification == "discriminating":
+        return "none"
+    if row["generation"] == "out_of_profile":
+        return "out_of_profile"
+    if row["generation"] in {"missing", "signature_mismatch", "unsupported"}:
+        return "generation"
+    if row.get("domain_check") == "refutation":
+        return "domain_overstrict"
+    if classification == "overstrict":
+        return "postcondition_overstrict"
+    if row.get("refinement_candidate") == "underspecified_intent":
+        return "underspecified_intent"
+    if classification in {"vacuous_or_weak", "non_discriminating"}:
+        return "contract_weak"
+    return "inconclusive"
+
+
 def _case_input(value: object) -> dict:
     if not isinstance(value, dict) or not isinstance(value.get("id"), str) or not value["id"].strip():
         raise ValueError("each case requires an id")
@@ -435,10 +567,14 @@ def measure(manifest: Path, output: Path, binary: Path, timeout: float) -> dict:
     for index, case in enumerate(cases):
         case_start = monotonic()
         row = _measure_case(case, root, output / f"case-{index:04d}", probe)
-        rows.append({**row, "artifact_prefix": f"case-{index:04d}", "wall_seconds": monotonic() - case_start})
+        rows.append({
+            **row, "failure_stage": _failure_stage(row), "correspondence_status": "unchecked",
+            "artifact_prefix": f"case-{index:04d}", "wall_seconds": monotonic() - case_start,
+        })
 
     classifications = Counter(row["classification"] for row in rows)
     generation = Counter(row["generation"] for row in rows)
+    failure_stages = Counter(row["failure_stage"] for row in rows)
     initial_verification = Counter()
     verification = Counter()
     domain_checks = Counter(row.get("domain_check", row.get("verification", "not_run")) for row in rows)
@@ -464,6 +600,10 @@ def measure(manifest: Path, output: Path, binary: Path, timeout: float) -> dict:
         "summary": {
             "classification": {key: classifications[key] for key in CLASSES},
             "generation": {key: generation[key] for key in GENERATION},
+            "failure_stage": {key: failure_stages[key] for key in FAILURE_STAGES},
+            "underspecified_intent_cases": sorted(
+                row["id"] for row in rows if row.get("refinement_candidate") == "underspecified_intent"
+            ),
             "initial_verification": {key: initial_verification[key] for key in OUTCOMES},
             "verification": {key: verification[key] for key in OUTCOMES},
             "domain_checks": {key: domain_checks[key] for key in OUTCOMES},

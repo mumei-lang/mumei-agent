@@ -362,23 +362,33 @@ def _parse_tool_sampling_result(result: Any) -> SamplingToolCompletion:
     )
 
 
-def complete_text(llm_or_client: Any, messages: Sequence[Message], model: str) -> str:
+def complete_text(
+    llm_or_client: Any, messages: Sequence[Message], model: str, *, record_exception: bool = True,
+) -> str:
     """Complete with either an LLMProvider or a legacy OpenAI-compatible client."""
     tracer = telemetry.get_tracer(__name__)
-    with tracer.start_as_current_span("llm.complete_text") as span:
+    with tracer.start_as_current_span(
+        "llm.complete_text", record_exception=record_exception, set_status_on_exception=record_exception,
+    ) as span:
         if model:
             span.set_attribute("gen_ai.request.model", model)
-        return _extract_openai_text(complete_response(llm_or_client, messages, model))
+        return _extract_openai_text(
+            complete_response(llm_or_client, messages, model, record_exception=record_exception)
+        )
 
 
 def complete_response(
     llm_or_client: Any,
     messages: Sequence[Message],
     model: str,
+    *,
+    record_exception: bool = True,
 ) -> Any:
     """Return an OpenAI-like response from either provider style."""
     tracer = telemetry.get_tracer(__name__)
-    with tracer.start_as_current_span("llm.complete_response") as span:
+    with tracer.start_as_current_span(
+        "llm.complete_response", record_exception=record_exception, set_status_on_exception=record_exception,
+    ) as span:
         if model:
             span.set_attribute("gen_ai.request.model", model)
         chat = getattr(llm_or_client, "chat", None)

@@ -1,0 +1,4 @@
+{
+  "source": "rust_heldout_intent.md#withdrawal-policy",
+  "ensures": "result == (amount > 0 && amount <= balance)"
+}

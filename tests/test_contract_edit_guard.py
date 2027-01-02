@@ -253,25 +253,40 @@ def test_real_core_normalizes_explicit_check_for_approved_assumption(
 @pytest.mark.parametrize("weaken", [False, True], ids=["valid-last-edit", "eroded-last-edit"])
 def test_real_core_checks_last_nlae_repair(mumei_executable, tmp_path, monkeypatch, weaken):
     monkeypatch.setenv("ENABLE_EROSION_GUARD", "true")
-    original = BASELINE.replace("{ x }", "{ x + 1 }")
-    edit = original.replace("result == x", "result >= x") if weaken else BASELINE
+    original = "atom boundary() -> i64 requires: true; ensures: result == 0; body: { 1 }\n"
+    edit = original.replace("result == 0", "result >= 0") if weaken else original.replace("{ 1 }", "{ 0 }")
     client = MumeiClient(mumei_executable)
-    loss = {"status": "verification_failed", "error_type": "postcondition_violated"}
-    real_verify = client.verify
+    candidate = tmp_path / "candidate.mm"
+    candidate.write_text(edit, encoding="utf-8")
+    assert client.verify(str(candidate))["success"] is True
 
-    def verify(path):
-        result = real_verify(path)
-        if not result["success"]:
-            result["loss_vector"] = loss
-        return result
-
-    monkeypatch.setattr(client, "verify", verify)
     fix = Mock(return_value=edit)
     monkeypatch.setattr(
         "agent.nlae_pipeline.ConfiguredLossVectorFixClient",
         lambda *_: SimpleNamespace(fix_with_loss_vector=fix),
     )
-    result = ConfiguredSelfCorrectionRunner(client, tmp_path, max_iterations=1).run(original, loss)
+    result = ConfiguredSelfCorrectionRunner(client, tmp_path, max_iterations=1).run(original, {})
     fix.assert_called_once()
     assert result["success"] is not weaken
     assert result["code"] == (original if weaken else edit)
+
+
+@pytest.mark.integration
+def test_real_core_stops_on_manual_review_before_nlae_repair(mumei_executable, tmp_path, monkeypatch):
+    monkeypatch.setenv("ENABLE_EROSION_GUARD", "true")
+    original = BASELINE.replace("{ x }", "{ x + 1 }")
+    client = MumeiClient(mumei_executable)
+    fix = Mock(return_value=BASELINE)
+    monkeypatch.setattr(
+        "agent.nlae_pipeline.ConfiguredLossVectorFixClient",
+        lambda *_: SimpleNamespace(fix_with_loss_vector=fix),
+    )
+    result = ConfiguredSelfCorrectionRunner(client, tmp_path, max_iterations=1).run(original, {})
+    fix.assert_not_called()
+    assert result["stop_reason"] == "manual_review_required"
+    assert any(
+        triage["requires_human_review"] and triage["weakening_warning"]
+        for triage in result["failure_triage_summary"]
+    )
+    assert result["success"] is False
+    assert result["code"] == original

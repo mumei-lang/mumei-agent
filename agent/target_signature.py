@@ -184,8 +184,9 @@ def parse_target_signature(raw: str) -> TargetSignature:
     return signature
 
 
-def _mm_atom_headers(mm_code: str) -> list[tuple[str, TargetSignature | None]]:
-    tokens = [token for token in _TOKEN.findall(mm_code) if not token.startswith(("//", "/*"))]
+def _mm_atom_headers(mm_code: str) -> list[tuple[str, TargetSignature | None, int | None]]:
+    matches = [match for match in _TOKEN.finditer(mm_code) if not match[0].startswith(("//", "/*"))]
+    tokens = [match[0] for match in matches]
     headers = []
     nesting = 0
     for pos, token in enumerate(tokens):
@@ -204,21 +205,35 @@ def _mm_atom_headers(mm_code: str) -> list[tuple[str, TargetSignature | None]]:
                     raise ValueError("unexpected text after the return type")
             except ValueError:
                 signature = None
-            headers.append((name, signature))
+            offset = matches[parser.pos].start() if signature and parser.pos < len(matches) else None
+            headers.append((name, signature, offset))
     return headers
 
 
 def extract_mm_atom_signatures(mm_code: str) -> list[TargetSignature]:
-    return [signature for _, signature in _mm_atom_headers(mm_code) if signature is not None]
+    return [signature for _, signature, _ in _mm_atom_headers(mm_code) if signature is not None]
+
+
+def target_clause_offset(mm_code: str, expected: TargetSignature) -> int | None:
+    """Locate the first colon-delimited clause of the given atom header."""
+    matches = [(signature, offset) for name, signature, offset in _mm_atom_headers(mm_code) if name == expected.name]
+    if len(matches) != 1:
+        return None
+    signature, offset = matches[0]
+    if signature == expected and offset is not None and re.match(
+        r"(?:requires|ensures|effects|body)\s*:", mm_code[offset:]
+    ):
+        return offset
+    return None
 
 
 def check_target_signature(mm_code: str, expected: TargetSignature) -> SignatureCheckResult:
     headers = _mm_atom_headers(mm_code)
-    found = tuple(signature for _, signature in headers if signature is not None)
-    candidates = [signature for name, signature in headers if name == expected.name]
+    found = tuple(signature for _, signature, _ in headers if signature is not None)
+    candidates = [signature for name, signature, _ in headers if name == expected.name]
     diffs = {}
     if not candidates:
-        diffs["name"] = {"expected": expected.name, "found": [name for name, _ in headers]}
+        diffs["name"] = {"expected": expected.name, "found": [name for name, _, _ in headers]}
     elif len(candidates) != 1:
         diffs["atom_count"] = {"expected": 1, "found": len(candidates)}
     elif (actual := candidates[0]) is None:
