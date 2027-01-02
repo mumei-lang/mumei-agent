@@ -16,6 +16,7 @@ class PythonSymbol:
     node: PythonFunction
     class_path: tuple[str, ...]
     atom_name: str
+    ambiguous_class_path: bool
 
     @property
     def qualname(self) -> str:
@@ -45,24 +46,28 @@ def is_python_overload_stub(node: PythonFunction) -> bool:
 
 def resolve_python_symbols(tree: ast.Module) -> list[PythonSymbol]:
     def collect(
-        scope: ast.Module | ast.ClassDef, path: tuple[str, ...] = (),
-    ) -> Iterable[tuple[PythonFunction, tuple[str, ...]]]:
-        for node in scope.body:
+        scope: ast.Module | ast.ClassDef, path: tuple[str, ...] = (), ambiguous: bool = False,
+    ) -> Iterable[tuple[PythonFunction, tuple[str, ...], bool]]:
+        definitions = [
+            node for node in scope.body
+            if isinstance(node, ast.ClassDef)
+            or isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not is_python_overload_stub(node)
+        ]
+        counts = Counter(node.name for node in definitions)
+        for node in definitions:
             if isinstance(node, ast.ClassDef):
-                yield from collect(node, (*path, node.name))
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not is_python_overload_stub(node):
-                yield node, path
+                yield from collect(node, (*path, node.name), ambiguous or counts[node.name] > 1)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                yield node, path, ambiguous
 
     definitions = list(collect(tree))
     scopes_by_name: dict[str, set[tuple[str, ...]]] = defaultdict(set)
-    for node, path in definitions:
+    for node, path, _ in definitions:
         scopes_by_name[node.name].add(path)
-    reserved = {
-        name for name, scopes in scopes_by_name.items() if () in scopes or len(scopes) == 1
-    }
+    reserved = set(scopes_by_name)
     assigned_bare_methods: set[str] = set()
     symbols: list[PythonSymbol] = []
-    for node, path in definitions:
+    for node, path, ambiguous in definitions:
         name = node.name
         if path:
             # A property getter and setter can share the same source symbol.
@@ -76,7 +81,7 @@ def resolve_python_symbols(tree: ast.Module) -> list[PythonSymbol]:
                     name = f"{base}_{suffix}"
                     suffix += 1
                 reserved.add(name)
-        symbols.append(PythonSymbol(node, path, name))
+        symbols.append(PythonSymbol(node, path, name, ambiguous))
     return symbols
 
 
@@ -84,12 +89,18 @@ def unique_python_method_names(symbols: list[PythonSymbol]) -> dict[str, str]:
     """Map atom names to source qualified names only when they identify one method."""
     methods = [symbol for symbol in symbols if symbol.in_class]
     counts = Counter(symbol.qualname for symbol in methods)
-    return {symbol.atom_name: symbol.qualname for symbol in methods if counts[symbol.qualname] == 1}
+    return {
+        symbol.atom_name: symbol.qualname for symbol in methods
+        if not symbol.ambiguous_class_path and counts[symbol.qualname] == 1
+    }
+
+
+def python_source_symbols(source: str) -> list[PythonSymbol]:
+    try:
+        return resolve_python_symbols(ast.parse(source))
+    except SyntaxError:
+        return []
 
 
 def python_method_aliases(source: str) -> dict[str, str]:
-    try:
-        symbols = resolve_python_symbols(ast.parse(source))
-    except SyntaxError:
-        return {}
-    return {qualname: name for name, qualname in unique_python_method_names(symbols).items()}
+    return {qualname: name for name, qualname in unique_python_method_names(python_source_symbols(source)).items()}

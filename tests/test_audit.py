@@ -1886,6 +1886,20 @@ def test_python_audit_keeps_disambiguated_method_provenance(tmp_path) -> None:
     assert not verifier.mock_calls
 
 
+def test_python_audit_does_not_claim_qualified_methods_in_redefined_classes() -> None:
+    from agent.python_implementation_check import python_contract_sources
+    from agent.strategies.cross_validation_strategy_helpers import _python_scoped_functions
+
+    code = (
+        "class Outer:\n"
+        "    class Same:\n        def calculate(self, x): return x + 1\n"
+        "    class Same:\n        def other(self, x): return x + 2\n"
+    )
+    modules, non_modules, methods = python_contract_sources(code)
+    assert (modules, non_modules, methods) == (set(), {"calculate", "other"}, {})
+    assert _python_scoped_functions(code) == ({}, {})
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("has_module_collision", [False, True])
 @pytest.mark.parametrize("has_guard", [True, False], ids=["guarded", "missing-guard"])

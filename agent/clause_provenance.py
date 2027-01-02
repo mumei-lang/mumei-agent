@@ -33,6 +33,8 @@ import ast
 import re
 from typing import Any
 
+from agent.python_symbols import is_python_overload_stub, resolve_python_symbols, unique_python_method_names
+
 _TRIVIAL_CLAUSES = frozenset({"", "true", "1", "none", "n/a"})
 
 _WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -185,19 +187,27 @@ def _python_function_data(
 ) -> dict[str, dict[str, Any]]:
     """Extract per-function docstrings, annotations, bodies and line numbers.
 
-    Keys are bare function names; methods collapse onto their bare name (the
-    extraction pipeline keys atoms the same way). Parse failure yields an
-    empty mapping, which degrades every clause to ``none`` — never a guess.
+    Use the extracted atom names and unambiguous qualified method names.
+    Parse failure yields an empty mapping.
     """
     try:
         tree = ast.parse(source_code)
     except (SyntaxError, ValueError):
         return {}
     lines = source_code.splitlines()
+    symbols = resolve_python_symbols(tree)
+    atom_names = {symbol.node: symbol.atom_name for symbol in symbols}
+    method_names = unique_python_method_names(symbols)
+    reserved_names = set(atom_names.values())
     out: dict[str, dict[str, Any]] = {}
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
+        name = atom_names.get(node)
+        if name is None:
+            if node.name in reserved_names or is_python_overload_stub(node):
+                continue
+            name = node.name
         docstring = ast.get_docstring(node) or ""
         doc_start = node.lineno
         # Locate the docstring's first line in source: it begins right after
@@ -217,12 +227,14 @@ def _python_function_data(
                 annotations[arg.arg] = ast.unparse(arg.annotation)
         body_start = node.body[-1].end_lineno or node.lineno
         body = "\n".join(lines[node.lineno - 1 : body_start])
-        out[node.name] = {
+        out[name] = {
             "docstring_lines": docstring_lines,
             "annotations": annotations,
             "params": {a.arg for a in [*node.args.args, *node.args.kwonlyargs]},
             "body": body,
         }
+        if method_name := method_names.get(name):
+            out[method_name] = out[name]
     return out
 
 

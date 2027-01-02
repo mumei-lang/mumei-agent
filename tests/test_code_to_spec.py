@@ -191,6 +191,54 @@ def test_python_llm_alignment_matches_qualified_methods_without_guessing(tmp_pat
     assert "`Second.calculate` → `Second_calculate`" in context
 
 
+def test_python_chunked_llm_cannot_claim_another_chunks_colliding_method(tmp_path: Path) -> None:
+    source = tmp_path / "methods.py"
+    source.write_text(
+        "class First:\n    def calculate(self, x): return x + 1\n"
+        "class Second:\n    def calculate(self, x): return x + 2\n"
+        "def calculate(x): return x + 3\n", encoding="utf-8",
+    )
+    client = MagicMock()
+
+    def describe_chunk(*, messages, **_):
+        prompt = messages[-1]["content"]
+        if "class First:" in prompt:
+            assert "`First.calculate` → `First_calculate`" in prompt
+            assert "Second.calculate" not in prompt
+            return _make_response("first")
+        if "class Second:" in prompt:
+            assert "`Second.calculate` → `Second_calculate`" in prompt
+            assert "First.calculate" not in prompt
+            return _make_response("second")
+        return _make_response("module")
+
+    client.chat.completions.create.side_effect = describe_chunk
+
+    def infer_chunk(_client, _model, description, *, extra_context, **_):
+        if description == "first":
+            assert "`First.calculate` → `First_calculate`" in extra_context
+            assert "Second.calculate" not in extra_context
+            return {"atoms": [
+                {"name": "First_calculate", "ensures": "result > x"},
+                {"name": "Second_calculate", "ensures": "result == 99"},
+                {"name": "calculate", "ensures": "result == 99"},
+            ]}
+        if description == "second":
+            return {"atoms": [{"name": "Second_calculate", "ensures": "result == x + 2"}]}
+        assert description == "module"
+        return {"atoms": [{"name": "calculate", "ensures": "result == x + 3"}]}
+
+    config = AgentConfig(api_key="sentinel-test-only", spec_cache_dir="", spec_split_chars=40)
+    with patch("agent.spec_extractor.extract_spec", side_effect=infer_chunk):
+        result = CodeToSpecExtractor(config, client=client).extract_from_file(source, domain_hint="general")
+
+    assert result.success
+    assert [(a["name"], a["ensures"]) for a in result.forge_task_spec["atoms"]] == [
+        ("First_calculate", "result > x"), ("Second_calculate", "result == x + 2"),
+        ("calculate", "result == x + 3"),
+    ]
+
+
 def test_python_spec_cache_replaces_legacy_private_function_name(tmp_path: Path) -> None:
     source = tmp_path / "normalizer.py"
     code = "def _normalize(value: int) -> int:\n    return -value\n"

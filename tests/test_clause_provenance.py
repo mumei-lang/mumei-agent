@@ -139,6 +139,17 @@ def test_derive_spec_provenance_python_end_to_end():
     assert entry["ensures"][0]["source"] == "none"
 
 
+def test_python_clause_provenance_distinguishes_colliding_methods():
+    code = (
+        "class First:\n    def divide(self, x, divisor): return x // divisor\n"
+        "class Second:\n    def divide(self, x, divisor): return x\n"
+    )
+    for name in ("First_divide", "First.divide"):
+        assert all_inference_provenance(function_clause_provenance(code, "python", name, "divisor != 0"))
+    for name in ("Second_divide", "Second.divide", "divide"):
+        assert not all_inference_provenance(function_clause_provenance(code, "python", name, "divisor != 0"))
+
+
 def test_derive_spec_provenance_non_python_degrades_to_none():
     atoms = [
         {

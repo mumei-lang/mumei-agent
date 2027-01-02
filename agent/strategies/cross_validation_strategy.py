@@ -1222,7 +1222,9 @@ class CrossValidator:
                     if function is not None else _extract_function_body(impl_source, language, impl_name)
                 )
                 inference_derived = spec_machine_extracted and all_inference_provenance(
-                    function_clause_provenance(impl_source, _canonical_language(language) or "", impl_name, atom["requires"])
+                    function_clause_provenance(
+                        impl_source, _canonical_language(language) or "", method_name or impl_name, atom["requires"],
+                    )
                 )
                 if body and not inference_derived and _has_unenforced_precondition(atom["requires"], body, language):
                     nil_match = re.fullmatch(r"\s*(\w+)\s*!=\s*nil\s*;?\s*", atom["requires"])

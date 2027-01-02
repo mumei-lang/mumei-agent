@@ -2007,11 +2007,20 @@ def test_python_contract_inference_includes_class_methods_and_skips_self() -> No
             "class Second:\n    def calculate(self, x): return x + 2\n",
             [("_quipe_calculate", "result == x + 1"), ("Second_calculate", "result == x + 2")],
         ),
+        (
+            "class First:\n    def calculate(self, x): return x + 1\n"
+            "class Second:\n    def calculate(self, x): return x + 2\n"
+            "class Third:\n    def First_calculate(self, x): return x + 3\n"
+            "class Fourth:\n    def First_calculate(self, x): return x + 4\n",
+            [("First_calculate_2", "result == x + 1"), ("Second_calculate", "result == x + 2"),
+             ("Third_First_calculate", "result == x + 3"), ("Fourth_First_calculate", "result == x + 4")],
+        ),
         ("", []),
         ("class First:", []),
     ],
     ids=["siblings", "module-and-suffix", "nested-and-suffix", "decorated-and-async",
-         "ignore-stubs", "reserve-unique-method", "ascii-atom", "empty", "syntax-error"],
+         "ignore-stubs", "reserve-unique-method", "ascii-atom", "reserve-ambiguous-bare-name",
+         "empty", "syntax-error"],
 )
 def test_python_contract_inference_distinguishes_method_names(source, expected) -> None:
     from agent.cross_validation_foreign import _infer_python_contracts

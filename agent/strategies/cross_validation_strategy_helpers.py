@@ -8,11 +8,10 @@ from __future__ import annotations
 
 import ast
 import re
-from collections import Counter
 from typing import Any
 
 from agent import tree_sitter_extract
-from agent.python_symbols import is_python_overload_stub
+from agent.python_symbols import resolve_python_symbols, unique_python_method_names
 from agent.strategies.foreign_code_strategy_helpers import _safe_identifier
 
 
@@ -74,26 +73,9 @@ def _canonical_language(language: str) -> str:
 
 
 def _python_class_methods(tree: ast.Module) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
-    methods: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
-
-    def collect(scope: ast.Module | ast.ClassDef, prefix: str) -> None:
-        definitions = [
-            node for node in scope.body
-            if isinstance(node, ast.ClassDef)
-            or isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not is_python_overload_stub(node)
-        ]
-        counts = Counter(node.name for node in definitions)
-        for node in definitions:
-            if counts[node.name] != 1:
-                continue
-            qualified = prefix + node.name
-            if isinstance(node, ast.ClassDef):
-                collect(node, qualified + ".")
-            elif prefix:
-                methods[qualified] = node
-
-    collect(tree, "")
-    return methods
+    symbols = resolve_python_symbols(tree)
+    method_names = unique_python_method_names(symbols)
+    return {method_names[symbol.atom_name]: symbol.node for symbol in symbols if symbol.atom_name in method_names}
 
 
 def _python_scoped_functions(

@@ -21,7 +21,7 @@ from agent.prompts.code_to_spec import (
     CODE_TO_SPEC_SYSTEM_PROMPT,
     build_code_to_spec_prompt,
 )
-from agent.python_symbols import python_method_aliases
+from agent.python_symbols import python_method_aliases, python_source_symbols, unique_python_method_names
 from agent.strategies.foreign_code_strategy_helpers import (
     _is_go_build_ignore,
     _is_go_compiler_test,
@@ -39,7 +39,8 @@ logger = logging.getLogger(__name__)
 # Version 4 invalidates entries extracted before the prompt explicitly enforced
 # Mumei's canonical `=>` implication operator (forbidding `==>` and `<=>`).
 # Version 5 invalidates entries whose Python methods shared an atom name.
-_SPEC_CACHE_SCHEMA_VERSION = 5
+# Version 6 invalidates Python names and contracts produced before scope-aware chunk alignment.
+_SPEC_CACHE_SCHEMA_VERSION = 6
 
 
 def _spec_cache_key(
@@ -555,9 +556,13 @@ class CodeToSpecExtractor:
             return "cpp"
         return "unknown"
 
-    def _extract_spec_with_llm(self, client: OpenAI, code: str, language: str) -> str:
+    def _extract_spec_with_llm(
+        self, client: OpenAI, code: str, language: str, *, method_context: str = "",
+    ) -> str:
         """Use an LLM to extract a natural language specification."""
         prompt = build_code_to_spec_prompt(code, language)
+        if method_context:
+            prompt += "\n\n" + method_context
         tracer = telemetry.get_tracer(__name__)
         with tracer.start_as_current_span("llm.code_to_spec") as span:
             span.set_attribute("gen_ai.system", "openai-compatible")
@@ -753,18 +758,24 @@ class CodeToSpecExtractor:
             from agent.spec_extractor import extract_spec
 
             python_aliases = python_method_aliases(code) if detected_language == "python" else None
-            renamed_methods = [
-                f"- `{qualname}` → `{name}`"
+            renamed_methods = {
+                qualname: name
                 for qualname, name in (python_aliases or {}).items()
                 if qualname.rsplit(".", 1)[1] != name
-            ]
-            extraction_context = extra_context
-            if renamed_methods:
-                extraction_context = "\n\n".join(filter(None, (
-                    extra_context,
+            }
+            renamed_atom_names = set(renamed_methods.values())
+            renamed_bare_names = {qualname.rsplit(".", 1)[1] for qualname in renamed_methods}
+
+            def method_context(methods: dict[str, str]) -> str:
+                if not methods:
+                    return ""
+                return (
                     "Use these exact atom names for any of the following Python methods in the input:\n"
-                    + "\n".join(renamed_methods),
-                )))
+                    + "\n".join(f"- `{qualname}` → `{name}`" for qualname, name in methods.items())
+                )
+
+            full_method_context = method_context(renamed_methods)
+            extraction_context = "\n\n".join(filter(None, (extra_context, full_method_context)))
 
             final_domain_hint = domain_hint or self._infer_domain(code, detected_language)
             split_chars = self.config.spec_split_chars
@@ -777,9 +788,16 @@ class CodeToSpecExtractor:
                 from concurrent.futures import ThreadPoolExecutor
 
                 def _extract_chunk(chunk: str) -> tuple[str, dict | None]:
+                    chunk_symbols = python_source_symbols(chunk) if renamed_methods else []
+                    local_methods = {
+                        name: renamed_methods[name]
+                        for name in unique_python_method_names(chunk_symbols).values() if name in renamed_methods
+                    }
+                    local_module_names = {symbol.atom_name for symbol in chunk_symbols if not symbol.in_class}
+                    local_method_context = method_context(local_methods)
                     try:
                         nl = self._extract_spec_with_llm(
-                            client, chunk, detected_language
+                            client, chunk, detected_language, method_context=local_method_context,
                         ).strip()
                     except Exception as exc:  # keep other chunks' results
                         if llm_provider_error_detail(exc) is not None:
@@ -796,7 +814,7 @@ class CodeToSpecExtractor:
                                 mumei_client=mumei_client,
                                 max_retries=max_retries,
                                 spec_checker=spec_checker,
-                                extra_context=extraction_context,
+                                extra_context="\n\n".join(filter(None, (extra_context, local_method_context))),
                             )
                             if nl
                             else None
@@ -806,6 +824,16 @@ class CodeToSpecExtractor:
                             raise
                         logger.debug("spec split chunk forge extraction failed: %s", exc)
                         spec = None
+                    if spec and isinstance(spec.get("atoms"), list) and renamed_atom_names:
+                        foreign_names = (
+                            (renamed_atom_names - set(local_methods.values()))
+                            | (renamed_methods.keys() - local_methods.keys())
+                            | (renamed_bare_names - local_module_names)
+                        )
+                        spec = {**spec, "atoms": [
+                            atom for atom in spec["atoms"]
+                            if not isinstance(atom, dict) or atom.get("name") not in foreign_names
+                        ]}
                     return nl, spec
 
                 with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as pool:
@@ -825,6 +853,7 @@ class CodeToSpecExtractor:
                     client,
                     code,
                     detected_language,
+                    method_context=full_method_context,
                 ).strip()
                 forge_task_spec = None
             if not natural_language_spec:
