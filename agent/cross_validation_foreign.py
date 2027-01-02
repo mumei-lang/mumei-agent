@@ -360,7 +360,10 @@ def _infer_python_source_line_map(code: str) -> dict[str, int]:
     try:
         tree = ast.parse(code)
     except SyntaxError:
-        return {}
+        return {
+            match["name"]: code.count("\n", 0, match.start("name")) + 1
+            for match in re.finditer(r"(?m)^[ \t]*(?:async\s+)?def\s+(?P<name>[^\W\d]\w*)\s*\(", code)
+        }
     symbols = resolve_python_symbols(tree)
     line_map = {symbol.atom_name: symbol.lineno for symbol in symbols}
     resolved_nodes = {symbol.node for symbol in symbols}

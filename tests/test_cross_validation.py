@@ -1,6 +1,7 @@
 """Tests for P14 cross-validation flows."""
 from __future__ import annotations
 
+import ast
 import json
 import os
 from pathlib import Path
@@ -2378,6 +2379,30 @@ def test_validate_python_reserves_conditional_and_nested_function_names() -> Non
         "First_calculate_3": 2, "Second_calculate": 4,
         "First_calculate": 6, "outer": 7, "First_calculate_2": 8,
     }
+
+
+def test_validate_python_falls_back_to_declaration_search_on_older_parser() -> None:
+    from agent.cross_validation import _is_function_name_in_source
+
+    code = (
+        "type Alias = int\n\n"
+        "def calculate(x: Alias): return x + 1\n"
+        "async def refresh(): return 0\n"
+    )
+    provider = MagicMock()
+    provider.complete.return_value = json.dumps({
+        "atoms": [{"name": "calculate"}, {"name": "refresh"}, {"name": "ghost"}],
+    })
+    parse = ast.parse
+    with patch("agent.cross_validation_foreign.ast", wraps=ast) as parser:
+        parser.parse.side_effect = lambda source: parse(source, feature_version=(3, 11))
+        result = validate_foreign_code(code, "python", llm_provider=provider, run_mumei=False)
+        assert _is_function_name_in_source("calculate", code, "python")
+        assert not _is_function_name_in_source("ghost", code, "python")
+
+    assert [atom.name for atom in result.inferred_atoms] == ["calculate", "refresh"]
+    assert result.source_line_map == {"calculate": 3, "refresh": 4}
+    assert "Dropped inferred atom(s) not found in source: ghost" in result.warnings
 
 
 def test_python_ensures_string_literal_call_falls_back_to_true():
