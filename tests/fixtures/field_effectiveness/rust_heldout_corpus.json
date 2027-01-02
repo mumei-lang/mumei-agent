@@ -1,0 +1,22 @@
+{
+  "schema": "mumei-agent.field-corpus/v1",
+  "cases": [
+    {
+      "id": "rust-checked-withdraw-guard",
+      "target_signature": "atom checked_withdraw_guard(balance: i64, amount: i64) -> bool",
+      "domain": "balance >= 0",
+      "buggy_body": "amount > 0 && amount < balance",
+      "fixed_body": "amount > 0 && amount <= balance",
+      "generated": "rust-checked-withdraw-guard.mm",
+      "review": "rust-checked-withdraw-guard.review.json"
+    },
+    {
+      "id": "rust-page-offset-in-bounds",
+      "target_signature": "atom page_offset_in_bounds(offset: i64, len: i64) -> bool",
+      "domain": "len >= 0",
+      "buggy_body": "offset >= 0 && offset <= len",
+      "fixed_body": "offset >= 0 && offset < len",
+      "generated": "rust-page-offset-in-bounds.mm"
+    }
+  ]
+}

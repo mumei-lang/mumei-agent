@@ -37,6 +37,11 @@ surface. This is a small pilot, not statistical evidence, coverage of all five
 audit languages, an evaluation of LLM generation cost, or proof of the
 original host-language implementations. Projection correspondence is unchecked.
 
+The separate [Rust held-out corpus](../tests/fixtures/field_effectiveness/rust_heldout_corpus.json)
+uses two synthetic scalar guard pairs and saved weak candidates. A reviewed policy
+strengthens the withdrawal contract; no reviewed clause is supplied for the paging
+contract. These cases test refinement and attribution, not live extraction quality.
+
 ## Manifest and refinement
 
 The manifest has `schema: "mumei-agent.field-corpus/v1"` and a `cases` array.
@@ -88,6 +93,15 @@ numerators and denominators: checked signatures; determined non-vacuity;
 classifiable in-profile cases for overstrictness; and analyzed final mutants
 for mutation discrimination. Unknown denominators produce null rates.
 
+Each row adds a `failure_stage` for the final outcome, in precedence order:
+`none` (discriminating), `out_of_profile`, `generation` (missing, mismatched or
+unsupported candidate/projection), `domain_overstrict`, `postcondition_overstrict`,
+`underspecified_intent`, `contract_weak`, or `inconclusive`. The summary counts
+all stages (including zero counts) and lists sorted `underspecified_intent_cases`
+from the refinement candidates. Every row has `correspondence_status: "unchecked"`:
+the gate does not prove correspondence to the host source. These fields do not
+change verdicts or acceptance.
+
 A proof or refutation requires agreeing live Core process, structured report,
 and solver certificate; proofs must come from fresh Z3 evidence. An empty
 clause-result list is accepted only for a literal `true` postcondition. An
@@ -96,7 +110,7 @@ clause, or missing certificate is not a proof. Pinning is for replay and
 integrity, not an independent certificate acceptance decision.
 
 Follow-ups:
-1. Add held-out Rust and Solidity scalar pairs with independently sourced intent;
+1. Measure held-out real Rust and Solidity scalar pairs with independently sourced intent;
    extend to Python's calendar projection only with structured body support.
 2. Validate host/projection correspondence separately and blind intent authoring
    to the fixed implementation; test controls on a larger held-out corpus.

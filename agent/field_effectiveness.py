@@ -24,6 +24,10 @@ CLASSES = (
 )
 OUTCOMES = ("proof", "refutation", "unknown", "timeout", "unsupported", "out_of_profile", "not_run")
 GENERATION = ("provided", "missing", "signature_mismatch", "unsupported", "out_of_profile")
+FAILURE_STAGES = (
+    "none", "out_of_profile", "generation", "domain_overstrict", "postcondition_overstrict",
+    "underspecified_intent", "contract_weak", "inconclusive",
+)
 _CANDIDATE_HEADER = re.compile(r"\s*atom\s+(?P<signature>[^;{}:]+\([^;{}]*?\)\s*->\s*\w+)\s*")
 _CANDIDATE_CLAUSE = re.compile(r"(?P<kind>requires|ensures|effects)\s*:\s*(?P<value>[^;]+);\s*")
 _CANDIDATE_BODY = re.compile(r"body\s*:\s*\S")
@@ -282,6 +286,25 @@ def _rate(yes: int, total: int) -> dict:
     return {"numerator": yes, "denominator": total, "rate": yes / total if total else None}
 
 
+def _failure_stage(row: dict) -> str:
+    classification = row["classification"]
+    if classification == "discriminating":
+        return "none"
+    if row["generation"] == "out_of_profile":
+        return "out_of_profile"
+    if row["generation"] in {"missing", "signature_mismatch", "unsupported"}:
+        return "generation"
+    if row.get("domain_check") == "refutation":
+        return "domain_overstrict"
+    if classification == "overstrict":
+        return "postcondition_overstrict"
+    if row.get("refinement_candidate") == "underspecified_intent":
+        return "underspecified_intent"
+    if classification in {"vacuous_or_weak", "non_discriminating"}:
+        return "contract_weak"
+    return "inconclusive"
+
+
 def _case_input(value: object) -> dict:
     if not isinstance(value, dict) or not isinstance(value.get("id"), str) or not value["id"].strip():
         raise ValueError("each case requires an id")
@@ -435,10 +458,14 @@ def measure(manifest: Path, output: Path, binary: Path, timeout: float) -> dict:
     for index, case in enumerate(cases):
         case_start = monotonic()
         row = _measure_case(case, root, output / f"case-{index:04d}", probe)
-        rows.append({**row, "artifact_prefix": f"case-{index:04d}", "wall_seconds": monotonic() - case_start})
+        rows.append({
+            **row, "failure_stage": _failure_stage(row), "correspondence_status": "unchecked",
+            "artifact_prefix": f"case-{index:04d}", "wall_seconds": monotonic() - case_start,
+        })
 
     classifications = Counter(row["classification"] for row in rows)
     generation = Counter(row["generation"] for row in rows)
+    failure_stages = Counter(row["failure_stage"] for row in rows)
     initial_verification = Counter()
     verification = Counter()
     domain_checks = Counter(row.get("domain_check", row.get("verification", "not_run")) for row in rows)
@@ -464,6 +491,10 @@ def measure(manifest: Path, output: Path, binary: Path, timeout: float) -> dict:
         "summary": {
             "classification": {key: classifications[key] for key in CLASSES},
             "generation": {key: generation[key] for key in GENERATION},
+            "failure_stage": {key: failure_stages[key] for key in FAILURE_STAGES},
+            "underspecified_intent_cases": sorted(
+                row["id"] for row in rows if row.get("refinement_candidate") == "underspecified_intent"
+            ),
             "initial_verification": {key: initial_verification[key] for key in OUTCOMES},
             "verification": {key: verification[key] for key in OUTCOMES},
             "domain_checks": {key: domain_checks[key] for key in OUTCOMES},
