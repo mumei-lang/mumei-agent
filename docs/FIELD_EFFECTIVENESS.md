@@ -23,25 +23,49 @@ used as evidence. Do not publish a bundle without reviewing its raw inputs.
 Freeze paired known-bad and known-good projections, their shared signature and
 domain, and independent pre-fix intent **before** inspecting generated results.
 If there is no defensible pair, record the exclusion and why. Use practical
-deterministic arithmetic, validators, and decision guards. The initial pilot
-admits only one pure `i64`/`bool` atom with scalar expressions and expression
-bodies; the generated body is never run. No imports, calls, multi-statement
-bodies, mutable state, storage, FFI, UI, aliasing, or dynamic dispatch.
+deterministic arithmetic, validators, and decision guards. The gate admits
+one pure `i64`/`bool` atom per case; the generated body is never run.
+Each frozen projection body can be a scalar expression or a single braced block
+with sequential immutable `let` bindings, then a final scalar expression
+without a semicolon (for example, `{ let n = x + 1; let allowed = n <= cap; allowed }`).
+The inferred scalar bindings may refer only to parameters and earlier locals;
+names cannot shadow parameters or previous locals, or be `result` or a keyword.
+Scalar `if`/`else` expressions are allowed in bodies with braced branches and
+optional `else if` chains, without nested statements.
+The domain, generated `requires` and `ensures`, and any reviewed `ensures`
+remain expression-only, without blocks, conditional expressions, or statements.
+The gate checks syntax and scope, limits each input expression or body to 4,096
+ASCII characters and bounds nesting. Core checks inferred types and verifies
+the resulting atoms.
+Imports, calls, assignments, mutable state, storage, FFI, UI, aliasing,
+loops, returns, comments in projection bodies, and dynamic dispatch are out of profile.
 Generated headers may include `//` comments, repeated conditions (conjoined),
 and an empty `effects: [];` declaration anywhere before `body:`.
 
 The checked-in pilot uses generated, intent-origin contracts and three
 expression-only pairs from [Lane D at 02c1495a](https://github.com/mumei-lang/mumei-demo/tree/02c1495a269d413148e6575a51d2ed0ce467d15e/lane_d/cases).
-It retains the original exclusions (Go slices clone and Python dedent) and
-lists Python calendar separately as outside this runner's expression-body
-surface. This is a small pilot, not statistical evidence, coverage of all five
-audit languages, an evaluation of LLM generation cost, or proof of the
-original host-language implementations. Projection correspondence is unchecked.
+The original pilot manifest is unchanged: it still excludes Go slices clone,
+Python dedent, and Python calendar. This is a small pilot, not statistical
+evidence, coverage of all five audit languages, an evaluation of LLM generation
+cost, or proof of the original host-language implementations. Projection
+correspondence is unchecked.
 
 The separate [Rust held-out corpus](../tests/fixtures/field_effectiveness/rust_heldout_corpus.json)
 uses two synthetic scalar guard pairs and saved weak candidates. A reviewed policy
 strengthens the withdrawal contract; no reviewed clause is supplied for the paging
 contract. These cases test refinement and attribution, not live extraction quality.
+
+The separate [structured and Solidity corpus](../tests/fixtures/field_effectiveness/structured_and_solidity_corpus.json)
+admits the original Lane D `cpython-calendar` pair with a `let` block in its
+fixed projection. It also includes three held-out synthetic Solidity-style
+scalar pairs (authorization, balance and allowance, and a fee cap). The
+[intent notes](../tests/fixtures/field_effectiveness/structured_and_solidity_intent.md)
+describe the scope and provenance of the frozen cases and saved contracts.
+
+```sh
+python -m agent.field_effectiveness tests/fixtures/field_effectiveness/structured_and_solidity_corpus.json \
+  --mumei-bin /absolute/path/to/mumei --output-dir structured-field-evidence
+```
 
 ## Manifest and refinement
 
@@ -113,8 +137,7 @@ clause, or missing certificate is not a proof. Pinning is for replay and
 integrity, not an independent certificate acceptance decision.
 
 Follow-ups:
-1. Measure held-out real Rust and Solidity scalar pairs with independently sourced intent;
-   extend to Python's calendar projection only with structured body support.
+1. Measure scalar pairs sourced from real Rust and Solidity projects with independently sourced intent.
 2. Validate host/projection correspondence separately and blind intent authoring
    to the fixed implementation; test controls on a larger held-out corpus.
 3. Capture generation latency and editing events directly in a live extraction
