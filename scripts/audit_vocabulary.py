@@ -56,7 +56,7 @@ REVIEWED_ALLOWLIST = {
     'verified|"verified": "no defect evidence was established under the recorded audit lanes; this is not whole-host-function verification",': 'negated_or_ceiling',
     'verified|["verified", "refuted", "unverifiable", "blocked"],': 'operational_verifier_verdict',
     'vacuous|vacuity_found = bool(report and report.get("outcome_class") == "vacuous") or any(': 'operational_verifier_verdict',
-    'vacuous|if report.get("outcome_class") == "vacuous" or messages:': 'operational_verifier_verdict',
+    'vacuous|if messages or (report.get("outcome_class") == "vacuous" and not other_atom_vacuity):': 'operational_verifier_verdict',
     'vacuous|vacuity = {"status": "vacuous", "reason": reason}': 'control_or_mutation_context',
     'vacuous|if vacuity["status"] == "vacuous" or (mutation.get("killed") == 0 and mutation.get("survived", 0) > 0):': 'control_or_mutation_context',
     'vacuity|return {"status": status, "vacuity": vacuity, "mutation": mutation}': 'check_name_key',
