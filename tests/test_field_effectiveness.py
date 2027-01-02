@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from agent.field_effectiveness import classify, measure, verification_outcome
+from agent.field_effectiveness import _failure_stage, classify, measure, verification_outcome
 
 
 @pytest.mark.parametrize(
@@ -26,6 +26,31 @@ from agent.field_effectiveness import classify, measure, verification_outcome
 )
 def test_classifications(domain, fixed, buggy, weak, mutation, expected):
     assert classify(domain, fixed, buggy, weak, mutation) == expected
+
+
+@pytest.mark.parametrize(
+    "fields,expected",
+    [
+        ({"classification": "discriminating"}, "none"),
+        ({"generation": "out_of_profile"}, "out_of_profile"),
+        ({"generation": "missing"}, "generation"),
+        ({"generation": "signature_mismatch"}, "generation"),
+        ({"generation": "unsupported"}, "generation"),
+        ({"classification": "overstrict", "domain_check": "refutation"}, "domain_overstrict"),
+        ({"classification": "overstrict", "domain_check": "proof"}, "postcondition_overstrict"),
+        (
+            {"classification": "vacuous_or_weak", "refinement_candidate": "underspecified_intent"},
+            "underspecified_intent",
+        ),
+        ({"classification": "non_discriminating"}, "contract_weak"),
+        ({"classification": "vacuous_or_weak"}, "contract_weak"),
+        ({"classification": "unsupported"}, "inconclusive"),
+        ({}, "inconclusive"),
+    ],
+)
+def test_failure_stage_reports_where_the_final_outcome_stopped(fields, expected):
+    row = {"classification": "inconclusive", "generation": "provided", **fields}
+    assert _failure_stage(row) == expected
 
 
 def evidence(*, refuted=False):
@@ -153,7 +178,15 @@ def test_reviewed_refinement_strengthens_a_proving_weak_contract(tmp_path, fake_
     assert row["attempts"][1]["verification"] == {"fixed": "proof", "buggy": "refutation"}
     assert sum(command == "controls" for command, _ in fake_core) == 2
     assert excluded["verification"] == "out_of_profile"
+    assert row["failure_stage"] == "none"
+    assert excluded["failure_stage"] == "out_of_profile"
+    assert row["correspondence_status"] == excluded["correspondence_status"] == "unchecked"
     summary = report["summary"]
+    assert summary["failure_stage"] == {
+        "none": 1, "out_of_profile": 1, "generation": 0, "domain_overstrict": 0,
+        "postcondition_overstrict": 0, "underspecified_intent": 0, "contract_weak": 0, "inconclusive": 0,
+    }
+    assert summary["underspecified_intent_cases"] == []
     assert summary["initial_verification"]["proof"] == 2
     assert summary["verification"]["refutation"] == 1
     assert summary["verification"]["out_of_profile"] == 2
@@ -175,6 +208,107 @@ def test_unreviewed_weakness_returns_intent_candidate(tmp_path, fake_core):
     assert not report["passed"]
     assert report["rows"][0]["refinement_candidate"] == "underspecified_intent"
     assert len(report["rows"][0]["attempts"]) == 1
+    assert report["rows"][0]["failure_stage"] == "underspecified_intent"
+    assert report["summary"]["failure_stage"]["underspecified_intent"] == 1
+    assert report["summary"]["underspecified_intent_cases"] == ["increment"]
+
+
+def test_underspecified_intent_case_ids_are_sorted(tmp_path, fake_core):
+    case = _cases(tmp_path)
+    del case["review"]
+    manifest = _manifest(tmp_path, [{**case, "id": "z"}, {**case, "id": "a"}])
+    report = measure(manifest, tmp_path / "out", Path(sys.executable), 1)
+    assert [row["id"] for row in report["rows"]] == ["z", "a"]
+    assert report["summary"]["underspecified_intent_cases"] == ["a", "z"]
+
+
+@pytest.mark.parametrize(
+    "expected,generated_contract",
+    [
+        ("domain_overstrict", "requires: x > 0; ensures: true;"),
+        ("postcondition_overstrict", "requires: true; ensures: result == x - 1;"),
+    ],
+)
+def test_report_separates_domain_and_postcondition_overstrictness(
+    tmp_path, fake_core, monkeypatch, expected, generated_contract,
+):
+    case = _cases(tmp_path)
+    (tmp_path / "generated.mm").write_text(
+        f"atom increment(x: i64) -> i64 {generated_contract} body: 9000;"
+    )
+    run = subprocess.run
+
+    def with_refutation(command, *, cwd, **kwargs):
+        source = (cwd / "input.mm").read_text()
+        if command[1] == "verify" and (
+            "ensures: x > 0;" in source
+            or ("ensures: result == x - 1;" in source and "body: x + 1;" in source)
+        ):
+            code, report, cert = evidence(refuted=True)
+            (cwd / "proof.json").write_text(json.dumps(cert))
+            return subprocess.CompletedProcess(command, code, json.dumps(report).encode())
+        return run(command, cwd=cwd, **kwargs)
+
+    monkeypatch.setattr("agent.field_effectiveness.subprocess.run", with_refutation)
+    report = measure(_manifest(tmp_path, [case]), tmp_path / "out", Path(sys.executable), 1)
+    row, = report["rows"]
+    assert row["classification"] == "overstrict"
+    assert row["failure_stage"] == expected
+    assert report["summary"]["failure_stage"][expected] == 1
+    outcomes = row["attempts"][0]["verification"]
+    if expected == "domain_overstrict":
+        assert row["domain_check"] == "refutation"
+        assert outcomes == {"fixed": "not_run", "buggy": "not_run"}
+        assert not fake_core
+    else:
+        assert row["domain_check"] == "proof"
+        assert outcomes == {"fixed": "refutation", "buggy": "proof"}
+    assert not report["passed"]
+
+
+def test_rust_heldout_fixture_exercises_review_and_missing_intent(tmp_path, monkeypatch):
+    manifest = Path(__file__).parent / "fixtures" / "field_effectiveness" / "rust_heldout_corpus.json"
+
+    def verify(_probe, directory, source, atom, *, literal_true, vacuity=False):
+        if atom == "page_offset_in_bounds":
+            assert "requires: len >= 0;" in source
+            if directory.name != "domain":
+                op = "<=" if directory.name == "buggy" else "<"
+                assert f"body: offset >= 0 && offset {op} len;" in source
+            assert literal_true
+            return "proof", vacuity, "int"
+        assert atom == "checked_withdraw_guard"
+        assert "requires: balance >= 0;" in source
+        assert "body: false;" not in source or directory.name == "domain"
+        if literal_true:
+            return "proof", vacuity, "int"
+        assert "ensures: result == (amount > 0 && amount <= balance);" in source
+        if directory.name == "buggy":
+            assert "body: amount > 0 && amount < balance;" in source
+            return "refutation", False, "int"
+        assert "body: amount > 0 && amount <= balance;" in source
+        return "proof", False, "int"
+
+    def mutation(_probe, directory, source, atom):
+        return {"status": "weak", "survived": 1} if "ensures: true;" in source else {
+            "status": "discriminating", "killed": 1,
+        }
+
+    monkeypatch.setattr("agent.field_effectiveness.CoreProbe.verify", verify)
+    monkeypatch.setattr("agent.field_effectiveness.CoreProbe.mutation", mutation)
+    report = measure(manifest, tmp_path / "out", Path(sys.executable), 1)
+    by_id = {row["id"]: row for row in report["rows"]}
+    reviewed = by_id["rust-checked-withdraw-guard"]
+    assert [attempt["classification"] for attempt in reviewed["attempts"]] == [
+        "vacuous_or_weak", "discriminating",
+    ]
+    assert reviewed["failure_stage"] == "none"
+    missing_intent = by_id["rust-page-offset-in-bounds"]
+    assert [attempt["classification"] for attempt in missing_intent["attempts"]] == ["vacuous_or_weak"]
+    assert missing_intent["failure_stage"] == "underspecified_intent"
+    assert report["summary"]["underspecified_intent_cases"] == ["rust-page-offset-in-bounds"]
+    assert all(row["correspondence_status"] == "unchecked" for row in by_id.values())
+    assert not report["passed"]
 
 
 @pytest.mark.parametrize("fixed,buggy", [("int", "bv64"), ("bv64", "bv64"), ("int", None)])
@@ -234,6 +368,8 @@ def test_unevaluable_inputs_do_not_run_core(tmp_path, fake_core, field, value, s
     case[field] = value
     report = measure(_manifest(tmp_path, [case]), tmp_path / "out", Path(sys.executable), 1)
     assert report["summary"]["generation"][status] == 1
+    assert report["rows"][0]["failure_stage"] == "generation"
+    assert report["rows"][0]["correspondence_status"] == "unchecked"
     assert not report["passed"]
     assert not fake_core
 
@@ -282,6 +418,8 @@ def test_empty_and_invalid_corpus(tmp_path, fake_core):
     report = measure(_manifest(tmp_path, []), tmp_path / "out", Path(sys.executable), 1)
     assert not report["passed"]
     assert report["summary"]["signature_match"] == {"numerator": 0, "denominator": 0, "rate": None}
+    assert not any(report["summary"]["failure_stage"].values())
+    assert report["summary"]["underspecified_intent_cases"] == []
     with pytest.raises(ValueError, match="duplicate"):
         case = _cases(tmp_path)
         measure(_manifest(tmp_path, [case, case]), tmp_path / "out2", Path(sys.executable), 1)
@@ -305,6 +443,7 @@ def test_private_core_output_is_withheld_and_never_used(tmp_path, monkeypatch, a
     output = tmp_path / "out"
     report = measure(_manifest(tmp_path, [_cases(tmp_path)]), output, Path(sys.executable), 1)
     assert report["rows"][0]["domain_check"] == "unknown"
+    assert report["rows"][0]["failure_stage"] == "inconclusive"
     assert not report["passed"]
     directory = output / "case-0000" / "domain"
     assert not (directory / artifact).exists()

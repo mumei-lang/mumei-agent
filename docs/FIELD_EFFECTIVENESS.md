@@ -12,8 +12,9 @@ python -m agent.field_effectiveness tests/fixtures/field_effectiveness/corpus.js
 Use a trusted Core binary, a trusted corpus, and a new output directory. Exit
 codes: **0** all in-profile cases discriminate (at least one required), **1**
 measurement completed but the gate did not pass, **2** invalid input or I/O.
-Do not include secrets or local paths in corpus inputs. Core runs without
-inheriting the caller's environment (apart from Windows `SystemRoot`).
+Do not include secrets or local paths in corpus inputs, including case IDs,
+which are repeated in the summary. Core inherits only the allowlisted
+`SystemRoot`, `LD_LIBRARY_PATH`, and `DYLD_LIBRARY_PATH` variables if set.
 Core artifacts containing known local paths are withheld, not rewritten or
 used as evidence. Do not publish a bundle without reviewing its raw inputs.
 
@@ -37,6 +38,11 @@ surface. This is a small pilot, not statistical evidence, coverage of all five
 audit languages, an evaluation of LLM generation cost, or proof of the
 original host-language implementations. Projection correspondence is unchecked.
 
+The separate [Rust held-out corpus](../tests/fixtures/field_effectiveness/rust_heldout_corpus.json)
+uses two synthetic scalar guard pairs and saved weak candidates. A reviewed policy
+strengthens the withdrawal contract; no reviewed clause is supplied for the paging
+contract. These cases test refinement and attribution, not live extraction quality.
+
 ## Manifest and refinement
 
 The manifest has `schema: "mumei-agent.field-corpus/v1"` and a `cases` array.
@@ -53,8 +59,10 @@ First prove that the frozen domain implies the extracted requirements. A
 refuted implication is overstrict, not permission to test on a narrower domain.
 Then check the same postcondition and domain against both bodies. Core's
 certificates must report the same integer encoding for the domain check and
-both bodies. A bitwise operator can select `bv64` instead of `int`; missing
-or mismatched encodings cannot establish discrimination.
+both bodies to establish discrimination. A refutation of the fixed body can
+establish postcondition overstrictness when its encoding matches the domain
+check, even if the buggy body is not comparable. A bitwise operator can
+select `bv64` instead of `int`.
 
 Core's vacuity check and negative controls run separately on the fixed projection:
 running the health check as part of the paired verdict could mask a genuine
@@ -88,6 +96,15 @@ numerators and denominators: checked signatures; determined non-vacuity;
 classifiable in-profile cases for overstrictness; and analyzed final mutants
 for mutation discrimination. Unknown denominators produce null rates.
 
+Each row adds a `failure_stage` for the final outcome, in precedence order:
+`none` (discriminating), `out_of_profile`, `generation` (missing, mismatched or
+unsupported candidate/projection), `domain_overstrict`, `postcondition_overstrict`,
+`underspecified_intent`, `contract_weak`, or `inconclusive`. The summary counts
+all stages (including zero counts) and lists sorted `underspecified_intent_cases`
+from the refinement candidates. Every row has `correspondence_status: "unchecked"`:
+the gate does not prove correspondence to the host source. These fields do not
+change verdicts or acceptance.
+
 A proof or refutation requires agreeing live Core process, structured report,
 and solver certificate; proofs must come from fresh Z3 evidence. An empty
 clause-result list is accepted only for a literal `true` postcondition. An
@@ -96,7 +113,7 @@ clause, or missing certificate is not a proof. Pinning is for replay and
 integrity, not an independent certificate acceptance decision.
 
 Follow-ups:
-1. Add held-out Rust and Solidity scalar pairs with independently sourced intent;
+1. Measure held-out real Rust and Solidity scalar pairs with independently sourced intent;
    extend to Python's calendar projection only with structured body support.
 2. Validate host/projection correspondence separately and blind intent authoring
    to the fixed implementation; test controls on a larger held-out corpus.
