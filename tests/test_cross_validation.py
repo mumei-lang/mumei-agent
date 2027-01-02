@@ -2333,6 +2333,27 @@ def test_validate_python_resolves_method_atoms_and_source_lines() -> None:
     assert any((issue.location, issue.source_line) == ("Second_calculate", 4) for issue in result.issues)
 
 
+@pytest.mark.parametrize(
+    "name, verdict", [("calculate", "unverifiable"), ("ghost", "verified"), ("First.calculate", "verified")],
+)
+def test_validate_python_does_not_verify_ambiguous_llm_method_intent(name, verdict) -> None:
+    code = (
+        "class First:\n    def calculate(self, x): return x + 1\n"
+        "class Second:\n    def calculate(self, x): return x + 2\n"
+    )
+    provider = MagicMock()
+    provider.complete.return_value = json.dumps({
+        "atoms": [{"name": name, "params": [{"name": "x", "type": "i64"}], "ensures": "result == x"}],
+    })
+    result = validate_foreign_code(code, "python", llm_provider=provider, run_mumei=False)
+
+    assert result.verdict == verdict
+    assert any("ambiguous Python method names" in warning for warning in result.warnings) == (name == "calculate")
+    prompt = provider.complete.call_args.args[0][-1]["content"]
+    assert "`First.calculate` → `First_calculate`" in prompt
+    assert "`Second.calculate` → `Second_calculate`" in prompt
+
+
 def test_python_ensures_string_literal_call_falls_back_to_true():
     from agent.cross_validation_foreign import _infer_python_contracts
 

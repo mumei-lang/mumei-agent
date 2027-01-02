@@ -32,7 +32,7 @@ from agent.prompts.cross_validation_nl import (
     build_nl_cross_validation_prompt,
 )
 from agent.python_implementation_check import check_python_implementations, python_contract_sources
-from agent.python_symbols import python_method_aliases
+from agent.python_symbols import python_method_aliases, python_source_symbols
 from agent.intent_tracker import IntentChange, IntentDriftResult, IntentTracker
 from agent.spec_code_mapper import MappingResult, SpecCodeMapper
 from agent.cross_validation_models import (
@@ -828,6 +828,18 @@ def validate_foreign_code(
     )
     warnings.extend(atom_filter_warnings)
     llm_issues = _filter_issues_to_atoms(llm_issues, atoms, dropped_atoms)
+    ambiguous_intents: set[str] = set()
+    if normalized_language == "python" and dropped_atoms:
+        renamed_bare_names = {
+            symbol.node.name for symbol in python_source_symbols(code)
+            if symbol.in_class and symbol.atom_name != symbol.node.name
+        }
+        ambiguous_intents = {atom.name for atom in dropped_atoms} & renamed_bare_names
+        if ambiguous_intents:
+            warnings.append(
+                "Cannot verify inferred contracts with ambiguous Python method names: "
+                + ", ".join(sorted(ambiguous_intents))
+            )
 
     if not atoms:
         warnings.append("No functions were inferable from the input code.")
@@ -901,6 +913,8 @@ def validate_foreign_code(
         verification=verification,
         warnings=warnings,
     )
+    if ambiguous_intents and verdict == "verified":
+        verdict = "unverifiable"
     if run_mumei and normalized_language == "python":
         selected_names = {atom.name for atom in atoms}
         intents = [atom for atom in llm_atoms if atom.name in selected_names]
@@ -1359,10 +1373,17 @@ def _infer_code_contracts_with_llm(
     llm_provider: LLMProvider | None = None,
 ) -> tuple[list[MumeiContractAtom], list[CrossValidationIssue], list[str]]:
     prompt = build_code_cross_validation_prompt(code, language)
+    python_aliases = python_method_aliases(code) if language == "python" else None
+    renamed_methods = [
+        f"- `{qualname}` → `{name}`" for qualname, name in (python_aliases or {}).items()
+        if qualname.rsplit(".", 1)[1] != name
+    ]
+    if renamed_methods:
+        prompt += "\n\nUse these exact atom names for any of these Python methods:\n" + "\n".join(renamed_methods)
     return _infer_contracts_with_llm(
         config, CROSS_VALIDATION_CODE_SYSTEM_PROMPT, prompt, llm_provider=llm_provider,
         preserve_python_names=language == "python",
-        python_aliases=python_method_aliases(code) if language == "python" else None,
+        python_aliases=python_aliases,
     )
 
 
