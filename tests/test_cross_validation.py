@@ -2354,6 +2354,32 @@ def test_validate_python_does_not_verify_ambiguous_llm_method_intent(name, verdi
     assert "`Second.calculate` → `Second_calculate`" in prompt
 
 
+def test_validate_python_reserves_conditional_and_nested_function_names() -> None:
+    code = (
+        "class First:\n    def calculate(self, x): return x + 1\n"
+        "class Second:\n    def calculate(self, x): return x + 2\n"
+        "if enabled:\n    def First_calculate(x): return x\n"
+        "def outer():\n    async def First_calculate_2(x): return x\n"
+        "    def Second_calculate(x): ...\n"
+    )
+    provider = MagicMock()
+    provider.complete.return_value = json.dumps({
+        "atoms": [{"name": "First_calculate", "ensures": "result >= 0"}],
+    })
+    result = validate_foreign_code(code, "python", llm_provider=provider, run_mumei=False)
+
+    assert {atom.name: atom.ensures for atom in result.inferred_atoms} == {
+        "First_calculate_3": "result == x + 1",
+        "Second_calculate": "result == x + 2",
+        "outer": "true",
+        "First_calculate": "result >= 0",
+    }
+    assert result.source_line_map == {
+        "First_calculate_3": 2, "Second_calculate": 4,
+        "First_calculate": 6, "outer": 7, "First_calculate_2": 8,
+    }
+
+
 def test_python_ensures_string_literal_call_falls_back_to_true():
     from agent.cross_validation_foreign import _infer_python_contracts
 

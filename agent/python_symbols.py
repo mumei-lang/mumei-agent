@@ -64,7 +64,10 @@ def resolve_python_symbols(tree: ast.Module) -> list[PythonSymbol]:
     scopes_by_name: dict[str, set[tuple[str, ...]]] = defaultdict(set)
     for node, path, _ in definitions:
         scopes_by_name[node.name].add(path)
-    reserved = set(scopes_by_name)
+    reserved = {
+        node.name for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not is_python_overload_stub(node)
+    }
     assigned_bare_methods: set[str] = set()
     symbols: list[PythonSymbol] = []
     for node, path, ambiguous in definitions:
