@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from agent.field_effectiveness import _failure_stage, classify, measure, verification_outcome
+from agent.field_effectiveness import _expression, _failure_stage, classify, measure, verification_outcome
 
 
 @pytest.mark.parametrize(
@@ -309,6 +309,147 @@ def test_rust_heldout_fixture_exercises_review_and_missing_intent(tmp_path, monk
     assert report["summary"]["underspecified_intent_cases"] == ["rust-page-offset-in-bounds"]
     assert all(row["correspondence_status"] == "unchecked" for row in by_id.values())
     assert not report["passed"]
+
+
+def test_structured_and_solidity_corpus_transplants_both_projections(tmp_path, monkeypatch):
+    manifest = Path(__file__).parent / "fixtures" / "field_effectiveness" / "structured_and_solidity_corpus.json"
+    cases = {case["target_signature"].split("(")[0][5:]: case for case in json.loads(manifest.read_text())["cases"]}
+    seen = set()
+
+    def verify(_probe, directory, source, atom, *, literal_true, vacuity=False):
+        case = cases[atom]
+        assert f"requires: {case['domain']};" in source
+        seen.add((atom, directory.name))
+        if directory.name == "domain":
+            return "proof", False, "int"
+        side = "fixed" if vacuity else directory.name
+        assert f"body: {case[f'{side}_body']};" in source
+        assert not literal_true
+        return ("refutation" if side == "buggy" else "proof"), False, "int"
+
+    def mutation(_probe, directory, source, atom):
+        assert f"body: {cases[atom]['fixed_body']};" in source
+        return {"status": "discriminating", "tested": 1, "killed": 1}
+
+    monkeypatch.setattr("agent.field_effectiveness.CoreProbe.verify", verify)
+    monkeypatch.setattr("agent.field_effectiveness.CoreProbe.mutation", mutation)
+    report = measure(manifest, tmp_path / "out", Path(sys.executable), 1)
+    assert report["passed"]
+    assert {row["id"] for row in report["rows"]} == {
+        "cpython-calendar", "solidity-owner-or-approved", "solidity-spend-within-limits", "solidity-fee-within-cap",
+    }
+    assert all(row["classification"] == "discriminating" and row["failure_stage"] == "none" for row in report["rows"])
+    assert seen == {(atom, stage) for atom in cases for stage in ("domain", "fixed", "buggy", "vacuity")}
+
+
+@pytest.mark.parametrize("source", [
+    "x + 1",
+    "{ x }",
+    "if x <= 0 { 0 } else { x }",
+    "{ let n = x + 1; n }",
+    "{ let ok = flag => x >= 0; ok && x > (0 - 1) }",
+    "{\nlet n = x + 1;\nlet ok = n <= 5;\n!(ok && flag)\n}",
+    "{ let n = if flag { x } else { 0 }; let next = n + 1; if next != 0 { next } else { n } }",
+    "{ let n = if flag { 1 } else if x > 0 { 2 } else { 3 }; n }",
+], ids=["scalar", "braced-scalar", "conditional", "one-let", "implication", "mixed-locals", "conditional-let", "else-if"])
+def test_scalar_bodies_admit_sequential_immutable_bindings(source):
+    names = {"x", "flag"}
+    assert _expression(f"  {source}\n", names, body=True) == source
+    assert names == {"x", "flag"}
+
+
+def test_scalar_body_and_condition_allow_contextual_keyword_parameter():
+    names = {"consume"}
+    condition = "consume >= 0"
+    body = "{ let remaining = consume - 1; remaining }"
+    assert _expression(condition, names) == condition
+    assert _expression(body, names, body=True) == body
+
+
+@pytest.mark.parametrize("source", [
+    None, "", " " * 4097 + "x", "{ " + "(" * 80 + "x" + ")" * 80 + " }",
+    "{ let café = x; x }", "{ let n = x\u00a0+ 1; n }", "{ let n = x\x1c + 1; n }",
+    "{}", "{ let n = x; }", "{ let n = x; n; }", "{; x }",
+    "{ let n = x; let ok = true; }", "{ let n = x;; n }", "{ let n = x n }",
+    "let n = x; n", "{ let n = y; let y = x; n }", "{ let n = n; n }",
+    "{ let x = 0; x }", "{ let n = x; let n = 1; n }",
+    "{ let result = x; result }", "{ let true = x; x }", "{ let extern = x; x }",
+    "{ let task_group = x; x }", "{ let return = x; x }", "{ let mut n = x; n }",
+    "{ let n: f64 = x; n }", "{ let n = 1.0; n }", "{ let n = (x, x); n }",
+    "{ let n = &x; n }", "{ let n = [x]; n }", "{ let n = x; n = 0; n }",
+    "{ let n = x; n = 0 }", "x = 0", "if flag { x = 0 } else { x }",
+    "{ let n = if flag { x = 0 } else { x }; n }",
+    "{ let n = if flag { let k = x; k } else { x }; n }",
+    "if flag { 1 } + 2 else { 3 }", "if flag 1 else { 3 }", "if flag { 1 } else 3",
+    "{ let n = if flag { x x } else { x }; n }", "{ let n = x; {{n} n} }",
+    "{ let n = x(x); n }", "{ let n = call x(x); n }", "{ let n = x::ffi(); n }",
+    "{ let n = if x (x) else { 0 }; n }", "{ let n = x < flag > (x); n }",
+    "{ let n = x < (flag) > (x); n }", "{ let n = x < flag < x >> (x); n }",
+    "{ let n = x < flag > { x }; n }", "{ let N = x; if N { x } else { 0 } }",
+    "{ let n = perform x(x); n }", "{ let n = x; import x; n }",
+    "{ let n = x; while flag { n } }", "{ let n = x; for x in n { n } }",
+    "{ let n = x; loop { n } }", "{ let n = x; return n }",
+    "{ let n = x; // ignored\n n }", "{ let n = x /* ignored */; n }",
+    "{ let n = x; n }; atom n() -> i64 body: 1",
+], ids=[
+    "non-string", "empty", "too-long", "too-deep",
+    "unicode-name", "unicode-space", "ascii-separator",
+    "empty-block", "missing-tail", "trailing-semicolon", "leading-semicolon",
+    "lets-only", "double-semicolon", "missing-semicolon",
+    "unbraced-let", "forward-reference", "self-reference",
+    "parameter-shadow", "local-shadow",
+    "result", "literal-name", "extern", "task-group", "return-name", "let-mut",
+    "typed-let", "float", "tuple",
+    "borrow", "array", "assignment-statement",
+    "assignment-tail", "bare-assignment", "conditional-assignment",
+    "assignment-in-rhs", "nested-let",
+    "operator-before-else", "unbraced-then", "unbraced-else", "multiple-branch-exprs", "multiple-block-exprs",
+    "direct-call", "call-keyword", "qualified-call",
+    "call-in-if-test", "generic-call", "tuple-type-call", "nested-generic-call",
+    "generic-struct", "struct-in-if-test",
+    "effect-call", "import", "while", "for", "loop", "return",
+    "line-comment", "block-comment", "trailing-atom",
+])
+def test_scalar_bodies_reject_non_scalar_or_out_of_scope_syntax(source):
+    with pytest.raises(ValueError):
+        _expression(source, {"x", "flag"}, body=True)
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["{ let n = x; n > 0 }", "{ x > 0 }", "if flag { true } else { false }", "x > 0;"],
+    ids=["let", "block", "conditional", "semicolon"],
+)
+def test_conditions_remain_expression_only(source):
+    with pytest.raises(ValueError):
+        _expression(source, {"x", "flag"})
+
+
+def test_conditions_preserve_scalar_implications():
+    condition = "(x >= 0 => result >= x) && (x < 0 => result == 0)"
+    assert _expression(condition, {"x", "result"}) == condition
+
+
+@pytest.mark.parametrize("surface", ["domain", "fixed_body", "buggy_body", "requires", "ensures", "review"])
+def test_unsupported_projection_or_contract_never_runs_core(tmp_path, fake_core, surface):
+    case = _cases(tmp_path)
+    if surface in {"fixed_body", "buggy_body"}:
+        case[surface] = "{ let n = x; n = n + 1 }"
+    elif surface == "domain":
+        case[surface] = "{ let n = x; n >= 0 }"
+    elif surface == "review":
+        (tmp_path / "review.json").write_text(json.dumps({
+            "source": "original successor specification",
+            "ensures": "{ let n = x + 1; result == n }",
+        }))
+    else:
+        artifact = tmp_path / "generated.mm"
+        artifact.write_text(artifact.read_text().replace(f"{surface}: true", f"{surface}: {{ x > 0 }}"))
+    report = measure(_manifest(tmp_path, [case]), tmp_path / "out", Path(sys.executable), 1)
+    assert report["rows"][0]["generation"] == "unsupported"
+    assert report["rows"][0]["failure_stage"] == "generation"
+    assert not report["passed"]
+    assert not fake_core
 
 
 @pytest.mark.parametrize("fixed,buggy", [("int", "bv64"), ("bv64", "bv64"), ("int", None)])
