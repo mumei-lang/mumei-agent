@@ -912,9 +912,8 @@ def validate_foreign_code(
         satisfiable=satisfiable,
         verification=verification,
         warnings=warnings,
+        has_ambiguous_intent=bool(ambiguous_intents),
     )
-    if ambiguous_intents and verdict == "verified":
-        verdict = "unverifiable"
     if run_mumei and normalized_language == "python":
         selected_names = {atom.name for atom in atoms}
         intents = [atom for atom in llm_atoms if atom.name in selected_names]
@@ -1634,6 +1633,7 @@ def _validate_foreign_code_verdict(
     satisfiable: bool | None,
     verification: dict[str, object] | None,
     warnings: list[str],
+    has_ambiguous_intent: bool = False,
 ) -> ForeignCodeVerdict:
     if errors or not atoms:
         return "unverifiable"
@@ -1674,6 +1674,8 @@ def _validate_foreign_code_verdict(
     ]
     if substantive_issues or satisfiable is False or verification_failed:
         return "refuted"
+    if has_ambiguous_intent:
+        return "unverifiable"
     return "verified"
 
 
