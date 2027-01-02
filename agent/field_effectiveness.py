@@ -53,7 +53,7 @@ class _ScalarParser:
     def __init__(self, source: str, names: set[str], *, body: bool):
         self.tokens = [token for token in _SCALAR_TOKEN.findall(source) if token[0] not in _ASCII_WHITESPACE] + [""]
         self.index = 0
-        self.names = names - (_RESERVED - ({"result"} if not body else set()))
+        self.names = set(names)
         self.body = body
 
     @property
@@ -85,22 +85,29 @@ class _ScalarParser:
         elif self.accept("("):
             self.scalar(depth + 1)
             self.expect(")")
-        elif self.body and self.accept("{"):
-            self.scalar(depth + 1)
-            self.expect("}")
+        elif self.body and token == "{":
+            self.scalar_block(depth + 1)
         elif self.body and self.accept("if"):
             self.scalar(depth + 1)
-            self.scalar(depth + 1)
+            self.scalar_block(depth + 1)
             self.expect("else")
-            self.scalar(depth + 1)
-        elif token in self.names:
+            if self.token == "if":
+                self.operand(depth + 1)
+            else:
+                self.scalar_block(depth + 1)
+        elif token in {"true", "false"} or token.isdecimal():
+            self.expect(token)
+        elif token in self.names and token not in {"if", "else"}:
             self.expect(token)
             if self.token == "(" or (self.token == "{" and token[0].isupper()) or self.type_application():
                 raise ValueError("unsupported scalar expression")
-        elif token in {"true", "false"} or token.isdecimal():
-            self.expect(token)
         else:
             raise ValueError("unsupported scalar expression")
+
+    def scalar_block(self, depth: int) -> None:
+        self.expect("{")
+        self.scalar(depth)
+        self.expect("}")
 
     def type_application(self) -> bool:
         # Core can read comparisons like `f < T > (x)` as a generic call.

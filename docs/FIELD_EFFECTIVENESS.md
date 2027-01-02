@@ -30,7 +30,8 @@ with sequential immutable `let` bindings, then a final scalar expression
 without a semicolon (for example, `{ let n = x + 1; let allowed = n <= cap; allowed }`).
 The inferred scalar bindings may refer only to parameters and earlier locals;
 names cannot shadow parameters or previous locals, or be `result` or a keyword.
-Scalar `if`/`else` expressions are allowed in bodies, without nested statements.
+Scalar `if`/`else` expressions are allowed in bodies with braced branches and
+optional `else if` chains, without nested statements.
 The domain, generated `requires` and `ensures`, and any reviewed `ensures`
 remain expression-only, without blocks, conditional expressions, or statements.
 The gate checks syntax and scope, limits each input expression or body to 4,096

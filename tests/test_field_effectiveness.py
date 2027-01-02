@@ -350,11 +350,20 @@ def test_structured_and_solidity_corpus_transplants_both_projections(tmp_path, m
     "{ let ok = flag => x >= 0; ok && x > (0 - 1) }",
     "{\nlet n = x + 1;\nlet ok = n <= 5;\n!(ok && flag)\n}",
     "{ let n = if flag { x } else { 0 }; let next = n + 1; if next != 0 { next } else { n } }",
-], ids=["scalar", "braced-scalar", "conditional", "one-let", "implication", "mixed-locals", "conditional-let"])
+    "{ let n = if flag { 1 } else if x > 0 { 2 } else { 3 }; n }",
+], ids=["scalar", "braced-scalar", "conditional", "one-let", "implication", "mixed-locals", "conditional-let", "else-if"])
 def test_scalar_bodies_admit_sequential_immutable_bindings(source):
     names = {"x", "flag"}
     assert _expression(f"  {source}\n", names, body=True) == source
     assert names == {"x", "flag"}
+
+
+def test_scalar_body_and_condition_allow_contextual_keyword_parameter():
+    names = {"consume"}
+    condition = "consume >= 0"
+    body = "{ let remaining = consume - 1; remaining }"
+    assert _expression(condition, names) == condition
+    assert _expression(body, names, body=True) == body
 
 
 @pytest.mark.parametrize("source", [
@@ -371,6 +380,7 @@ def test_scalar_bodies_admit_sequential_immutable_bindings(source):
     "{ let n = x; n = 0 }", "x = 0", "if flag { x = 0 } else { x }",
     "{ let n = if flag { x = 0 } else { x }; n }",
     "{ let n = if flag { let k = x; k } else { x }; n }",
+    "if flag { 1 } + 2 else { 3 }", "if flag 1 else { 3 }", "if flag { 1 } else 3",
     "{ let n = if flag { x x } else { x }; n }", "{ let n = x; {{n} n} }",
     "{ let n = x(x); n }", "{ let n = call x(x); n }", "{ let n = x::ffi(); n }",
     "{ let n = if x (x) else { 0 }; n }", "{ let n = x < flag > (x); n }",
@@ -392,7 +402,8 @@ def test_scalar_bodies_admit_sequential_immutable_bindings(source):
     "typed-let", "float", "tuple",
     "borrow", "array", "assignment-statement",
     "assignment-tail", "bare-assignment", "conditional-assignment",
-    "assignment-in-rhs", "nested-let", "multiple-branch-exprs", "multiple-block-exprs",
+    "assignment-in-rhs", "nested-let",
+    "operator-before-else", "unbraced-then", "unbraced-else", "multiple-branch-exprs", "multiple-block-exprs",
     "direct-call", "call-keyword", "qualified-call",
     "call-in-if-test", "generic-call", "tuple-type-call", "nested-generic-call",
     "generic-struct", "struct-in-if-test",
