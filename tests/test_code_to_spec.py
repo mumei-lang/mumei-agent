@@ -239,6 +239,35 @@ def test_python_chunked_llm_cannot_claim_another_chunks_colliding_method(tmp_pat
     ]
 
 
+def test_python_chunked_llm_keeps_method_contract_with_trailing_decorator(tmp_path: Path) -> None:
+    source = tmp_path / "methods.py"
+    source.write_text(
+        "class First:\n    def calculate(self, x): return x + 1\n"
+        "@decorate\nclass Second:\n    def calculate(self, x): return x + 2\n",
+        encoding="utf-8",
+    )
+    client = MagicMock()
+    client.chat.completions.create.side_effect = lambda *, messages, **_: _make_response(
+        "first" if "class First:" in messages[-1]["content"] else "second",
+    )
+
+    def infer_chunk(_client, _model, description, *, extra_context, **_):
+        if description == "first":
+            assert "`First.calculate` → `First_calculate`" in extra_context
+            return {"atoms": [{"name": "First_calculate", "ensures": "result > x"}]}
+        assert description == "second"
+        return {"atoms": [{"name": "Second_calculate", "ensures": "result == x + 2"}]}
+
+    config = AgentConfig(api_key="sentinel-test-only", spec_cache_dir="", spec_split_chars=40)
+    with patch("agent.spec_extractor.extract_spec", side_effect=infer_chunk):
+        result = CodeToSpecExtractor(config, client=client).extract_from_file(source, domain_hint="general")
+
+    assert result.success
+    assert [(a["name"], a["ensures"]) for a in result.forge_task_spec["atoms"]] == [
+        ("First_calculate", "result > x"), ("Second_calculate", "result == x + 2"),
+    ]
+
+
 def test_python_spec_cache_replaces_legacy_private_function_name(tmp_path: Path) -> None:
     source = tmp_path / "normalizer.py"
     code = "def _normalize(value: int) -> int:\n    return -value\n"

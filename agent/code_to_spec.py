@@ -1,6 +1,7 @@
 """Extract natural language specifications from existing source code."""
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import logging
@@ -21,7 +22,7 @@ from agent.prompts.code_to_spec import (
     CODE_TO_SPEC_SYSTEM_PROMPT,
     build_code_to_spec_prompt,
 )
-from agent.python_symbols import python_method_aliases, python_source_symbols, unique_python_method_names
+from agent.python_symbols import python_method_aliases, resolve_python_symbols, unique_python_method_names
 from agent.strategies.foreign_code_strategy_helpers import (
     _is_go_build_ignore,
     _is_go_compiler_test,
@@ -40,7 +41,8 @@ logger = logging.getLogger(__name__)
 # Mumei's canonical `=>` implication operator (forbidding `==>` and `<=>`).
 # Version 5 invalidates entries whose Python methods shared an atom name.
 # Version 6 invalidates Python names and contracts produced before scope-aware chunk alignment.
-_SPEC_CACHE_SCHEMA_VERSION = 6
+# Version 7 invalidates results that lost contracts from unparseable Python chunks.
+_SPEC_CACHE_SCHEMA_VERSION = 7
 
 
 def _spec_cache_key(
@@ -788,13 +790,26 @@ class CodeToSpecExtractor:
                 from concurrent.futures import ThreadPoolExecutor
 
                 def _extract_chunk(chunk: str) -> tuple[str, dict | None]:
-                    chunk_symbols = python_source_symbols(chunk) if renamed_methods else []
-                    local_methods = {
-                        name: renamed_methods[name]
-                        for name in unique_python_method_names(chunk_symbols).values() if name in renamed_methods
-                    }
-                    local_module_names = {symbol.atom_name for symbol in chunk_symbols if not symbol.in_class}
-                    local_method_context = method_context(local_methods)
+                    foreign_names: set[str] = set()
+                    local_method_context = ""
+                    if renamed_methods:
+                        try:
+                            chunk_tree = ast.parse(chunk)
+                        except SyntaxError:
+                            local_method_context = full_method_context
+                        else:
+                            chunk_symbols = resolve_python_symbols(chunk_tree)
+                            local_methods = {
+                                name: renamed_methods[name]
+                                for name in unique_python_method_names(chunk_symbols).values() if name in renamed_methods
+                            }
+                            local_module_names = {symbol.atom_name for symbol in chunk_symbols if not symbol.in_class}
+                            local_method_context = method_context(local_methods)
+                            foreign_names = (
+                                (renamed_atom_names - set(local_methods.values()))
+                                | (renamed_methods.keys() - local_methods.keys())
+                                | (renamed_bare_names - local_module_names)
+                            )
                     try:
                         nl = self._extract_spec_with_llm(
                             client, chunk, detected_language, method_context=local_method_context,
@@ -824,12 +839,7 @@ class CodeToSpecExtractor:
                             raise
                         logger.debug("spec split chunk forge extraction failed: %s", exc)
                         spec = None
-                    if spec and isinstance(spec.get("atoms"), list) and renamed_atom_names:
-                        foreign_names = (
-                            (renamed_atom_names - set(local_methods.values()))
-                            | (renamed_methods.keys() - local_methods.keys())
-                            | (renamed_bare_names - local_module_names)
-                        )
+                    if spec and isinstance(spec.get("atoms"), list) and foreign_names:
                         spec = {**spec, "atoms": [
                             atom for atom in spec["atoms"]
                             if not isinstance(atom, dict) or atom.get("name") not in foreign_names
