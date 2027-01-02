@@ -1,6 +1,7 @@
 """Tests for P14 cross-validation flows."""
 from __future__ import annotations
 
+import ast
 import json
 import os
 from pathlib import Path
@@ -2307,6 +2308,101 @@ def test_json_from_text_debug_dump_on_failure(tmp_path: Path) -> None:
     finally:
         os.environ.pop("MUMEI_DEBUG_JSON_FAIL_DIR", None)
         os.environ.pop("MUMEI_DEBUG_JSON_STAMP", None)
+
+
+def test_validate_python_resolves_method_atoms_and_source_lines() -> None:
+    from agent.cross_validation import _is_function_name_in_source
+
+    code = (
+        "class First:\n    def calculate(self, x): return x + 1\n"
+        "class Second:\n    def calculate(self, x): return x + 2\n"
+    )
+    provider = MagicMock()
+    provider.complete.return_value = json.dumps({
+        "atoms": [{"name": "calculate"}, {"name": "Second.calculate"}],
+        "issues": [{"kind": "alignment", "location": "Second.calculate", "message": "Method-specific issue."}],
+    })
+    result = validate_foreign_code(code, "python", llm_provider=provider, run_mumei=False)
+
+    assert [(atom.name, atom.ensures) for atom in result.inferred_atoms] == [
+        ("First_calculate", "result == x + 1"), ("Second_calculate", "result == x + 2"),
+    ]
+    assert result.source_line_map == {"First_calculate": 2, "Second_calculate": 4}
+    assert _is_function_name_in_source("First_calculate", code, "python")
+    assert _is_function_name_in_source("Second_calculate", code, "python")
+    assert not _is_function_name_in_source("calculate", code, "python")
+    assert any((issue.location, issue.source_line) == ("Second_calculate", 4) for issue in result.issues)
+
+
+@pytest.mark.parametrize(
+    "name, verdict", [("calculate", "unverifiable"), ("ghost", "verified"), ("First.calculate", "verified")],
+)
+def test_validate_python_does_not_verify_ambiguous_llm_method_intent(name, verdict) -> None:
+    code = (
+        "class First:\n    def calculate(self, x): return x + 1\n"
+        "class Second:\n    def calculate(self, x): return x + 2\n"
+    )
+    provider = MagicMock()
+    provider.complete.return_value = json.dumps({
+        "atoms": [{"name": name, "params": [{"name": "x", "type": "i64"}], "ensures": "result == x"}],
+    })
+    result = validate_foreign_code(code, "python", llm_provider=provider, run_mumei=False)
+
+    assert result.verdict == verdict
+    assert any("ambiguous Python method names" in warning for warning in result.warnings) == (name == "calculate")
+    prompt = provider.complete.call_args.args[0][-1]["content"]
+    assert "`First.calculate` → `First_calculate`" in prompt
+    assert "`Second.calculate` → `Second_calculate`" in prompt
+
+
+def test_validate_python_reserves_conditional_and_nested_function_names() -> None:
+    code = (
+        "class First:\n    def calculate(self, x): return x + 1\n"
+        "class Second:\n    def calculate(self, x): return x + 2\n"
+        "if enabled:\n    def First_calculate(x): return x\n"
+        "def outer():\n    async def First_calculate_2(x): return x\n"
+        "    def Second_calculate(x): ...\n"
+    )
+    provider = MagicMock()
+    provider.complete.return_value = json.dumps({
+        "atoms": [{"name": "First_calculate", "ensures": "result >= 0"}],
+    })
+    result = validate_foreign_code(code, "python", llm_provider=provider, run_mumei=False)
+
+    assert {atom.name: atom.ensures for atom in result.inferred_atoms} == {
+        "First_calculate_3": "result == x + 1",
+        "Second_calculate": "result == x + 2",
+        "outer": "true",
+        "First_calculate": "result >= 0",
+    }
+    assert result.source_line_map == {
+        "First_calculate_3": 2, "Second_calculate": 4,
+        "First_calculate": 6, "outer": 7, "First_calculate_2": 8,
+    }
+
+
+def test_validate_python_falls_back_to_declaration_search_on_older_parser() -> None:
+    from agent.cross_validation import _is_function_name_in_source
+
+    code = (
+        "type Alias = int\n\n"
+        "def calculate(x: Alias): return x + 1\n"
+        "async def refresh(): return 0\n"
+    )
+    provider = MagicMock()
+    provider.complete.return_value = json.dumps({
+        "atoms": [{"name": "calculate"}, {"name": "refresh"}, {"name": "ghost"}],
+    })
+    parse = ast.parse
+    with patch("agent.cross_validation_foreign.ast", wraps=ast) as parser:
+        parser.parse.side_effect = lambda source: parse(source, feature_version=(3, 11))
+        result = validate_foreign_code(code, "python", llm_provider=provider, run_mumei=False)
+        assert _is_function_name_in_source("calculate", code, "python")
+        assert not _is_function_name_in_source("ghost", code, "python")
+
+    assert [atom.name for atom in result.inferred_atoms] == ["calculate", "refresh"]
+    assert result.source_line_map == {"calculate": 3, "refresh": 4}
+    assert "Dropped inferred atom(s) not found in source: ghost" in result.warnings
 
 
 def test_python_ensures_string_literal_call_falls_back_to_true():

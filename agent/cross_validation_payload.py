@@ -811,6 +811,7 @@ def _json_from_text(text: str) -> dict[str, object]:
 
 def _atoms_from_payload(
     payload: dict[str, object], *, preserve_python_names: bool = False,
+    python_aliases: dict[str, str] | None = None,
 ) -> list[MumeiContractAtom]:
     atoms_value = payload.get("atoms")
     if not isinstance(atoms_value, list):
@@ -818,6 +819,13 @@ def _atoms_from_payload(
     atoms: list[MumeiContractAtom] = []
     for index, atom_value in enumerate(atoms_value):
         if isinstance(atom_value, dict):
+            if python_aliases is not None:
+                name = _string_value(atom_value, "name", "")
+                if "." in name:
+                    resolved_name = python_aliases.get(name)
+                    if resolved_name is None:
+                        continue
+                    atom_value = {**atom_value, "name": resolved_name}
             atoms.append(_atom_from_mapping(atom_value, index, preserve_python_name=preserve_python_names))
     return atoms
 

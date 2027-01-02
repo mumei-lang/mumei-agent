@@ -1960,6 +1960,76 @@ def test_python_contract_inference_includes_class_methods_and_skips_self() -> No
     assert not refresh.params
 
 
+@pytest.mark.parametrize(
+    "source, expected",
+    [
+        (
+            "class First:\n    def calculate(self, x): return x + 1\n"
+            "class Second:\n    def calculate(self, x): return x + 2\n",
+            [("First_calculate", "result == x + 1"), ("Second_calculate", "result == x + 2")],
+        ),
+        (
+            "class First:\n    def calculate(self, x): return x + 1\n"
+            "def calculate(x): return x + 2\n"
+            "def First_calculate(x): return x + 3\n",
+            [("First_calculate_2", "result == x + 1"), ("calculate", "result == x + 2"),
+             ("First_calculate", "result == x + 3")],
+        ),
+        (
+            "class Outer:\n    class Inner:\n        def calculate(self, x): return x + 1\n"
+            "class Other:\n    class Inner:\n        def calculate(self, x): return x + 2\n"
+            "class Outer_Inner:\n    def calculate(self, x): return x + 3\n",
+            [("Outer_Inner_calculate", "result == x + 1"), ("Other_Inner_calculate", "result == x + 2"),
+             ("Outer_Inner_calculate_2", "result == x + 3")],
+        ),
+        (
+            "class First:\n    @staticmethod\n    def calculate(x): return x + 1\n"
+            "class Second:\n    @classmethod\n    def calculate(cls, x): return x + 2\n"
+            "class Third:\n    async def calculate(self, x): return x + 3\n",
+            [("First_calculate", "true"), ("Second_calculate", "true"),
+             ("Third_calculate", "result == x + 3")],
+        ),
+        (
+            "class First:\n    def calculate(self, x): return x + 1\n"
+            "class Second:\n    @typing.overload\n    def calculate(self, x): return x + 2\n"
+            "class Third:\n    def calculate(self, x): ...\n",
+            [("calculate", "result == x + 1")],
+        ),
+        (
+            "class First:\n    def calculate(self, x): return x + 1\n"
+            "class Second:\n    def calculate(self, x): return x + 2\n"
+            "class Third:\n    def First_calculate(self, x): return x + 3\n",
+            [("First_calculate_2", "result == x + 1"), ("Second_calculate", "result == x + 2"),
+             ("First_calculate", "result == x + 3")],
+        ),
+        (
+            "class Équipe:\n    def calculate(self, x): return x + 1\n"
+            "class Second:\n    def calculate(self, x): return x + 2\n",
+            [("_quipe_calculate", "result == x + 1"), ("Second_calculate", "result == x + 2")],
+        ),
+        (
+            "class First:\n    def calculate(self, x): return x + 1\n"
+            "class Second:\n    def calculate(self, x): return x + 2\n"
+            "class Third:\n    def First_calculate(self, x): return x + 3\n"
+            "class Fourth:\n    def First_calculate(self, x): return x + 4\n",
+            [("First_calculate_2", "result == x + 1"), ("Second_calculate", "result == x + 2"),
+             ("Third_First_calculate", "result == x + 3"), ("Fourth_First_calculate", "result == x + 4")],
+        ),
+        ("", []),
+        ("class First:", []),
+    ],
+    ids=["siblings", "module-and-suffix", "nested-and-suffix", "decorated-and-async",
+         "ignore-stubs", "reserve-unique-method", "ascii-atom", "reserve-ambiguous-bare-name",
+         "empty", "syntax-error"],
+)
+def test_python_contract_inference_distinguishes_method_names(source, expected) -> None:
+    from agent.cross_validation_foreign import _infer_python_contracts
+
+    atoms = _infer_python_contracts(source)
+    assert [(atom.name, atom.ensures) for atom in atoms] == expected
+    assert all([param.name for param in atom.params] == ["x"] for atom in atoms)
+
+
 def test_solidity_contract_inference_preserves_bool_return_type() -> None:
     """Solidity ``returns (bool)`` must map to Mumei ``bool``."""
     from agent.cross_validation_foreign import _infer_solidity_contracts

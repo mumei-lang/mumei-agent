@@ -32,6 +32,7 @@ from agent.deterministic_postconditions import (
     rust_tail_value,
     safe_foreign_exact,
 )
+from agent.python_symbols import is_python_overload_stub, resolve_python_symbols
 
 def _normalize_foreign_language(language: str) -> str:
     aliases = {
@@ -359,11 +360,20 @@ def _infer_python_source_line_map(code: str) -> dict[str, int]:
     try:
         tree = ast.parse(code)
     except SyntaxError:
-        return {}
-    line_map: dict[str, int] = {}
+        return {
+            match["name"]: code.count("\n", 0, match.start("name")) + 1
+            for match in re.finditer(r"(?m)^[ \t]*(?:async\s+)?def\s+(?P<name>[^\W\d]\w*)\s*\(", code)
+        }
+    symbols = resolve_python_symbols(tree)
+    line_map = {symbol.atom_name: symbol.lineno for symbol in symbols}
+    resolved_nodes = {symbol.node for symbol in symbols}
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            line_map[node.name] = node.lineno
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node not in resolved_nodes
+            and not is_python_overload_stub(node)
+        ):
+            line_map.setdefault(node.name, node.lineno)
     return line_map
 
 
@@ -413,20 +423,6 @@ def _infer_foreign_contracts_with_code_to_spec(
     return _infer_foreign_contracts_with_patterns(code, language)
 
 
-def _is_python_overload_stub(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """Detect ``@overload`` stubs and bodies that are just ``...``."""
-    for decorator in node.decorator_list:
-        if isinstance(decorator, ast.Name) and decorator.id == "overload":
-            return True
-        if isinstance(decorator, ast.Attribute) and decorator.attr == "overload":
-            return True
-    if len(node.body) == 1:
-        stmt = node.body[0]
-        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
-            return stmt.value.value is Ellipsis
-    return False
-
-
 def _infer_python_contracts(code: str) -> list[MumeiContractAtom]:
     atoms: list[MumeiContractAtom] = []
     try:
@@ -434,20 +430,10 @@ def _infer_python_contracts(code: str) -> list[MumeiContractAtom]:
     except SyntaxError:
         return atoms
 
-    def collect_functions(
-        node: ast.AST, in_class: bool = False
-    ) -> Iterable[tuple[ast.FunctionDef | ast.AsyncFunctionDef, bool]]:
-        for child in getattr(node, "body", []):
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                yield child, in_class
-            elif isinstance(child, ast.ClassDef):
-                yield from collect_functions(child, in_class=True)
-
     shadowed_names = python_shadowed_names(tree)
-    for node, in_class in collect_functions(tree):
-        if _is_python_overload_stub(node):
-            continue
-        params = _python_params_from_node(node, in_class)
+    for symbol in resolve_python_symbols(tree):
+        node = symbol.node
+        params = _python_params_from_node(node, symbol.in_class)
         ensures, return_expr = _python_function_contract(
             node, parameter_names={param.name for param in params}, shadowed_names=shadowed_names,
         )
@@ -458,7 +444,7 @@ def _infer_python_contracts(code: str) -> list[MumeiContractAtom]:
         return_type = _python_mumei_return_type(node)
         atoms.append(
             MumeiContractAtom(
-                name=node.name,
+                name=symbol.atom_name,
                 params=params,
                 return_type=return_type,
                 requires=requires,
