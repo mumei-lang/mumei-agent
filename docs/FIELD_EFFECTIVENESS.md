@@ -67,6 +67,34 @@ python -m agent.field_effectiveness tests/fixtures/field_effectiveness/structure
   --mumei-bin /absolute/path/to/mumei --output-dir structured-field-evidence
 ```
 
+### Opt-in controls during live extraction
+
+Use `extract-spec --generate --target-signature 'increment(x: i64) -> i64'
+--strengthen-with-controls` with the usual input and output options.
+`--target-signature-file` also works. Core checks vacuity and runs negative
+controls on the generated target. If Core reports vacuity or no mutants are
+killed and at least one survives, the model can propose an additional scalar
+postcondition. The model sees the target signature and structured feedback
+only, not the generated body, a reference implementation, or raw diagnostics.
+Surviving mutants are identified by kind and site; the original literals
+and operators from the generated body are omitted.
+The agent preserves the generated body and existing clauses and keeps an
+addition only if the candidate passes both checks.
+
+`--max-strengthening-attempts` accepts 1–3 proposals (default 1). The spec JSON
+adds a `generation_controls` object with `generation_wall_seconds` (code
+generation and ordinary refinement), `strengthening_wall_seconds` (proposals
+and their rechecks, excluding the initial controls), `strengthening_attempts`,
+and `initial` and `final` vacuity/mutation results. The final results describe
+the emitted code, not a discarded candidate. If the opt-in checks do not pass,
+the command exits nonzero; an already-generated artifact may still be written.
+Empty or invalid proposals are discarded. A proposal timeout ends strengthening,
+retains the previously generated code and report, and leaves the controls unmet.
+If combined with `--forge`, forge is not run when generation or controls fail.
+Without the flag, neither the probes nor the output fields are added. This
+feedback is not independent intent evidence, paired bug discrimination, or
+host/projection correspondence.
+
 ## Manifest and refinement
 
 The manifest has `schema: "mumei-agent.field-corpus/v1"` and a `cases` array.

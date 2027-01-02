@@ -9,9 +9,15 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from time import monotonic
 from typing import Any, Callable, Mapping
 
 from agent.config import AgentConfig
+from agent.extraction_controls import (
+    DEFAULT_STRENGTHENING_ATTEMPTS,
+    MAX_STRENGTHENING_ATTEMPTS,
+    strengthen_extraction,
+)
 from agent.extract_spec_helpers import (
     _atom_params,
     _clean_contract_clause,
@@ -285,6 +291,18 @@ def build_parser(parser=None):
         help="Read the required atom signature from a regular UTF-8 file (max 64 KiB); requires --generate",
     )
     parser.add_argument(
+        "--strengthen-with-controls",
+        action="store_true",
+        help="Check vacuity and negative controls, and try strengthening weak postconditions; requires a target signature",
+    )
+    parser.add_argument(
+        "--max-strengthening-attempts",
+        type=int,
+        choices=range(1, MAX_STRENGTHENING_ATTEMPTS + 1),
+        default=None,
+        help=f"Maximum LLM proposals with --strengthen-with-controls (default: {DEFAULT_STRENGTHENING_ATTEMPTS})",
+    )
+    parser.add_argument(
         "--max-retries",
         type=int,
         default=3,
@@ -366,6 +384,14 @@ def main(args=None):
         except ValueError as exc:
             print(f"Error: invalid target signature: {exc}.", file=sys.stderr)
             sys.exit(1)
+    strengthen = getattr(args, "strengthen_with_controls", False)
+    strengthening_attempts = getattr(args, "max_strengthening_attempts", None)
+    if strengthen and target_signature is None:
+        print("Error: --strengthen-with-controls requires --generate and a target signature.", file=sys.stderr)
+        sys.exit(1)
+    if strengthening_attempts is not None and not strengthen:
+        print("Error: --max-strengthening-attempts requires --strengthen-with-controls.", file=sys.stderr)
+        sys.exit(1)
     if args.requirements_file and not args.traceability_output:
         print("Error: --requirements-file has no effect without --traceability-output.", file=sys.stderr)
         sys.exit(1)
@@ -619,6 +645,7 @@ def main(args=None):
         if (args.generate or (args.forge and not args.forge_dry_run)) and client is None:
             client = config.create_client()
 
+        generation_controls = None
         if args.generate:
             from agent.generate import _normalize_forge_task_spec
             from agent.strategies.generate_strategy import generate_code
@@ -629,6 +656,7 @@ def main(args=None):
                 if args.max_generation_retries is not None
                 else config.max_retries
             )
+            generation_start = monotonic() if strengthen else 0.0
             code, verified, spec = run_refinement_loop(
                 client,
                 config.model,
@@ -640,6 +668,13 @@ def main(args=None):
                 metrics=metrics,
                 **({"target_signature": target_signature} if target_signature is not None else {}),
             )
+            if strengthen and target_signature is not None:
+                generation_seconds = monotonic() - generation_start
+                code, generation_controls = strengthen_extraction(
+                    client, config.model, mumei, target_signature, code, verified,
+                    max_attempts=strengthening_attempts or DEFAULT_STRENGTHENING_ATTEMPTS,
+                )
+                generation_controls["generation_wall_seconds"] = generation_seconds
             pending_observation_errors = (
                 spec_checker(spec)[0] if spec_checker is not None else []
             )
@@ -667,6 +702,8 @@ def main(args=None):
             "files": directory_result["files"],
             "merged_spec": spec,
         }
+    if generation_controls is not None:
+        output_payload = {**(output_payload or spec), "generation_controls": generation_controls}
 
     Path(args.output).write_text(
         json.dumps(output_payload or spec, indent=2, ensure_ascii=False) + "\n",
@@ -711,7 +748,7 @@ def main(args=None):
                 print(f"Error: {error}", file=sys.stderr)
             sys.exit(1)
 
-    if args.forge:
+    if args.forge and (generation_controls is None or (verified and generation_controls["final"]["status"] == "passed")):
         # Use the original (unnormalized) forge task spec, which is required
         # to have `atoms`, `task_id`, and `mode` for the forge pipeline.
         forge_spec_path = _write_forge_task_spec(forge_spec, args.forge_tasks_dir)
@@ -737,6 +774,9 @@ def main(args=None):
             if pending_observation_errors:
                 for error in pending_observation_errors:
                     print(f"Error: {error}", file=sys.stderr)
+            sys.exit(1)
+        if generation_controls is not None and generation_controls["final"]["status"] != "passed":
+            print("Warning: Opt-in vacuity and negative controls did not pass.", file=sys.stderr)
             sys.exit(1)
         if pending_observation_errors:
             for error in pending_observation_errors:
