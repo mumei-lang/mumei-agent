@@ -748,7 +748,7 @@ def main(args=None):
                 print(f"Error: {error}", file=sys.stderr)
             sys.exit(1)
 
-    if args.forge:
+    if args.forge and (generation_controls is None or (verified and generation_controls["final"]["status"] == "passed")):
         # Use the original (unnormalized) forge task spec, which is required
         # to have `atoms`, `task_id`, and `mode` for the forge pipeline.
         forge_spec_path = _write_forge_task_spec(forge_spec, args.forge_tasks_dir)

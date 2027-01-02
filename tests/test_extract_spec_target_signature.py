@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from openai import APITimeoutError
 
 from agent import extract_spec
 from agent.target_signature import (
@@ -56,6 +57,7 @@ def generation(tmp_path, monkeypatch):
 
     def run(replies, *signature_options, source_options=("--text", "Return the input.")):
         completion.side_effect = [
+            reply if isinstance(reply, Exception) else
             SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=reply))])
             for reply in replies
         ]
@@ -91,7 +93,7 @@ _PROPOSAL = '{"ensures": "result == value"}'
 
 @pytest.fixture
 def control_checks(generation):
-    def setup(*, vacuous=False, unavailable=False):
+    def setup(*, vacuous=False, unavailable=False, mutant_id="constant:1->0@1"):
         checked = []
 
         def verify(path, **kwargs):
@@ -115,7 +117,7 @@ def control_checks(generation):
                 "name": atom, "tested": 1, "killed": int(strong), "survived": int(not strong),
                 "unanalyzable": 0, "status": "discriminating" if strong else "weak",
                 "mutants": [{
-                    "id": "constant:1->0@1", "outcome": "killed" if strong else "survived",
+                    "id": mutant_id, "outcome": "killed" if strong else "survived",
                     "detail": "secret-in-raw-mutation-detail /home/example/private",
                 }],
             }]}}
@@ -143,7 +145,7 @@ def test_control_feedback_adds_only_a_verified_clause(generation, control_checks
     assert metadata["initial"]["vacuity"]["status"] == ("vacuous" if vacuous else "not_detected")
     prompt = _prompt(generation.completion.call_args)
     assert json.loads(prompt)["feedback"] == metadata["initial"]
-    assert "constant:1->0@1" in prompt
+    assert metadata["initial"]["mutation"]["surviving"] == ["constant-to-zero@1"]
     assert ("mutants_satisfy_contract" in prompt) == vacuous
     assert "body:" not in prompt
     assert "secret-in-raw-mutation-detail" not in prompt
@@ -164,15 +166,59 @@ def test_controls_reject_unsafe_responses_and_stop_at_the_bound(generation, cont
     checked = control_checks()
     with pytest.raises(SystemExit) as exc:
         generation.run(
-            [_WEAK, '{"ensures": "true; body: 0;"}', "null"], "--target-signature", _TARGET,
-            "--strengthen-with-controls", "--max-strengthening-attempts", "2",
+            [_WEAK, '{"ensures": "true; body: 0;"}', "", '{"ensures": ""}'], "--target-signature", _TARGET,
+            "--strengthen-with-controls", "--max-strengthening-attempts", "3",
         )
     assert exc.value.code == 1
     assert checked == [_WEAK]
     assert generation.code_out.read_text() == _WEAK
     metadata = json.loads(generation.spec_out.read_text())["generation_controls"]
-    assert metadata["strengthening_attempts"] == 2
+    assert metadata["strengthening_attempts"] == 3
     assert metadata["initial"] == metadata["final"]
+
+
+@pytest.mark.parametrize("mutant_id,expected", [
+    ("constant:123456789->0@1", ["constant-to-zero@1"]),
+    ("/home/example/private/model-secret-sentinel", []),
+])
+def test_controls_export_only_mutation_kind_and_site(generation, control_checks, mutant_id, expected):
+    control_checks(vacuous=True, mutant_id=mutant_id)
+    source = _WEAK.replace("body: value;", "body: value + 123456789;")
+    generation.run([source, _PROPOSAL], "--target-signature", _TARGET, "--strengthen-with-controls")
+    prompt = _prompt(generation.completion.call_args)
+    metadata = json.loads(generation.spec_out.read_text())["generation_controls"]
+    assert json.loads(prompt)["feedback"] == metadata["initial"]
+    assert metadata["initial"]["mutation"]["surviving"] == expected
+    for text in (prompt, json.dumps(metadata)):
+        for hidden in ("123456789", "/home/example/private", "model-secret-sentinel", "secret-in-raw-mutation-detail"):
+            assert hidden not in text
+
+
+@pytest.mark.parametrize("timeout", [
+    TimeoutError("timeout secret-sentinel /home/example/private"),
+    APITimeoutError(request=Mock(headers={})),
+], ids=["builtin", "openai"])
+def test_strengthening_timeout_retains_report_and_skips_forge(generation, control_checks, timeout, monkeypatch, capsys):
+    checked = control_checks()
+    forge = Mock()
+    monkeypatch.setattr(extract_spec, "_run_forge", forge)
+    with pytest.raises(SystemExit) as exc:
+        generation.run(
+            [_WEAK, timeout], "--target-signature", _TARGET, "--strengthen-with-controls",
+            "--max-strengthening-attempts", "3", "--forge",
+        )
+    assert exc.value.code == 1
+    assert checked == [_WEAK]
+    assert generation.completion.call_count == 2
+    forge.assert_not_called()
+    assert generation.code_out.read_text() == _WEAK
+    metadata = json.loads(generation.spec_out.read_text())["generation_controls"]
+    assert metadata["strengthening_attempts"] == 1
+    assert metadata["initial"] == metadata["final"]
+    stderr = capsys.readouterr().err
+    assert "Opt-in vacuity and negative controls did not pass." in stderr
+    assert "secret-sentinel" not in stderr
+    assert "/home/example/private" not in stderr
 
 
 def test_controls_discard_a_candidate_that_does_not_pass(generation, control_checks):
@@ -204,6 +250,7 @@ def test_unavailable_controls_are_not_passed_or_sent_to_llm(generation, control_
 @pytest.mark.parametrize(("options", "exit_code"), [
     (["--strengthen-with-controls"], 1),
     (["--target-signature", _TARGET, "--max-strengthening-attempts", "1"], 1),
+    (["--target-signature", _TARGET, "--strengthen-with-controls", "--max-strengthening-attempts", "0"], 2),
     (["--target-signature", _TARGET, "--strengthen-with-controls", "--max-strengthening-attempts", "4"], 2),
 ])
 def test_controls_invalid_flag_combinations_fail_before_generation(generation, options, exit_code):
@@ -348,6 +395,7 @@ def test_rejects_malformed_signature_before_config(monkeypatch, tmp_path, capsys
     ("flags", "message"),
     [
         (["--target-signature", _TARGET], "require --generate"),
+        (["--strengthen-with-controls", "--target-signature", _TARGET], "require --generate"),
         (["--target-signature-file", "missing.txt"], "require --generate"),
         (["--generate", "--generate-output", "code.mm", "--target-signature-file", "missing.txt"],
          "cannot read target signature file"),

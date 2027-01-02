@@ -8,6 +8,8 @@ from pathlib import Path
 from time import monotonic
 from typing import Any
 
+from openai import APITimeoutError
+
 from agent.controls_gate import ControlsGate
 from agent.field_effectiveness import _expression
 from agent.llm_provider import complete_text
@@ -19,9 +21,21 @@ DEFAULT_STRENGTHENING_ATTEMPTS = 1
 MAX_STRENGTHENING_ATTEMPTS = 3
 _COUNTS = ("tested", "killed", "survived", "unanalyzable")
 _MUTANT_ID = re.compile(
-    r"(?:constant:-?[0-9]{1,20}->[01]|array-index:\+1|"
-    r"(?:op|condition)-flip:[A-Za-z]{1,12}->[A-Za-z]{1,12})@[0-9]{1,9}", re.ASCII,
+    r"(?:constant:-?[0-9]{1,20}->(?P<replacement>[01])|(?P<array>array-index):\+1|"
+    r"(?P<flip>(?:op|condition)-flip):[A-Za-z]{1,12}->[A-Za-z]{1,12})@(?P<site>[0-9]{1,9})",
+    re.ASCII,
 )
+
+
+def _survivor_label(ident: str) -> str | None:
+    match = _MUTANT_ID.fullmatch(ident)
+    if not match or redact_secrets(ident) != ident:
+        return None
+    kind = match["array"] or match["flip"] or (
+        "constant-to-zero" if match["replacement"] == "0" else "constant-to-one"
+    )
+    label = f'{kind}@{match["site"]}'
+    return label if redact_secrets(label) == label else None
 
 
 def _probe(mumei: Any, path: Path, atom: str) -> dict:
@@ -53,9 +67,7 @@ def _probe(mumei: Any, path: Path, atom: str) -> dict:
             mutation = {
                 "status": row["status"],
                 **{key: row[key] for key in _COUNTS},
-                "surviving": [
-                    ident for ident in survivors if _MUTANT_ID.fullmatch(ident) and redact_secrets(ident) == ident
-                ],
+                "surviving": list(dict.fromkeys(label for ident in survivors if (label := _survivor_label(ident)))),
             }
     if vacuity["status"] == "vacuous" or (mutation.get("killed") == 0 and mutation.get("survived", 0) > 0):
         status = "vacuous_or_weak"
@@ -71,6 +83,10 @@ def _probe(mumei: Any, path: Path, atom: str) -> dict:
 
 def _propose_clause(client: Any, model: str, target: TargetSignature, feedback: dict) -> str | None:
     params = ", ".join(f"{name}: {typ}" for name, typ in target.params)
+    signature = f"{target.name}({params}) -> {target.return_type}"
+    api_key = getattr(client, "api_key", None)
+    if redact_secrets(signature, [api_key] if isinstance(api_key, str) else ()) != signature:
+        return None
     content = complete_text(client, [
         {"role": "system", "content": (
             'Propose a single scalar postcondition for the target atom. Return JSON {"ensures": "expression"} '
@@ -78,10 +94,12 @@ def _propose_clause(client: Any, model: str, target: TargetSignature, feedback: 
             "Do not invent behavior solely to kill a mutant."
         )},
         {"role": "user", "content": json.dumps({
-            "target_signature": f"{target.name}({params}) -> {target.return_type}",
+            "target_signature": signature,
             "feedback": feedback,
         })},
-    ], model)
+    ], model, record_exception=False)
+    if not isinstance(content, str) or not content.strip():
+        return None
     try:
         proposal = json.loads(content)
         if not isinstance(proposal, dict) or set(proposal) != {"ensures"}:
@@ -124,7 +142,10 @@ def strengthen_extraction(
                 seen = set()
                 for _ in range(max_attempts):
                     attempts += 1
-                    clause = _propose_clause(client, model, target, initial)
+                    try:
+                        clause = _propose_clause(client, model, target, initial)
+                    except (APITimeoutError, TimeoutError):
+                        break
                     if clause is None or clause in seen:
                         continue
                     seen.add(clause)
