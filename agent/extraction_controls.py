@@ -48,7 +48,8 @@ def _probe(mumei: Any, path: Path, atom: str) -> dict:
     if isinstance(report, dict):
         diagnostics = _structured_vacuity_diagnostics(report, atom)
         messages = [entry.message.lower() for entry in diagnostics if entry.atom == atom]
-        if report.get("outcome_class") == "vacuous" or messages:
+        other_atom_vacuity = any(entry.atom != atom for entry in diagnostics)
+        if messages or (report.get("outcome_class") == "vacuous" and not other_atom_vacuity):
             reason = "core_reported_vacuity"
             if any("surviving mutants" in message for message in messages):
                 reason = "mutants_satisfy_contract"
