@@ -21,6 +21,7 @@ from agent.prompts.code_to_spec import (
     CODE_TO_SPEC_SYSTEM_PROMPT,
     build_code_to_spec_prompt,
 )
+from agent.python_symbols import python_method_aliases
 from agent.strategies.foreign_code_strategy_helpers import (
     _is_go_build_ignore,
     _is_go_compiler_test,
@@ -37,7 +38,8 @@ logger = logging.getLogger(__name__)
 # complete cached specs and must not be reused as successful LLM evidence.
 # Version 4 invalidates entries extracted before the prompt explicitly enforced
 # Mumei's canonical `=>` implication operator (forbidding `==>` and `<=>`).
-_SPEC_CACHE_SCHEMA_VERSION = 4
+# Version 5 invalidates entries whose Python methods shared an atom name.
+_SPEC_CACHE_SCHEMA_VERSION = 5
 
 
 def _spec_cache_key(
@@ -437,6 +439,7 @@ def _align_llm_spec_with_source(
     warnings: list[str],
     *,
     exact_names: bool = False,
+    source_aliases: dict[str, str] | None = None,
 ) -> dict[str, object]:
     """Replace hallucinated LLM atom names with actual source function names.
 
@@ -451,6 +454,7 @@ def _align_llm_spec_with_source(
         return forge_task_spec
 
     key_for = (lambda name: name) if exact_names else _canonicalize_name
+    aliases = source_aliases or {}
     source_by_key = {key_for(atom.name): atom for atom in source_atoms}
     matched_by_key: dict[str, dict[str, object]] = {}
 
@@ -461,7 +465,8 @@ def _align_llm_spec_with_source(
         if not name or not isinstance(name, str):
             continue
         source_atom = (
-            source_by_key.get(name) if exact_names else _best_matching_source_atom(name, source_atoms, source_by_key)
+            source_by_key.get(aliases.get(name, name))
+            if exact_names else _best_matching_source_atom(name, source_atoms, source_by_key)
         )
         if source_atom is None:
             warnings.append(
@@ -747,6 +752,20 @@ class CodeToSpecExtractor:
             client = self._injected_client or self.config.create_client()
             from agent.spec_extractor import extract_spec
 
+            python_aliases = python_method_aliases(code) if detected_language == "python" else None
+            renamed_methods = [
+                f"- `{qualname}` → `{name}`"
+                for qualname, name in (python_aliases or {}).items()
+                if qualname.rsplit(".", 1)[1] != name
+            ]
+            extraction_context = extra_context
+            if renamed_methods:
+                extraction_context = "\n\n".join(filter(None, (
+                    extra_context,
+                    "Use these exact atom names for any of the following Python methods in the input:\n"
+                    + "\n".join(renamed_methods),
+                )))
+
             final_domain_hint = domain_hint or self._infer_domain(code, detected_language)
             split_chars = self.config.spec_split_chars
             chunks = (
@@ -777,7 +796,7 @@ class CodeToSpecExtractor:
                                 mumei_client=mumei_client,
                                 max_retries=max_retries,
                                 spec_checker=spec_checker,
-                                extra_context=extra_context,
+                                extra_context=extraction_context,
                             )
                             if nl
                             else None
@@ -827,7 +846,7 @@ class CodeToSpecExtractor:
                     mumei_client=mumei_client,
                     max_retries=max_retries,
                     spec_checker=spec_checker,
-                    extra_context=extra_context,
+                    extra_context=extraction_context,
                 )
             if forge_task_spec and not deterministic.errors:
                 forge_task_spec = _align_llm_spec_with_source(
@@ -836,6 +855,7 @@ class CodeToSpecExtractor:
                     code_path,
                     warnings,
                     exact_names=detected_language == "python",
+                    source_aliases=python_aliases,
                 )
             if cache_dir and cache_enabled:
                 _write_spec_cache(

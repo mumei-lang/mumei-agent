@@ -29,6 +29,7 @@ from agent.clause_provenance import (
     all_inference_provenance,
     function_clause_provenance,
 )
+from agent.python_symbols import python_method_aliases
 from agent.strategies.cross_validation_strategy_helpers import (
     _ATOM_DEF_RE,
     _ENSURES_RE,
@@ -1174,6 +1175,10 @@ class CrossValidator:
         symbol_key = (lambda name: name) if is_python else _canonical_symbol
         impl_by_key = {symbol_key(func): func for func in impl_functions}
         module_functions, method_functions = _python_scoped_functions(impl_source) if is_python else ({}, {})
+        renamed_methods = {
+            atom_name: qualname for qualname, atom_name in python_method_aliases(impl_source).items()
+            if qualname.rsplit(".", 1)[1] != atom_name
+        } if is_python else {}
         covered: set[tuple[str, str]] = set()
         uncovered: dict[tuple[str, str], str] = {}
         matched_atoms: dict[str, dict[str, Any]] = {}
@@ -1187,6 +1192,8 @@ class CrossValidator:
                 continue
             source_name = atom.get("python_source_name") if is_python else None
             method_name = atom.get("python_method_name") if is_python else None
+            if source_name is None and method_name is None:
+                method_name = renamed_methods.get(atom["name"])
             key = symbol_key(source_name or atom["name"])
             if method_name is not None:
                 coverage_key = ("method", method_name)

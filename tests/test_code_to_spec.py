@@ -153,6 +153,44 @@ def test_extract_from_file_uses_spec_cache(tmp_path: Path) -> None:
     assert any("served from cache" in w for w in second.warnings)
 
 
+def test_python_converter_emits_distinct_method_atoms() -> None:
+    result = CodeToSpecConverter().convert_source(
+        "class First:\n    def calculate(self, x): return x + 1\n"
+        "class Second:\n    def calculate(self, x): return x + 2\n", "python",
+    )
+
+    assert result.success
+    assert "trusted atom First_calculate(x: i64) -> i64 {\n    requires: true;\n    ensures: result == x + 1;" in result.mumei_source
+    assert "trusted atom Second_calculate(x: i64) -> i64 {\n    requires: true;\n    ensures: result == x + 2;" in result.mumei_source
+    assert "trusted atom calculate(" not in result.mumei_source
+
+
+def test_python_llm_alignment_matches_qualified_methods_without_guessing(tmp_path: Path) -> None:
+    source = tmp_path / "methods.py"
+    source.write_text(
+        "class First:\n    def calculate(self, x): return x + 1\n"
+        "class Second:\n    def calculate(self, x): return x + 2\n", encoding="utf-8",
+    )
+    client = MagicMock()
+    client.chat.completions.create.return_value = _make_response("Calculate the result.")
+    config = AgentConfig(api_key="sentinel-test-only", spec_cache_dir="")
+    llm_atoms = [
+        {"name": "calculate", "ensures": "result == 99"},
+        {"name": "Second.calculate", "ensures": "result > x"},
+    ]
+    with patch("agent.spec_extractor.extract_spec", return_value={"atoms": llm_atoms}) as extract:
+        result = CodeToSpecExtractor(config, client=client).extract_from_file(source)
+
+    assert result.success
+    assert [(a["name"], a["ensures"]) for a in result.forge_task_spec["atoms"]] == [
+        ("First_calculate", "result == x + 1"), ("Second_calculate", "result > x"),
+    ]
+    assert "Dropping spec atom 'calculate' with no matching source function." in result.warnings
+    context = extract.call_args.kwargs["extra_context"]
+    assert "`First.calculate` → `First_calculate`" in context
+    assert "`Second.calculate` → `Second_calculate`" in context
+
+
 def test_python_spec_cache_replaces_legacy_private_function_name(tmp_path: Path) -> None:
     source = tmp_path / "normalizer.py"
     code = "def _normalize(value: int) -> int:\n    return -value\n"

@@ -1857,6 +1857,35 @@ def test_audit_matches_reserved_python_function_name(
         assert result.counterexample_values == []
 
 
+def test_python_audit_keeps_disambiguated_method_provenance(tmp_path) -> None:
+    from agent.audit_reporting import _forge_task_to_mumei_source
+    from agent.code_to_spec import CodeToSpecExtractor, CodeToSpecConverter
+    from agent.python_implementation_check import check_python_implementations, python_contract_sources
+
+    source = tmp_path / "methods.py"
+    code = (
+        "def calculate(x): return x + 1\n"
+        "def First_calculate(x): return x + 2\n"
+        "class First:\n    def calculate(self, x): return x + 3\n"
+    )
+    source.write_text(code, encoding="utf-8")
+    spec = CodeToSpecExtractor(AgentConfig(api_key="")).extract_from_file(source).forge_task_spec
+    modules, non_modules, methods = python_contract_sources(code)
+    mumei = _forge_task_to_mumei_source(
+        spec, python_source_names=modules, python_non_module_names=non_modules, python_method_names=methods,
+    )
+
+    assert "trusted atom calculate(x: i64) -> i64 {\n    // python-source-name: calculate" in mumei
+    assert "trusted atom First_calculate(x: i64) -> i64 {\n    // python-source-name: First_calculate" in mumei
+    assert "trusted atom First_calculate_2(x: i64) -> i64 {\n    // python-method-name: First.calculate" in mumei
+    method, = [atom for atom in CodeToSpecConverter().convert_source(code, "python").atoms
+               if atom.name == "First_calculate_2"]
+    verifier = MagicMock()
+    check, = check_python_implementations(code, [method], verifier, source_names=modules)
+    assert (check.function, check.status) == ("First_calculate_2", "unverifiable")
+    assert not verifier.mock_calls
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("has_module_collision", [False, True])
 @pytest.mark.parametrize("has_guard", [True, False], ids=["guarded", "missing-guard"])

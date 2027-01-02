@@ -12,6 +12,7 @@ from collections import Counter
 from typing import Any
 
 from agent import tree_sitter_extract
+from agent.python_symbols import is_python_overload_stub
 from agent.strategies.foreign_code_strategy_helpers import _safe_identifier
 
 
@@ -77,7 +78,9 @@ def _python_class_methods(tree: ast.Module) -> dict[str, ast.FunctionDef | ast.A
 
     def collect(scope: ast.Module | ast.ClassDef, prefix: str) -> None:
         definitions = [
-            node for node in scope.body if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            node for node in scope.body
+            if isinstance(node, ast.ClassDef)
+            or isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not is_python_overload_stub(node)
         ]
         counts = Counter(node.name for node in definitions)
         for node in definitions:

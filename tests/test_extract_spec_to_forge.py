@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -67,6 +70,24 @@ def test_standalone_code_extraction_without_llm_key(
     ]
     assert "LLM extraction skipped" in capsys.readouterr().err
     create_client.assert_not_called()
+
+
+def test_extract_spec_cli_disambiguates_python_methods(tmp_path, no_llm_key):
+    source = tmp_path / "methods.py"
+    source.write_text(
+        "class First:\n    def calculate(self, x): return x + 1\n"
+        "class Second:\n    def calculate(self, x): return x + 2\n", encoding="utf-8",
+    )
+    output = tmp_path / "spec.json"
+    cli = subprocess.run(
+        [sys.executable, "-m", "agent", "extract-spec", "--code-file", str(source), "--output", str(output)],
+        env={**os.environ, "PYTHON_DOTENV_DISABLED": "1"},
+        capture_output=True, text=True, check=True, timeout=30,
+    )
+    assert "LLM extraction skipped" in cli.stderr
+    assert [(a["name"], a["ensures"]) for a in json.loads(output.read_text())["atoms"]] == [
+        ("First_calculate", "result == x + 1"), ("Second_calculate", "result == x + 2"),
+    ]
 
 
 @pytest.mark.parametrize(

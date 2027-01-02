@@ -2309,6 +2309,30 @@ def test_json_from_text_debug_dump_on_failure(tmp_path: Path) -> None:
         os.environ.pop("MUMEI_DEBUG_JSON_STAMP", None)
 
 
+def test_validate_python_resolves_method_atoms_and_source_lines() -> None:
+    from agent.cross_validation import _is_function_name_in_source
+
+    code = (
+        "class First:\n    def calculate(self, x): return x + 1\n"
+        "class Second:\n    def calculate(self, x): return x + 2\n"
+    )
+    provider = MagicMock()
+    provider.complete.return_value = json.dumps({
+        "atoms": [{"name": "calculate"}, {"name": "Second.calculate"}],
+        "issues": [{"kind": "alignment", "location": "Second.calculate", "message": "Method-specific issue."}],
+    })
+    result = validate_foreign_code(code, "python", llm_provider=provider, run_mumei=False)
+
+    assert [(atom.name, atom.ensures) for atom in result.inferred_atoms] == [
+        ("First_calculate", "result == x + 1"), ("Second_calculate", "result == x + 2"),
+    ]
+    assert result.source_line_map == {"First_calculate": 2, "Second_calculate": 4}
+    assert _is_function_name_in_source("First_calculate", code, "python")
+    assert _is_function_name_in_source("Second_calculate", code, "python")
+    assert not _is_function_name_in_source("calculate", code, "python")
+    assert any((issue.location, issue.source_line) == ("Second_calculate", 4) for issue in result.issues)
+
+
 def test_python_ensures_string_literal_call_falls_back_to_true():
     from agent.cross_validation_foreign import _infer_python_contracts
 

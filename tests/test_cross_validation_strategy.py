@@ -410,6 +410,33 @@ class TestValidateSpecVsImpl:
         assert report.details == ["spec precondition assumed, not enforced, by `Service.call`"]
 
 
+    def test_python_disambiguated_method_matches_implementation_not_overload_stub(self):
+        spec_path = self._write_spec("Second_calculate", "amount <= balance")
+        impl_path = Path(self.tmpdir) / "methods.py"
+        impl_path.write_text(
+            "class First:\n"
+            "    def calculate(self, balance, amount):\n"
+            "        if amount > balance:\n"
+            "            raise ValueError()\n"
+            "        return balance - amount\n\n"
+            "class Second:\n"
+            "    @overload\n"
+            "    def calculate(self, balance: int, amount: int) -> int: ...\n"
+            "    def calculate(self, balance, amount):\n"
+            "        return balance - amount\n"
+        )
+        bare_spec = spec_path.read_text()
+        for spec in (bare_spec, bare_spec.replace(
+            "{\n", "{\n  // python-method-name: Second.calculate\n", 1
+        )):
+            spec_path.write_text(spec)
+            report = self.validator.validate_spec_vs_impl(
+                spec_path=str(spec_path), impl_path=str(impl_path), language="python"
+            )
+            assert report.uncovered_atoms == []
+            assert report.spec_stronger_than_impl == ["Second_calculate"]
+            assert report.details == ["spec precondition assumed, not enforced, by `Second.calculate`"]
+
     def test_python_nonzero_precondition_gap_names_zero_shape(self):
         spec_path = self._write_spec("divide", "divisor != 0")
         impl_path = Path(self.tmpdir) / "divide.py"

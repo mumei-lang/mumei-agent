@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, AbstractSet
 
 from agent.cross_validation_models import ForeignCodeVerdict, MumeiContractAtom
+from agent.python_symbols import resolve_python_symbols, unique_python_method_names
 from agent.secret_redaction import redact_secrets, redact_value
-from agent.strategies.cross_validation_strategy_helpers import _python_class_methods
 
 if TYPE_CHECKING:
     from agent.audit_models import MumeiVerifyClientLike
@@ -490,13 +490,11 @@ def python_contract_sources(source: str) -> tuple[set[str], set[str], dict[str, 
     tree = _parse_python(source)
     if tree is None:
         return set(), set(), {}
-    module_functions, non_module_names, counts = _python_function_scopes(tree)
-    method_names = {
-        node.name: qualified
-        for qualified, node in _python_class_methods(tree).items()
-        if counts[node.name] == 1
-    }
-    return set(module_functions), non_module_names, method_names
+    _, non_module_names, _ = _python_function_scopes(tree)
+    symbols = resolve_python_symbols(tree)
+    module_names = {symbol.atom_name for symbol in symbols if not symbol.in_class}
+    non_module_names.update(symbol.atom_name for symbol in symbols if symbol.in_class)
+    return module_names, non_module_names - module_names, unique_python_method_names(symbols)
 
 
 def check_python_implementations(
@@ -510,14 +508,18 @@ def check_python_implementations(
     if tree is None:
         return [ImplementationCheck(redact_secrets(atom.name), "unverifiable") for atom in candidates]
     module_functions, _, declared_names = _python_function_scopes(tree)
+    method_atom_names = {symbol.atom_name for symbol in resolve_python_symbols(tree) if symbol.in_class}
     shadowed_names = frozenset(
         name for name in ("ZeroDivisionError",) if _module_binds_name(tree, name)
     )
     checks = []
     for atom in candidates:
-        if atom.name not in declared_names:
+        if atom.name not in declared_names and atom.name not in method_atom_names:
             continue
-        node = module_functions.get(atom.name) if atom.name in source_names else None
+        node = (
+            module_functions.get(atom.name)
+            if atom.name in source_names and atom.name not in method_atom_names else None
+        )
         if not isinstance(node, ast.FunctionDef):
             checks.append(ImplementationCheck(redact_secrets(atom.name), "unverifiable"))
         else:

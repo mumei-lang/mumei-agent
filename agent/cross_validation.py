@@ -32,6 +32,7 @@ from agent.prompts.cross_validation_nl import (
     build_nl_cross_validation_prompt,
 )
 from agent.python_implementation_check import check_python_implementations, python_contract_sources
+from agent.python_symbols import python_method_aliases
 from agent.intent_tracker import IntentChange, IntentDriftResult, IntentTracker
 from agent.spec_code_mapper import MappingResult, SpecCodeMapper
 from agent.cross_validation_models import (
@@ -647,14 +648,14 @@ def _is_function_name_in_source(name: str, code: str, language: str) -> bool:
     node forms tree-sitter does not model are never dropped (backward compat).
     """
     lang = _normalize_foreign_language(language)
+    if lang == "python":
+        return name in _infer_python_source_line_map(code)
     if lang in tree_sitter_extract.SUPPORTED_LANGUAGES:
         ts_names = tree_sitter_extract.function_names(code, lang, _safe_identifier)
         if ts_names is not None and _safe_identifier(name) in ts_names:
             return True
     esc = re.escape(name)
-    if lang == "python":
-        patterns = [rf"(?m)^\s*(?:async\s+)?def\s+{esc}\s*\("]
-    elif lang == "rust":
+    if lang == "rust":
         patterns = [rf"(?m)^\s*(?:pub\s+)?(?:unsafe\s+)?(?:async\s+)?fn\s+{esc}\s*[<(]"]
     elif lang == "go":
         patterns = [rf"(?m)^\s*func\s+(?:\([^)]*\)\s*)?{esc}\s*\("]
@@ -690,10 +691,11 @@ def _filter_atoms_to_source(
     if not atoms:
         return atoms, [], []
     allowed = set(source_line_map.keys())
+    is_python = _normalize_foreign_language(language) == "python"
     kept: list[MumeiContractAtom] = []
     dropped: list[MumeiContractAtom] = []
     for atom in atoms:
-        if atom.name in allowed or _is_function_name_in_source(
+        if atom.name in allowed or not is_python and _is_function_name_in_source(
             atom.name, code, language
         ):
             kept.append(atom)
@@ -1360,6 +1362,7 @@ def _infer_code_contracts_with_llm(
     return _infer_contracts_with_llm(
         config, CROSS_VALIDATION_CODE_SYSTEM_PROMPT, prompt, llm_provider=llm_provider,
         preserve_python_names=language == "python",
+        python_aliases=python_method_aliases(code) if language == "python" else None,
     )
 
 
@@ -1370,6 +1373,7 @@ def _infer_contracts_with_llm(
     *,
     llm_provider: LLMProvider | None = None,
     preserve_python_names: bool = False,
+    python_aliases: dict[str, str] | None = None,
 ) -> tuple[list[MumeiContractAtom], list[CrossValidationIssue], list[str]]:
     warnings: list[str] = []
     try:
@@ -1382,9 +1386,14 @@ def _infer_contracts_with_llm(
             config.model,
         )
         payload = _json_from_text(content)
+        issues = _issues_from_payload(payload)
+        if python_aliases:
+            issues = [replace(issue, location=python_aliases.get(issue.location, issue.location)) for issue in issues]
         return (
-            _atoms_from_payload(payload, preserve_python_names=preserve_python_names),
-            _issues_from_payload(payload),
+            _atoms_from_payload(
+                payload, preserve_python_names=preserve_python_names, python_aliases=python_aliases,
+            ),
+            issues,
             warnings,
         )
     except Exception as exc:
