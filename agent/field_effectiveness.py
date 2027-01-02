@@ -32,6 +32,7 @@ _CANDIDATE_HEADER = re.compile(r"\s*atom\s+(?P<signature>[^;{}:]+\([^;{}]*?\)\s*
 _CANDIDATE_CLAUSE = re.compile(r"(?P<kind>requires|ensures|effects)\s*:\s*(?P<value>[^;]+);\s*")
 _CANDIDATE_BODY = re.compile(r"body\s*:\s*\S")
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
+_ASCII_WHITESPACE = " \t\n\r\f\v"
 _SCALAR_TOKEN = re.compile(
     r"\s+|[A-Za-z_][A-Za-z_0-9]*|[0-9]+(?:[eE][+-]?[0-9]+)?"
     r"|==|!=|<=|>=|=>|&&|\|\||<<|>>|\*\*|.",
@@ -50,7 +51,7 @@ _MUTATION_COUNTS = ("tested", "killed", "survived", "unanalyzable")
 
 class _ScalarParser:
     def __init__(self, source: str, names: set[str], *, body: bool):
-        self.tokens = [token for token in _SCALAR_TOKEN.findall(source) if not token.isspace()] + [""]
+        self.tokens = [token for token in _SCALAR_TOKEN.findall(source) if token[0] not in _ASCII_WHITESPACE] + [""]
         self.index = 0
         self.names = names - (_RESERVED - ({"result"} if not body else set()))
         self.body = body

@@ -33,6 +33,9 @@ names cannot shadow parameters or previous locals, or be `result` or a keyword.
 Scalar `if`/`else` expressions are allowed in bodies, without nested statements.
 The domain, generated `requires` and `ensures`, and any reviewed `ensures`
 remain expression-only, without blocks, conditional expressions, or statements.
+The gate checks syntax and scope, limits each input expression or body to 4,096
+ASCII characters and bounds nesting. Core checks inferred types and verifies
+the resulting atoms.
 Imports, calls, assignments, mutable state, storage, FFI, UI, aliasing,
 loops, returns, comments in projection bodies, and dynamic dispatch are out of profile.
 Generated headers may include `//` comments, repeated conditions (conjoined),

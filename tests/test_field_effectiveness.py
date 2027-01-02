@@ -350,7 +350,7 @@ def test_structured_and_solidity_corpus_transplants_both_projections(tmp_path, m
     "{ let ok = flag => x >= 0; ok && x > (0 - 1) }",
     "{\nlet n = x + 1;\nlet ok = n <= 5;\n!(ok && flag)\n}",
     "{ let n = if flag { x } else { 0 }; let next = n + 1; if next != 0 { next } else { n } }",
-])
+], ids=["scalar", "braced-scalar", "conditional", "one-let", "implication", "mixed-locals", "conditional-let"])
 def test_scalar_bodies_admit_sequential_immutable_bindings(source):
     names = {"x", "flag"}
     assert _expression(f"  {source}\n", names, body=True) == source
@@ -359,6 +359,7 @@ def test_scalar_bodies_admit_sequential_immutable_bindings(source):
 
 @pytest.mark.parametrize("source", [
     None, "", " " * 4097 + "x", "{ " + "(" * 80 + "x" + ")" * 80 + " }",
+    "{ let café = x; x }", "{ let n = x\u00a0+ 1; n }", "{ let n = x\x1c + 1; n }",
     "{}", "{ let n = x; }", "{ let n = x; n; }", "{; x }",
     "{ let n = x; let ok = true; }", "{ let n = x;; n }", "{ let n = x n }",
     "let n = x; n", "{ let n = y; let y = x; n }", "{ let n = n; n }",
@@ -380,13 +381,34 @@ def test_scalar_bodies_admit_sequential_immutable_bindings(source):
     "{ let n = x; loop { n } }", "{ let n = x; return n }",
     "{ let n = x; // ignored\n n }", "{ let n = x /* ignored */; n }",
     "{ let n = x; n }; atom n() -> i64 body: 1",
+], ids=[
+    "non-string", "empty", "too-long", "too-deep",
+    "unicode-name", "unicode-space", "ascii-separator",
+    "empty-block", "missing-tail", "trailing-semicolon", "leading-semicolon",
+    "lets-only", "double-semicolon", "missing-semicolon",
+    "unbraced-let", "forward-reference", "self-reference",
+    "parameter-shadow", "local-shadow",
+    "result", "literal-name", "extern", "task-group", "return-name", "let-mut",
+    "typed-let", "float", "tuple",
+    "borrow", "array", "assignment-statement",
+    "assignment-tail", "bare-assignment", "conditional-assignment",
+    "assignment-in-rhs", "nested-let", "multiple-branch-exprs", "multiple-block-exprs",
+    "direct-call", "call-keyword", "qualified-call",
+    "call-in-if-test", "generic-call", "tuple-type-call", "nested-generic-call",
+    "generic-struct", "struct-in-if-test",
+    "effect-call", "import", "while", "for", "loop", "return",
+    "line-comment", "block-comment", "trailing-atom",
 ])
 def test_scalar_bodies_reject_non_scalar_or_out_of_scope_syntax(source):
     with pytest.raises(ValueError):
         _expression(source, {"x", "flag"}, body=True)
 
 
-@pytest.mark.parametrize("source", ["{ let n = x; n > 0 }", "{ x > 0 }", "if flag { true } else { false }", "x > 0;"])
+@pytest.mark.parametrize(
+    "source",
+    ["{ let n = x; n > 0 }", "{ x > 0 }", "if flag { true } else { false }", "x > 0;"],
+    ids=["let", "block", "conditional", "semicolon"],
+)
 def test_conditions_remain_expression_only(source):
     with pytest.raises(ValueError):
         _expression(source, {"x", "flag"})
