@@ -12,8 +12,9 @@ python -m agent.field_effectiveness tests/fixtures/field_effectiveness/corpus.js
 Use a trusted Core binary, a trusted corpus, and a new output directory. Exit
 codes: **0** all in-profile cases discriminate (at least one required), **1**
 measurement completed but the gate did not pass, **2** invalid input or I/O.
-Do not include secrets or local paths in corpus inputs. Core runs without
-inheriting the caller's environment (apart from Windows `SystemRoot`).
+Do not include secrets or local paths in corpus inputs, including case IDs,
+which are repeated in the summary. Core inherits only the allowlisted
+`SystemRoot`, `LD_LIBRARY_PATH`, and `DYLD_LIBRARY_PATH` variables if set.
 Core artifacts containing known local paths are withheld, not rewritten or
 used as evidence. Do not publish a bundle without reviewing its raw inputs.
 
@@ -58,8 +59,10 @@ First prove that the frozen domain implies the extracted requirements. A
 refuted implication is overstrict, not permission to test on a narrower domain.
 Then check the same postcondition and domain against both bodies. Core's
 certificates must report the same integer encoding for the domain check and
-both bodies. A bitwise operator can select `bv64` instead of `int`; missing
-or mismatched encodings cannot establish discrimination.
+both bodies to establish discrimination. A refutation of the fixed body can
+establish postcondition overstrictness when its encoding matches the domain
+check, even if the buggy body is not comparable. A bitwise operator can
+select `bv64` instead of `int`.
 
 Core's vacuity check and negative controls run separately on the fixed projection:
 running the health check as part of the paired verdict could mask a genuine

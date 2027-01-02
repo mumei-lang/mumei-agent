@@ -222,6 +222,95 @@ def test_underspecified_intent_case_ids_are_sorted(tmp_path, fake_core):
     assert report["summary"]["underspecified_intent_cases"] == ["a", "z"]
 
 
+@pytest.mark.parametrize(
+    "expected,generated_contract",
+    [
+        ("domain_overstrict", "requires: x > 0; ensures: true;"),
+        ("postcondition_overstrict", "requires: true; ensures: result == x - 1;"),
+    ],
+)
+def test_report_separates_domain_and_postcondition_overstrictness(
+    tmp_path, fake_core, monkeypatch, expected, generated_contract,
+):
+    case = _cases(tmp_path)
+    (tmp_path / "generated.mm").write_text(
+        f"atom increment(x: i64) -> i64 {generated_contract} body: 9000;"
+    )
+    run = subprocess.run
+
+    def with_refutation(command, *, cwd, **kwargs):
+        source = (cwd / "input.mm").read_text()
+        if command[1] == "verify" and (
+            "ensures: x > 0;" in source
+            or ("ensures: result == x - 1;" in source and "body: x + 1;" in source)
+        ):
+            code, report, cert = evidence(refuted=True)
+            (cwd / "proof.json").write_text(json.dumps(cert))
+            return subprocess.CompletedProcess(command, code, json.dumps(report).encode())
+        return run(command, cwd=cwd, **kwargs)
+
+    monkeypatch.setattr("agent.field_effectiveness.subprocess.run", with_refutation)
+    report = measure(_manifest(tmp_path, [case]), tmp_path / "out", Path(sys.executable), 1)
+    row, = report["rows"]
+    assert row["classification"] == "overstrict"
+    assert row["failure_stage"] == expected
+    assert report["summary"]["failure_stage"][expected] == 1
+    outcomes = row["attempts"][0]["verification"]
+    if expected == "domain_overstrict":
+        assert row["domain_check"] == "refutation"
+        assert outcomes == {"fixed": "not_run", "buggy": "not_run"}
+        assert not fake_core
+    else:
+        assert row["domain_check"] == "proof"
+        assert outcomes == {"fixed": "refutation", "buggy": "proof"}
+    assert not report["passed"]
+
+
+def test_rust_heldout_fixture_exercises_review_and_missing_intent(tmp_path, monkeypatch):
+    manifest = Path(__file__).parent / "fixtures" / "field_effectiveness" / "rust_heldout_corpus.json"
+
+    def verify(_probe, directory, source, atom, *, literal_true, vacuity=False):
+        if atom == "page_offset_in_bounds":
+            assert "requires: len >= 0;" in source
+            if directory.name != "domain":
+                op = "<=" if directory.name == "buggy" else "<"
+                assert f"body: offset >= 0 && offset {op} len;" in source
+            assert literal_true
+            return "proof", vacuity, "int"
+        assert atom == "checked_withdraw_guard"
+        assert "requires: balance >= 0;" in source
+        assert "body: false;" not in source or directory.name == "domain"
+        if literal_true:
+            return "proof", vacuity, "int"
+        assert "ensures: result == (amount > 0 && amount <= balance);" in source
+        if directory.name == "buggy":
+            assert "body: amount > 0 && amount < balance;" in source
+            return "refutation", False, "int"
+        assert "body: amount > 0 && amount <= balance;" in source
+        return "proof", False, "int"
+
+    def mutation(_probe, directory, source, atom):
+        return {"status": "weak", "survived": 1} if "ensures: true;" in source else {
+            "status": "discriminating", "killed": 1,
+        }
+
+    monkeypatch.setattr("agent.field_effectiveness.CoreProbe.verify", verify)
+    monkeypatch.setattr("agent.field_effectiveness.CoreProbe.mutation", mutation)
+    report = measure(manifest, tmp_path / "out", Path(sys.executable), 1)
+    by_id = {row["id"]: row for row in report["rows"]}
+    reviewed = by_id["rust-checked-withdraw-guard"]
+    assert [attempt["classification"] for attempt in reviewed["attempts"]] == [
+        "vacuous_or_weak", "discriminating",
+    ]
+    assert reviewed["failure_stage"] == "none"
+    missing_intent = by_id["rust-page-offset-in-bounds"]
+    assert [attempt["classification"] for attempt in missing_intent["attempts"]] == ["vacuous_or_weak"]
+    assert missing_intent["failure_stage"] == "underspecified_intent"
+    assert report["summary"]["underspecified_intent_cases"] == ["rust-page-offset-in-bounds"]
+    assert all(row["correspondence_status"] == "unchecked" for row in by_id.values())
+    assert not report["passed"]
+
+
 @pytest.mark.parametrize("fixed,buggy", [("int", "bv64"), ("bv64", "bv64"), ("int", None)])
 def test_incompatible_or_missing_integer_encodings_do_not_discriminate(tmp_path, fake_core, monkeypatch, fixed, buggy):
     case = _cases(tmp_path)
