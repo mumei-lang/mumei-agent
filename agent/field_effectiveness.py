@@ -32,20 +32,121 @@ _CANDIDATE_HEADER = re.compile(r"\s*atom\s+(?P<signature>[^;{}:]+\([^;{}]*?\)\s*
 _CANDIDATE_CLAUSE = re.compile(r"(?P<kind>requires|ensures|effects)\s*:\s*(?P<value>[^;]+);\s*")
 _CANDIDATE_BODY = re.compile(r"body\s*:\s*\S")
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
-_EXPRESSION = re.compile(r"[A-Za-z_0-9\s()+*/%<>=!&|{},-]+", re.ASCII)
+_SCALAR_TOKEN = re.compile(
+    r"\s+|[A-Za-z_][A-Za-z_0-9]*|[0-9]+(?:[eE][+-]?[0-9]+)?"
+    r"|==|!=|<=|>=|=>|&&|\|\||<<|>>|\*\*|.",
+    re.ASCII | re.DOTALL,
+)
+_SCALAR_BINARY = frozenset("** * / % + - << >> < <= > >= == != & | && || =>".split())
+_RESERVED = frozenset("""
+    acquire as async atom atom_ref await body bool call cancel chan consume contract decreases
+    effect effects else ensures enum exclusive exists extern false fn for forall i64 if impl
+    import includes invariant law let loop match max_unroll mode mut parent perform priority recv
+    ref requires resource resources result return semantics send shared str_bound struct task
+    task_group trait true trusted type unverified where while
+""".split())
 _MUTATION_COUNTS = ("tested", "killed", "survived", "unanalyzable")
 
 
+class _ScalarParser:
+    def __init__(self, source: str, names: set[str], *, body: bool):
+        self.tokens = [token for token in _SCALAR_TOKEN.findall(source) if not token.isspace()] + [""]
+        self.index = 0
+        self.names = names - (_RESERVED - ({"result"} if not body else set()))
+        self.body = body
+
+    @property
+    def token(self) -> str:
+        return self.tokens[self.index]
+
+    def accept(self, token: str) -> bool:
+        if self.token != token:
+            return False
+        self.index += 1
+        return True
+
+    def expect(self, token: str) -> None:
+        if not self.accept(token):
+            raise ValueError("unsupported scalar expression")
+
+    def scalar(self, depth: int = 0) -> None:
+        self.operand(depth)
+        while self.token in _SCALAR_BINARY:
+            self.expect(self.token)
+            self.operand(depth)
+
+    def operand(self, depth: int) -> None:
+        if depth >= 64:
+            raise ValueError("scalar expression is nested too deeply")
+        token = self.token
+        if self.accept("-") or self.accept("!"):
+            self.operand(depth + 1)
+        elif self.accept("("):
+            self.scalar(depth + 1)
+            self.expect(")")
+        elif self.body and self.accept("{"):
+            self.scalar(depth + 1)
+            self.expect("}")
+        elif self.body and self.accept("if"):
+            self.scalar(depth + 1)
+            self.scalar(depth + 1)
+            self.expect("else")
+            self.scalar(depth + 1)
+        elif token in self.names:
+            self.expect(token)
+            if self.token == "(" or (self.token == "{" and token[0].isupper()) or self.type_application():
+                raise ValueError("unsupported scalar expression")
+        elif token in {"true", "false"} or token.isdecimal():
+            self.expect(token)
+        else:
+            raise ValueError("unsupported scalar expression")
+
+    def type_application(self) -> bool:
+        # Core can read comparisons like `f < T > (x)` as a generic call.
+        if self.token != "<":
+            return False
+        i = self.index + 1
+        if _IDENTIFIER.fullmatch(self.tokens[i]):
+            i += 1
+        elif self.tokens[i] != "(":
+            return False
+        opener = self.tokens[i]
+        if opener in {"(", "<"}:
+            increments = {"(": 1, ")": -1} if opener == "(" else {"<": 1, "<<": 2, ">": -1, ">>": -2}
+            depth = 1
+            i += 1
+            while self.tokens[i] and depth > 0:
+                depth += increments.get(self.tokens[i], 0)
+                if depth < 0:
+                    return self.tokens[i + 1] in {"(", "{"}
+                i += 1
+        return self.tokens[i] == ">" and self.tokens[i + 1] in {"(", "{"}
+
+    def projection(self) -> None:
+        if self.body and self.accept("{"):
+            while self.accept("let"):
+                local = self.token
+                if not _IDENTIFIER.fullmatch(local) or local in self.names or local in _RESERVED:
+                    raise ValueError("unsupported scalar binding")
+                self.expect(local)
+                self.expect("=")
+                self.scalar()
+                self.expect(";")
+                self.names.add(local)
+            self.scalar()
+            self.expect("}")
+        else:
+            self.scalar()
+        self.expect("")
+
+
 def _expression(value: object, names: set[str], *, body: bool = False) -> str:
-    extra = {"true", "false"} | ({"if", "else"} if body else set())
     if (
         not isinstance(value, str) or not value.strip() or len(value) > 4096
-        or not _EXPRESSION.fullmatch(value) or "//" in value or "/*" in value
-        or (not body and any(char in value for char in "{}"))
-        or not set(_IDENTIFIER.findall(value)) <= names | extra
-        or any(name != "if" or not body for name in re.findall(r"\b(\w+)\s*\(", value))
+        or not value.isascii() or "//" in value or "/*" in value
     ):
         raise ValueError("unsupported scalar expression")
+    _ScalarParser(value, names, body=body).projection()
     return value.strip()
 
 

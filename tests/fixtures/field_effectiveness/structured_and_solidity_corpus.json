@@ -1,0 +1,37 @@
+{
+  "schema": "mumei-agent.field-corpus/v1",
+  "cases": [
+    {
+      "id": "cpython-calendar",
+      "target_signature": "atom weekday_name_table(width: i64, mon: i64, tue: i64, wed: i64, thu: i64, fri: i64, sat: i64, sun: i64) -> i64",
+      "domain": "mon >= 0 && tue >= 0 && wed >= 0 && thu >= 0 && fri >= 0 && sat >= 0 && sun >= 0",
+      "buggy_body": "if width >= 9 { 1 } else { 0 }",
+      "fixed_body": "{\n  let a = if mon >= tue { mon } else { tue };\n  let b = if a >= wed { a } else { wed };\n  let c = if b >= thu { b } else { thu };\n  let d = if c >= fri { c } else { fri };\n  let e = if d >= sat { d } else { sat };\n  let longest = if e >= sun { e } else { sun };\n  if width >= longest { 1 } else { 0 }\n}",
+      "generated": "cpython-calendar.mm"
+    },
+    {
+      "id": "solidity-owner-or-approved",
+      "target_signature": "atom owner_or_approved(caller: i64, owner: i64, approved: bool) -> bool",
+      "domain": "caller >= 0 && owner >= 0",
+      "buggy_body": "caller == owner && approved",
+      "fixed_body": "caller == owner || approved",
+      "generated": "solidity-owner-or-approved.mm"
+    },
+    {
+      "id": "solidity-spend-within-limits",
+      "target_signature": "atom spend_within_limits(amount: i64, balance: i64, allowance: i64) -> bool",
+      "domain": "amount >= 0 && balance >= 0 && allowance >= 0",
+      "buggy_body": "amount <= balance",
+      "fixed_body": "amount <= balance && amount <= allowance",
+      "generated": "solidity-spend-within-limits.mm"
+    },
+    {
+      "id": "solidity-fee-within-cap",
+      "target_signature": "atom fee_within_cap(fee: i64, cap: i64) -> bool",
+      "domain": "fee >= 0 && cap >= 0",
+      "buggy_body": "fee < cap",
+      "fixed_body": "fee <= cap",
+      "generated": "solidity-fee-within-cap.mm"
+    }
+  ]
+}
